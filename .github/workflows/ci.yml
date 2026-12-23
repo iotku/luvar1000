@@ -1,0 +1,51 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  worker:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./worker/build.ps1
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: worker
+          path: |
+            worker/build/x64/*.exe
+            worker/build/x64/*.dll
+            worker/build/Win32/*.exe
+            worker/build/Win32/*.dll
+          if-no-files-found: error
+
+  native:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        options: ["", "-DSANITIZE=ON", "-DSANITIZE_THREAD=ON"]
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo ${{ matrix.options }}
+      - run: cmake --build build -j
+      - run: ctest --test-dir build --output-on-failure -j4
+
+  wine:
+    needs: worker
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: x64, other: Win32, target: wine64 }
+          - { platform: Win32, other: x64, target: wine32 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: worker, path: worker/build }
+      - run: docker build --target ${{ matrix.target }} -t wine-env -f docker/wine.Dockerfile docker
+      - run: |
+          docker run --rm -v "$PWD:/src:ro" wine-env sh -c '
+            cmake -S /src -B /tmp/b -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build /tmp/b &&
+            timeout 300 xvfb-run -a /tmp/b/wine-test /src/worker/build/${{ matrix.platform }} /src/worker/build/${{ matrix.other }}'

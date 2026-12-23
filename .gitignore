@@ -1,0 +1,5 @@
+build*/
+*.fb2k-component
+*.dll
+*.exe
+.DS_Store

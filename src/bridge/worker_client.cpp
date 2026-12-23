@@ -1,0 +1,350 @@
+#include "worker_client.h"
+
+#include <cerrno>
+#include <csignal>
+#include <cstdlib>
+#include <fcntl.h>
+#include <poll.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char** environ;
+
+namespace lv::bridge {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+constexpr auto kNoTimeout = std::chrono::milliseconds::max();
+constexpr auto kQuitGrace = std::chrono::milliseconds(2000);
+
+void closeFd(int& fd) {
+    if (fd >= 0) ::close(fd);
+    fd = -1;
+}
+
+bool hasExited(pid_t pid) {
+    siginfo_t info{};
+    return waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT) != 0 || info.si_pid == pid;
+}
+
+std::vector<std::string> childEnvironment(const std::string& prefix) {
+    std::vector<std::string> env;
+    for (char** e = environ; *e; ++e) {
+        if (!prefix.empty() && !std::strncmp(*e, "WINEPREFIX=", 11)) continue;
+        env.emplace_back(*e);
+    }
+    if (!prefix.empty()) env.push_back("WINEPREFIX=" + prefix);
+    if (!std::getenv("WINEDEBUG")) env.push_back("WINEDEBUG=-all");
+    return env;
+}
+
+std::vector<char*> pointers(std::vector<std::string>& v) {
+    std::vector<char*> p;
+    for (auto& s : v) p.push_back(s.data());
+    p.push_back(nullptr);
+    return p;
+}
+
+} // namespace
+
+std::string toWinePath(const std::string& unixPath) {
+    std::string s = "Z:" + unixPath;
+    for (char& c : s) if (c == '/') c = '\\';
+    return s;
+}
+
+WorkerClient::WorkerClient(WorkerOptions options, PresetCallback cb)
+    : opt_(std::move(options)), onPreset_(std::move(cb)) {
+    // A dead worker must surface as a write error, not kill the player.
+    struct sigaction sa{};
+    if (sigaction(SIGPIPE, nullptr, &sa) == 0 && sa.sa_handler == SIG_DFL) std::signal(SIGPIPE, SIG_IGN);
+
+    spawn();
+    reader_ = std::thread([this] { readLoop(); });
+    try {
+        Writer w;
+        w.u32(kVersion);
+        Bytes b = call(Msg::Hello, w.data, Msg::Hello, opt_.startTimeout);
+        Reader r(b);
+        uint32_t version = r.u32();
+        bits_ = r.u32();
+        ident_ = r.str();
+        if (version != kVersion) throw WorkerGone("worker speaks protocol " + std::to_string(version));
+    } catch (const ProtocolError& e) {
+        shutdown();
+        throw WorkerGone(std::string("bad handshake: ") + e.what());
+    } catch (...) {
+        shutdown();
+        throw;
+    }
+}
+
+WorkerClient::~WorkerClient() { shutdown(); }
+
+void WorkerClient::spawn() {
+    if (opt_.command.empty()) throw WorkerGone("no worker command");
+    int toChild[2], fromChild[2];
+    if (pipe2(toChild, O_CLOEXEC)) throw WorkerGone("pipe failed");
+    if (pipe2(fromChild, O_CLOEXEC)) {
+        ::close(toChild[0]); ::close(toChild[1]);
+        throw WorkerGone("pipe failed");
+    }
+
+    posix_spawn_file_actions_t files;
+    posix_spawnattr_t attr;
+    posix_spawn_file_actions_init(&files);
+    posix_spawnattr_init(&attr);
+    posix_spawn_file_actions_adddup2(&files, toChild[0], 0);
+    posix_spawn_file_actions_adddup2(&files, fromChild[1], 1);
+    if (!opt_.workingDir.empty()) posix_spawn_file_actions_addchdir_np(&files, opt_.workingDir.c_str());
+    // Own session, so the whole worker process group can be killed. Restore SIGPIPE too.
+    sigset_t defaults;
+    sigemptyset(&defaults);
+    sigaddset(&defaults, SIGPIPE);
+    posix_spawnattr_setsigdefault(&attr, &defaults);
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGDEF);
+
+    auto argv = opt_.command;
+    auto env = childEnvironment(opt_.winePrefix);
+    int rc = posix_spawnp(&pid_, argv[0].c_str(), &files, &attr, pointers(argv).data(), pointers(env).data());
+    posix_spawn_file_actions_destroy(&files);
+    posix_spawnattr_destroy(&attr);
+    ::close(toChild[0]);
+    ::close(fromChild[1]);
+    in_ = toChild[1];
+    out_ = fromChild[0];
+    if (rc) {
+        pid_ = -1;
+        closeFd(in_); closeFd(out_);
+        throw WorkerGone("cannot start " + opt_.command[0] + ": " + std::strerror(rc));
+    }
+    fcntl(in_, F_SETFL, fcntl(in_, F_GETFL) | O_NONBLOCK);
+}
+
+void WorkerClient::readLoop() {
+    auto readAll = [&](void* p, size_t n) {
+        auto b = static_cast<uint8_t*>(p);
+        while (n) {
+            pollfd f{out_, POLLIN, 0};
+            int rc = poll(&f, 1, 250);
+            if (rc < 0 && errno != EINTR) throw WorkerGone("poll failed");
+            // The Wine server can hold the pipe open briefly after the worker dies.
+            if (rc == 0 && hasExited(pid_)) throw WorkerGone("worker exited");
+            if (rc <= 0) continue;
+            ssize_t got = ::read(out_, b, n);
+            if (got == 0) throw WorkerGone("worker closed its pipe");
+            if (got < 0) {
+                if (errno == EINTR) continue;
+                throw WorkerGone("read failed");
+            }
+            b += got; n -= size_t(got);
+        }
+    };
+    try {
+        for (;;) {
+            Header h;
+            readAll(&h, sizeof h);
+            checkHeader(h);
+            Bytes payload(h.size);
+            readAll(payload.data(), payload.size());
+            if (h.id == 0) {
+                if (Msg(h.type) == Msg::PresetChanged && onPreset_) {
+                    Reader r(payload);
+                    uint32_t stage = r.u32();
+                    onPreset_(stage, r.blob());
+                }
+                continue;
+            }
+            std::lock_guard lock(mutex_);
+            auto it = pending_.find(h.id);
+            if (it == pending_.end()) throw WorkerGone("reply to an unknown request");
+            it->second->reply = std::make_unique<Reply>(Reply{Msg(h.type), std::move(payload)});
+            it->second->cv.notify_one();
+        }
+    } catch (const std::exception& e) {
+        fail(e.what());
+    }
+}
+
+void WorkerClient::fail(const std::string& why) {
+    std::lock_guard lock(mutex_);
+    if (dead_.empty()) {
+        dead_ = why.empty() ? "worker failed" : why;
+        if (pid_ > 0) ::kill(-pid_, SIGKILL);
+    }
+    for (auto& [id, p] : pending_) p->cv.notify_one();
+}
+
+void WorkerClient::shutdown() {
+    if (alive()) {
+        // Ask politely, without waiting on a pipe that may be full.
+        Header h = makeHeader(Msg::Quit, 0, 0);
+        std::unique_lock lock(writeMutex_, std::try_to_lock);
+        if (lock && ::write(in_, &h, sizeof h) == ssize_t(sizeof h)) {
+            auto end = Clock::now() + kQuitGrace;
+            while (Clock::now() < end && !hasExited(pid_)) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    }
+    fail("closed");
+    if (reader_.joinable()) reader_.join();
+    if (pid_ > 0) {
+        while (waitpid(pid_, nullptr, 0) < 0 && errno == EINTR) {}
+        pid_ = -1;
+    }
+    closeFd(in_); closeFd(out_);
+}
+
+bool WorkerClient::alive() const {
+    std::lock_guard lock(mutex_);
+    return dead_.empty();
+}
+
+Bytes WorkerClient::call(Msg type, const Bytes& payload, Msg expected, std::chrono::milliseconds timeout) {
+    const auto deadline = timeout == kNoTimeout ? Clock::time_point::max() : Clock::now() + timeout;
+    Pending pending;
+    uint32_t id;
+    {
+        std::lock_guard lock(mutex_);
+        if (!dead_.empty()) throw WorkerGone(dead_);
+        do id = nextId_++; while (id == 0 || pending_.count(id));
+        pending_[id] = &pending;
+    }
+
+    std::string writeError;
+    try {
+        Header h = makeHeader(type, id, payload.size());
+        Bytes frame(sizeof h + payload.size());
+        std::memcpy(frame.data(), &h, sizeof h);
+        if (!payload.empty()) std::memcpy(frame.data() + sizeof h, payload.data(), payload.size());
+
+        std::lock_guard lock(writeMutex_);
+        size_t done = 0;
+        // Writes always have a limit: a worker that stops reading is hung.
+        auto writeEnd = Clock::now() + opt_.callTimeout;
+        while (done < frame.size() && writeError.empty()) {
+            ssize_t n = ::write(in_, frame.data() + done, frame.size() - done);
+            if (n > 0) { done += size_t(n); continue; }
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0 && errno != EAGAIN) { writeError = "worker closed its input"; break; }
+            if (Clock::now() >= writeEnd) { writeError = "worker stopped reading"; break; }
+            pollfd f{in_, POLLOUT, 0};
+            poll(&f, 1, 100);
+            if (!alive()) writeError = "worker exited";
+        }
+    } catch (...) {
+        std::lock_guard lock(mutex_);
+        pending_.erase(id);
+        throw;
+    }
+    if (!writeError.empty()) fail(writeError);
+
+    bool timedOut = false;
+    std::unique_ptr<Reply> reply;
+    std::string dead;
+    {
+        std::unique_lock lock(mutex_);
+        auto ready = [&] { return pending.reply || !dead_.empty(); };
+        if (timeout == kNoTimeout) pending.cv.wait(lock, ready);
+        else timedOut = !pending.cv.wait_until(lock, deadline, ready);
+        pending_.erase(id);
+        reply = std::move(pending.reply);
+        dead = dead_;
+    }
+    if (timedOut) {
+        fail("worker did not answer in time");
+        throw WorkerGone("worker did not answer in time");
+    }
+    if (!reply) throw WorkerGone(dead);
+    if (reply->type == Msg::Error) {
+        Reader r(reply->payload);
+        throw WorkerError(r.str());
+    }
+    if (reply->type != expected) {
+        fail("unexpected reply type");
+        throw WorkerGone("unexpected reply type");
+    }
+    return std::move(reply->payload);
+}
+
+std::vector<DspInfo> WorkerClient::listDsps(const std::string& path) {
+    Writer w;
+    w.str(path);
+    Bytes b = call(Msg::ListDsps, w.data, Msg::DspList, opt_.callTimeout);
+    Reader r(b);
+    std::vector<DspInfo> list(r.count(kGuidSize + 12));
+    for (auto& d : list) {
+        uint8_t guid[kGuidSize];
+        r.raw(guid, sizeof guid);
+        for (uint8_t g : guid) {
+            d.guid += "0123456789abcdef"[g >> 4];
+            d.guid += "0123456789abcdef"[g & 15];
+        }
+        d.path = path;
+        d.name = r.str();
+        d.hasConfig = r.u32() != 0;
+        d.defaultPreset = r.blob();
+    }
+    return list;
+}
+
+void WorkerClient::setChain(const std::vector<Stage>& stages) {
+    Writer w;
+    w.u32(uint32_t(stages.size()));
+    for (const auto& s : stages) { w.str(s.path); w.blob(s.preset); }
+    call(Msg::SetChain, w.data, Msg::Ok, opt_.callTimeout);
+}
+
+static ProcessResult parseAudio(const Bytes& b) {
+    Reader r(b);
+    ProcessResult out;
+    out.latency = r.f64();
+    out.chunks = r.chunks();
+    r.end();
+    return out;
+}
+
+ProcessResult WorkerClient::process(const std::vector<Chunk>& in, uint32_t flags) {
+    Writer w;
+    w.u32(flags);
+    w.chunks(in);
+    return parseAudio(call(Msg::Process, w.data, Msg::Audio, opt_.callTimeout));
+}
+
+void WorkerClient::reset() { call(Msg::Reset, {}, Msg::Ok, opt_.callTimeout); }
+
+static Bytes parsePreset(const Bytes& b) {
+    Reader r(b);
+    r.u32();
+    return r.blob();
+}
+
+Bytes WorkerClient::preset(uint32_t stage) {
+    Writer w;
+    w.u32(stage);
+    return parsePreset(call(Msg::GetPreset, w.data, Msg::Preset, opt_.callTimeout));
+}
+
+void WorkerClient::setPreset(uint32_t stage, const Bytes& preset) {
+    Writer w;
+    w.u32(stage);
+    w.blob(preset);
+    call(Msg::SetPreset, w.data, Msg::Ok, opt_.callTimeout);
+}
+
+Bytes WorkerClient::configure(uint32_t stage) {
+    Writer w;
+    w.u32(stage);
+    return parsePreset(call(Msg::Configure, w.data, Msg::Preset, kNoTimeout));
+}
+
+ProcessResult WorkerClient::decode(const std::string& path, uint32_t subsong, double start, uint32_t maxFrames) {
+    Writer w;
+    w.str(path);
+    w.u32(subsong);
+    w.f64(start);
+    w.u32(maxFrames);
+    return parseAudio(call(Msg::Decode, w.data, Msg::Audio, opt_.callTimeout));
+}
+
+} // namespace lv::bridge

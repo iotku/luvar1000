@@ -1,0 +1,136 @@
+#include "bridge/chain_host.h"
+#include "check.h"
+
+#include <atomic>
+#include <csignal>
+#include <cstring>
+#include <string>
+
+using namespace lv::bridge;
+using namespace std::chrono_literals;
+
+static std::string g_worker;
+
+static WorkerOptions options(const char* mode) {
+    WorkerOptions o;
+    o.command = {g_worker, mode};
+    o.startTimeout = 3000ms;
+    o.callTimeout = 1000ms;
+    return o;
+}
+static std::vector<Chunk> block(uint32_t rate = 48000, uint32_t channels = 2, size_t frames = 512) {
+    Chunk c{rate, channels, 3, {}};
+    for (size_t i = 0; i < frames * channels; ++i) c.samples.push_back(double(int32_t(i * 2654435761u)) / 2147483648.0);
+    return {c};
+}
+
+static void codec() {
+    Writer w;
+    w.str("héllo"); w.blob({1, 2, 3}); w.chunks(block());
+    Reader r(w.data);
+    CHECK(r.str() == "héllo"); CHECK((r.blob() == Bytes{1, 2, 3}));
+    CHECK(r.chunks()[0].samples == block()[0].samples); // 32-bit integers survive exactly
+    r.end();
+    // Every possible truncation is rejected, never read past the end.
+    for (size_t n = 0; n < w.data.size(); ++n) {
+        Bytes cut(w.data.begin(), w.data.begin() + long(n));
+        CHECK_THROWS([&] { Reader t(cut); t.str(); t.blob(); t.chunks(); }(), ProtocolError);
+    }
+    Writer huge; huge.u32(0xFFFFFFFF);
+    CHECK_THROWS([&] { Reader t(huge.data); t.str(); }(), ProtocolError);
+    CHECK_THROWS([&] { Reader t(huge.data); t.chunks(); }(), ProtocolError);
+    // frames * channels must not wrap.
+    Writer wrap; wrap.u32(1); wrap.u32(48000); wrap.u32(32); wrap.u32(0); wrap.u32(0x08000001); wrap.f64(0);
+    CHECK_THROWS([&] { Reader t(wrap.data); t.chunks(); }(), ProtocolError);
+}
+
+static void roundTrip() {
+    WorkerClient c(options("gain"));
+    CHECK(c.ident() == "fake-worker"); CHECK(c.pointerBits() == 64);
+    auto dsps = c.listDsps("a.dll");
+    CHECK(dsps.size() == 1); CHECK(dsps[0].name == "Fake a.dll"); CHECK(dsps[0].guid == "07070707070707070707070707070707");
+    c.setChain({{"a.dll", dsps[0].defaultPreset}});
+    c.setPreset(0, Bytes(17, 9)); CHECK(c.preset(0) == Bytes(17, 9));
+    auto in = block();
+    auto out = c.process(in);
+    CHECK(out.latency == 0.125); CHECK(out.chunks[0].channelMask == 3);
+    for (size_t i = 0; i < in[0].samples.size(); ++i) CHECK(out.chunks[0].samples[i] == in[0].samples[i] * 0.5);
+    CHECK_THROWS(c.decode("x", 0, 0, 1), WorkerError);
+    c.reset();
+    // Larger than a pipe buffer in both directions.
+    CHECK(c.process(block(192000, 8, 100000)).chunks[0].frames() == 100000);
+}
+
+static void formatChange() {
+    WorkerClient c(options("halve-rate"));
+    auto out = c.process(block(96000));
+    CHECK(out.chunks[0].rate == 48000); CHECK(out.chunks[0].frames() == 256);
+}
+
+static void audioDuringDialog() {
+    std::atomic<int> events{0};
+    WorkerClient c(options("gain"), [&](uint32_t, const Bytes& p) { if (p == Bytes(20, 42)) ++events; });
+    std::atomic<bool> closed{false};
+    std::thread dialog([&] { CHECK(c.configure(0) == Bytes(20, 42)); closed = true; });
+    while (!events) std::this_thread::sleep_for(1ms);
+    CHECK(!closed);
+    c.process(block()); c.process(block());
+    dialog.join();
+    CHECK(closed);
+}
+
+static void failures() {
+    CHECK_THROWS(WorkerClient(options("exit")), WorkerGone);
+    CHECK_THROWS(WorkerClient(options("old-version")), WorkerGone);
+    { WorkerOptions o; o.command = {"/nonexistent/worker"}; CHECK_THROWS(WorkerClient(o), WorkerGone); }
+    { auto o = options("hang-start"); o.startTimeout = 200ms; CHECK_THROWS(WorkerClient(o), WorkerGone); }
+    for (const char* mode : {"garbage", "oversized"}) {
+        WorkerClient c(options(mode));
+        CHECK_THROWS(c.process(block()), WorkerGone); CHECK(!c.alive());
+        CHECK_THROWS(c.reset(), WorkerGone);
+    }
+    { WorkerClient c(options("truncated")); CHECK_THROWS(c.process(block()), ProtocolError); }
+    { WorkerClient c(options("refuse")); CHECK_THROWS(c.process(block()), WorkerError); CHECK(c.alive()); c.reset(); }
+    for (const char* mode : {"crash", "hang"}) {
+        WorkerClient c(options(mode));
+        c.process(block()); c.process(block());
+        CHECK_THROWS(c.process(block()), WorkerGone); CHECK(!c.alive());
+    }
+}
+
+static bool waitRunning(ChainHost& h) {
+    for (int i = 0; i < 300 && h.state() == ChainHost::State::Restarting; ++i) std::this_thread::sleep_for(10ms);
+    return h.state() == ChainHost::State::Running;
+}
+
+static void recovery() {
+    ChainHost h(options("gain"), {{"a.dll", Bytes(20, 5)}});
+    auto in = block();
+    CHECK(h.process(in).chunks[0].samples[1] == in[0].samples[1] * 0.5);
+    for (int i = 0; i < 3; ++i) {
+        ::kill(h.pid(), SIGKILL);
+        auto out = h.process(in); // may race with the kill, so allow one processed block
+        if (h.state() == ChainHost::State::Running) out = h.process(in);
+        CHECK(out.chunks[0].samples == in[0].samples); // bypassed, not lost
+        CHECK(waitRunning(h));
+        CHECK(h.process(in).chunks[0].samples[1] == in[0].samples[1] * 0.5);
+    }
+    ::kill(h.pid(), SIGKILL);
+    std::this_thread::sleep_for(50ms);
+    h.process(in);
+    CHECK(h.state() == ChainHost::State::GaveUp); // no endless restart loop
+    CHECK(h.process(in).chunks[0].samples == in[0].samples);
+}
+
+int main(int argc, char** argv) {
+    CHECK(argc == 3);
+    g_worker = argv[1];
+    std::string t = argv[2];
+    if (t == "codec") codec();
+    else if (t == "round_trip") roundTrip();
+    else if (t == "format_change") formatChange();
+    else if (t == "audio_during_dialog") audioDuringDialog();
+    else if (t == "failures") failures();
+    else if (t == "recovery") recovery();
+    else return 2;
+}

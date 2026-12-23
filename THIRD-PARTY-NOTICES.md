@@ -1,0 +1,13 @@
+# Third-party notices
+
+Used by the Windows component worker (`worker/`) only. The native player links none of it.
+
+| What | Where | License |
+|---|---|---|
+| foobar2000 SDK 2.x, © 2002-2025 Peter Pawlowski | `worker/sdk/foobar2000` | BSD-style, `worker/sdk/sdk-license.txt` |
+| pfc, © 2002-2024 Peter Pawlowski | `worker/sdk/pfc` | zlib-style, `worker/sdk/pfc/pfc-license.txt` |
+| foobar-dsp-host, © 2026 Cody Williams | basis of `worker/main.cpp` | MIT, `worker/LICENSE.foobar-dsp-host` |
+
+The SDK copy comes from `foobar-dsp-host` commit `bb4456b66b3673a7cdeb18cd1a3a570f232706bc`,
+which carries one change: `shared/filedialogs_vista.cpp` no longer needs ATL.
+Only the folders the worker needs are included.
