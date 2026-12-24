@@ -1,0 +1,273 @@
+// File access that decoders expect from the player: a read-only file:// file system,
+// in-memory temporary files, and a way to open other files through loaded decoders.
+//
+// Writing is refused on purpose. Tag editing belongs to the player, not to a component.
+
+#include <SDK/foobar2000.h>
+#include <SDK/filesystem.h>
+#include <SDK/input.h>
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cstring>
+#include <vector>
+
+namespace {
+
+t_filetimestamp stamp(FILETIME t) { return (uint64_t(t.dwHighDateTime) << 32) | t.dwLowDateTime; }
+
+template <class Data> // WIN32_FIND_DATAW, WIN32_FILE_ATTRIBUTE_DATA, BY_HANDLE_FILE_INFORMATION
+t_filestats2 makeStats(const Data& d) {
+    t_filestats2 s;
+    const bool folder = (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    if (!folder) s.m_size = (uint64_t(d.nFileSizeHigh) << 32) | d.nFileSizeLow;
+    s.m_timestamp = stamp(d.ftLastWriteTime);
+    s.m_timestampCreate = stamp(d.ftCreationTime);
+    s.set_folder(folder);
+    s.set_readonly(true);
+    s.set_hidden((d.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) != 0);
+    s.set_remote(false);
+    return s;
+}
+
+std::wstring nativePath(const char* path) {
+    pfc::string8 native;
+    // Linux names may hold characters that Windows paths cannot, such as "Why?.flac".
+    // Wine opens those through its own prefix. Z: is always the Linux root.
+    if (extract_native_path(path, native) && pfc::ascii_tolower(native[0]) == 'z' && native[1] == ':' && strpbrk(native.c_str(), "?*\"<>|")) {
+        pfc::string8 unixPath = "\\\\?\\unix";
+        unixPath += native.c_str() + 2;
+        return pfc::stringcvt::string_wide_from_utf8(unixPath.c_str()).get_ptr();
+    }
+    if (!extract_native_path_ex(path, native)) throw exception_io_no_handler_for_path();
+    return pfc::stringcvt::string_wide_from_utf8(native.c_str()).get_ptr();
+}
+
+class LocalFile : public file_readonly_t<file_v2> {
+    HANDLE handle_ = INVALID_HANDLE_VALUE;
+
+public:
+    explicit LocalFile(const char* path) {
+        handle_ = CreateFileW(nativePath(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle_ == INVALID_HANDLE_VALUE) exception_io_from_win32(GetLastError());
+    }
+    ~LocalFile() { if (handle_ != INVALID_HANDLE_VALUE) CloseHandle(handle_); }
+
+    t_size read(void* out, t_size bytes, abort_callback& abort) override {
+        auto p = static_cast<uint8_t*>(out);
+        t_size done = 0;
+        while (done < bytes) {
+            abort.check();
+            DWORD got = 0;
+            WIN32_IO_OP(ReadFile(handle_, p + done, DWORD(std::min<t_size>(bytes - done, 1 << 20)), &got, nullptr));
+            if (!got) break;
+            done += got;
+        }
+        return done;
+    }
+    t_filesize get_size(abort_callback& abort) override {
+        abort.check();
+        LARGE_INTEGER n;
+        WIN32_IO_OP(GetFileSizeEx(handle_, &n));
+        return t_filesize(n.QuadPart);
+    }
+    t_filesize get_position(abort_callback& abort) override {
+        abort.check();
+        LARGE_INTEGER zero = {}, n;
+        WIN32_IO_OP(SetFilePointerEx(handle_, zero, &n, FILE_CURRENT));
+        return t_filesize(n.QuadPart);
+    }
+    void seek(t_filesize position, abort_callback& abort) override {
+        if (position > get_size(abort)) throw exception_io_seek_out_of_range();
+        LARGE_INTEGER n;
+        n.QuadPart = LONGLONG(position);
+        WIN32_IO_OP(SetFilePointerEx(handle_, n, nullptr, FILE_BEGIN));
+    }
+    t_filestats2 get_stats2(uint32_t, abort_callback& abort) override {
+        abort.check();
+        BY_HANDLE_FILE_INFORMATION d;
+        WIN32_IO_OP(GetFileInformationByHandle(handle_, &d));
+        return makeStats(d);
+    }
+    bool can_seek() override { return true; }
+    bool get_content_type(pfc::string_base&) override { return false; }
+    void reopen(abort_callback& abort) override { seek(0, abort); }
+    bool is_remote() override { return false; }
+};
+
+class LocalFileSystem : public filesystem_v3 {
+    static bool hasScheme(const char* p) { return strstr(p, "://") != nullptr; }
+
+public:
+    bool get_canonical_path(const char* path, pfc::string_base& out) override {
+        if (is_our_path(path)) { out = path; return true; }
+        const bool drive = pfc::char_is_ascii_alpha(path[0]) && path[1] == ':';
+        if (hasScheme(path) || !(drive || (path[0] == '\\' && path[1] == '\\'))) return false;
+        pfc::string8 p = path;
+        p.replace_char('/', '\\');
+        out = "file://";
+        out += p;
+        return true;
+    }
+    bool is_our_path(const char* path) override { return matchProtocol(path, "file"); }
+    bool get_display_path(const char* path, pfc::string_base& out) override { return extract_native_path(path, out); }
+    bool is_remote(const char*) override { return false; }
+    bool supports_content_types() override { return false; }
+    char pathSeparator() override { return '\\'; }
+
+    void open(file::ptr& out, const char* path, t_open_mode mode, abort_callback& abort) override {
+        abort.check();
+        if ((mode & open_mode_mask) != open_mode_read) throw exception_io_denied();
+        out = new service_impl_t<LocalFile>(path);
+    }
+    t_filestats2 get_stats2(const char* path, uint32_t, abort_callback& abort) override {
+        abort.check();
+        WIN32_FILE_ATTRIBUTE_DATA d;
+        WIN32_IO_OP(GetFileAttributesExW(nativePath(path).c_str(), GetFileExInfoStandard, &d));
+        return makeStats(d);
+    }
+    void list_directory_v3(const char* path, directory_callback_v3& callback, unsigned mode, abort_callback& abort) override {
+        std::wstring dir = nativePath(path);
+        if (dir.empty() || dir.back() != L'\\') dir += L'\\';
+        pfc::string8 url = path;
+        url.fix_dir_separator('\\');
+        WIN32_FIND_DATAW d;
+        HANDLE h = FindFirstFileW((dir + L"*").c_str(), &d);
+        if (h == INVALID_HANDLE_VALUE) exception_io_from_win32(GetLastError());
+        struct Close { HANDLE h; ~Close() { FindClose(h); } } close{h};
+        do {
+            abort.check();
+            if (!wcscmp(d.cFileName, L".") || !wcscmp(d.cFileName, L"..")) continue;
+            auto stats = makeStats(d);
+            if (!(mode & (stats.is_folder() ? listMode::folders : listMode::files))) continue;
+            if (stats.is_hidden() && !(mode & listMode::hidden)) continue;
+            pfc::string8 item = url;
+            item += pfc::stringcvt::string_utf8_from_wide(d.cFileName);
+            if (!callback.on_entry(this, item, stats, abort)) return;
+        } while (FindNextFileW(h, &d));
+    }
+
+    void remove(const char*, abort_callback&) override { throw exception_io_denied(); }
+    void move(const char*, const char*, abort_callback&) override { throw exception_io_denied(); }
+    void move_overwrite(const char*, const char*, abort_callback&) override { throw exception_io_denied(); }
+    void create_directory(const char*, abort_callback&) override { throw exception_io_denied(); }
+    void make_directory(const char*, abort_callback&, bool*) override { throw exception_io_denied(); }
+};
+
+class MemoryFile : public file_v2 {
+    std::vector<uint8_t> data_;
+    size_t position_ = 0;
+
+public:
+    t_size read(void* out, t_size bytes, abort_callback& abort) override {
+        abort.check();
+        bytes = std::min(bytes, data_.size() - position_);
+        if (bytes) memcpy(out, data_.data() + position_, bytes);
+        position_ += bytes;
+        return bytes;
+    }
+    void write(const void* in, t_size bytes, abort_callback& abort) override {
+        abort.check();
+        if (bytes > data_.size() - position_) data_.resize(position_ + bytes);
+        if (bytes) memcpy(data_.data() + position_, in, bytes);
+        position_ += bytes;
+    }
+    void resize(t_filesize size, abort_callback& abort) override {
+        abort.check();
+        data_.resize(pfc::downcast_guarded<size_t>(size));
+        position_ = std::min(position_, data_.size());
+    }
+    void seek(t_filesize position, abort_callback& abort) override {
+        abort.check();
+        if (position > data_.size()) throw exception_io_seek_out_of_range();
+        position_ = size_t(position);
+    }
+    t_filestats2 get_stats2(uint32_t, abort_callback&) override {
+        t_filestats2 s;
+        s.m_size = data_.size();
+        s.set_file();
+        s.set_readonly(false);
+        s.set_remote(false);
+        return s;
+    }
+    t_filesize get_size(abort_callback&) override { return data_.size(); }
+    t_filesize get_position(abort_callback&) override { return position_; }
+    bool can_seek() override { return true; }
+    bool get_content_type(pfc::string_base&) override { return false; }
+    bool is_in_memory() override { return true; }
+    void reopen(abort_callback& abort) override { seek(0, abort); }
+    bool is_remote() override { return false; }
+};
+
+class MemoryFileSystem : public filesystem {
+public:
+    bool get_canonical_path(const char* path, pfc::string_base& out) override {
+        if (!is_our_path(path)) return false;
+        out = path;
+        return true;
+    }
+    bool is_our_path(const char* path) override { return matchProtocol(path, "tempmem"); }
+    bool get_display_path(const char* path, pfc::string_base& out) override { out = path; return true; }
+    void open(file::ptr& out, const char*, t_open_mode mode, abort_callback&) override {
+        if ((mode & open_mode_mask) != open_mode_write_new) throw exception_io_not_found();
+        out = new service_impl_t<MemoryFile>();
+    }
+    void remove(const char*, abort_callback&) override { throw exception_io_not_found(); }
+    void move(const char*, const char*, abort_callback&) override { throw exception_io_denied(); }
+    bool is_remote(const char*) override { return false; }
+    void get_stats(const char*, t_filestats&, bool&, abort_callback&) override { throw exception_io_not_found(); }
+    void create_directory(const char*, abort_callback&) override { throw exception_io_denied(); }
+    void list_directory(const char*, directory_callback&, abort_callback&) override { throw exception_io_not_found(); }
+    bool supports_content_types() override { return false; }
+};
+
+// For components that open other files, such as archives and cue sheets.
+class InputManager : public input_manager_v3 {
+    static bool usable(const input_entry::ptr& e, uint32_t flags) { return !((flags & flagFromRedirect) && e->is_redirect()); }
+
+public:
+    service_ptr open(const GUID& what, file::ptr hint, const char* path, bool redirected, abort_callback& abort, GUID* used) override {
+        return open_v3(what, hint, path, redirected ? uint32_t(flagFromRedirect) : 0, nullptr, abort, used);
+    }
+    service_ptr open_v2(const GUID& what, file::ptr hint, const char* path, bool redirected, event_logger::ptr log, abort_callback& abort, GUID* used) override {
+        return open_v3(what, hint, path, redirected ? uint32_t(flagFromRedirect) : 0, log, abort, used);
+    }
+    service_ptr open_v3(const GUID& what, file::ptr hint, const char* path, uint32_t flags, event_logger::ptr log, abort_callback& abort, GUID* used) override {
+        pfc::list_t<input_entry::ptr> list;
+        input_entry::g_find_inputs_by_path_ex(list, path, [&](input_entry::ptr e) { return usable(e, flags); });
+        return input_entry::g_open_from_list(list, what, hint, path, log, abort, used);
+    }
+    void get_enabled_inputs(pfc::list_base_t<input_entry::ptr>& out) override {
+        out.remove_all();
+        for (auto e : input_entry::enumerate()) out.add_item(e);
+    }
+    uint32_t flags_for_path(const char* path, uint32_t mask) override {
+        uint32_t flags = 0;
+        const auto extension = pfc::string_extension(path);
+        for (auto e : input_entry::enumerate()) if (e->is_our_path(path, extension)) flags |= e->get_flags();
+        return flags & mask;
+    }
+    uint32_t flags_for_content_type(const char* type, uint32_t mask) override {
+        uint32_t flags = 0;
+        for (auto e : input_entry::enumerate()) if (e->is_our_content_type(type)) flags |= e->get_flags();
+        return flags & mask;
+    }
+};
+
+// Files are local and Linux already reads ahead, so nothing is added here.
+class ReadAhead : public read_ahead_tools {
+public:
+    file::ptr add_read_ahead(file::ptr f, size_t, abort_callback&) override { return f; }
+    void open_file_helper(file::ptr& f, const char* path, abort_callback& abort) override {
+        if (f.is_empty()) filesystem::g_open_read(f, path, abort);
+    }
+};
+
+service_factory_single_t<LocalFileSystem> g_localFiles;
+service_factory_single_t<MemoryFileSystem> g_memoryFiles;
+service_factory_single_t<InputManager> g_inputManager;
+service_factory_single_t<ReadAhead> g_readAhead;
+
+} // namespace

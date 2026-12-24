@@ -285,6 +285,14 @@ Bytes WorkerClient::call(Msg type, const Bytes& payload, Msg expected, std::chro
     return std::move(reply->payload);
 }
 
+static std::string readGuid(Reader& r) {
+    uint8_t guid[kGuidSize];
+    r.raw(guid, sizeof guid);
+    std::string hex;
+    for (uint8_t g : guid) { hex += "0123456789abcdef"[g >> 4]; hex += "0123456789abcdef"[g & 15]; }
+    return hex;
+}
+
 std::vector<DspInfo> WorkerClient::listDsps(const std::string& path) {
     Writer w;
     w.str(path);
@@ -292,12 +300,7 @@ std::vector<DspInfo> WorkerClient::listDsps(const std::string& path) {
     Reader r(b);
     std::vector<DspInfo> list(r.count(kGuidSize + 12));
     for (auto& d : list) {
-        uint8_t guid[kGuidSize];
-        r.raw(guid, sizeof guid);
-        for (uint8_t g : guid) {
-            d.guid += "0123456789abcdef"[g >> 4];
-            d.guid += "0123456789abcdef"[g & 15];
-        }
+        d.guid = readGuid(r);
         d.path = path;
         d.name = r.str();
         d.hasConfig = r.u32() != 0;
@@ -356,13 +359,54 @@ Bytes WorkerClient::configure(uint32_t stage) {
     return parsePreset(call(Msg::Configure, w.data, Msg::Preset, kNoTimeout));
 }
 
-ProcessResult WorkerClient::decode(const std::string& path, uint32_t subsong, double start, uint32_t maxFrames) {
+InputList WorkerClient::listInputs(const std::string& component) {
     Writer w;
-    w.str(path);
-    w.u32(subsong);
-    w.f64(start);
-    w.u32(maxFrames);
-    return parseAudio(call(Msg::Decode, w.data, Msg::Audio, opt_.callTimeout));
+    w.str(component);
+    Bytes b = call(Msg::ListInputs, w.data, Msg::InputList, opt_.callTimeout);
+    Reader r(b);
+    InputList list;
+    list.inputs.resize(r.count(kGuidSize + 4));
+    for (auto& i : list.inputs) { i.path = component; i.guid = readGuid(r); i.name = r.str(); }
+    list.masks.resize(r.count(4));
+    for (auto& m : list.masks) m = r.str();
+    r.end();
+    return list;
+}
+
+OpenedInput WorkerClient::openInput(const std::string& component, const std::string& file, uint32_t subsong, uint32_t flags) {
+    Writer w;
+    w.str(component); w.str(file); w.u32(subsong); w.u32(flags);
+    Bytes b = call(Msg::OpenInput, w.data, Msg::InputOpened, opt_.callTimeout);
+    Reader r(b);
+    OpenedInput o;
+    o.handle = r.u32();
+    o.subsongs = r.u32();
+    o.canSeek = r.u32() != 0;
+    for (double* v : {&o.length, &o.trackGain, &o.albumGain, &o.trackPeak, &o.albumPeak}) *v = r.f64();
+    for (auto* fields : {&o.tech, &o.tags}) {
+        fields->resize(r.count(8));
+        for (auto& [name, value] : *fields) { name = r.str(); value = r.str(); }
+    }
+    r.end();
+    return o;
+}
+
+std::vector<Chunk> WorkerClient::readInput(uint32_t handle, uint32_t minFrames) {
+    Writer w;
+    w.u32(handle); w.u32(minFrames);
+    return parseAudio(call(Msg::ReadInput, w.data, Msg::Audio, opt_.callTimeout)).chunks;
+}
+
+void WorkerClient::seekInput(uint32_t handle, double seconds) {
+    Writer w;
+    w.u32(handle); w.f64(seconds);
+    call(Msg::SeekInput, w.data, Msg::Ok, opt_.callTimeout);
+}
+
+void WorkerClient::closeInput(uint32_t handle) {
+    Writer w;
+    w.u32(handle);
+    call(Msg::CloseInput, w.data, Msg::Ok, opt_.callTimeout);
 }
 
 } // namespace lv::bridge

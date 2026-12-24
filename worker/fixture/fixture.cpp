@@ -1,6 +1,10 @@
-// A real component with small, predictable DSPs, one per behaviour the bridge must handle.
+// A real component with small, predictable DSPs, one per behaviour the bridge must handle,
+// and a decoder for a trivial file format.
 #include <SDK/foobar2000.h>
 #include <SDK/component.h>
+#include <SDK/filesystem.h>
+#include <SDK/input_file_type.h>
+#include <SDK/input_impl.h>
 #include <windows.h>
 #include <cstdio>
 #include <vector>
@@ -104,6 +108,68 @@ struct PresetGain : Base {
         return true;
     }
 };
+
+// "LVT1", then u32 rate, channels, frames, subsongs, then s32 interleaved samples per subsong.
+class Decoder : public input_stubs {
+    file::ptr file_;
+    uint32_t rate_ = 0, channels_ = 0, frames_ = 0, subsongs_ = 0, subsong_ = 0, position_ = 0;
+    static constexpr uint32_t kHeader = 20, kBlock = 1000;
+
+public:
+    static bool g_is_our_content_type(const char*) { return false; }
+    static bool g_is_our_path(const char*, const char* ext) { return !pfc::stricmp_ascii(ext, "lvt"); }
+    static GUID g_get_guid() { return id(100); }
+    static const char* g_get_name() { return "Fixture: Decoder"; }
+
+    void open(file::ptr hint, const char* path, t_input_open_reason why, abort_callback& a) {
+        if (why == input_open_info_write) throw exception_tagging_unsupported();
+        file_ = hint;
+        if (file_.is_empty()) filesystem::g_open_read(file_, path, a);
+        char magic[4];
+        file_->read_object(magic, 4, a);
+        if (memcmp(magic, "LVT1", 4)) throw exception_io_unsupported_format();
+        for (uint32_t* v : {&rate_, &channels_, &frames_, &subsongs_}) file_->read_lendian_t(*v, a);
+        if (!rate_ || !channels_ || channels_ > 8) throw exception_io_data();
+    }
+    // Numbers start at 1 here, so the worker must not confuse them with positions.
+    t_uint32 get_subsong_count() { return subsongs_; }
+    t_uint32 get_subsong(t_uint32 i) { return i + 1; }
+    t_filestats get_file_stats(abort_callback& a) { return file_->get_stats(a); }
+    t_filestats2 get_stats2(uint32_t f, abort_callback& a) { return file_->get_stats2_(f, a); }
+    void get_info(t_uint32 subsong, file_info& info, abort_callback&) {
+        info.set_length(double(frames_) / rate_);
+        info.info_set_int("samplerate", rate_);
+        info.info_set_int("channels", channels_);
+        info.meta_set("title", pfc::format("\xC3\x9C" "bung ", subsong)); // UTF-8
+        info.meta_add("artist", "First");
+        info.meta_add("artist", "Second");
+        replaygain_info g = replaygain_info_invalid;
+        g.m_track_gain = -6.5f;
+        info.set_replaygain(g);
+    }
+    void decode_initialize(t_uint32 subsong, unsigned, abort_callback& a) { subsong_ = subsong - 1; decode_seek(0, a); }
+    bool decode_can_seek() { return true; }
+    void decode_seek(double seconds, abort_callback& a) {
+        position_ = uint32_t(pfc::min_t<t_uint64>(audio_math::time_to_samples(seconds, rate_), frames_));
+        file_->seek(kHeader + (t_filesize(subsong_) * frames_ + position_) * channels_ * 4, a);
+    }
+    bool decode_run(audio_chunk& chunk, abort_callback& a) {
+        const uint32_t n = pfc::min_t<uint32_t>(kBlock, frames_ - position_);
+        if (!n) return false;
+        std::vector<int32_t> raw(size_t(n) * channels_);
+        file_->read_object(raw.data(), raw.size() * 4, a);
+        std::vector<audio_sample> out(raw.size());
+        for (size_t i = 0; i < raw.size(); ++i) out[i] = audio_sample(raw[i] / 2147483648.0);
+        chunk.set_data(out.data(), n, channels_, rate_);
+        position_ += n;
+        return true;
+    }
+    void retag_set_info(t_uint32, const file_info&, abort_callback&) { throw exception_tagging_unsupported(); }
+    void retag_commit(abort_callback&) { throw exception_tagging_unsupported(); }
+    void remove_tags(abort_callback&) { throw exception_tagging_unsupported(); }
+};
+input_factory_t<Decoder> g_decoder;
+DECLARE_FILE_TYPE("Bridge test files", "*.LVT");
 
 dsp_factory_nopreset_t<Gain> f1;
 dsp_factory_nopreset_t<HalfRate> f2;

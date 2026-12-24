@@ -1,4 +1,4 @@
-// Bridge protocol v2. Compiled by both the native client and the Wine worker,
+// Bridge protocol v3. Compiled by both the native client and the Wine worker,
 // so it must stay plain C++17 with no platform headers. See docs/bridge-protocol.md.
 #pragma once
 #include <cstdint>
@@ -15,18 +15,20 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 2;
+constexpr uint32_t kVersion = 3;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
 
 enum class Msg : uint32_t {
-    Hello = 1, ListDsps, SetChain, Process, Reset, GetPreset, SetPreset, Configure, Decode, Quit,
-    Ok = 100, Error, DspList, Audio, Preset,
+    Hello = 1, ListDsps, SetChain, Process, Reset, GetPreset, SetPreset, Configure, Quit,
+    ListInputs = 20, OpenInput, ReadInput, SeekInput, CloseInput,
+    Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened,
     PresetChanged = 200,
 };
 
 enum ProcessFlags : uint32_t { kEndOfTrack = 1, kFlush = 2 };
+enum InputFlags : uint32_t { kNoSeeking = 1, kNoLooping = 2, kPlayback = 4, kDop = 64 }; // the SDK's values
 
 struct Header {
     uint32_t magic, type, id, size;

@@ -7,6 +7,7 @@
 // Threads:
 //   reader  reads frames and hands them out
 //   audio   Process and Reset; the only thread that touches the DSP instances
+//   decode  opens and reads files; the only thread that touches the decoders
 //   main    message pump, component loading, dialogs, everything else
 // The main thread only edits the chain configuration. The audio thread picks the
 // change up at the next block, so a dialog never stalls playback.
@@ -16,6 +17,9 @@
 #include <SDK/configStore.h>
 #include <SDK/dsp.h>
 #include <SDK/dsp_manager.h>
+#include <SDK/file_info_impl.h>
+#include <SDK/input.h>
+#include <SDK/input_file_type.h>
 #include <SDK/main_thread_callback.h>
 
 #include <windows.h>
@@ -23,11 +27,13 @@
 #include <io.h>
 
 #include <condition_variable>
+#include <cmath>
 #include <cstdio>
 #include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -47,6 +53,25 @@ HWND g_window = nullptr;
 DWORD g_mainThread = 0;
 
 struct Request { Msg type; uint32_t id; Bytes payload; };
+template <class T> class Queue {
+    std::mutex mutex_;
+    std::condition_variable ready_;
+    std::deque<T> items_;
+
+public:
+    void push(T item) {
+        { std::lock_guard<std::mutex> lock(mutex_); items_.push_back(std::move(item)); }
+        ready_.notify_one();
+    }
+    T pop() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        ready_.wait(lock, [this] { return !items_.empty(); });
+        T item = std::move(items_.front());
+        items_.pop_front();
+        return item;
+    }
+};
+
 struct RequestError : std::runtime_error { using std::runtime_error::runtime_error; };
 
 // ---- Pipes ----
@@ -116,7 +141,15 @@ public:
     }
     service_class_ref service_enum_find_class(const GUID& g) override {
         std::lock_guard<std::mutex> lock(mutex_);
-        return (service_class_ref)find(g);
+        Bucket* b = find(g);
+        // Shows what a component expects of the player when it does not work here.
+        static const bool trace = GetEnvironmentVariableA("LUVAR_TRACE_SERVICES", nullptr, 0) != 0;
+        static std::set<std::string> reported;
+        if (trace && !b) {
+            std::string name = pfc::print_guid(g).get_ptr();
+            if (reported.insert(name).second) fprintf(stderr, "missing service %s\n", name.c_str());
+        }
+        return (service_class_ref)b;
     }
     t_size service_enum_get_count(service_class_ref c) override {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -216,9 +249,14 @@ service_factory_single_t<ConfigStore> g_configStoreFactory;
 
 // ---- Components (main thread) ----
 
-std::map<std::string, std::vector<dsp_entry::ptr>> g_components;
+struct Component {
+    std::vector<dsp_entry::ptr> dsps;
+    std::vector<input_entry::ptr> inputs;
+    std::vector<input_file_type::ptr> fileTypes;
+};
+std::map<std::string, Component> g_components;
 
-const std::vector<dsp_entry::ptr>& component(const std::string& path) {
+const Component& component(const std::string& path) {
     auto known = g_components.find(path);
     if (known != g_components.end()) return known->second;
 
@@ -240,15 +278,21 @@ const std::vector<dsp_entry::ptr>& component(const std::string& path) {
     g_api.add(client->get_service_list());
     client->services_init(true);
 
-    std::vector<dsp_entry::ptr> entries;
-    for (auto f = client->get_service_list(); f; f = f->__internal__next) {
-        if (f->get_class_guid() != dsp_entry::class_guid) continue;
-        service_ptr_t<service_base> base;
-        f->instance_create(base);
-        dsp_entry::ptr e;
-        if (base.is_valid() && base->cast(e)) entries.push_back(e);
-    }
-    return g_components[path] = std::move(entries);
+    Component c;
+    auto collect = [&](auto& list) {
+        using Service = typename std::decay_t<decltype(list)>::value_type::obj_t;
+        for (auto f = client->get_service_list(); f; f = f->__internal__next) {
+            if (f->get_class_guid() != Service::class_guid) continue;
+            service_ptr_t<service_base> base;
+            f->instance_create(base);
+            service_ptr_t<Service> e;
+            if (base.is_valid() && base->cast(e)) list.push_back(e);
+        }
+    };
+    collect(c.dsps);
+    collect(c.inputs);
+    collect(c.fileTypes);
+    return g_components[path] = std::move(c);
 }
 
 Bytes toBytes(const dsp_preset& p) {
@@ -317,6 +361,11 @@ void configure(uint32_t id, uint32_t stage) {
     sendPreset(Msg::Preset, id, stage, stagePreset(stage));
 }
 
+// ---- Decoding ----
+
+struct DecodeJob { Request request; std::vector<input_entry::ptr> inputs; }; // inputs: OpenInput only
+Queue<DecodeJob> g_decodeQueue;
+
 void handleOnMain(const Request& q) {
     Reader r(q.payload);
     Writer w;
@@ -325,11 +374,11 @@ void handleOnMain(const Request& q) {
         r.u32(); // the client decides whether the versions match
         w.u32(kVersion);
         w.u32(uint32_t(sizeof(void*) * 8));
-        w.str("component-worker 0.1");
+        w.str("component-worker 0.2");
         send(Msg::Hello, q.id, w.data);
         return;
     case Msg::ListDsps: {
-        auto& entries = component(r.str());
+        auto& entries = component(r.str()).dsps;
         w.u32(uint32_t(entries.size()));
         for (auto& e : entries) {
             GUID g = e->get_guid();
@@ -353,7 +402,7 @@ void handleOnMain(const Request& q) {
             dsp_preset_impl preset;
             fromBytes(preset, r.blob());
             bool found = false;
-            for (auto& e : component(path)) found |= e->get_guid() == preset.get_owner();
+            for (auto& e : component(path).dsps) found |= e->get_guid() == preset.get_owner();
             if (!found) throw RequestError("the component does not contain this DSP");
             chain.add_item(preset);
         }
@@ -382,8 +431,30 @@ void handleOnMain(const Request& q) {
     case Msg::Configure:
         configure(q.id, r.u32());
         return;
-    case Msg::Decode:
-        throw RequestError("decoding is not implemented yet");
+    case Msg::ListInputs: {
+        auto& c = component(r.str());
+        w.u32(uint32_t(c.inputs.size()));
+        for (auto& e : c.inputs) {
+            GUID g = e->get_guid_();
+            const char* name = e->get_name_();
+            w.raw(&g, sizeof g);
+            w.str(name ? name : "");
+        }
+        std::vector<std::string> masks;
+        for (auto& t : c.fileTypes) {
+            for (unsigned i = 0, n = t->get_count(); i < n; ++i) {
+                pfc::string8 mask;
+                if (t->get_mask(i, mask)) masks.push_back(mask.c_str());
+            }
+        }
+        w.u32(uint32_t(masks.size()));
+        for (auto& m : masks) w.str(m);
+        send(Msg::InputList, q.id, w.data);
+        return;
+    }
+    case Msg::OpenInput: // components load on this thread, files open on the decode thread
+        g_decodeQueue.push({q, component(r.str()).inputs});
+        return;
     default:
         throw RequestError("unknown request");
     }
@@ -397,24 +468,119 @@ template <class F> void guarded(const Request& q, F f) {
     catch (...) { sendError(q.id, "component threw an unknown exception"); }
 }
 
+// ---- Decode thread ----
+
+Chunk toWire(const audio_chunk& c) {
+    Chunk o{c.get_srate(), c.get_channels(), c.get_channel_config(), {}};
+    o.samples.assign(c.get_data(), c.get_data() + c.get_sample_count() * c.get_channels());
+    return o;
+}
+
+input_decoder::ptr openDecoder(const std::vector<input_entry::ptr>& inputs, const char* path) {
+    const auto extension = pfc::string_extension(path);
+    pfc::list_t<input_entry::ptr> matches;
+    for (auto& e : inputs) if (e->is_our_path(path, extension)) matches.add_item(e);
+    if (!matches.get_count()) throw RequestError("the component does not handle this kind of file");
+    input_decoder::ptr d;
+    d ^= input_entry::g_open_from_list(matches, input_decoder::class_guid, nullptr, path, nullptr, fb2k::noAbort);
+    return d;
+}
+
+void writeFields(Writer& w, const file_info& info) {
+    uint32_t n = uint32_t(info.info_get_count());
+    w.u32(n);
+    for (uint32_t i = 0; i < n; ++i) { w.str(info.info_enum_name(i)); w.str(info.info_enum_value(i)); }
+    n = 0;
+    for (size_t i = 0; i < info.meta_get_count(); ++i) n += uint32_t(info.meta_enum_value_count(i));
+    w.u32(n);
+    for (size_t i = 0; i < info.meta_get_count(); ++i)
+        for (size_t v = 0; v < info.meta_enum_value_count(i); ++v) { w.str(info.meta_enum_name(i)); w.str(info.meta_enum_value(i, v)); }
+}
+
+void decodeThread() {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    std::map<uint32_t, input_decoder::ptr> open;
+    uint32_t nextHandle = 1;
+    for (;;) {
+        DecodeJob job = g_decodeQueue.pop();
+        guarded(job.request, [&](const Request& q) {
+            Reader r(q.payload);
+            Writer w;
+            if (q.type == Msg::OpenInput) {
+                r.str(); // the component, already loaded
+                std::string file = r.str();
+                uint32_t subsong = r.u32(), flags = r.u32();
+                r.end();
+                pfc::string8 path;
+                filesystem::g_get_canonical_path(file.c_str(), path);
+                auto d = openDecoder(job.inputs, path);
+                const uint32_t count = d->get_subsong_count();
+                if (subsong >= count) throw RequestError("no such subsong");
+                subsong = d->get_subsong(subsong); // position to the decoder's own number
+                file_info_impl info;
+                d->get_info(subsong, info, fb2k::noAbort);
+                d->initialize(subsong, flags, fb2k::noAbort);
+
+                const replaygain_info gain = info.get_replaygain();
+                auto orNan = [](bool present, double v) { return present ? v : std::nan(""); };
+                w.u32(nextHandle);
+                w.u32(count);
+                w.u32(d->can_seek());
+                w.f64(info.get_length());
+                w.f64(orNan(gain.is_track_gain_present(), gain.m_track_gain));
+                w.f64(orNan(gain.is_album_gain_present(), gain.m_album_gain));
+                w.f64(orNan(gain.is_track_peak_present(), gain.m_track_peak));
+                w.f64(orNan(gain.is_album_peak_present(), gain.m_album_peak));
+                writeFields(w, info);
+                open[nextHandle++] = d;
+                send(Msg::InputOpened, q.id, w.data);
+                return;
+            }
+            auto it = open.find(r.u32());
+            if (it == open.end()) throw RequestError("no such open file");
+            auto& d = it->second;
+            if (q.type == Msg::ReadInput) {
+                const uint32_t wanted = r.u32();
+                r.end();
+                std::vector<Chunk> output;
+                size_t frames = 0, samples = 0;
+                audio_chunk_impl c;
+                do {
+                    c.reset(); // some decoders report the end by leaving the chunk empty
+                    if (!d->run(c, fb2k::noAbort)) break;
+                    if (c.is_empty()) continue;
+                    output.push_back(toWire(c));
+                    frames += output.back().frames();
+                    samples += output.back().samples.size();
+                } while (frames < wanted && samples < (kMaxPayload / sizeof(double)) / 4);
+                w.f64(0);
+                w.chunks(output);
+                send(Msg::Audio, q.id, w.data);
+            } else if (q.type == Msg::SeekInput) {
+                const double seconds = r.f64();
+                r.end();
+                if (!d->can_seek()) throw RequestError("this file cannot seek");
+                d->seek(seconds, fb2k::noAbort);
+                send(Msg::Ok, q.id);
+            } else {
+                r.end();
+                open.erase(it);
+                send(Msg::Ok, q.id);
+            }
+        });
+    }
+}
+
 // ---- Audio thread ----
 
-std::mutex g_audioMutex;
-std::condition_variable g_audioReady;
-std::deque<Request> g_audioQueue;
+Queue<Request> g_audioQueue;
 
 void audioThread() {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     dsp_manager manager;
     for (;;) {
-        Request q;
-        {
-            std::unique_lock<std::mutex> lock(g_audioMutex);
-            g_audioReady.wait(lock, [] { return !g_audioQueue.empty(); });
-            q = std::move(g_audioQueue.front());
-            g_audioQueue.pop_front();
-        }
-        guarded(q, [&](const Request& q) {
+        Request request = g_audioQueue.pop();
+        guarded(request, [&](const Request& q) {
             if (q.type == Msg::Reset) {
                 manager.close(); // instances are rebuilt from the stored chain on the next block
                 send(Msg::Ok, q.id);
@@ -440,12 +606,7 @@ void audioThread() {
             double latency = manager.run(&list, dsp_track_t(), sdkFlags, fb2k::noAbort);
 
             std::vector<Chunk> output;
-            for (t_size i = 0; i < list.get_count(); ++i) {
-                audio_chunk* c = list.get_item(i);
-                Chunk o{c->get_srate(), c->get_channels(), c->get_channel_config(), {}};
-                o.samples.assign(c->get_data(), c->get_data() + c->get_sample_count() * c->get_channels());
-                output.push_back(std::move(o));
-            }
+            for (t_size i = 0; i < list.get_count(); ++i) output.push_back(toWire(*list.get_item(i)));
             Writer w;
             w.f64(latency);
             w.chunks(output);
@@ -463,8 +624,9 @@ void readerThread() {
         if (h.size && !readAll(q->payload.data(), h.size)) break;
         if (q->type == Msg::Quit) break;
         if (q->type == Msg::Process || q->type == Msg::Reset) {
-            { std::lock_guard<std::mutex> lock(g_audioMutex); g_audioQueue.push_back(std::move(*q)); }
-            g_audioReady.notify_one();
+            g_audioQueue.push(std::move(*q));
+        } else if (q->type == Msg::ReadInput || q->type == Msg::SeekInput || q->type == Msg::CloseInput) {
+            g_decodeQueue.push({std::move(*q), {}});
         } else if (PostMessageW(g_window, WM_REQUEST, 0, (LPARAM)q.get())) {
             q.release();
         }
@@ -521,6 +683,7 @@ int main() {
     own->services_init(true);
 
     std::thread(audioThread).detach();
+    std::thread(decodeThread).detach();
     std::thread(readerThread).detach();
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {

@@ -7,6 +7,9 @@
 #include <atomic>
 #include <cmath>
 #include <csignal>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 
 using namespace lv::bridge;
@@ -22,6 +25,72 @@ static std::vector<Chunk> noise(uint32_t rate, uint32_t channels, size_t frames,
         c.samples.push_back(double(int32_t(seed & 0xFFFFFF00u)) / 2147483648.0); // 24-bit, exact in f32 too
     }
     return {c};
+}
+
+// The fixture's format: 24-bit samples, so 32-bit components hold them exactly too.
+static std::vector<double> writeTestFile(const std::string& path, uint32_t frames, uint32_t subsongs, size_t cut = 0) {
+    Writer w;
+    w.raw("LVT1", 4);
+    for (uint32_t v : {48000u, 2u, frames, subsongs}) w.u32(v);
+    auto samples = noise(48000, 2, size_t(frames) * subsongs, 9)[0].samples;
+    for (double v : samples) w.u32(uint32_t(int32_t(v * 2147483648.0)));
+    w.data.resize(w.data.size() - cut);
+    std::ofstream f(path, std::ios::binary);
+    f.write(reinterpret_cast<const char*>(w.data.data()), std::streamsize(w.data.size()));
+    CHECK(f.good());
+    return samples;
+}
+
+static void decoding(WorkerClient& c, const std::string& dll) {
+    char dir[] = "/tmp/luvar-decode-XXXXXX";
+    CHECK(mkdtemp(dir));
+    const std::string root = dir;
+    constexpr uint32_t kFrames = 50000;
+    const std::string good = root + "/\u00dcbung \u97f3 #1?.lvt";
+    const auto samples = writeTestFile(good, kFrames, 2);
+
+    auto list = c.listInputs(dll);
+    CHECK(list.inputs.size() == 1 && list.inputs[0].name == "Fixture: Decoder");
+    CHECK(list.masks == std::vector<std::string>{"*.LVT"});
+
+    auto a = c.openInput(dll, toWinePath(good), 0);
+    auto b = c.openInput(dll, toWinePath(good), 1); // both stay open
+    CHECK(a.handle != b.handle && b.subsongs == 2 && b.canSeek && b.length == double(kFrames) / 48000);
+    CHECK(std::abs(b.trackGain + 6.5) < 1e-6 && std::isnan(b.albumGain) && std::isnan(b.trackPeak));
+    auto has = [](const OpenedInput::Fields& f, const char* name, const char* value) {
+        return std::any_of(f.begin(), f.end(), [&](auto& p) { return p.first == name && p.second == value; });
+    };
+    CHECK(has(b.tech, "samplerate", "48000") && has(b.tags, "title", "\u00dcbung 2"));
+    CHECK(has(b.tags, "artist", "First") && has(b.tags, "artist", "Second"));
+
+    auto readAll = [&](uint32_t handle) {
+        std::vector<double> all;
+        for (;;) {
+            auto chunks = c.readInput(handle, 4096);
+            if (chunks.empty()) return all;
+            for (auto& k : chunks) {
+                CHECK(k.rate == 48000 && k.channels == 2 && k.channelMask == 3);
+                all.insert(all.end(), k.samples.begin(), k.samples.end());
+            }
+        }
+    };
+    const auto middle = samples.begin() + kFrames * 2;
+    CHECK(readAll(b.handle) == std::vector<double>(middle, samples.end()));
+    CHECK(c.readInput(b.handle, 1).empty()); // reading past the end stays harmless
+    CHECK(readAll(a.handle) == std::vector<double>(samples.begin(), middle));
+    c.seekInput(b.handle, 12345.0 / 48000);
+    CHECK(readAll(b.handle) == std::vector<double>(middle + 12345 * 2, samples.end()));
+    c.closeInput(a.handle);
+    CHECK_THROWS(c.readInput(a.handle, 1), WorkerError);
+    CHECK_THROWS(c.openInput(dll, toWinePath(good), 2), WorkerError);
+
+    CHECK_THROWS(c.openInput(dll, toWinePath(root + "/missing.lvt")), WorkerError);
+    CHECK_THROWS(c.openInput(dll, toWinePath(root + "/other.xyz")), WorkerError);
+    writeTestFile(root + "/cut.lvt", kFrames, 1, 1000);
+    auto t = c.openInput(dll, toWinePath(root + "/cut.lvt"));
+    CHECK_THROWS(readAll(t.handle), WorkerError);
+    CHECK(c.alive());
+    std::filesystem::remove_all(root);
 }
 
 int main(int argc, char** argv) {
@@ -52,6 +121,9 @@ int main(int argc, char** argv) {
         return Stage{};
     };
     pass("component lists its DSPs");
+
+    decoding(c, dll);
+    pass("decoder: tags, subsongs, seeking and samples are exact");
 
     auto in = noise(44100, 2, 4096);
     c.setChain({stage(Gain)});

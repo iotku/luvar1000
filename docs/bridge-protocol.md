@@ -1,11 +1,11 @@
-# Bridge protocol, version 2
+# Bridge protocol, version 3
 
 Framed messages over the worker's stdin (requests) and stdout (replies, events).
 stderr is free-form diagnostics. The single source of truth for constants is
 `src/bridge/protocol.h`, which both the native client and the worker compile.
 
 Version 1 is the protocol of the MIT-licensed `foobar-dsp-host`, from which the
-worker is derived. Version 2 is not compatible with it.
+worker is derived. Later versions are not compatible with it. Version 3 added decoding.
 
 ## Frame
 
@@ -34,7 +34,11 @@ payload gets an `Error` reply and the stream carries on.
 | GetPreset | u32 stage | Preset: u32 stage, blob |
 | SetPreset | u32 stage, blob | Ok |
 | Configure | u32 stage | Preset, once the dialog closes |
-| Decode | string path, u32 subsong, f64 start, u32 maxFrames | Audio |
+| ListInputs | string component | InputList: u32 n, n × { guid[16], string name }, u32 m, m × string file mask |
+| OpenInput | string component, string file, u32 subsong, u32 flags | InputOpened, below |
+| ReadInput | u32 handle, u32 minFrames | Audio: f64 0, chunks. No chunks means the end |
+| SeekInput | u32 handle, f64 seconds | Ok |
+| CloseInput | u32 handle | Ok |
 | Quit | – | none; the worker exits |
 
 `chunks` is u32 n, then n × { u32 rate, u32 channels, u32 channelMask, u32 frames,
@@ -46,6 +50,15 @@ A preset blob is the 16-byte GUID of the DSP followed by its opaque data.
 
 Process flags: 1 = end of track, 2 = flush. These match the SDK's `dsp::run` flags.
 
+InputOpened is u32 handle, u32 subsong count, u32 can seek, f64 length in seconds, f64 track
+gain, album gain, track peak and album peak (NaN if absent), then two field lists: technical
+info and tags. A field list is u32 n, n × { string name, string value }; a tag with several
+values appears several times.
+
+Subsongs count from 0. Input flags: 1 = no seeking, 2 = no looping, 4 = playback, 64 = DSD
+as DoP. These match the SDK. ReadInput returns whole decoder blocks, so it may return more
+frames than asked for.
+
 ## Events (id 0)
 
 | Type | Payload |
@@ -54,7 +67,8 @@ Process flags: 1 = end of track, 2 = flush. These match the SDK's `dsp::run` fla
 
 ## Ordering
 
-Audio requests (Process, Reset) are answered in order. Everything else runs on the
+Audio requests (Process, Reset) are answered in order. So are decoder requests, on a thread
+of their own. Everything else runs on the
 worker's main thread, also in order, except that Configure replies only when its dialog
 closes. Audio therefore keeps flowing while a dialog is open.
 Clients match replies by id, not by position.

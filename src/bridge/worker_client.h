@@ -10,6 +10,8 @@
 #include <mutex>
 #include <sys/types.h>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace lv::bridge {
 
@@ -31,6 +33,26 @@ struct ProcessResult { double latency = 0; std::vector<Chunk> chunks; };
 // Our own prefix, so that the user's ~/.wine (which may be 32-bit only) is never touched:
 // $LUVAR_WINEPREFIX, else <APP_NAME>/wine in the user's data directory.
 std::string defaultWinePrefix();
+
+struct InputInfo {
+    std::string path; // component that provides it
+    std::string guid; // 32 hex digits, in wire order
+    std::string name;
+};
+struct InputList {
+    std::vector<InputInfo> inputs;
+    std::vector<std::string> masks; // e.g. "*.FLAC;*.OGA"
+};
+struct OpenedInput {
+    uint32_t handle = 0;
+    uint32_t subsongs = 0;
+    bool canSeek = false;
+    double length = 0; // seconds; 0 if unknown
+    // Decibels and linear peaks; NaN if absent.
+    double trackGain = 0, albumGain = 0, trackPeak = 0, albumPeak = 0;
+    using Fields = std::vector<std::pair<std::string, std::string>>; // a tag with several values repeats
+    Fields tech, tags;
+};
 
 struct WorkerOptions {
     std::vector<std::string> command; // e.g. {"wine", "/path/luvar-worker64.exe"}
@@ -57,7 +79,13 @@ public:
     Bytes preset(uint32_t stage);
     void setPreset(uint32_t stage, const Bytes& preset);
     Bytes configure(uint32_t stage); // blocks until the user closes the dialog
-    ProcessResult decode(const std::string& path, uint32_t subsong, double start, uint32_t maxFrames);
+
+    // Decoding. file is a Windows path (see toWinePath); subsong counts from 0.
+    InputList listInputs(const std::string& component);
+    OpenedInput openInput(const std::string& component, const std::string& file, uint32_t subsong = 0, uint32_t flags = kPlayback);
+    std::vector<Chunk> readInput(uint32_t handle, uint32_t minFrames); // empty at the end
+    void seekInput(uint32_t handle, double seconds);
+    void closeInput(uint32_t handle);
 
     bool alive() const;
     const std::string& ident() const { return ident_; }

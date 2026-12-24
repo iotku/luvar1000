@@ -2,6 +2,7 @@
 #include "check.h"
 
 #include <atomic>
+#include <cmath>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
@@ -59,7 +60,7 @@ static void roundTrip() {
     auto out = c.process(in);
     CHECK(out.latency == 0.125); CHECK(out.chunks[0].channelMask == 3);
     for (size_t i = 0; i < in[0].samples.size(); ++i) CHECK(out.chunks[0].samples[i] == in[0].samples[i] * 0.5);
-    CHECK_THROWS(c.decode("x", 0, 0, 1), WorkerError);
+    CHECK_THROWS(c.openInput("x", "missing"), WorkerError);
     c.reset();
     // Larger than a pipe buffer in both directions.
     CHECK(c.process(block(192000, 8, 100000)).chunks[0].frames() == 100000);
@@ -126,6 +127,26 @@ static void recovery() {
     CHECK(h.process(in).chunks[0].samples == in[0].samples);
 }
 
+static void decoding() {
+    WorkerClient c(options("gain"));
+    auto list = c.listInputs("x.dll");
+    CHECK(list.inputs.size() == 1 && list.inputs[0].name == "Fake x.dll" && list.inputs[0].guid.size() == 32);
+    CHECK(list.masks == std::vector<std::string>{"*.FAKE"});
+    CHECK_THROWS(c.openInput("x.dll", "missing"), WorkerError);
+    auto o = c.openInput("x.dll", "file", 2);
+    CHECK(o.handle == 7 && o.subsongs == 3 && o.canSeek && o.length == 2.5);
+    CHECK(o.trackGain == -6.5 && std::isnan(o.albumGain) && o.trackPeak == 0.5 && std::isnan(o.albumPeak));
+    CHECK(o.tech.size() == 1 && o.tech[0].second == "Fake");
+    CHECK(o.tags.size() == 2 && o.tags[1].first == "artist" && o.tags[1].second == "B2");
+    auto count = [&] { int n = 0; while (!c.readInput(o.handle, 64).empty()) ++n; return n; };
+    CHECK(c.readInput(o.handle, 64)[0].samples.size() == 64);
+    CHECK(count() == 1);
+    c.seekInput(o.handle, 0);
+    CHECK(count() == 2);
+    c.closeInput(o.handle);
+    CHECK_THROWS(c.readInput(99, 1), WorkerError);
+}
+
 static void winePrefix() {
     char dir[] = "/tmp/luvar-prefix-XXXXXX";
     CHECK(mkdtemp(dir));
@@ -160,6 +181,7 @@ int main(int argc, char** argv) {
     else if (t == "audio_during_dialog") audioDuringDialog();
     else if (t == "failures") failures();
     else if (t == "recovery") recovery();
+    else if (t == "decoding") decoding();
     else if (t == "wine_prefix") winePrefix();
     else return 2;
 }

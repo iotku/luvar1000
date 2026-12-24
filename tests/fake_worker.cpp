@@ -2,6 +2,7 @@
 // argv[1] selects a behaviour.
 #include "bridge/protocol.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -25,7 +26,7 @@ int main(int argc, char** argv) {
 
     Bytes preset(20, 7);
     uint32_t configureId = 0;
-    int processed = 0;
+    int processed = 0, readsLeft = 0;
     Header h;
     while (fread(&h, sizeof h, 1, stdin) == 1) {
         checkHeader(h);
@@ -88,6 +89,32 @@ int main(int argc, char** argv) {
                 w.u32(0); w.blob(preset);
                 send(Msg::PresetChanged, 0, w.data);
                 break;
+            case Msg::ListInputs:
+                w.u32(1); w.raw(preset.data(), kGuidSize); w.str("Fake " + r.str()); w.u32(1); w.str("*.FAKE");
+                send(Msg::InputList, h.id, w.data);
+                break;
+            case Msg::OpenInput: {
+                r.str();
+                std::string file = r.str();
+                uint32_t subsong = r.u32();
+                r.u32(); r.end();
+                if (file == "missing") { sendError(h.id, "Object not found"); break; }
+                w.u32(7); w.u32(3); w.u32(1); w.f64(2.5);
+                for (double v : {-6.5, double(NAN), 0.5, double(NAN)}) w.f64(v);
+                w.u32(1); w.str("codec"); w.str("Fake");
+                w.u32(2); w.str("artist"); w.str("A"); w.str("artist"); w.str("B" + std::to_string(subsong));
+                readsLeft = 2;
+                send(Msg::InputOpened, h.id, w.data);
+                break;
+            }
+            case Msg::ReadInput:
+                if (r.u32() != 7) { sendError(h.id, "no such open file"); break; }
+                w.f64(0);
+                w.chunks(readsLeft-- > 0 ? std::vector<Chunk>{{44100, 1, 4, std::vector<double>(r.u32(), 0.25)}} : std::vector<Chunk>{});
+                send(Msg::Audio, h.id, w.data);
+                break;
+            case Msg::SeekInput: r.u32(); readsLeft = r.f64() < 1 ? 2 : 1; send(Msg::Ok, h.id, {}); break;
+            case Msg::CloseInput: send(Msg::Ok, h.id, {}); break;
             case Msg::Quit: return 0;
             default: sendError(h.id, "unknown message");
             }

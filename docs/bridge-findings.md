@@ -16,7 +16,7 @@ the worker built by `tools/build-worker.sh` (clang-cl). CI's worker is built by 
 | Dialog while audio continues | **Passed** with the fixture (CI). All three real dialogs open and draw correctly (Mac) |
 | Crash and recovery | **Passed**: bypassed, then replaced in under 0.1 s (CI), 2-4 s (VM) |
 | 32-bit component | **Passed** with the fixture (CI, VM) and the 3 real components (VM) |
-| Decoder spike | Not started |
+| Decoder | **Passed** with the test decoder, 64-bit and 32-bit (VM): exact samples, tags, subsongs, seeking, damaged files. No real decoder component tried |
 
 ## Real components (64-bit, 44.1 kHz stereo, default settings)
 
@@ -36,6 +36,19 @@ Crossmix mixes only the parts of a track end or start below its threshold (-35 d
 if the next track fills its 30 s buffer. Shorter or loud-ended tracks pass through unmixed.
 
 The component files are not in this repository and must not be added to it.
+
+## Decoders
+
+- A component opens files through the player, so the worker provides a read-only `file://` file
+  system. Opening for writing is refused: the player will edit tags itself.
+- 60 s of 48 kHz stereo decoded in 0.22 s on the VM with a trivial decoder. That is the cost of
+  the bridge alone, about 270x real time.
+- Decoding has its own thread, so it does not hold up the DSP chain. A decoder that crashes
+  still ends the whole worker. The player should use one worker for decoding and another for DSPs.
+- 32-bit components work in `float`, so 32-bit integer files lose their lowest bits there.
+- Names with `? * " < > |` work through our file system, but not in components that open files
+  themselves. Names with a backslash or invalid UTF-8 do not work at all.
+- Run with `LUVAR_TRACE_SERVICES=1` to list what a component asked the player for and did not get.
 
 ## Consequences for the player
 
@@ -60,6 +73,8 @@ The component files are not in this repository and must not be added to it.
 
 ## Known gaps
 
+- Stream titles and other information that changes during playback are not passed on, nor are
+  album art or unaltered DSD (DoP works only if the decoder makes it).
 - Components get no track information, so DSPs that read tags will not work yet.
 - Component settings stored outside presets are lost when the worker exits.
 - No automated test covers the end-of-track flag; only the manual Crossmix run does.

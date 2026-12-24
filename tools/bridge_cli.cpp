@@ -72,9 +72,18 @@ double peakDb(const std::vector<double>& s) {
         "  bridge-cli --worker CMD... -- list DLL\n"
         "  bridge-cli --worker CMD... -- run IN.wav[,IN2.wav...] OUT.wav STAGE[,STAGE...]\n"
         "  bridge-cli --worker CMD... -- configure STAGE OUT.preset\n"
+        "  bridge-cli --worker CMD... -- inputs DLL\n"
+        "  bridge-cli --worker CMD... -- decode DLL FILE[#SUBSONG] OUT.wav\n"
         "STAGE is DLL[#N][@FILE.preset]; #N picks the Nth DSP in a component (default 0).\n"
         "Several inputs play as consecutive tracks. LUVAR_WINEPREFIX overrides the Wine prefix.\n";
     std::exit(2);
+}
+
+std::string winePath(const std::string& path) {
+    char* full = realpath(path.c_str(), nullptr);
+    std::string result = toWinePath(full ? full : path);
+    std::free(full);
+    return result;
 }
 
 std::vector<std::string> split(const std::string& s) {
@@ -91,7 +100,7 @@ Stage resolve(WorkerClient& c, std::string spec) {
     std::string presetFile;
     if (auto at = spec.rfind('@'); at != std::string::npos) { presetFile = spec.substr(at + 1); spec.resize(at); }
     auto hash = spec.rfind('#');
-    std::string path = toWinePath(std::string(realpath(spec.substr(0, hash).c_str(), nullptr) ?: spec.substr(0, hash).c_str()));
+    std::string path = winePath(spec.substr(0, hash));
     size_t index = hash == std::string::npos ? 0 : std::stoul(spec.substr(hash + 1));
     auto dsps = c.listDsps(path);
     if (index >= dsps.size()) throw std::runtime_error(spec + ": component has " + std::to_string(dsps.size()) + " DSPs");
@@ -118,7 +127,38 @@ int main(int argc, char** argv) try {
     std::cout << "worker: " << c.ident() << ", started in " << seconds(Clock::now() - t0) << " s\n";
 
     if (a[0] == "list" && a.size() == 2) {
-        for (auto& d : c.listDsps(toWinePath(a[1]))) std::cout << d.guid << "  " << d.name << (d.hasConfig ? "  [configurable]" : "") << "\n";
+        for (auto& d : c.listDsps(winePath(a[1]))) std::cout << d.guid << "  " << d.name << (d.hasConfig ? "  [configurable]" : "") << "\n";
+    } else if (a[0] == "inputs" && a.size() == 2) {
+        auto list = c.listInputs(winePath(a[1]));
+        for (auto& n : list.inputs) std::cout << n.guid << "  " << n.name << "\n";
+        for (auto& m : list.masks) std::cout << m << "\n";
+    } else if (a[0] == "decode" && a.size() == 4) {
+        std::string file = a[2];
+        uint32_t subsong = 0;
+        if (auto hash = file.rfind('#'); hash != std::string::npos && !std::ifstream(file)) {
+            subsong = uint32_t(std::stoul(file.substr(hash + 1)));
+            file.resize(hash);
+        }
+        auto o = c.openInput(winePath(a[1]), winePath(file), subsong, kPlayback | kNoLooping);
+        std::cout << "subsong " << subsong << " of " << o.subsongs << ", " << o.length << " s" << (o.canSeek ? "" : ", cannot seek") << "\n";
+        for (auto* fields : {&o.tech, &o.tags}) for (auto& [name, value] : *fields) std::cout << "  " << name << " = " << value << "\n";
+        Chunk out;
+        auto start = Clock::now();
+        for (;;) {
+            auto chunks = c.readInput(o.handle, 16384);
+            if (chunks.empty()) break;
+            for (auto& k : chunks) {
+                if (!out.rate) { out.rate = k.rate; out.channels = k.channels; out.channelMask = k.channelMask; }
+                if (k.rate != out.rate || k.channels != out.channels) throw std::runtime_error("format changed mid-stream");
+                out.samples.insert(out.samples.end(), k.samples.begin(), k.samples.end());
+            }
+        }
+        const double elapsed = seconds(Clock::now() - start);
+        if (!out.rate) throw std::runtime_error("no audio decoded");
+        const double length = double(out.frames()) / out.rate;
+        std::cout << "out: " << out.rate << " Hz, " << out.channels << " ch, " << out.frames() << " frames, " << length << " s, peak " << peakDb(out.samples) << " dBFS\n"
+                  << "speed: " << length / elapsed << "x real time\n";
+        writeWav(a[3], out);
     } else if (a[0] == "configure" && a.size() == 3) {
         c.setChain({resolve(c, a[1])});
         Bytes preset = c.configure(0);
