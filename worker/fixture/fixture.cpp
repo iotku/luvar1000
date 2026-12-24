@@ -102,6 +102,7 @@ struct PresetGain : Base {
     static bool g_have_config_popup() { return true; }
     static void g_show_config_popup(const dsp_preset&, HWND parent, dsp_preset_edit_callback& cb) {
         dsp_preset_impl p;
+        if (!dsp_config_manager::get()->core_query_dsp(g_get_guid(), p)) throw exception_io_data("not among the active DSPs");
         make(p, 0.25f);
         cb.on_preset_changed(p);
         MessageBoxW(parent, L"Press OK", L"Fixture settings", MB_OK);

@@ -27,6 +27,9 @@ the worker built by `tools/build-worker.sh` (clang-cl). CI's worker is built by 
 | Crossmix | A 20 s fade-out and a 40 s fade-in came out as 50.55 s instead of 60 s | 127x / 106x / 146x | up to 40 s |
 | All three chained | Hum and clicks both removed | 16x / 14x / 13x | up to 12 s in a 12 s file |
 
+Graphic Equalizer 0.4.8, 64-bit on the VM: with 1 kHz at +12 dB and its automatic volume at -12 dB, a
+100 Hz tone fell by 11.8 dB and a 1 kHz tone stayed the same. The 32-bit dialog opens too.
+
 32-bit and 64-bit gave the same measurements. The VM runs used one track, so Crossmix only had
 to pass audio through there; its mixing was tested on the Mac, 64-bit only.
 
@@ -93,6 +96,11 @@ Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above 
   Mono and Gecko unless `WINEDLLOVERRIDES` is set.
 - The worker needs a display to create its window. It exits with an explanation if Wine's
   session was started without one.
+- Settings dialogs may ask the player for the active DSPs (`dsp_config_manager`), and count on it to
+  register the common controls. Without the first, Graphic Equalizer 0.4.8 reported "Service not
+  found"; without the second, its dialog did not open and gave no error. The worker does both. A
+  component sees only the DSPs in its own process, not those of the other bitness.
+- `LUVAR_TRACE_SERVICES=1` makes the worker name each service that a component missed.
 - 64-bit components use `double` samples and 32-bit ones `float`, so the wire format is f64.
 - 32-bit Wine does not start correctly under Rosetta. Test x86 components on real x86-64.
 

@@ -23,9 +23,12 @@
 #include <SDK/main_thread_callback.h>
 
 #include <windows.h>
+#include <commctrl.h>
+#pragma comment(lib, "comctl32.lib")
 #include <fcntl.h>
 #include <io.h>
 
+#include <algorithm>
 #include <condition_variable>
 #include <cmath>
 #include <cstdio>
@@ -351,6 +354,58 @@ private:
     uint32_t stage_;
 };
 
+// Some settings dialogs ask the player for the active DSPs. They see those of this process. They can
+// change settings of these, but which there are is up to the player. Main thread only.
+class ConfigManager : public dsp_config_manager {
+public:
+    void get_core_settings(dsp_chain_config& out) override {
+        std::lock_guard<std::mutex> lock(g_chainMutex);
+        out.copy(g_chain);
+    }
+    void set_core_settings(const dsp_chain_config& wanted) override {
+        dsp_chain_config_impl now;
+        get_core_settings(now);
+        bool same = wanted.get_count() == now.get_count();
+        for (size_t i = 0; same && i < now.get_count(); ++i) same = wanted.get_item(i).get_owner() == now.get_item(i).get_owner();
+        if (!same) { fprintf(stderr, "a component tried to add, remove or reorder DSPs\n"); return; }
+        for (size_t i = 0; i < now.get_count(); ++i) {
+            const dsp_preset& p = wanted.get_item(i);
+            if (toBytes(p) == toBytes(now.get_item(i))) continue;
+            setStagePreset(uint32_t(i), p);
+            sendPreset(Msg::PresetChanged, 0, uint32_t(i), p);
+        }
+    }
+    bool configure_popup(dsp_chain_config&, fb2k::hwnd_t, const char*) override { return false; }
+    fb2k::hwnd_t configure_embedded(const dsp_chain_config&, fb2k::hwnd_t, unsigned, bool) override { throw pfc::exception_not_implemented(); }
+    void configure_embedded_retrieve(fb2k::hwnd_t, dsp_chain_config&) override { throw pfc::exception_not_implemented(); }
+    void configure_embedded_change(fb2k::hwnd_t, const dsp_chain_config&) override { throw pfc::exception_not_implemented(); }
+};
+service_factory_single_t<ConfigManager> g_configManagerFactory;
+
+std::set<HWND> openWindows() {
+    std::set<HWND> all;
+    EnumThreadWindows(g_mainThread, [](HWND w, LPARAM to) -> BOOL {
+        if (IsWindowVisible(w)) reinterpret_cast<std::set<HWND>*>(to)->insert(w);
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&all));
+    return all;
+}
+
+// Most settings dialogs return when they are closed. Some open a window and return at once.
+void waitForWindows(const std::set<HWND>& before) {
+    for (;;) {
+        std::set<HWND> now = openWindows();
+        for (HWND w : before) now.erase(w);
+        if (now.empty()) return;
+        MSG m;
+        const BOOL got = GetMessageW(&m, nullptr, 0, 0);
+        if (got <= 0) { if (!got) PostQuitMessage(int(m.wParam)); return; }
+        if (std::any_of(now.begin(), now.end(), [&](HWND w) { return IsDialogMessageW(w, &m); })) continue;
+        TranslateMessage(&m);
+        DispatchMessageW(&m);
+    }
+}
+
 void configure(uint32_t id, uint32_t stage) {
     if (g_dialogOpen) throw RequestError("a settings dialog is already open");
     dsp_preset_impl preset = stagePreset(stage);
@@ -358,7 +413,9 @@ void configure(uint32_t id, uint32_t stage) {
     if (entry.is_empty() || !entry->have_config_popup()) throw RequestError("this DSP has no settings");
     struct Guard { Guard() { g_dialogOpen = true; } ~Guard() { g_dialogOpen = false; } } guard;
     DialogCallback callback(stage);
-    entry->show_config_popup_v2_(preset, g_window, callback); // modal, but pumps messages
+    const auto before = openWindows();
+    entry->show_config_popup_v2_(preset, g_window, callback); // usually modal, but pumps messages
+    waitForWindows(before);
     sendPreset(Msg::Preset, id, stage, stagePreset(stage));
 }
 
@@ -689,6 +746,10 @@ int main() {
 
     g_mainThread = GetCurrentThreadId();
     OleInitialize(nullptr);
+    // Components count on the player for these: without them, dialogs with a slider do not open
+    INITCOMMONCONTROLSEX controls = {sizeof controls, ICC_WIN95_CLASSES | ICC_STANDARD_CLASSES | ICC_BAR_CLASSES | ICC_COOL_CLASSES | ICC_DATE_CLASSES | ICC_USEREX_CLASSES | ICC_LINK_CLASS};
+    InitCommonControlsEx(&controls);
+    LoadLibraryW(L"riched20.dll");
     WNDCLASSW wc = {};
     wc.lpfnWndProc = windowProc;
     wc.hInstance = GetModuleHandleW(nullptr);
