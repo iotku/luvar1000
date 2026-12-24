@@ -1,0 +1,97 @@
+// Playlists, the playback queue, and which track comes next. Use from one thread.
+#pragma once
+#include "query.h"
+
+#include <deque>
+#include <random>
+
+namespace lv::core {
+
+using TrackRef = std::shared_ptr<const Track>;
+
+struct Item { uint64_t id; TrackRef track; }; // the id stays with the entry when it moves
+
+enum class Order { Default, RepeatPlaylist, RepeatTrack, Random, ShuffleTracks, ShuffleAlbums, ShuffleFolders };
+
+struct Playlist {
+    uint64_t id = 0;
+    std::string name;
+    std::vector<Item> items;
+    std::string query;       // of an autoplaylist: its contents follow the library and cannot be edited
+    bool keepSorted = false; // autoplaylist: always in the query's order, instead of adding new tracks at the end
+    uint64_t revision = 0;   // changes with every edit
+    bool automatic() const { return !query.empty(); }
+};
+
+class Playlists {
+public:
+    explicit Playlists(uint32_t seed = std::random_device{}()) : random_(seed) {}
+
+    const std::vector<Playlist>& all() const { return lists_; }
+    const Playlist* find(uint64_t id) const;
+
+    // The playlists themselves
+    uint64_t create(const std::string& name, size_t at = SIZE_MAX);
+    void rename(uint64_t id, const std::string& name);
+    void move(uint64_t id, size_t to); // to: its index afterwards
+    void remove(uint64_t id);
+    uint64_t restore();                // brings back the playlist removed last; 0 if there is none
+    void load(std::vector<Playlist> lists); // from storage, replacing everything
+
+    // Entries, by index. These return false, changing nothing, for an autoplaylist or a bad index.
+    bool insert(uint64_t list, size_t at, const std::vector<TrackRef>& tracks); // at may be past the end
+    bool erase(uint64_t list, std::vector<size_t> which);
+    bool moveItems(uint64_t list, std::vector<size_t> which, size_t before); // as by dragging; before: an index as it is now
+    bool sort(uint64_t list, const TitleFormat& by, bool descending = false, std::vector<size_t> which = {}); // which: only these, in their places
+    bool shuffle(uint64_t list, std::vector<size_t> which = {});
+    bool reverse(uint64_t list, std::vector<size_t> which = {});
+    bool undo(uint64_t list);
+    bool redo(uint64_t list);
+
+    // An empty query makes it an ordinary playlist again, keeping its contents. Throws QueryError.
+    void setQuery(uint64_t list, const std::string& query, bool keepSorted);
+    // Updates tracks from the library, and the contents of autoplaylists.
+    void refresh(const std::shared_ptr<const std::vector<Track>>& library, int64_t now);
+
+    // The queue is played before anything else.
+    struct Queued { uint64_t list, item; TrackRef track; };
+    bool enqueue(uint64_t list, size_t index);
+    void enqueue(TrackRef track) { queue_.push_back({0, 0, std::move(track)}); } // not in a playlist
+    void unqueue(size_t at) { if (at < queue_.size()) queue_.erase(queue_.begin() + long(at)); }
+    void clearQueue() { queue_.clear(); }
+    const std::deque<Queued>& queue() const { return queue_; }
+
+    // Playback
+    Order order = Order::Default;
+    TrackRef play(uint64_t list, size_t index); // null if there is no such entry
+    TrackRef next(bool byUser);                 // moves on; null at the end. byUser: leaves a repeated track
+    TrackRef previous();
+    struct Position { uint64_t list = 0, item = 0; size_t index = SIZE_MAX; }; // index SIZE_MAX: no longer in the list
+    Position playing() const;
+
+private:
+    struct History { std::vector<std::vector<Item>> undo, redo; };
+    Playlist* get(uint64_t id);
+    bool change(uint64_t list, std::vector<Item> items); // an edit that can be undone
+    void replace(Playlist& p, std::vector<Item> items);
+    template <class F> bool rearrange(uint64_t list, std::vector<size_t> which, F order);
+    std::vector<size_t> playOrder(const Playlist& p) const;
+    TrackRef go(const Playlist& p, size_t index, bool remember = true);
+
+    std::vector<Playlist> lists_;
+    std::vector<std::pair<Playlist, size_t>> removed_;
+    std::map<uint64_t, History> history_;
+    std::deque<Queued> queue_;
+    std::vector<std::pair<uint64_t, uint64_t>> played_; // list and item, for going back in random order
+    uint64_t nextId_ = 1, nextRevision_ = 1;
+    uint64_t list_ = 0, item_ = 0; // playing
+    long after_ = -1; // if the playing entry is gone: the index it would follow
+    std::mt19937_64 random_;
+    uint64_t shuffleSeed_ = random_();
+};
+
+// .m3u, .m3u8 and .pls. Entries hold only what the file says: the path and perhaps title and length.
+std::vector<Track> readPlaylistFile(const std::string& path);                 // throws std::runtime_error
+void writePlaylistFile(const std::string& path, const std::vector<Item>& items); // .m3u8, relative to its folder where possible
+
+} // namespace lv::core

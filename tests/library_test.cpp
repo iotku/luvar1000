@@ -1,5 +1,6 @@
 #include "check.h"
 #include "library/library.h"
+#include "library/playlist_store.h"
 
 #include <cstring>
 #include <fstream>
@@ -97,5 +98,38 @@ int main() {
     std::ofstream(root + "/junk.db") << std::string(5000, 'x');
     CHECK_THROWS(Library(root + "/junk.db"), Error);
     CHECK(isAudioFile("x.FLAC") && !isAudioFile("flac") && !isAudioFile("a.txt"));
+
+    { // playlists come back as they were
+        const std::string file = root + "/data/playlists.db";
+        core::Playlists p(1);
+        core::Track x;
+        x.path = "/x.flac"; x.subsong = 2; x.start = 1.25; x.end = 9; x.length = 7.75; x.size = 5; x.modified = 6; x.added = 7;
+        x.tags = {{"title", "\xFF"}, {"title", "b"}};
+        x.info = {{"codec", "X"}};
+        const auto a = p.create("A"), b = p.create("B"), c = p.create("C");
+        p.insert(a, 0, std::vector(3, std::make_shared<const core::Track>(x)));
+        p.insert(b, 0, {std::make_shared<const core::Track>(x)});
+        p.setQuery(c, "ALL", true);
+        {
+            PlaylistStore s(file);
+            CHECK(s.load().empty());
+            s.save(p.all());
+            p.erase(a, {0});
+            p.remove(b);
+            p.move(c, 0);
+            s.save(p.all());
+        }
+        PlaylistStore s(file);
+        const auto got = s.load();
+        CHECK(got.size() == 2 && got[0].name == "C" && got[0].query == "ALL" && got[0].keepSorted && got[1].name == "A" && got[1].items.size() == 2);
+        CHECK(got[1].items[0].id == p.find(a)->items[0].id);
+        const core::Track& y = *got[1].items[1].track;
+        CHECK(y.path == x.path && y.subsong == 2 && y.start == 1.25 && y.end == 9 && y.length == 7.75 && y.size == 5 && y.modified == 6 && y.added == 7 && y.tags == x.tags && y.info == x.info);
+        core::Playlists q(1);
+        q.load(got);
+        CHECK(q.create("new") > got[1].items[1].id); // no id is given twice
+        s.save(q.all());
+        CHECK(s.load().size() == 3);
+    }
     fs::remove_all(root);
 }

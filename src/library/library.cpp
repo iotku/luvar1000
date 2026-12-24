@@ -1,7 +1,6 @@
 #include "library.h"
 #include "core/text.h"
-
-#include <sqlite3.h>
+#include "database.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -18,68 +17,8 @@ namespace {
 
 namespace fs = std::filesystem;
 using core::Track;
-using Fields = std::vector<std::pair<std::string, std::string>>;
 
 constexpr int kVersion = 1;
-
-void check(sqlite3* db, int code) {
-    if (code != SQLITE_OK && code != SQLITE_DONE && code != SQLITE_ROW) throw Error(std::string("library database: ") + sqlite3_errmsg(db));
-}
-void execute(sqlite3* db, const char* sql) { check(db, sqlite3_exec(db, sql, nullptr, nullptr, nullptr)); }
-
-class Statement {
-    sqlite3* db_;
-    sqlite3_stmt* s_ = nullptr;
-
-public:
-    Statement(sqlite3* db, const char* sql) : db_(db) { check(db, sqlite3_prepare_v2(db, sql, -1, &s_, nullptr)); }
-    ~Statement() { sqlite3_finalize(s_); }
-    Statement(const Statement&) = delete;
-    Statement& operator=(const Statement&) = delete;
-
-    void bind(int i, const std::string& v) { check(db_, sqlite3_bind_blob(s_, i, v.data(), int(v.size()), SQLITE_TRANSIENT)); }
-    void bind(int i, int64_t v) { check(db_, sqlite3_bind_int64(s_, i, v)); }
-    void bind(int i, double v) { check(db_, sqlite3_bind_double(s_, i, v)); }
-    template <class... T> void run(const T&... values) {
-        int i = 0;
-        (bind(++i, values), ...);
-        step();
-        check(db_, sqlite3_reset(s_));
-    }
-    bool step() { const int code = sqlite3_step(s_); check(db_, code); return code == SQLITE_ROW; }
-    std::string text(int i) { const void* p = sqlite3_column_blob(s_, i); return p ? std::string(static_cast<const char*>(p), size_t(sqlite3_column_bytes(s_, i))) : ""; }
-    int64_t integer(int i) { return sqlite3_column_int64(s_, i); }
-    double real(int i) { return sqlite3_column_double(s_, i); }
-};
-
-class Transaction {
-    sqlite3* db_;
-    bool done_ = false;
-
-public:
-    explicit Transaction(sqlite3* db) : db_(db) { execute(db, "BEGIN IMMEDIATE"); }
-    ~Transaction() { if (!done_) sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr); }
-    void commit() { execute(db_, "COMMIT"); done_ = true; }
-};
-
-// Names and values, each ended by a zero byte, which neither can hold.
-std::string pack(const Fields& fields) {
-    std::string out;
-    for (auto& [name, value] : fields) {
-        for (const std::string* s : {&name, &value}) { out += s->substr(0, s->find('\0')); out += '\0'; }
-    }
-    return out;
-}
-Fields unpack(const std::string& s) {
-    Fields out;
-    for (size_t at = 0; at < s.size();) {
-        const size_t middle = s.find('\0', at), end = middle == s.npos ? s.npos : s.find('\0', middle + 1);
-        if (end == s.npos) break;
-        out.emplace_back(s.substr(at, middle - at), s.substr(middle + 1, end - middle - 1));
-        at = end + 1;
-    }
-    return out;
-}
 
 bool inside(const std::string& path, const std::string& folder) {
     return path.size() > folder.size() && path.compare(0, folder.size(), folder) == 0 && (folder.back() == '/' || path[folder.size()] == '/');
@@ -136,32 +75,13 @@ std::string Library::defaultPath() {
     return (data && *data == '/' ? std::string(data) : std::string(home) + "/.local/share") + "/" APP_NAME "/library.db";
 }
 
-Library::Library(const std::string& path) {
-    if (path != ":memory:") {
-        std::error_code error;
-        fs::create_directories(fs::path(path).parent_path(), error);
-    }
-    const int code = sqlite3_open_v2(path.c_str(), &db_, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr);
-    try {
-        if (code != SQLITE_OK) throw Error("cannot open " + path + ": " + sqlite3_errmsg(db_));
-        sqlite3_busy_timeout(db_, 5000);
-        execute(db_, "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL");
-        int64_t version = 0;
-        { Statement s(db_, "PRAGMA user_version"); if (s.step()) version = s.integer(0); }
-        if (version > kVersion) throw Error(path + " was made by a newer version");
-        if (version == 0) {
-            Transaction t(db_);
-            execute(db_, "CREATE TABLE IF NOT EXISTS folders (path BLOB PRIMARY KEY) WITHOUT ROWID;"
-                         "CREATE TABLE IF NOT EXISTS tracks (path BLOB, number INTEGER, subsong INTEGER, start REAL, finish REAL, length REAL,"
-                         " size INTEGER, modified INTEGER, added INTEGER, tags BLOB, info BLOB, PRIMARY KEY (path, number)) WITHOUT ROWID;"
-                         "PRAGMA user_version = 1");
-            t.commit();
-        }
-        load();
-    } catch (...) {
-        sqlite3_close(db_);
-        throw;
-    }
+Library::Library(const std::string& path)
+    : db_(openDatabase(path, kVersion,
+                       "CREATE TABLE folders (path BLOB PRIMARY KEY) WITHOUT ROWID;"
+                       "CREATE TABLE tracks (path BLOB, number INTEGER, subsong INTEGER, start REAL, finish REAL, length REAL,"
+                       " size INTEGER, modified INTEGER, added INTEGER, tags BLOB, info BLOB, PRIMARY KEY (path, number)) WITHOUT ROWID;")) {
+    try { load(); }
+    catch (...) { sqlite3_close(db_); throw; }
 }
 Library::~Library() { sqlite3_close(db_); }
 

@@ -25,7 +25,8 @@ target_compile_definitions(bridge PUBLIC APP_NAME="${APP_NAME}")
 target_link_libraries(bridge PUBLIC Threads::Threads)
 
 # Titles, searches and what the player knows about tracks. Needs only the standard library.
-add_library(core STATIC src/core/text.cpp src/core/track_fields.cpp src/core/titleformat.cpp src/core/query.cpp)
+add_library(core STATIC src/core/text.cpp src/core/track_fields.cpp src/core/titleformat.cpp src/core/query.cpp
+                        src/core/playlists.cpp src/core/playlist_files.cpp)
 target_include_directories(core PUBLIC src)
 
 add_executable(bridge-cli tools/bridge_cli.cpp)
@@ -36,7 +37,7 @@ option(AUDIO "Build the audio engine and library (needs FFmpeg, alsa-lib, soxr, 
 if(AUDIO)
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(SQLITE REQUIRED IMPORTED_TARGET sqlite3)
-  add_library(library STATIC src/library/library.cpp)
+  add_library(library STATIC src/library/database.cpp src/library/library.cpp src/library/playlist_store.cpp)
   target_compile_definitions(library PRIVATE APP_NAME="${APP_NAME}")
   target_link_libraries(library PUBLIC core Threads::Threads PRIVATE PkgConfig::SQLITE)
   pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libavutil)
@@ -83,7 +84,7 @@ if(AUDIO)
 endif()
 add_executable(core-test tests/core_test.cpp)
 target_link_libraries(core-test PRIVATE core)
-foreach(t text titleformat query)
+foreach(t text titleformat query playlists playback playlist_files)
   add_test(NAME core.${t} COMMAND core-test ${t})
   set_tests_properties(core.${t} PROPERTIES TIMEOUT 60)
 endforeach()

@@ -1,0 +1,360 @@
+#include "playlists.h"
+#include "text.h"
+
+#include <algorithm>
+#include <numeric>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace lv::core {
+namespace {
+
+constexpr size_t kUndo = 100, kPlayed = 1000, kRemoved = 20;
+
+uint64_t mix(uint64_t x) { // splitmix64
+    x += 0x9E3779B97F4A7C15u;
+    x = (x ^ x >> 30) * 0xBF58476D1CE4E5B9u;
+    x = (x ^ x >> 27) * 0x94D049BB133111EBu;
+    return x ^ x >> 31;
+}
+uint64_t hash(const std::string& s) {
+    uint64_t h = 0xCBF29CE484222325u;
+    for (const char c : s) h = (h ^ uint8_t(c)) * 0x100000001B3u;
+    return h;
+}
+
+// Sorted, without repeats; false if any is out of range.
+bool tidy(std::vector<size_t>& which, size_t size) {
+    std::sort(which.begin(), which.end());
+    which.erase(std::unique(which.begin(), which.end()), which.end());
+    return which.empty() || which.back() < size;
+}
+
+std::string identity(const Track& t) { return t.path + '\0' + std::to_string(t.subsong) + '\0' + std::to_string(t.start); }
+
+} // namespace
+
+Playlist* Playlists::get(uint64_t id) {
+    const auto i = std::find_if(lists_.begin(), lists_.end(), [id](auto& p) { return p.id == id; });
+    return i == lists_.end() ? nullptr : &*i;
+}
+const Playlist* Playlists::find(uint64_t id) const { return const_cast<Playlists*>(this)->get(id); }
+
+uint64_t Playlists::create(const std::string& name, size_t at) {
+    Playlist p;
+    p.id = nextId_++;
+    p.name = name;
+    p.revision = nextRevision_++;
+    lists_.insert(lists_.begin() + long(std::min(at, lists_.size())), p);
+    return p.id;
+}
+void Playlists::rename(uint64_t id, const std::string& name) {
+    if (Playlist* p = get(id)) { p->name = name; p->revision = nextRevision_++; }
+}
+void Playlists::move(uint64_t id, size_t to) {
+    Playlist* p = get(id);
+    if (!p) return;
+    Playlist moved = std::move(*p);
+    lists_.erase(lists_.begin() + (p - lists_.data()));
+    lists_.insert(lists_.begin() + long(std::min(to, lists_.size())), std::move(moved));
+}
+void Playlists::remove(uint64_t id) {
+    Playlist* p = get(id);
+    if (!p) return;
+    const size_t at = size_t(p - lists_.data());
+    removed_.emplace_back(std::move(*p), at);
+    if (removed_.size() > kRemoved) { history_.erase(removed_.front().first.id); removed_.erase(removed_.begin()); }
+    lists_.erase(lists_.begin() + long(at));
+}
+uint64_t Playlists::restore() {
+    if (removed_.empty()) return 0;
+    auto [p, at] = std::move(removed_.back());
+    removed_.pop_back();
+    const uint64_t id = p.id;
+    p.revision = nextRevision_++;
+    lists_.insert(lists_.begin() + long(std::min(at, lists_.size())), std::move(p));
+    return id;
+}
+void Playlists::load(std::vector<Playlist> lists) {
+    lists_ = std::move(lists);
+    removed_.clear();
+    history_.clear();
+    queue_.clear();
+    played_.clear();
+    list_ = item_ = 0;
+    after_ = -1;
+    nextId_ = 1;
+    for (auto& p : lists_) {
+        nextId_ = std::max(nextId_, p.id + 1);
+        nextRevision_ = std::max(nextRevision_, p.revision + 1);
+        for (auto& i : p.items) nextId_ = std::max(nextId_, i.id + 1);
+    }
+}
+
+// Editing
+
+void Playlists::replace(Playlist& p, std::vector<Item> items) {
+    if (p.id == list_) { // playback goes on from where its entry is, or was
+        const auto at = std::find_if(p.items.begin(), p.items.end(), [this](auto& i) { return i.id == item_; });
+        std::unordered_map<uint64_t, long> now;
+        for (size_t i = 0; i < items.size(); ++i) now.emplace(items[i].id, long(i));
+        if (!now.count(item_)) {
+            long before = at != p.items.end() ? at - p.items.begin() : std::min(after_, long(p.items.size()) - 1);
+            while (before >= 0 && !now.count(p.items[size_t(before)].id)) --before;
+            after_ = before < 0 ? -1 : now[p.items[size_t(before)].id];
+        }
+    }
+    p.items = std::move(items);
+    p.revision = nextRevision_++;
+}
+
+bool Playlists::change(uint64_t list, std::vector<Item> items) {
+    Playlist* p = get(list);
+    if (!p || p->automatic()) return false;
+    History& h = history_[list];
+    h.redo.clear();
+    h.undo.push_back(p->items);
+    if (h.undo.size() > kUndo) h.undo.erase(h.undo.begin());
+    replace(*p, std::move(items));
+    return true;
+}
+bool Playlists::undo(uint64_t list) {
+    Playlist* p = get(list);
+    History& h = history_[list];
+    if (!p || p->automatic() || h.undo.empty()) return false;
+    h.redo.push_back(p->items);
+    replace(*p, std::move(h.undo.back()));
+    h.undo.pop_back();
+    return true;
+}
+bool Playlists::redo(uint64_t list) {
+    Playlist* p = get(list);
+    History& h = history_[list];
+    if (!p || p->automatic() || h.redo.empty()) return false;
+    h.undo.push_back(p->items);
+    replace(*p, std::move(h.redo.back()));
+    h.redo.pop_back();
+    return true;
+}
+
+bool Playlists::insert(uint64_t list, size_t at, const std::vector<TrackRef>& tracks) {
+    const Playlist* p = find(list);
+    if (!p || p->automatic()) return false;
+    if (tracks.empty()) return true;
+    std::vector<Item> added;
+    for (auto& t : tracks) added.push_back({nextId_++, t});
+    auto items = p->items;
+    items.insert(items.begin() + long(std::min(at, items.size())), added.begin(), added.end());
+    return change(list, std::move(items));
+}
+bool Playlists::erase(uint64_t list, std::vector<size_t> which) {
+    const Playlist* p = find(list);
+    if (!p || p->automatic() || !tidy(which, p->items.size())) return false;
+    if (which.empty()) return true;
+    std::vector<Item> items;
+    for (size_t i = 0, w = 0; i < p->items.size(); ++i) {
+        if (w < which.size() && which[w] == i) ++w;
+        else items.push_back(p->items[i]);
+    }
+    return change(list, std::move(items));
+}
+bool Playlists::moveItems(uint64_t list, std::vector<size_t> which, size_t before) {
+    const Playlist* p = find(list);
+    if (!p || p->automatic() || !tidy(which, p->items.size())) return false;
+    if (which.empty()) return true;
+    before = std::min(before, p->items.size());
+    std::vector<Item> head, moved, tail;
+    for (size_t i = 0; i < p->items.size(); ++i)
+        (std::binary_search(which.begin(), which.end(), i) ? moved : i < before ? head : tail).push_back(p->items[i]);
+    head.insert(head.end(), moved.begin(), moved.end());
+    head.insert(head.end(), tail.begin(), tail.end());
+    return change(list, std::move(head));
+}
+
+template <class F> bool Playlists::rearrange(uint64_t list, std::vector<size_t> which, F order) {
+    const Playlist* p = find(list);
+    if (!p || p->automatic() || !tidy(which, p->items.size())) return false;
+    if (which.empty()) { which.resize(p->items.size()); std::iota(which.begin(), which.end(), 0); }
+    std::vector<Item> part;
+    for (const size_t i : which) part.push_back(p->items[i]);
+    order(part);
+    auto items = p->items;
+    for (size_t i = 0; i < which.size(); ++i) items[which[i]] = part[i];
+    return change(list, std::move(items));
+}
+bool Playlists::sort(uint64_t list, const TitleFormat& by, bool descending, std::vector<size_t> which) {
+    return rearrange(list, std::move(which), [&](std::vector<Item>& items) {
+        std::vector<std::pair<std::string, Item>> keyed;
+        for (auto& i : items) keyed.emplace_back(by(*i.track), i);
+        std::stable_sort(keyed.begin(), keyed.end(), [descending](auto& a, auto& b) {
+            const int c = compareNatural(a.first, b.first);
+            return descending ? c > 0 : c < 0;
+        });
+        for (size_t i = 0; i < items.size(); ++i) items[i] = keyed[i].second;
+    });
+}
+bool Playlists::shuffle(uint64_t list, std::vector<size_t> which) {
+    return rearrange(list, std::move(which), [&](auto& items) { std::shuffle(items.begin(), items.end(), random_); });
+}
+bool Playlists::reverse(uint64_t list, std::vector<size_t> which) {
+    return rearrange(list, std::move(which), [](auto& items) { std::reverse(items.begin(), items.end()); });
+}
+
+void Playlists::setQuery(uint64_t list, const std::string& query, bool keepSorted) {
+    if (!query.empty()) Query{query}; // throws if it is wrong
+    Playlist* p = get(list);
+    if (!p) return;
+    p->query = query;
+    p->keepSorted = keepSorted;
+    p->revision = nextRevision_++;
+    history_.erase(list);
+}
+
+void Playlists::refresh(const std::shared_ptr<const std::vector<Track>>& library, int64_t now) {
+    std::unordered_map<std::string, size_t> known;
+    for (size_t i = 0; i < library->size(); ++i) known.emplace(identity((*library)[i]), i);
+    const auto ref = [&](size_t i) { return TrackRef(library, &(*library)[i]); };
+    const auto same = [](const Track& a, const Track& b) {
+        return a.tags == b.tags && a.info == b.info && a.length == b.length && a.size == b.size && a.modified == b.modified && a.added == b.added && a.end == b.end;
+    };
+    for (auto& p : lists_) {
+        if (!p.automatic()) {
+            bool changed = false;
+            for (auto& item : p.items) {
+                const auto k = known.find(identity(*item.track));
+                if (k == known.end()) continue; // files outside the library are fine
+                changed |= !same(*item.track, (*library)[k->second]);
+                item.track = ref(k->second);
+            }
+            if (changed) p.revision = nextRevision_++;
+            continue;
+        }
+        const Query query(p.query);
+        const auto found = query.select(*library, now);
+        std::unordered_map<std::string, uint64_t> ids; // entries keep theirs
+        for (auto& item : p.items) ids.emplace(identity(*item.track), item.id);
+        std::vector<Item> items;
+        std::unordered_set<size_t> placed;
+        if (!p.keepSorted) {
+            const std::unordered_set<size_t> matching(found.begin(), found.end());
+            for (auto& item : p.items) {
+                const auto k = known.find(identity(*item.track));
+                if (k != known.end() && matching.count(k->second) && placed.insert(k->second).second) items.push_back({item.id, ref(k->second)});
+            }
+        }
+        for (const size_t i : found) {
+            if (placed.count(i)) continue;
+            const auto id = ids.find(identity((*library)[i]));
+            items.push_back({id == ids.end() ? nextId_++ : id->second, ref(i)});
+        }
+        const bool equal = std::equal(items.begin(), items.end(), p.items.begin(), p.items.end(), [&](auto& a, auto& b) { return a.id == b.id && same(*a.track, *b.track); });
+        if (equal) p.items = std::move(items); // lets go of the old snapshot
+        else replace(p, std::move(items));
+    }
+}
+
+// Playback
+
+bool Playlists::enqueue(uint64_t list, size_t index) {
+    const Playlist* p = find(list);
+    if (!p || index >= p->items.size()) return false;
+    queue_.push_back({list, p->items[index].id, p->items[index].track});
+    return true;
+}
+
+TrackRef Playlists::go(const Playlist& p, size_t index, bool remember) {
+    if (remember && item_) {
+        played_.emplace_back(list_, item_);
+        if (played_.size() > kPlayed) played_.erase(played_.begin());
+    }
+    list_ = p.id;
+    item_ = p.items[index].id;
+    after_ = -1;
+    return p.items[index].track;
+}
+
+TrackRef Playlists::play(uint64_t list, size_t index) {
+    const Playlist* p = find(list);
+    return p && index < p->items.size() ? go(*p, index) : nullptr;
+}
+
+Playlists::Position Playlists::playing() const {
+    Position out{list_, item_, SIZE_MAX};
+    if (const Playlist* p = find(list_))
+        for (size_t i = 0; i < p->items.size(); ++i) if (p->items[i].id == item_) out.index = i;
+    return out;
+}
+
+// A random order that stays the same while the program runs, so that going back works.
+std::vector<size_t> Playlists::playOrder(const Playlist& p) const {
+    std::vector<size_t> order(p.items.size());
+    std::iota(order.begin(), order.end(), 0);
+    if (this->order != Order::ShuffleTracks && this->order != Order::ShuffleAlbums && this->order != Order::ShuffleFolders) return order;
+    static const TitleFormat album("%album artist%|%date%|%album%");
+    std::vector<uint64_t> keys;
+    for (auto& item : p.items) {
+        const Track& t = *item.track;
+        const uint64_t group = this->order == Order::ShuffleTracks ? item.id : hash(this->order == Order::ShuffleAlbums ? album(t) : t.path.substr(0, t.path.rfind('/')));
+        keys.push_back(mix(group ^ shuffleSeed_));
+    }
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return keys[a] < keys[b]; });
+    return order;
+}
+
+TrackRef Playlists::next(bool byUser) {
+    if (!queue_.empty()) {
+        const Queued q = queue_.front();
+        queue_.pop_front();
+        if (const Playlist* p = find(q.list))
+            for (size_t i = 0; i < p->items.size(); ++i) if (p->items[i].id == q.item) return go(*p, i);
+        return q.track; // no longer in a playlist: afterwards playback goes on from where it was
+    }
+    const Playlist* p = find(list_);
+    if (!p || p->items.empty()) return nullptr;
+    const size_t at = playing().index, count = p->items.size();
+    if (order == Order::RepeatTrack && !byUser && at != SIZE_MAX) return p->items[at].track;
+    if (order == Order::Random) {
+        size_t i = size_t(random_() % (at == SIZE_MAX || count == 1 ? count : count - 1));
+        if (at != SIZE_MAX && count > 1 && i >= at) ++i; // never the same twice in a row
+        return go(*p, i);
+    }
+    const auto sequence = playOrder(*p);
+    size_t place = 0;
+    if (at == SIZE_MAX) {
+        if (order == Order::Default || order == Order::RepeatPlaylist || order == Order::RepeatTrack) place = size_t(after_ + 1);
+    } else {
+        place = size_t(std::find(sequence.begin(), sequence.end(), at) - sequence.begin()) + 1;
+    }
+    if (place >= count) {
+        if (order == Order::Default || order == Order::RepeatTrack) return nullptr;
+        place = 0;
+    }
+    return go(*p, sequence[place]);
+}
+
+TrackRef Playlists::previous() {
+    if (order == Order::Random)
+        while (!played_.empty()) {
+            const auto [list, item] = played_.back();
+            played_.pop_back();
+            if (const Playlist* p = find(list))
+                for (size_t i = 0; i < p->items.size(); ++i) if (p->items[i].id == item) return go(*p, i, false);
+        }
+    const Playlist* p = find(list_);
+    if (!p || p->items.empty()) return nullptr;
+    const size_t at = playing().index;
+    const auto sequence = playOrder(*p);
+    size_t place;
+    if (at == SIZE_MAX) place = size_t(std::max(after_, 0L));
+    else {
+        place = size_t(std::find(sequence.begin(), sequence.end(), at) - sequence.begin());
+        if (place == 0) {
+            if (order == Order::Default || order == Order::RepeatTrack || order == Order::Random) return nullptr;
+            place = p->items.size();
+        }
+        --place;
+    }
+    return go(*p, sequence[place], false);
+}
+
+} // namespace lv::core

@@ -1,11 +1,16 @@
 #include "check.h"
-#include "core/query.h"
+#include "core/playlists.h"
 #include "core/text.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <filesystem>
+#include <fstream>
 #include <random>
+#include <set>
+#include <unistd.h>
 
 using namespace lv::core;
 
@@ -152,6 +157,181 @@ static void text() {
     CHECK(toInteger(" -12x") == -12 && toInteger("x") == 0 && toInteger("99999999999999999999") == 9223372036854775807LL);
 }
 
+static TrackRef track(const std::string& title, const std::string& album = "x") {
+    Track t;
+    t.path = "/m/" + album + "/" + title + ".flac";
+    t.tags = {{"title", title}, {"album", album}};
+    return std::make_shared<const Track>(std::move(t));
+}
+static std::string titles(const Playlists& p, uint64_t list) {
+    std::string out;
+    for (auto& i : p.find(list)->items) out += i.track->values("title").at(0);
+    return out;
+}
+static std::vector<TrackRef> letters(const char* s) {
+    std::vector<TrackRef> out;
+    for (; *s; ++s) out.push_back(track(std::string(1, *s)));
+    return out;
+}
+static std::string name(const TrackRef& t) { return t ? t->values("title").at(0) : "-"; }
+
+static void playlists() {
+    Playlists p(1);
+    const auto a = p.create("A"), b = p.create("B");
+    CHECK(p.insert(a, 0, letters("cab")) && p.insert(a, 1, letters("X")) && p.insert(a, 99, letters("Z")) && titles(p, a) == "cXabZ");
+    CHECK(!p.erase(a, {5}) && !p.insert(77, 0, letters("a")) && p.erase(a, {4, 1, 1}) && titles(p, a) == "cab");
+    CHECK(p.undo(a) && titles(p, a) == "cXabZ" && p.undo(a) && p.undo(a) && titles(p, a) == "cab" && p.redo(a) && titles(p, a) == "cXab");
+    CHECK(p.moveItems(a, {0, 3}, 2) && titles(p, a) == "Xcba" && !p.redo(a));
+    CHECK(p.moveItems(a, {0}, 4) && titles(p, a) == "cbaX" && p.moveItems(a, {2, 3}, 0) && titles(p, a) == "aXcb");
+    CHECK(p.sort(a, TitleFormat("%title%")) && titles(p, a) == "abcX" && p.sort(a, TitleFormat("%title%"), true, {0, 2}) && titles(p, a) == "cbaX");
+    CHECK(p.reverse(a) && titles(p, a) == "Xabc" && p.shuffle(a, {0, 1}) && titles(p, a).substr(2) == "bc");
+    p.move(b, 0);
+    p.rename(b, "Bee");
+    CHECK(p.all()[0].name == "Bee");
+    p.remove(b);
+    CHECK(p.all().size() == 1 && p.restore() == b && p.all()[0].id == b && p.restore() == 0);
+
+    // Autoplaylists
+    auto library = std::make_shared<std::vector<Track>>();
+    for (const char* t : {"d", "b", "c"}) library->push_back(*track(t));
+    CHECK_THROWS(p.setQuery(b, "title IS", false), QueryError);
+    p.setQuery(b, "NOT title IS c SORT BY %title%", true);
+    p.refresh(library, 0);
+    CHECK(titles(p, b) == "bd" && !p.insert(b, 0, letters("x")) && !p.erase(b, {0}) && !p.sort(b, TitleFormat("%title%")));
+    const auto id = p.find(b)->items[0].id, revision = p.find(b)->revision;
+    p.refresh(library, 0);
+    CHECK(p.find(b)->revision == revision);
+    auto newer = std::make_shared<std::vector<Track>>(*library);
+    newer->push_back(*track("a"));
+    (*newer)[1].tags.emplace_back("genre", "g");
+    p.refresh(newer, 0);
+    CHECK(titles(p, b) == "abd" && p.find(b)->items[1].id == id && p.find(b)->items[1].track->has("genre") && p.find(b)->revision != revision);
+    p.setQuery(b, "ALL", false);
+    newer = std::make_shared<std::vector<Track>>(*newer);
+    newer->erase(newer->begin());
+    newer->insert(newer->begin(), *track("e"));
+    p.refresh(newer, 0);
+    CHECK(titles(p, b) == "abec"); // kept in place, new ones after
+    p.setQuery(b, "", false);
+    CHECK(p.insert(b, 0, letters("x")) && titles(p, b) == "xabec");
+}
+
+static void playback() {
+    Playlists p(1);
+    const auto a = p.create("A"), b = p.create("B");
+    p.insert(a, 0, letters("abcdef"));
+    p.insert(b, 0, letters("xy"));
+    CHECK(!p.next(true) && !p.previous() && !p.play(a, 6));
+    CHECK(name(p.play(a, 0)) == "a" && name(p.next(false)) == "b" && name(p.previous()) == "a" && !p.previous());
+    // Edits while playing
+    p.play(a, 2);
+    p.moveItems(a, {2}, 0); // cabdef
+    CHECK(p.playing().index == 0 && name(p.next(false)) == "a");
+    p.erase(a, {0, 1, 2}); // def; "a" is gone, and what stood before it
+    CHECK(p.playing().index == SIZE_MAX && name(p.next(false)) == "d");
+    p.next(false);
+    p.erase(a, {1}); // df
+    CHECK(name(p.next(false)) == "f" && !p.next(false));
+    p.undo(a);
+    CHECK(titles(p, a) == "def" && p.playing().index == 2);
+    p.erase(a, {2});
+    CHECK(!p.next(false) && name(p.previous()) == "e");
+    p.remove(a);
+    CHECK(!p.next(false));
+    p.restore();
+    CHECK(p.playing().index == 1 && !p.next(false));
+
+    // Repeating
+    p.order = Order::RepeatPlaylist;
+    CHECK(name(p.next(false)) == "d" && name(p.previous()) == "e");
+    p.order = Order::RepeatTrack;
+    CHECK(name(p.next(false)) == "e" && !p.next(true));
+
+    // The queue
+    p.order = Order::Default;
+    p.play(a, 0);
+    CHECK(p.enqueue(b, 0) && !p.enqueue(b, 9));
+    p.enqueue(track("q"));
+    CHECK(name(p.next(false)) == "x" && p.playing().list == b && name(p.next(false)) == "q" && name(p.next(false)) == "y" && p.queue().empty());
+    p.enqueue(a, 0);
+    p.enqueue(a, 1);
+    p.unqueue(0);
+    p.erase(a, {1});
+    CHECK(name(p.next(false)) == "e" && !p.next(false) && p.playing().list == b); // still plays, though its entry is gone
+
+    // Shuffled orders: everything once per round, albums whole
+    const auto c = p.create("C");
+    std::vector<TrackRef> many;
+    for (int i = 0; i < 40; ++i) many.push_back(track("t" + std::to_string(i), "album" + std::to_string(i / 4)));
+    p.insert(c, 0, many);
+    for (const Order o : {Order::ShuffleTracks, Order::ShuffleAlbums, Order::ShuffleFolders}) {
+        p.order = o;
+        p.play(c, 0);
+        std::set<size_t> seen{0};
+        std::vector<size_t> sequence{0};
+        for (int i = 1; i < 40; ++i) { p.next(false); sequence.push_back(p.playing().index); seen.insert(sequence.back()); }
+        CHECK(seen.size() == 40 && !std::is_sorted(sequence.begin(), sequence.end()));
+        if (o != Order::ShuffleTracks) for (size_t i = 0; i < 40; ++i) CHECK(sequence[i] == sequence[i / 4 * 4] + i % 4);
+        CHECK(p.next(false) && p.playing().index == 0 && p.previous() && p.playing().index == sequence.back());
+    }
+    p.order = Order::Random;
+    p.play(c, 5);
+    std::vector<size_t> sequence{5};
+    for (int i = 0; i < 200; ++i) { p.next(false); CHECK(p.playing().index != sequence.back()); sequence.push_back(p.playing().index); }
+    for (size_t i = 200; i-- > 0;) CHECK(p.previous() && p.playing().index == sequence[i]);
+    CHECK((std::set<size_t>(sequence.begin(), sequence.end()).size() > 30));
+
+    // Any mix of calls must hold together.
+    std::mt19937 r(3);
+    for (int i = 0; i < 20000; ++i) {
+        const size_t n = p.find(c)->items.size(), at = n ? r() % n : 0;
+        p.order = Order(r() % 7);
+        switch (r() % 12) {
+        case 0: p.insert(c, at, letters("mno")); break;
+        case 1: p.erase(c, {at, r() % 50}); break;
+        case 2: p.moveItems(c, {at}, r() % 50); break;
+        case 3: p.undo(c); break;
+        case 4: p.redo(c); break;
+        case 5: p.play(c, at); break;
+        case 6: p.enqueue(c, at); break;
+        case 7: p.previous(); break;
+        case 8: if (n > 60) p.erase(c, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}); break;
+        case 9: p.shuffle(c); break;
+        default: p.next(r() % 2);
+        }
+    }
+}
+
+static void playlistFiles() {
+    namespace fs = std::filesystem;
+    char dir[] = "/tmp/luvar-playlists-XXXXXX";
+    CHECK(mkdtemp(dir));
+    const std::string d = fs::canonical(dir);
+    fs::create_directories(d + "/sub");
+    std::ofstream(d + "/sub/w.mp3");
+    std::ofstream(d + "/a.m3u") << "\xEF\xBB\xBF#EXTM3U\r\n#EXTINF:123,Ann - One\r\nsub\\w.mp3\r\n\r\n#comment\r\n/abs/x.flac\r\n#EXTINF:-1,Radio\r\nhttp://host/stream\r\nfile:///a%20b.mp3\r\n../up.ogg";
+    auto t = readPlaylistFile(d + "/a.m3u");
+    CHECK(t.size() == 5 && t[0].path == d + "/sub/w.mp3" && t[0].length == 123 && t[0].values("title")[0] == "Ann - One" && t[1].path == "/abs/x.flac" && t[1].tags.empty());
+    CHECK(t[2].path == "http://host/stream" && t[2].length == 0 && t[3].path == "/a b.mp3" && t[4].path == fs::path(d).parent_path().string() + "/up.ogg");
+    std::ofstream(d + "/a.PLS") << "[playlist]\nFile2=b.mp3\nFile1=a.mp3\nTitle1=First\nLength1=9\nTitle3=lost\nNumberOfEntries=2\nVersion=2\n";
+    t = readPlaylistFile(d + "/a.PLS");
+    CHECK(t.size() == 2 && t[0].path == d + "/a.mp3" && t[0].values("title")[0] == "First" && t[0].length == 9 && t[1].path == d + "/b.mp3");
+    CHECK_THROWS(readPlaylistFile(d + "/none.m3u"), std::runtime_error);
+
+    std::vector<Item> items;
+    const std::string paths[] = {d + "/sub/w.mp3", d + "/#odd.mp3", d + "/ends in space ", "/else/where.flac", d + "x/near.mp3"};
+    for (auto& p : paths) { Track x; x.path = p; x.length = 61.4; x.tags = {{"artist", "A"}, {"title", "T\nU"}}; items.push_back({1, std::make_shared<const Track>(x)}); }
+    writePlaylistFile(d + "/out.m3u8", items);
+    t = readPlaylistFile(d + "/out.m3u8");
+    CHECK(t.size() == 5 && t[0].length == 61 && t[0].values("title")[0] == "A - T U");
+    for (size_t i = 0; i < 5; ++i) CHECK(t[i].path == paths[i]);
+    std::ifstream in(d + "/out.m3u8");
+    std::string all(std::istreambuf_iterator<char>(in), {});
+    CHECK(all.find("\nsub/w.mp3\n") != all.npos);
+    CHECK_THROWS(writePlaylistFile(d + "/none/x.m3u8", items), std::runtime_error);
+    fs::remove_all(d);
+}
+
 int main(int argc, char** argv) {
     CHECK(argc == 2);
     const std::string t = argv[1];
@@ -160,6 +340,9 @@ int main(int argc, char** argv) {
     if (t == "text") text();
     else if (t == "titleformat") titleformat();
     else if (t == "query") query();
+    else if (t == "playlists") playlists();
+    else if (t == "playback") playback();
+    else if (t == "playlist_files") playlistFiles();
     else return 2;
     return g_failed;
 }
