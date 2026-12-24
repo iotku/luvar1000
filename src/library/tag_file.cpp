@@ -338,6 +338,15 @@ std::vector<std::unique_ptr<Picture>> pictures(TagLib::File* f) {
 
 } // namespace
 
+std::vector<PictureData> readPictures(const std::string& path) {
+    prepare();
+    std::vector<PictureData> out;
+    const TagLib::FileRef ref(path.c_str(), false);
+    if (!ref.isNull())
+        for (auto& p : pictures(ref.file())) out.push_back({std::string(p->data().data(), p->data().size()), p->type() == Picture::FrontCover});
+    return out;
+}
+
 void copyPictures(const std::string& from, const std::string& to) {
     prepare();
     const TagLib::FileRef in(from.c_str(), false);

@@ -1,0 +1,46 @@
+# The main menu, compared with the program by tests/ui_test.cpp.
+#
+# The aim is that everything sits where users of the original expect it. No running copy has been
+# looked at yet: names and places are from general knowledge and scattered public documentation,
+# so all of this is UNCONFIRMED. Ctrl+F, N, O, P and S are named in a third-party guide.
+#
+# Known to be missing: opening audio CDs and network addresses, the playlist manager, layout editing,
+# visualisations, "Playback follows cursor", always on top, and the undo of library changes.
+File:
+  - Open... [Ctrl+O]
+  - Add files...
+  - Add folder...
+  - New playlist [Ctrl+N]
+  - Load playlist...
+  - Save playlist... [Ctrl+S]
+  - Preferences [Ctrl+P]
+  - Exit
+Edit:
+  - Undo [Ctrl+Z]
+  - Redo [Ctrl+Y]
+  - Clear
+  - Select all [Ctrl+A]
+  - Selection
+  - Sort
+  - Search [Ctrl+F]
+  - Remove duplicates
+  - Remove dead items
+View:
+  - Console
+  - Show album list
+Playback:
+  - Stop
+  - Pause
+  - Play
+  - Previous
+  - Next
+  - Random
+  - Order
+  - Stop after current
+  - Cursor follows playback
+Library:
+  - Search
+  - Rescan folders
+  - Configure
+Help:
+  - About

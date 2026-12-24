@@ -67,3 +67,16 @@ bypasses the desktop volume.
       `luvar-play`.
 - [ ] `build/luvar-library move` without `--go` on part of your library: do the names look as you expect?
 - [ ] The same with `--go` on a copied album, once within a drive and once to another drive.
+
+## Interface (`build/luvar1000`)
+
+- [ ] It starts under your desktop (Wayland or X11), and text and icons look right
+- [ ] Preferences > Media Library: add your music folder; the album list fills
+- [ ] Playing through the default output, then with `hw:CARD=U192k,DEV=0` under Preferences > Output;
+      the status bar says "bit-perfect" at full volume
+- [ ] Albums without gaps between tracks join without a click
+- [ ] Seeking, pausing, and changing the volume while playing
+- [ ] Dragging tracks, dropping files from your file manager, dragging from the album list
+- [ ] After quitting and starting again, playlists and window size are as before
+- [ ] Editing tags in Properties (on a copy)
+- [ ] What feels out of place compared with the original: menus, keys, columns

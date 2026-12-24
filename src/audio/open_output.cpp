@@ -1,5 +1,9 @@
 #include "output.h"
 
+#include <algorithm>
+#include <chrono>
+#include <thread>
+
 namespace lv::audio {
 
 #ifdef HAVE_PIPEWIRE
@@ -19,8 +23,31 @@ static std::unique_ptr<Output> openJack() { throw Error("built without JACK"); }
 std::unique_ptr<Output> openAlsa(const std::string& device);
 std::vector<Device> listAlsaDevices();
 
+namespace {
+// Takes audio at the speed a device would.
+class NullOutput : public Output {
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point end_{}; // when all that was written would have been heard
+    Format format_;
+
+public:
+    Format open(const Format& f) override { return format_ = f; }
+    void write(const Block& b) override {
+        end_ = std::max(end_, Clock::now()) + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(b.seconds()));
+        if (delay() > 0.1) std::this_thread::sleep_for(std::chrono::duration<double>(delay() - 0.1));
+    }
+    void drain() override { std::this_thread::sleep_until(end_); }
+    void drop() override { end_ = {}; }
+    bool pause(bool) override { return false; }
+    double delay() override { return std::max(0.0, std::chrono::duration<double>(end_ - Clock::now()).count()); }
+    bool exact(const Format& f) const override { return f.bits != 0; }
+    std::string description() const override { return "silence, " + rateName(format_.rate); }
+};
+} // namespace
+
 std::unique_ptr<Output> openOutput(const std::string& device) {
     if (device.empty()) return pipewireRuns() ? openPipewire("") : openAlsa("default");
+    if (device == "null") return std::make_unique<NullOutput>();
     if (device == "jack") return openJack();
     if (device == "pipewire") return openPipewire("");
     if (device.rfind("pipewire:", 0) == 0) return openPipewire(device.substr(9));

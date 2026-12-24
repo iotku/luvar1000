@@ -1,0 +1,321 @@
+#include "playlist_view.h"
+#include "dialogs.h"
+
+#include <QApplication>
+#include <QClipboard>
+#include <QContextMenuEvent>
+#include <QDataStream>
+#include <QDesktopServices>
+#include <QHeaderView>
+#include <QMenu>
+#include <QMimeData>
+#include <QStyle>
+#include <QUrl>
+
+#include <algorithm>
+#include <set>
+
+namespace lv::ui {
+
+namespace { constexpr char kRows[] = "application/x-luvar-rows"; }
+
+const std::vector<Column>& defaultColumns() {
+    static const std::vector<Column> all = {
+        {"Playing", "$if(%isplaying%,$if(%ispaused%,▮▮,▶))[ '['%queue_indexes%']']", 60},
+        {"Artist/album", "[%album artist% - ]['['%album%[ CD%discnumber%]']']", 260},
+        {"Track no", "[%tracknumber%]", 70, true},
+        {"Title / track artist", "%title%[ // %track artist%]", 300},
+        {"Duration", "[%length%]", 70, true}};
+    return all;
+}
+std::vector<Column> loadColumns(QSettings& s) {
+    std::vector<Column> out;
+    const int n = s.beginReadArray("columns");
+    for (int i = 0; i < n; ++i) {
+        s.setArrayIndex(i);
+        out.push_back({s.value("title").toString(), s.value("format").toString(), std::max(20, s.value("width", 100).toInt()), s.value("right").toBool()});
+    }
+    s.endArray();
+    return out.empty() ? defaultColumns() : out;
+}
+void saveColumns(QSettings& s, const std::vector<Column>& columns) {
+    s.remove("columns");
+    s.beginWriteArray("columns", int(columns.size()));
+    for (size_t i = 0; i < columns.size(); ++i) {
+        s.setArrayIndex(int(i));
+        s.setValue("title", columns[i].title);
+        s.setValue("format", columns[i].format);
+        s.setValue("width", columns[i].width);
+        s.setValue("right", columns[i].right);
+    }
+    s.endArray();
+}
+
+// Model
+
+TrackModel::TrackModel(Controller* controller, QObject* parent) : QAbstractTableModel(parent), c_(controller) { setColumns(loadColumns(c_->settings())); }
+
+void TrackModel::setItems(std::vector<core::Item> items, uint64_t list) {
+    beginResetModel();
+    items_ = std::move(items);
+    list_ = list;
+    endResetModel();
+}
+void TrackModel::setColumns(std::vector<Column> columns) {
+    beginResetModel();
+    columns_ = std::move(columns);
+    formats_.clear();
+    for (auto& c : columns_) formats_.emplace_back(std8(c.format));
+    endResetModel();
+}
+void TrackModel::refresh() { if (!items_.empty()) emit dataChanged(index(0, 0), index(rowCount() - 1, columnCount() - 1)); }
+
+QVariant TrackModel::data(const QModelIndex& i, int role) const {
+    if (!i.isValid() || size_t(i.row()) >= items_.size()) return {};
+    const auto row = size_t(i.row()), column = size_t(i.column());
+    if (role == Qt::DisplayRole || role == Qt::ToolTipRole) {
+        const auto extra = list_ ? c_->extra(list_, row) : core::TitleFormat::Extra{};
+        return qt(formats_[column](*items_[row].track, extra)).replace('\n', ' ');
+    }
+    if (role == Qt::TextAlignmentRole) return int((columns_[column].right ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter);
+    if (role == Qt::FontRole && list_ && c_->state() != Controller::State::Stopped) {
+        const auto p = c_->lists().playing();
+        if (p.list == list_ && p.item == items_[row].id) { QFont f = QApplication::font(); f.setBold(true); return f; }
+    }
+    return {};
+}
+QVariant TrackModel::headerData(int section, Qt::Orientation o, int role) const {
+    if (o != Qt::Horizontal || size_t(section) >= columns_.size()) return {};
+    if (role == Qt::DisplayRole) return columns_[size_t(section)].title;
+    if (role == Qt::TextAlignmentRole) return int((columns_[size_t(section)].right ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter);
+    return {};
+}
+Qt::ItemFlags TrackModel::flags(const QModelIndex& i) const {
+    if (!i.isValid()) return Qt::ItemIsDropEnabled; // dropped between rows, never on one
+    return Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsDragEnabled | Qt::ItemNeverHasChildren;
+}
+QStringList TrackModel::mimeTypes() const { return {kRows, "text/uri-list"}; }
+QMimeData* TrackModel::mimeData(const QModelIndexList& indexes) const {
+    std::set<int> rows;
+    for (auto& i : indexes) rows.insert(i.row());
+    QByteArray bytes;
+    QDataStream out(&bytes, QIODevice::WriteOnly);
+    out << qulonglong(list_);
+    QList<QUrl> urls;
+    for (const int r : rows) {
+        out << qulonglong(items_[size_t(r)].id);
+        const QUrl url = QUrl::fromLocalFile(qt(items_[size_t(r)].track->path));
+        if (urls.isEmpty() || urls.back() != url) urls.append(url);
+    }
+    auto* m = new QMimeData;
+    if (list_) m->setData(kRows, bytes);
+    m->setUrls(urls); // for file managers
+    return m;
+}
+bool TrackModel::dropMimeData(const QMimeData* m, Qt::DropAction action, int row, int, const QModelIndex&) {
+    if (!list_) return false;
+    const size_t at = row < 0 ? items_.size() : size_t(row);
+    if (const auto* dragged = dynamic_cast<const TrackMime*>(m)) {
+        if (c_->lists().insert(list_, at, dragged->tracks)) c_->edited();
+        return false;
+    }
+    if (m->hasFormat(kRows)) {
+        QDataStream in(m->data(kRows));
+        qulonglong from = 0, id = 0;
+        in >> from;
+        std::set<uint64_t> ids;
+        while (!in.atEnd()) { in >> id; ids.insert(id); }
+        const core::Playlist* p = c_->lists().find(from);
+        if (!p) return false;
+        std::vector<size_t> rows;
+        std::vector<core::TrackRef> tracks;
+        for (size_t i = 0; i < p->items.size(); ++i) if (ids.count(p->items[i].id)) { rows.push_back(i); tracks.push_back(p->items[i].track); }
+        if (from == list_ && action == Qt::MoveAction ? !c_->lists().moveItems(list_, rows, at) : !c_->lists().insert(list_, at, tracks)) return false;
+        c_->edited();
+        return false; // the view must not remove the rows itself
+    }
+    QStringList paths;
+    for (auto& u : m->urls()) if (u.isLocalFile()) paths.append(u.toLocalFile());
+    c_->addFiles(paths, list_, at);
+    return false;
+}
+
+// View
+
+TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent) : QTreeView(parent), c_(controller), model_(new TrackModel(controller, this)), playlist_(playlist) {
+    setObjectName(playlist ? "playlist" : "results");
+    setModel(model_);
+    setRootIsDecorated(false);
+    setUniformRowHeights(true);
+    setItemsExpandable(false);
+    setAllColumnsShowFocus(true);
+    setSelectionMode(ExtendedSelection);
+    setAlternatingRowColors(true);
+    setWordWrap(false);
+    setDragEnabled(true);
+    if (playlist) {
+        setAcceptDrops(true);
+        setDragDropMode(DragDrop);
+        setDefaultDropAction(Qt::MoveAction);
+        setDropIndicatorShown(true);
+    }
+    header()->setSectionsClickable(true);
+    header()->setHighlightSections(false);
+    header()->setStretchLastSection(false);
+    const auto widths = [this] { for (size_t i = 0; i < model_->columns().size(); ++i) setColumnWidth(int(i), model_->columns()[i].width); };
+    widths();
+    connect(model_, &QAbstractItemModel::modelReset, this, widths);
+    connect(header(), &QHeaderView::sectionResized, this, [this](int i, int, int width) {
+        auto columns = loadColumns(c_->settings());
+        if (size_t(i) >= columns.size() || columns[size_t(i)].width == width) return;
+        columns[size_t(i)].width = width;
+        const QSignalBlocker quiet(model_);
+        const_cast<std::vector<Column>&>(model_->columns())[size_t(i)].width = width;
+        saveColumns(c_->settings(), columns);
+    });
+    connect(header(), &QHeaderView::sectionClicked, this, [this](int i) {
+        if (!playlist_) return;
+        // Sorts the playlist itself; a second click turns it round.
+        static int last = -1;
+        static bool descending = false;
+        descending = last == i && !descending;
+        last = i;
+        if (c_->lists().sort(model_->list(), core::TitleFormat(std8(model_->columns()[size_t(i)].format)), descending)) c_->edited();
+    });
+    connect(this, &QTreeView::doubleClicked, this, &TrackView::activate);
+    connect(c_, &Controller::trackChanged, model_, &TrackModel::refresh);
+    connect(c_, &Controller::stateChanged, model_, &TrackModel::refresh);
+    if (playlist) {
+        connect(selectionModel(), &QItemSelectionModel::currentChanged, c_, [this](const QModelIndex& i) { if (i.isValid()) c_->setCursor(size_t(i.row())); });
+        connect(c_, &Controller::listsChanged, this, &TrackView::reload);
+        connect(c_, &Controller::activeChanged, this, [this] { reload(); scrollToTop(); });
+        connect(c_, &Controller::trackChanged, this, [this] { if (c_->settings().value("cursor_follows_playback", true).toBool()) showPlaying(); });
+        reload();
+    }
+}
+
+void TrackView::reload() {
+    const core::Playlist* p = c_->lists().find(c_->active());
+    if (!p) return;
+    std::set<uint64_t> selected;
+    uint64_t current = 0;
+    if (model_->list() == p->id) {
+        for (const size_t r : selection()) selected.insert(model_->items()[r].id);
+        if (currentIndex().isValid()) current = model_->items()[size_t(currentIndex().row())].id;
+    }
+    const QModelIndex top = indexAt({0, 0});
+    const int first = top.isValid() ? top.row() : 0;
+    model_->setItems(p->items, p->id);
+    QItemSelection again;
+    int from = -1;
+    for (int r = 0; r < model_->rowCount(); ++r) {
+        const uint64_t id = p->items[size_t(r)].id;
+        // As few ranges as possible: Qt goes through all of them for much of what it does.
+        const bool chosen = selected.count(id);
+        if (chosen && from < 0) from = r;
+        if (from >= 0 && (!chosen || r + 1 == model_->rowCount())) { again.select(model_->index(from, 0), model_->index(chosen ? r : r - 1, model_->columnCount() - 1)); from = -1; }
+        if (id == current) selectionModel()->setCurrentIndex(model_->index(r, 0), QItemSelectionModel::NoUpdate);
+    }
+    selectionModel()->select(again, QItemSelectionModel::Select);
+    if (first < model_->rowCount()) scrollTo(model_->index(first, 0), PositionAtTop);
+}
+
+std::vector<size_t> TrackView::selection() const {
+    std::set<size_t> rows;
+    for (auto& range : selectionModel()->selection()) for (int r = range.top(); r <= range.bottom(); ++r) rows.insert(size_t(r));
+    return {rows.begin(), rows.end()};
+}
+std::vector<core::TrackRef> TrackView::selectedTracks() const {
+    std::vector<core::TrackRef> out;
+    for (const size_t r : selection()) out.push_back(model_->items()[r].track);
+    return out;
+}
+void TrackView::showPlaying() {
+    const auto p = c_->lists().playing();
+    if (c_->state() == Controller::State::Stopped || p.list != model_->list() || p.index >= model_->items().size()) return;
+    const QModelIndex i = model_->index(int(p.index), 0);
+    scrollTo(i);
+    if (selection().size() <= 1) setCurrentIndex(i);
+}
+void TrackView::activate(const QModelIndex& i) {
+    if (!i.isValid()) return;
+    if (playlist_) return c_->playItem(model_->list(), size_t(i.row()));
+    // From a search: into the active playlist, and play it there.
+    const core::Playlist* p = c_->lists().find(c_->active());
+    const size_t at = p->items.size();
+    if (!c_->lists().insert(p->id, at, {model_->items()[size_t(i.row())].track})) return;
+    c_->edited();
+    c_->playItem(c_->active(), at);
+}
+void TrackView::removeSelected() { if (playlist_ && c_->lists().erase(model_->list(), selection())) c_->edited(); }
+void TrackView::cropToSelected() {
+    const auto keep = selection();
+    std::vector<size_t> others;
+    for (size_t i = 0; i < model_->items().size(); ++i) if (!std::binary_search(keep.begin(), keep.end(), i)) others.push_back(i);
+    if (playlist_ && !keep.empty() && c_->lists().erase(model_->list(), others)) c_->edited();
+}
+void TrackView::enqueueSelected() {
+    for (const size_t r : selection()) {
+        if (playlist_) c_->lists().enqueue(model_->list(), r);
+        else c_->lists().enqueue(model_->items()[r].track);
+    }
+    c_->edited();
+}
+void TrackView::showProperties() {
+    const auto tracks = selectedTracks();
+    if (!tracks.empty()) (new PropertiesDialog(c_, tracks, window()))->show();
+}
+void TrackView::copyToNewPlaylist() {
+    const auto tracks = selectedTracks();
+    if (tracks.empty()) return;
+    const uint64_t list = c_->lists().create("New playlist");
+    c_->lists().insert(list, 0, tracks);
+    c_->edited();
+    c_->setActive(list);
+}
+
+void TrackView::addTrackActions(QMenu* menu) {
+    const bool any = !selection().empty();
+    const auto add = [&](const QString& name, auto slot, const QKeySequence& key = {}) {
+        QAction* a = menu->addAction(name, this, slot);
+        a->setEnabled(any);
+        if (!key.isEmpty()) { a->setShortcut(key); a->setShortcutContext(Qt::WidgetShortcut); }
+    };
+    if (playlist_) {
+        add("Remove", &TrackView::removeSelected, Qt::Key_Delete);
+        add("Crop", &TrackView::cropToSelected);
+    }
+    add("Add to playback queue", &TrackView::enqueueSelected, QKeySequence("Q"));
+    if (!c_->lists().queue().empty()) menu->addAction("Clear playback queue", c_, [this] { c_->lists().clearQueue(); c_->edited(); });
+    if (!playlist_) add("Add to current playlist", [this] { if (c_->lists().insert(c_->active(), SIZE_MAX, selectedTracks())) c_->edited(); });
+    add("Send to new playlist", &TrackView::copyToNewPlaylist);
+    menu->addSeparator();
+    add("Open containing folder", [this] {
+        const std::string path = selectedTracks().at(0)->path;
+        QDesktopServices::openUrl(QUrl::fromLocalFile(qt(path.substr(0, path.rfind('/')))));
+    });
+    add("Copy names", [this] {
+        static const core::TitleFormat name("[%artist% - ]%title%");
+        QStringList lines;
+        for (auto& t : selectedTracks()) lines.append(qt(name(*t)));
+        QApplication::clipboard()->setText(lines.join('\n'));
+    });
+    menu->addSeparator();
+    add("Properties", &TrackView::showProperties, QKeySequence("Alt+Return"));
+}
+void TrackView::contextMenuEvent(QContextMenuEvent* e) {
+    QMenu menu(this);
+    if (!selection().empty()) menu.addAction("Play", this, [this] { activate(model_->index(int(selection().front()), 0)); });
+    addTrackActions(&menu);
+    menu.exec(e->globalPos());
+}
+void TrackView::keyPressEvent(QKeyEvent* e) {
+    const auto plain = e->modifiers() & ~Qt::KeypadModifier;
+    if (e->key() == Qt::Key_Delete && plain == Qt::NoModifier) removeSelected();
+    else if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && plain == Qt::NoModifier) activate(currentIndex());
+    else if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && plain == Qt::AltModifier) showProperties();
+    else if (e->key() == Qt::Key_Q && plain == Qt::NoModifier) enqueueSelected();
+    else QTreeView::keyPressEvent(e);
+}
+
+} // namespace lv::ui

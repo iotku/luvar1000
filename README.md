@@ -1,12 +1,13 @@
 # luvar1000
 
 A native Linux music player, in early development. So far there is an audio engine with a
-command-line player, and a bridge that runs Windows audio components in a separate Wine
-process. There is no graphical interface yet.
+command-line player, a library with playlists and searches, a bridge that runs Windows audio components in a separate Wine
+process, and the beginnings of a graphical interface.
 
 This project is independent. It is not affiliated with, endorsed by, or derived from
 foobar2000 or its author. That name is used here only to state compatibility.
 
+- `src/ui/` the graphical interface, described in `docs/interface.md`
 - `src/bridge/` native client and crash recovery
 - `src/core/` title formatting, searches and playlists, described in `docs/titleformat.md`,
   `docs/query.md` and `docs/playlists.md`
@@ -20,7 +21,7 @@ foobar2000 or its author. That name is used here only to state compatibility.
 
 `nix develop` provides everything: compilers, xwin, and on x86-64 also Wine and a virtual
 display. Without Nix, install CMake, Ninja, pkg-config, a C++20 compiler, and the
-development files of FFmpeg, alsa-lib, soxr, SQLite, TagLib and libdbus.
+development files of Qt 6.4 or later, FFmpeg, alsa-lib, soxr, SQLite, TagLib and libdbus.
 Those of PipeWire and JACK are optional. The worker also needs clang-cl, lld, LLVM and xwin.
 
     nix develop
@@ -41,8 +42,9 @@ To start clean:
     rm -rf ~/.local/share/luvar1000/wine      # recreate the Wine prefix; loses component settings in it
     rm -rf ~/.cache/luvar-xwin                # download the Microsoft SDK again
 
-Play something:
+Start the player, or play something from the command line:
 
+    build/luvar1000                                      # also takes files and folders
     build/luvar-play song.flac another.flac              # through the sound server
     build/luvar-play --list-devices
     build/luvar-play -d jack song.flac

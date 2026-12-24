@@ -25,7 +25,7 @@ public:
     virtual unsigned underruns() const { return 0; }
 };
 
-// device is "pipewire", "pipewire:SINK", "jack" or an ALSA name: "hw:CARD=...,DEV=0" has direct access.
+// device is "pipewire", "pipewire:SINK", "jack", "null" (silence, for tests) or an ALSA name: "hw:CARD=...,DEV=0" has direct access.
 // Empty means the system's default, through PipeWire if it runs and ALSA otherwise.
 std::unique_ptr<Output> openOutput(const std::string& device);
 struct Device { std::string name, description; };

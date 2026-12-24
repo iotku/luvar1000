@@ -1,0 +1,70 @@
+// Properties, search, preferences.
+#pragma once
+#include "controller.h"
+
+#include <QDialog>
+
+class QLabel;
+class QLineEdit;
+class QStackedWidget;
+class QTableWidget;
+class QTreeWidget;
+
+namespace lv::ui {
+
+class TrackView;
+
+// Shows and edits the tags of one or more files.
+class PropertiesDialog : public QDialog {
+    Q_OBJECT
+
+public:
+    PropertiesDialog(Controller* controller, std::vector<core::TrackRef> tracks, QWidget* parent);
+    void apply(); // writes what was edited
+
+private:
+    void addRow(const QString& name, const QString& value, bool mixed);
+    Controller* c_;
+    const std::vector<core::TrackRef> tracks_;
+    QTableWidget* table_;
+};
+
+// Searches the library, or the active playlist.
+class SearchDialog : public QDialog {
+    Q_OBJECT
+
+public:
+    SearchDialog(Controller* controller, bool playlist, QWidget* parent);
+
+private:
+    void search();
+    Controller* c_;
+    const bool playlist_;
+    QLineEdit* query_;
+    QLabel* note_;
+    TrackView* results_;
+    std::vector<size_t> rows_; // of the results, in the playlist
+};
+
+class PreferencesDialog : public QDialog {
+    Q_OBJECT
+
+public:
+    PreferencesDialog(Controller* controller, QWidget* parent);
+    void showPage(const QString& name);
+
+signals:
+    void displayChanged();
+
+private:
+    QWidget* displayPage();
+    QWidget* libraryPage();
+    QWidget* playbackPage();
+    QWidget* outputPage();
+    Controller* c_;
+    QTreeWidget* pages_;
+    QStackedWidget* stack_;
+    std::vector<std::function<void()>> apply_; // one per page
+};
+
+} // namespace lv::ui

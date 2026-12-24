@@ -1,0 +1,27 @@
+#include "main_window.h"
+
+#include <QApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QMessageBox>
+
+using namespace lv;
+
+int main(int argc, char** argv) {
+    QApplication app(argc, argv);
+    QApplication::setApplicationName(APP_NAME);
+    try {
+        ui::Controller controller(library::Library::defaultPath(), library::PlaylistStore::defaultPath(),
+                                  new QSettings(QSettings::IniFormat, QSettings::UserScope, APP_NAME, APP_NAME));
+        ui::MainWindow window(&controller);
+        window.show();
+        if (!controller.library().folders().empty()) controller.rescan();
+        QStringList files;
+        for (auto& a : QApplication::arguments().mid(1)) files.append(QFileInfo(a).absoluteFilePath());
+        if (!files.isEmpty()) controller.addFiles(files, controller.active(), SIZE_MAX);
+        return QApplication::exec();
+    } catch (const std::exception& e) {
+        QMessageBox::critical(nullptr, APP_NAME, ui::qt(e.what()));
+        return 1;
+    }
+}

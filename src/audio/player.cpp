@@ -21,6 +21,7 @@ Player::~Player() {
 
 void Player::jump(size_t track, double position) {
     ++epoch_;
+    status_.waiting = false;
     buffer_.clear();
     buffered_ = 0;
     heard_.clear();
@@ -35,17 +36,28 @@ void Player::jump(size_t track, double position) {
         decoded_ = false;
         status_.track = track;
         status_.position = jump_->position;
+        status_.decoding = track;
     }
     changed_.notify_all();
 }
 
-void Player::play(std::vector<Track> queue, size_t first, double start) {
+void Player::play(std::vector<Track> queue, size_t first, double start, bool more) {
     std::lock_guard lock(mutex_);
     queue_ = std::move(queue);
+    more_ = more;
     infos_.clear();
     status_.errors.clear();
     status_.state = State::Playing;
     jump(first, start);
+}
+bool Player::setNext(const std::optional<Track>& next) {
+    std::lock_guard lock(mutex_);
+    if (status_.state == State::Stopped || decoded_ || (status_.decoding > status_.track && !status_.waiting)) return false;
+    queue_.resize(status_.decoding + 1);
+    if (next) queue_.push_back(*next);
+    more_ = next.has_value();
+    changed_.notify_all();
+    return true;
 }
 void Player::stop() { std::lock_guard lock(mutex_); jump(queue_.size(), 0); }
 void Player::skipTo(size_t track) { std::lock_guard lock(mutex_); if (status_.state != State::Stopped) jump(track, 0); }
@@ -122,7 +134,14 @@ void Player::decodeLoop() {
         lock.lock();
         size_t lastTrack = at.track;
         double lastEnd = 0;
-        for (size_t track = at.track; current() && track < queue_.size(); ++track) {
+        for (size_t track = at.track;; ++track) {
+            if (current() && track >= queue_.size() && more_) {
+                status_.waiting = true;
+                changed_.wait(lock, [&] { return !current() || track < queue_.size() || !more_; });
+                if (current()) status_.waiting = false;
+            }
+            if (!current() || track >= queue_.size()) break;
+            status_.decoding = track;
             const Track which = queue_[track];
             const ReplayGainMode mode = replayGain_;
             lock.unlock();

@@ -15,6 +15,9 @@ using TagChanges = std::map<std::string, std::vector<std::string>>;
 // direct: change the file itself, for one that is still being made.
 void writeTags(const std::string& path, const TagChanges& changes, bool direct = false);
 
+struct PictureData { std::string bytes; bool front = false; };
+std::vector<PictureData> readPictures(const std::string& path);
+
 // Adds the pictures in one file to another, which is still being made. Does nothing for formats
 // that hold none.
 void copyPictures(const std::string& from, const std::string& to);

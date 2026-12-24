@@ -29,6 +29,7 @@
               pkgs.libjack2
               pkgs.dbus
               pkgs.systemdLibs # dbus-1.pc refers to it
+              pkgs.qt6.qtbase
               pkgs.python3
               pkgs.xwin
               llvmPackages.lld
@@ -45,6 +46,8 @@
               name = "alsa-plugins-joined";
               paths = [ pkgs.pipewire pkgs.alsa-plugins ];
             }}/lib/alsa-lib";
+
+            QT_PLUGIN_PATH = lib.concatMapStringsSep ":" (p: "${p}/${pkgs.qt6.qtbase.qtPluginPrefix}") [ pkgs.qt6.qtbase pkgs.qt6.qtwayland ];
 
             # Not in packages: the unwrapped clang must not shadow the native compiler.
             CLANG_CL = "${llvmPackages.clang-unwrapped}/bin/clang-cl";

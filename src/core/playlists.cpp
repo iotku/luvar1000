@@ -253,27 +253,39 @@ void Playlists::refresh(const std::shared_ptr<const std::vector<Track>>& library
     }
 }
 
-void Playlists::moved(const std::map<std::string, std::string>& paths) {
-    const auto follow = [&](std::vector<Item>& items) {
+template <class F> void Playlists::eachTrack(F change) {
+    const auto all = [&](std::vector<Item>& items) {
         bool changed = false;
-        for (auto& item : items) {
-            const auto file = paths.find(item.track->path), sheet = paths.find(item.track->sheet);
-            if (file == paths.end() && sheet == paths.end()) continue;
-            Track t = *item.track;
-            if (file != paths.end()) t.path = file->second;
-            if (sheet != paths.end()) t.sheet = sheet->second;
-            item.track = std::make_shared<const Track>(std::move(t));
-            changed = true;
-        }
+        for (auto& item : items) changed |= change(item.track);
         return changed;
     };
-    for (auto& p : lists_) if (follow(p.items)) p.revision = nextRevision_++;
-    for (auto& [p, at] : removed_) follow(p.items);
-    for (auto& [id, h] : history_) for (auto* steps : {&h.undo, &h.redo}) for (auto& items : *steps) follow(items);
-    for (auto& q : queue_) {
-        std::vector<Item> one{{0, q.track}};
-        if (follow(one)) q.track = one[0].track;
-    }
+    for (auto& p : lists_) if (all(p.items)) p.revision = nextRevision_++;
+    for (auto& [p, at] : removed_) all(p.items);
+    for (auto& [id, h] : history_) for (auto* steps : {&h.undo, &h.redo}) for (auto& items : *steps) all(items);
+    for (auto& q : queue_) change(q.track);
+}
+
+void Playlists::moved(const std::map<std::string, std::string>& paths) {
+    eachTrack([&](TrackRef& track) {
+        const auto file = paths.find(track->path), sheet = paths.find(track->sheet);
+        if (file == paths.end() && sheet == paths.end()) return false;
+        Track t = *track;
+        if (file != paths.end()) t.path = file->second;
+        if (sheet != paths.end()) t.sheet = sheet->second;
+        track = std::make_shared<const Track>(std::move(t));
+        return true;
+    });
+}
+
+void Playlists::update(const std::vector<Track>& tracks) {
+    std::unordered_map<std::string, TrackRef> fresh;
+    for (auto& t : tracks) fresh.emplace(identity(t), std::make_shared<const Track>(t));
+    eachTrack([&](TrackRef& track) {
+        const auto found = fresh.find(identity(*track));
+        if (found == fresh.end()) return false;
+        track = found->second;
+        return true;
+    });
 }
 
 // Playback
@@ -324,22 +336,17 @@ std::vector<size_t> Playlists::playOrder(const Playlist& p) const {
     return order;
 }
 
-TrackRef Playlists::next(bool byUser) {
-    if (!queue_.empty()) {
-        const Queued q = queue_.front();
-        queue_.pop_front();
-        if (const Playlist* p = find(q.list))
-            for (size_t i = 0; i < p->items.size(); ++i) if (p->items[i].id == q.item) return go(*p, i);
-        return q.track; // no longer in a playlist: afterwards playback goes on from where it was
-    }
+Playlists::Choice Playlists::choose(bool byUser) {
+    if (!queue_.empty()) return {queue_.front().list, queue_.front().item, queue_.front().track, true};
     const Playlist* p = find(list_);
-    if (!p || p->items.empty()) return nullptr;
+    if (!p || p->items.empty()) return {};
+    const auto choice = [&](size_t i) { return Choice{p->id, p->items[i].id, p->items[i].track, false}; };
     const size_t at = playing().index, count = p->items.size();
-    if (order == Order::RepeatTrack && !byUser && at != SIZE_MAX) return p->items[at].track;
+    if (order == Order::RepeatTrack && !byUser && at != SIZE_MAX) return choice(at);
     if (order == Order::Random) {
         size_t i = size_t(random_() % (at == SIZE_MAX || count == 1 ? count : count - 1));
         if (at != SIZE_MAX && count > 1 && i >= at) ++i; // never the same twice in a row
-        return go(*p, i);
+        return choice(i);
     }
     const auto sequence = playOrder(*p);
     size_t place = 0;
@@ -349,10 +356,18 @@ TrackRef Playlists::next(bool byUser) {
         place = size_t(std::find(sequence.begin(), sequence.end(), at) - sequence.begin()) + 1;
     }
     if (place >= count) {
-        if (order == Order::Default || order == Order::RepeatTrack) return nullptr;
+        if (order == Order::Default || order == Order::RepeatTrack) return {};
         place = 0;
     }
-    return go(*p, sequence[place]);
+    return choice(sequence[place]);
+}
+
+void Playlists::advance(const Choice& c) {
+    if (c.queued && !queue_.empty() && queue_.front().item == c.item && queue_.front().list == c.list) queue_.pop_front();
+    if (const Playlist* p = find(c.list))
+        for (size_t i = 0; i < p->items.size(); ++i)
+            if (p->items[i].id == c.item) { go(*p, i, list_ != c.list || item_ != c.item); return; }
+    // No longer in a playlist: afterwards playback goes on from where it was.
 }
 
 TrackRef Playlists::previous() {

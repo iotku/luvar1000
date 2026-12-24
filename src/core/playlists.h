@@ -53,6 +53,7 @@ public:
     // Updates tracks from the library, and the contents of autoplaylists.
     void refresh(const std::shared_ptr<const std::vector<Track>>& library, int64_t now);
 
+    void update(const std::vector<Track>& tracks); // the same tracks, read again
     void moved(const std::map<std::string, std::string>& paths); // files, by old path
 
     // The queue is played before anything else.
@@ -66,7 +67,11 @@ public:
     // Playback
     Order order = Order::Default;
     TrackRef play(uint64_t list, size_t index); // null if there is no such entry
-    TrackRef next(bool byUser);                 // moves on; null at the end. byUser: leaves a repeated track
+    // What comes next, so that it can be prepared; null track at the end. advance() then goes there.
+    struct Choice { uint64_t list = 0, item = 0; TrackRef track; bool queued = false; };
+    Choice choose(bool byUser);                 // byUser: leaves a repeated track
+    void advance(const Choice& choice);
+    TrackRef next(bool byUser) { const Choice c = choose(byUser); advance(c); return c.track; }
     TrackRef previous();
     struct Position { uint64_t list = 0, item = 0; size_t index = SIZE_MAX; }; // index SIZE_MAX: no longer in the list
     Position playing() const;
@@ -78,6 +83,7 @@ private:
     void replace(Playlist& p, std::vector<Item> items);
     template <class F> bool rearrange(uint64_t list, std::vector<size_t> which, F order);
     std::vector<size_t> playOrder(const Playlist& p) const;
+    template <class F> void eachTrack(F change); // wherever one is kept; change returns whether it did
     TrackRef go(const Playlist& p, size_t index, bool remember = true);
 
     std::vector<Playlist> lists_;

@@ -190,7 +190,7 @@ template <class F> bool eachSink(F found) {
     initialise();
     struct State { pw_main_loop* loop; F& found; int pending; } state{pw_main_loop_new(nullptr), found, 0};
     pw_context* context = pw_context_new(pw_main_loop_get_loop(state.loop), nullptr, 0);
-    pw_core* core = pw_context_connect(context, nullptr, 0);
+    pw_core* core = context ? pw_context_connect(context, nullptr, 0) : nullptr; // no context without its configuration files
     if (core) {
         pw_registry* registry = pw_core_get_registry(core, PW_VERSION_REGISTRY, 0);
         pw_core_events coreEvents{};
@@ -215,7 +215,7 @@ template <class F> bool eachSink(F found) {
         pw_proxy_destroy(reinterpret_cast<pw_proxy*>(registry));
         pw_core_disconnect(core);
     }
-    pw_context_destroy(context);
+    if (context) pw_context_destroy(context);
     pw_main_loop_destroy(state.loop);
     return core != nullptr;
 }

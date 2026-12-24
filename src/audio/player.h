@@ -28,13 +28,19 @@ public:
         double buffered = 0; // seconds
         unsigned underruns = 0;
         std::vector<std::string> errors; // tracks that failed, in order
+        size_t decoding = 0;  // the track being decoded, at or after the one being heard
+        bool waiting = false; // that one is decoded, and setNext() has yet to say what follows
     };
 
     // chain may be null. All calls are thread-safe and return without waiting for audio.
     Player(Open open, std::unique_ptr<Output> output, std::shared_ptr<bridge::ChainHost> chain = nullptr);
     ~Player();
 
-    void play(std::vector<Track> queue, size_t first = 0, double start = 0);
+    // more: at the end of the queue, wait for setNext() instead of ending.
+    void play(std::vector<Track> queue, size_t first = 0, double start = 0, bool more = false);
+    // Replaces what follows the track being decoded; null ends playback there. False if it is too late:
+    // the track after the one being heard is being decoded already, or playback is ending.
+    bool setNext(const std::optional<Track>& next);
     void stop();
     void pause(bool on);
     void seek(double seconds);  // within the track being heard
@@ -76,6 +82,7 @@ private:
     bool flush_ = false;     // the device holds audio from an older epoch
     bool decoded_ = true;    // nothing more will be buffered in this epoch
     bool quit_ = false;
+    bool more_ = false;
     double gain_ = 1;
     ReplayGainMode replayGain_;
     Status status_;

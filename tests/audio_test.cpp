@@ -362,6 +362,34 @@ static void usb() {
     CHECK(bits("S32_LE", 4, 48000) == 0 && bits("S32_LE", 2, 96000) == 0 && bits("S24_3LE", 2, 44100) == 0); // capture only; not offered
 }
 
+static void next() { // tracks given one at a time still join
+    std::vector<Track> tracks;
+    Samples all;
+    for (unsigned i = 0; i < 7; ++i) {
+        const Samples s = noise((i % 3 == 1 ? 500 : 40000) * 2, 16, i);
+        tracks.push_back({wav("next" + std::to_string(i) + ".wav", s, 44100, 2, 16), 0});
+        if (i != 2) all.insert(all.end(), s.begin(), s.end());
+    }
+    const Track missing{g_dir + "/none.wav"};
+    std::vector<Track> order{tracks[0], tracks[1], missing, tracks[3], tracks[4], tracks[5], tracks[6]};
+    auto r = std::make_shared<Record>();
+    Player p(openNative, std::make_unique<Recorder>(r, 5));
+    CHECK(!p.setNext(tracks[1]));
+    p.play({order[0]}, 0, 0, true);
+    CHECK(p.setNext(tracks[2]) && p.setNext(std::nullopt) && p.setNext(order[1])); // the last word counts
+    size_t given = 1;
+    for (int i = 0; i < 3000 && p.status().state != Player::State::Stopped; ++i) {
+        const auto s = p.status();
+        if ((s.waiting ? s.decoding : s.track) == given && p.setNext(given + 1 < order.size() ? std::optional(order[given + 1]) : std::nullopt)) ++given;
+        std::this_thread::sleep_for(2ms);
+    }
+    p.wait();
+    CHECK(p.status().errors.size() == 1 && given == order.size());
+    CHECK(!p.setNext(tracks[1]));
+    std::lock_guard l(r->mutex);
+    CHECK(r->samples == all && r->opened.size() == 1 && r->drains == 1);
+}
+
 int main(int argc, char** argv) {
     CHECK(argc == 2);
     char dir[] = "/tmp/luvar-audio-XXXXXX";
@@ -379,6 +407,7 @@ int main(int argc, char** argv) {
     else if (t == "cue") cue();
     else if (t == "resampling") resampling();
     else if (t == "usb") usb();
+    else if (t == "next") next();
     else return 2;
     std::filesystem::remove_all(g_dir);
 }
