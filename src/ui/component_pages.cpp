@@ -143,6 +143,7 @@ DspPage::DspPage(Controller* controller, QWidget* parent)
     connect(available_, &QTreeWidget::itemDoubleClicked, this, [add](QTreeWidgetItem* i, int column) { if (column == 0) add(i); });
     connect(c_, &Controller::componentsChanged, this, &DspPage::reload);
     connect(c_, &Controller::dspsChanged, this, &DspPage::reload);
+    connect(c_, &Controller::message, note_, &QLabel::setText); // such as why a window did not open
 
     const auto all = [this] { return QJsonDocument::fromJson(c_->settings().value("dsp_presets").toByteArray()).object(); };
     const auto store = [this](const QJsonObject& o) { c_->settings().setValue("dsp_presets", QJsonDocument(o).toJson(QJsonDocument::Compact)); };

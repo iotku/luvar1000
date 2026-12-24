@@ -1,10 +1,12 @@
 #include "controller.h"
+#include "core/text.h"
 #include "places.h"
 #include "audio/cue.h"
 #include "library/tag_file.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -41,6 +43,12 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     connect(&save_, &QTimer::timeout, this, &Controller::save);
     lists_.refresh(library_.tracks(), int64_t(time(nullptr)));
     watchFolders();
+    fill_.setSingleShot(true);
+    connect(&fill_, &QTimer::timeout, this, &Controller::fill);
+    readPool_.setMaxThreadCount(8);
+    std::vector<Unread> left; // from last time
+    for (auto& p : lists_.all()) for (auto& i : p.items) if (i.track->info.empty() && !i.track->modified) left.push_back({i.track, true});
+    read(left);
 }
 
 Controller::~Controller() {
@@ -48,8 +56,10 @@ Controller::~Controller() {
     watcher_.reset();
     player_.reset();
     if (configuring_ && chain_) chain_->kill(); // its window would be waited for
+    readPool_.clear();
     componentPool_.waitForDone();
     pool_.waitForDone();
+    readPool_.waitForDone();
     save();
 }
 
@@ -97,52 +107,122 @@ QString Controller::fileTypes() {
 
 void Controller::addFiles(const QStringList& paths, uint64_t list, size_t at) {
     if (paths.isEmpty()) return;
-    const uint64_t revision = lists_.find(list) ? lists_.find(list)->revision : 0;
+    const core::Playlist* target = lists_.find(list);
+    const uint64_t before = target && at < target->items.size() ? target->items[at].id : 0; // where it goes even if the list changes
     std::vector<std::string> files;
     for (auto& p : paths) files.push_back(std8(p));
-    later([this, files, list, at, revision] {
-        // Known tracks need no reading.
+    later([this, files, list, before] {
+        // Known tracks need no reading, and the others are read after they are shown.
         const auto known = library_.tracks();
-        std::multimap<std::string, size_t> where;
+        std::unordered_multimap<std::string, size_t> where;
         for (size_t i = 0; i < known->size(); ++i) where.emplace((*known)[i].sheet.empty() ? (*known)[i].path : (*known)[i].sheet, i);
         std::vector<TrackRef> tracks;
+        std::vector<Unread> unread;
         QStringList problems;
-        const std::function<void(const std::string&, bool)> add = [&](const std::string& path, bool chosen) {
-            if (quit_) return;
-            const std::string extension = fs::path(path).extension().string();
-            try {
-                if (fs::is_directory(path)) {
-                    std::vector<std::string> inside;
-                    for (auto& e : fs::directory_iterator(path)) if (e.path().filename().string()[0] != '.') inside.push_back(e.path().string());
-                    std::sort(inside.begin(), inside.end(), [](auto& a, auto& b) { return core::compareNatural(a, b) < 0; });
-                    for (auto& i : inside) if (fs::is_directory(i) || library::isAudioFile(i)) add(i, false);
-                } else if (chosen && (extension == ".m3u" || extension == ".m3u8" || extension == ".pls")) {
-                    for (auto& t : core::readPlaylistFile(path)) {
-                        const auto before = tracks.size();
-                        add(t.path, false);
-                        if (tracks.size() == before) tracks.push_back(std::make_shared<const Track>(t)); // shown even if missing
-                    }
-                } else if (const auto [from, to] = where.equal_range(path); from != to) {
-                    for (auto i = from; i != to; ++i) tracks.push_back({known, &(*known)[i->second]});
-                } else {
-                    for (auto& t : readTracks(path)) tracks.push_back(std::make_shared<const Track>(std::move(t)));
-                }
-            } catch (const std::exception& e) { problems.append(qt(e.what())); }
+        const auto placeholder = [&](Track t, bool keep) {
+            tracks.push_back(std::make_shared<const Track>(std::move(t)));
+            unread.push_back({tracks.back(), keep});
+        };
+        const auto addFile = [&](const std::string& path, const Track* listed) { // listed: what a playlist file says of it
+            const std::string extension = core::lower(fs::path(path).extension().string());
+            if (const auto [from, to] = where.equal_range(path); from != to) {
+                std::vector<size_t> all;
+                for (auto i = from; i != to; ++i) all.push_back(i->second);
+                std::sort(all.begin(), all.end());
+                for (const size_t i : all) tracks.push_back({known, &(*known)[i]});
+            } else if (extension == ".cue") {
+                for (auto& t : readTracks(path)) tracks.push_back(std::make_shared<const Track>(std::move(t)));
+            } else {
+                Track t = listed ? *listed : Track{};
+                t.path = path;
+                placeholder(std::move(t), listed);
+            }
+        };
+        const std::function<void(const std::string&)> addFolder = [&](const std::string& path) {
+            // What the folder's list already tells is not asked again, as each question is slow on a network
+            std::vector<std::pair<std::string, bool>> inside; // and whether it is a folder
+            for (auto& e : fs::directory_iterator(path)) {
+                if (e.path().filename().string()[0] == '.') continue;
+                std::error_code error;
+                const std::string p = e.path().string();
+                const bool folder = !library::isAudioFile(p) && e.is_directory(error);
+                if (folder || library::isAudioFile(p)) inside.emplace_back(p, folder);
+            }
+            std::sort(inside.begin(), inside.end(), [](auto& a, auto& b) { return core::compareNatural(a.first, b.first) < 0; });
+            for (auto& [p, folder] : inside) {
+                if (quit_) return;
+                try { if (folder) addFolder(p); else addFile(p, nullptr); }
+                catch (const std::exception& e) { problems.append(qt(e.what())); }
+            }
         };
         for (auto& f : files) {
             const QUrl address = f.find("://") != f.npos ? QUrl(qt(f)) : QUrl();
             const std::string path = address.isValid() ? std8(localPath(address)) : f;
-            if (path.empty()) problems.append("Not reachable as a file: " + address.toDisplayString() + ". Network shares have to be mounted, which file managers do if gvfs-fuse (GNOME) or kio-fuse (KDE) is installed.");
-            else add(path, true);
+            const std::string extension = core::lower(fs::path(path).extension().string());
+            try {
+                if (path.empty()) throw std::runtime_error("Not reachable as a file: " + std8(address.toDisplayString()) + ". Network shares have to be mounted, which file managers do if gvfs-fuse (GNOME) or kio-fuse (KDE) is installed.");
+                const auto status = fs::status(path);
+                if (!fs::exists(status)) throw std::runtime_error("There is no file " + path);
+                if (fs::is_directory(status)) addFolder(path);
+                else if (extension == ".m3u" || extension == ".m3u8" || extension == ".pls") {
+                    for (auto& t : core::readPlaylistFile(path)) {
+                        try { addFile(t.path, &t); }
+                        catch (const std::exception&) { tracks.push_back(std::make_shared<const Track>(t)); } // shown even if missing
+                    }
+                } else addFile(path, nullptr);
+            } catch (const std::exception& e) { problems.append(qt(e.what())); }
         }
-        QMetaObject::invokeMethod(this, [this, tracks, problems, list, at, revision] {
+        QMetaObject::invokeMethod(this, [this, tracks, unread, problems, list, before] {
             for (auto& p : problems) report(p);
             const core::Playlist* p = lists_.find(list);
             if (!p || tracks.empty()) return;
-            if (!lists_.insert(list, p->revision == revision ? at : SIZE_MAX, tracks)) report("This playlist fills itself and cannot be changed");
+            const auto at = std::find_if(p->items.begin(), p->items.end(), [&](auto& i) { return i.id == before; });
+            if (!lists_.insert(list, size_t(at - p->items.begin()), tracks)) return report("This playlist fills itself and cannot be changed");
             edited();
+            read(unread);
         });
     });
+}
+
+// Several at a time, as most of it is waiting. What is found shows up a few times a second.
+void Controller::read(const std::vector<Unread>& tracks) {
+    unread_ += tracks.size();
+    for (auto& u : tracks)
+        readPool_.start([this, u] {
+            if (quit_) return;
+            std::vector<TrackRef> found;
+            QString problem;
+            try { for (auto& t : readTracks(u.track->path)) found.push_back(std::make_shared<const Track>(std::move(t))); }
+            catch (const std::exception& e) { problem = qt(e.what()); }
+            if (found.empty() && u.keep) found.push_back(u.track);
+            std::lock_guard lock(readMutex_);
+            if (!problem.isEmpty() && !u.keep) readProblems_.append(problem);
+            read_.emplace(u.track.get(), std::move(found));
+            readFrom_.push_back(u.track);
+            if (readFrom_.size() == 1) QMetaObject::invokeMethod(this, [this] { if (!fill_.isActive()) fill_.start(); });
+        });
+}
+void Controller::fill() {
+    QElapsedTimer clock;
+    clock.start();
+    decltype(read_) now;
+    decltype(readFrom_) from;
+    QStringList problems;
+    {
+        std::lock_guard lock(readMutex_);
+        now.swap(read_);
+        from.swap(readFrom_);
+        problems.swap(readProblems_);
+    }
+    unread_ -= from.size();
+    for (auto& p : problems) report(p);
+    lists_.fill(now);
+    const auto newer = [&](TrackRef& t) { const auto i = now.find(t.get()); return i != now.end() && !i->second.empty() && i->second[0] != t && (t = i->second[0], true); };
+    newer(choice_.track);
+    if (pending_) newer(pending_->first);
+    if (newer(track_)) emit trackChanged();
+    edited();
+    fill_.setInterval(std::max(200, int(clock.elapsed()) * 5)); // a long playlist takes a while to show
 }
 
 // Library

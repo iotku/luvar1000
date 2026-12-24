@@ -32,6 +32,12 @@ player does not make them: tracks from there fail until the share is opened agai
 library, mount the share permanently (`/etc/fstab`). Changes made on a share by other computers are
 found by *Library > Rescan folders*, not at once.
 
+## Adding files
+
+Added files are listed at once, by name. Their tags are read afterwards, eight files at a time, and
+appear as they come in; playing need not wait for them. A file that turns out to hold several tracks
+becomes those, and one that cannot be read is removed again, with a message in the console.
+
 ## Playlist styles
 
 The plain list is the default. Quick setup, or a right-click on the column headers, offers:

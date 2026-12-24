@@ -192,6 +192,24 @@ static void playlists() {
     p.remove(b);
     CHECK(p.all().size() == 1 && p.restore() == b && p.all()[0].id == b && p.restore() == 0);
 
+    // Entries read after they were added: one that holds two tracks, one that holds none
+    {
+        Playlists q(1);
+        const auto l = q.create("L");
+        const auto two = track("2"), none = track("0"), one = track("1");
+        q.insert(l, 0, {none, two, one});
+        CHECK(name(q.play(l, 0)) == "0" && q.enqueue(l, 1) && q.enqueue(l, 0));
+        q.erase(l, {2});
+        const auto id = q.find(l)->items[1].id;
+        q.fill({{two.get(), {track("a"), track("b")}}, {none.get(), {}}});
+        CHECK(titles(q, l) == "ab" && q.find(l)->items[0].id == id && q.find(l)->items[1].id != id);
+        const auto second = q.find(l)->items[1].id;
+        CHECK(q.queue().size() == 1 && name(q.queue()[0].track) == "a");
+        CHECK(q.undo(l) && titles(q, l) == "ab1" && q.find(l)->items[1].id == second && q.redo(l) && titles(q, l) == "ab");
+        q.clearQueue();
+        CHECK(name(q.next(true)) == "a"); // the playing entry is gone, so what followed it
+    }
+
     // Autoplaylists
     auto library = std::make_shared<std::vector<Track>>();
     for (const char* t : {"d", "b", "c"}) library->push_back(*track(t));

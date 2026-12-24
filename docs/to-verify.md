@@ -93,8 +93,8 @@ bypasses the desktop volume.
 
 ## Network shares
 
-- [ ] The file dialogs are the desktop's own and show the NAS
-- [ ] Files and folders dragged from the NAS in the file manager are added, play, and seek
+- [x] Files from the NAS can be added and play (2026-12-24)
+- [ ] They are listed at once now, and tags follow within seconds; also for a folder with many albums
 - [ ] With a decoder component installed, the file dialog shows its files without "All files"
 
 ## Components in the interface (needs Wine and `tools/build-worker.sh`)

@@ -102,7 +102,7 @@ static void playlists() {
         MainWindow w(c.get());
         w.show();
         c->addFiles(files, c->active(), 0);
-        CHECK(until([&] { return count(*c) == 3; }));
+        CHECK(until([&] { return count(*c) == 3 && !c->unread(); }));
         TrackModel* m = w.playlist()->model();
         CHECK(m->rowCount() == 3 && m->index(1, 3).data().toString() == "b" && m->index(1, 4).data().toString() == "0:01");
         const auto names = [&] { QString s; for (int i = 0; i < m->rowCount(); ++i) s += m->index(i, 3).data().toString(); return s; };
@@ -151,12 +151,47 @@ static void playlists() {
     CHECK(c->lists().all().size() == 2 && count(*c) == 2 && c->lists().all()[0].name == "New playlist");
 }
 
+// Files are listed before their tags are read.
+static void unread() {
+    QFile bad(qt(path("bad.flac")));
+    CHECK(bad.open(QIODevice::WriteOnly) && bad.write("nothing") == 7);
+    bad.close();
+    const QString good = wav("good.wav", 5), list = qt(path("list.m3u"));
+    QFile m3u(list);
+    CHECK(m3u.open(QIODevice::WriteOnly) && m3u.write("#EXTINF:7,Gone\ngone.flac\ngood.wav\n") > 0);
+    m3u.close();
+    {
+        auto c = open();
+        MainWindow w(c.get());
+        w.show();
+        size_t shown = 0;
+        QObject::connect(c.get(), &Controller::listsChanged, c.get(), [&] { if (!shown) shown = c->unread() + 1000 * count(*c); });
+        c->addFiles({good, bad.fileName(), qt(path("missing.wav"))}, c->active(), 0);
+        CHECK(until([&] { return count(*c) > 0; }));
+        CHECK(count(*c) == 2 && c->messages().size() == 1 && c->messages()[0].contains("missing.wav"));
+        c->playItem(c->active(), 0); // does not wait for tags
+        CHECK(c->state() == State::Playing);
+        CHECK(until([&] { return !c->unread(); }) && count(*c) == 1 && c->messages().size() == 2 && c->messages()[1].contains("bad.flac"));
+        CHECK(c->track() && c->track()->information("codec") && c->state() == State::Playing && c->lists().playing().index == 0);
+        c->stop();
+        CHECK(shown == 2000); // both, before either was read
+        c->addFiles({list}, c->active(), 1);
+        CHECK(until([&] { return count(*c) == 3 && !c->unread(); }));
+        const auto& items = c->lists().find(c->active())->items;
+        CHECK(items[1].track->values("title") == std::vector<std::string>{"Gone"} && items[1].track->length == 7 && items[2].track->length == 5);
+    }
+    CHECK(QFile::copy(good, qt(path("gone.flac")))); // what could not be read is tried again after a restart
+    auto c = open();
+    CHECK(count(*c) == 3 && c->unread() == 1);
+    CHECK(until([&] { return !c->unread(); }) && c->lists().find(c->active())->items[1].track->length == 5);
+}
+
 static void playback() {
     auto c = open();
     MainWindow w(c.get());
     w.show();
     c->addFiles({wav("a.wav", 0.6), wav("b.wav", 0.6), wav("c.wav", 30)}, c->active(), 0);
-    CHECK(until([&] { return count(*c) == 3; }));
+    CHECK(until([&] { return count(*c) == 3 && !c->unread(); }));
     CHECK(w.statusBar()->findChild<QLabel*>() && c->state() == State::Stopped);
     const auto title = [&] { return c->track() ? qt(core::TitleFormat("%title%")(*c->track())) : QString("-"); };
     QStringList heard;
@@ -737,7 +772,8 @@ int main(int argc, char** argv) {
         qputenv("LUVAR_WORKER", QByteArray(argv[3]) + " gain");
         qputenv("LUVAR_WINEPREFIX", QByteArray::fromStdString(path("wine")));
     }
-    if (t == "menus") menus(argv[2]);
+    if (t == "unread") unread();
+    else if (t == "menus") menus(argv[2]);
     else if (t == "playlists") playlists();
     else if (t == "playback") playback();
     else if (t == "library") media();

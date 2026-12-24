@@ -44,6 +44,7 @@ public:
     void watchFolders(); // after they changed
     void writeTags(const std::vector<core::Track>& tracks, const std::map<std::string, std::vector<std::string>>& changes);
 
+    size_t unread() const { return unread_; } // entries whose tags are still being read
     static QString fileTypes(); // for file dialogs, with those that components play
     void filesMoved(const std::map<std::string, std::string>& paths); // by old path; looks for new files too
 
@@ -118,6 +119,9 @@ private:
     void report(const QString& text);
     audio::Player* player();
     void later(std::function<void()> work); // in another thread
+    struct Unread { core::TrackRef track; bool keep; }; // keep: stays even if it cannot be read
+    void read(const std::vector<Unread>& tracks);
+    void fill();
     void loadComponents();
     void useOffers(std::vector<components::Offer> offers);
     void startChain();
@@ -159,7 +163,14 @@ private:
     std::unique_ptr<library::Watcher> watcher_;
     bool scanning_ = false, scanAgain_ = false;
     std::atomic<bool> quit_{false};
+    std::mutex readMutex_;
+    std::unordered_map<const core::Track*, std::vector<core::TrackRef>> read_; // to be shown by fill()
+    std::vector<core::TrackRef> readFrom_;                                     // keeps those keys alive
+    QStringList readProblems_;
+    size_t unread_ = 0;
     QThreadPool pool_, componentPool_; // what waits for Wine has its own
+    QThreadPool readPool_;             // and what waits for disks and networks
+    QTimer fill_;
     QTimer tick_, save_;
     QStringList messages_;
 };

@@ -4,6 +4,7 @@
 
 #include <deque>
 #include <random>
+#include <unordered_map>
 
 namespace lv::core {
 
@@ -54,6 +55,9 @@ public:
     void refresh(const std::shared_ptr<const std::vector<Track>>& library, int64_t now);
 
     void update(const std::vector<Track>& tracks); // the same tracks, read again
+    // Entries that were added before their files were read become what is in those: one track or several, or
+    // none, which removes them. By the track they were added with; also in what undo brings back.
+    void fill(const std::unordered_map<const Track*, std::vector<TrackRef>>& read);
     void moved(const std::map<std::string, std::string>& paths); // files, by old path
 
     // The queue is played before anything else.

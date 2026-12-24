@@ -277,6 +277,34 @@ void Playlists::moved(const std::map<std::string, std::string>& paths) {
     });
 }
 
+void Playlists::fill(const std::unordered_map<const Track*, std::vector<TrackRef>>& read) {
+    std::unordered_map<uint64_t, std::vector<uint64_t>> more; // ids for the further tracks of an entry, the same in every step
+    const auto filled = [&](const std::vector<Item>& items, std::vector<Item>& out) {
+        if (std::none_of(items.begin(), items.end(), [&](auto& i) { return read.count(i.track.get()); })) return false;
+        out.reserve(items.size());
+        for (auto& i : items) {
+            const auto found = read.find(i.track.get());
+            if (found == read.end()) { out.push_back(i); continue; }
+            auto& ids = more[i.id];
+            for (size_t n = 0; n < found->second.size(); ++n) {
+                if (n > ids.size()) ids.push_back(nextId_++);
+                out.push_back({n ? ids[n - 1] : i.id, found->second[n]});
+            }
+        }
+        return true;
+    };
+    for (auto& p : lists_) if (std::vector<Item> now; filled(p.items, now)) replace(p, std::move(now));
+    for (auto& [p, at] : removed_) if (std::vector<Item> now; filled(p.items, now)) p.items = std::move(now);
+    for (auto& [id, h] : history_) for (auto* steps : {&h.undo, &h.redo}) for (auto& items : *steps) if (std::vector<Item> now; filled(items, now)) items = std::move(now);
+    std::deque<Queued> queue;
+    for (auto& q : queue_) {
+        const auto found = read.find(q.track.get());
+        if (found == read.end()) queue.push_back(q);
+        else if (!found->second.empty()) queue.push_back({q.list, q.item, found->second[0]});
+    }
+    queue_ = std::move(queue);
+}
+
 void Playlists::update(const std::vector<Track>& tracks) {
     std::unordered_map<std::string, TrackRef> fresh;
     for (auto& t : tracks) fresh.emplace(identity(t), std::make_shared<const Track>(t));
