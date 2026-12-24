@@ -3,7 +3,10 @@
 
 #include <atomic>
 #include <csignal>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 using namespace lv::bridge;
@@ -14,6 +17,7 @@ static std::string g_worker;
 static WorkerOptions options(const char* mode) {
     WorkerOptions o;
     o.command = {g_worker, mode};
+    o.winePrefix = "/tmp/unused"; // keeps the tests out of the user's data directory
     o.startTimeout = 3000ms;
     o.callTimeout = 1000ms;
     return o;
@@ -82,7 +86,7 @@ static void audioDuringDialog() {
 static void failures() {
     CHECK_THROWS(WorkerClient(options("exit")), WorkerGone);
     CHECK_THROWS(WorkerClient(options("old-version")), WorkerGone);
-    { WorkerOptions o; o.command = {"/nonexistent/worker"}; CHECK_THROWS(WorkerClient(o), WorkerGone); }
+    { WorkerOptions o; o.command = {"/nonexistent/worker"}; o.winePrefix = "/tmp/unused"; CHECK_THROWS(WorkerClient(o), WorkerGone); }
     { auto o = options("hang-start"); o.startTimeout = 200ms; CHECK_THROWS(WorkerClient(o), WorkerGone); }
     for (const char* mode : {"garbage", "oversized"}) {
         WorkerClient c(options(mode));
@@ -122,6 +126,30 @@ static void recovery() {
     CHECK(h.process(in).chunks[0].samples == in[0].samples);
 }
 
+static void winePrefix() {
+    char dir[] = "/tmp/luvar-prefix-XXXXXX";
+    CHECK(mkdtemp(dir));
+    const std::string root = dir, seen = root + "/seen";
+    // The user's own Wine settings must not reach the worker.
+    setenv("WINEPREFIX", "/home/someone/.wine", 1);
+    setenv("WINEARCH", "win32", 1);
+    setenv("XDG_DATA_HOME", (root + "/data").c_str(), 1);
+    auto worker = [&](const std::string& expected) {
+        WorkerOptions o;
+        o.command = {"sh", "-c", "echo \"$WINEPREFIX|$WINEARCH\" > " + seen};
+        CHECK_THROWS(WorkerClient(o), WorkerGone); // the script is not a worker
+        std::string line;
+        std::getline(std::ifstream(seen) >> std::ws, line);
+        CHECK(line == expected + "|");
+        CHECK(std::filesystem::is_directory(std::filesystem::path(expected).parent_path()));
+    };
+    unsetenv("LUVAR_WINEPREFIX");
+    worker(root + "/data/" APP_NAME "/wine");
+    setenv("LUVAR_WINEPREFIX", (root + "/a/b").c_str(), 1);
+    worker(root + "/a/b");
+    std::filesystem::remove_all(root);
+}
+
 int main(int argc, char** argv) {
     CHECK(argc == 3);
     g_worker = argv[1];
@@ -132,5 +160,6 @@ int main(int argc, char** argv) {
     else if (t == "audio_during_dialog") audioDuringDialog();
     else if (t == "failures") failures();
     else if (t == "recovery") recovery();
+    else if (t == "wine_prefix") winePrefix();
     else return 2;
 }

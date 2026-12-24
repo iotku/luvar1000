@@ -73,7 +73,7 @@ double peakDb(const std::vector<double>& s) {
         "  bridge-cli --worker CMD... -- run IN.wav[,IN2.wav...] OUT.wav STAGE[,STAGE...]\n"
         "  bridge-cli --worker CMD... -- configure STAGE OUT.preset\n"
         "STAGE is DLL[#N][@FILE.preset]; #N picks the Nth DSP in a component (default 0).\n"
-        "Several inputs play as consecutive tracks. WINEPREFIX is respected.\n";
+        "Several inputs play as consecutive tracks. LUVAR_WINEPREFIX overrides the Wine prefix.\n";
     std::exit(2);
 }
 

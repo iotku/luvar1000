@@ -28,10 +28,14 @@ struct DspInfo {
 struct Stage { std::string path; Bytes preset; };
 struct ProcessResult { double latency = 0; std::vector<Chunk> chunks; };
 
+// Our own prefix, so that the user's ~/.wine (which may be 32-bit only) is never touched:
+// $LUVAR_WINEPREFIX, else <APP_NAME>/wine in the user's data directory.
+std::string defaultWinePrefix();
+
 struct WorkerOptions {
     std::vector<std::string> command; // e.g. {"wine", "/path/luvar-worker64.exe"}
     std::string workingDir;
-    std::string winePrefix;           // empty: inherit the environment
+    std::string winePrefix;           // empty: defaultWinePrefix()
     std::chrono::milliseconds startTimeout{180000}; // first run creates the Wine prefix; stopping it midway breaks 32-bit
     std::chrono::milliseconds callTimeout{10000};
 };

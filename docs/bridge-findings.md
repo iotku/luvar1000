@@ -45,6 +45,8 @@ The component files are not in this repository and must not be added to it.
   over 200 ms. Never run the chain close to the output callback.
 - Creating a Wine prefix takes 4-5 s on CI, 16-23 s on the Mac and up to 37 s on the VM. Do it during setup with
   progress shown, not when playback starts.
+- The user's `~/.wine` may be 32-bit only, which cannot run 64-bit components. The worker
+  therefore uses its own prefix and ignores `WINEPREFIX` and `WINEARCH`.
 - Stopping Wine while it creates a prefix leaves 32-bit support broken until the prefix is
   deleted. The start timeout is 3 minutes for that reason.
 - Starting the worker takes about 13 s on the VM even with an existing prefix, when no other Wine

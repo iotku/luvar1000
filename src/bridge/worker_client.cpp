@@ -4,6 +4,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <fcntl.h>
+#include <filesystem>
 #include <poll.h>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -31,10 +32,11 @@ bool hasExited(pid_t pid) {
 std::vector<std::string> childEnvironment(const std::string& prefix) {
     std::vector<std::string> env;
     for (char** e = environ; *e; ++e) {
-        if (!prefix.empty() && !std::strncmp(*e, "WINEPREFIX=", 11)) continue;
+        // Meant for the user's other Wine programs. WINEARCH=win32 would rule out 64-bit components.
+        if (!std::strncmp(*e, "WINEPREFIX=", 11) || !std::strncmp(*e, "WINEARCH=", 9)) continue;
         env.emplace_back(*e);
     }
-    if (!prefix.empty()) env.push_back("WINEPREFIX=" + prefix);
+    env.push_back("WINEPREFIX=" + prefix);
     if (!std::getenv("WINEDEBUG")) env.push_back("WINEDEBUG=-all");
     // A new prefix would otherwise wait on a dialog offering to install Mono or Gecko.
     if (!std::getenv("WINEDLLOVERRIDES")) env.push_back("WINEDLLOVERRIDES=mscoree=;mshtml=");
@@ -49,6 +51,14 @@ std::vector<char*> pointers(std::vector<std::string>& v) {
 }
 
 } // namespace
+
+std::string defaultWinePrefix() {
+    auto env = [](const char* name) { const char* v = std::getenv(name); return std::string(v ? v : ""); };
+    if (auto p = env("LUVAR_WINEPREFIX"); !p.empty()) return std::filesystem::absolute(p).string();
+    if (auto d = env("XDG_DATA_HOME"); d.starts_with('/')) return d + "/" APP_NAME "/wine";
+    if (auto h = env("HOME"); !h.empty()) return h + "/.local/share/" APP_NAME "/wine";
+    throw WorkerGone("cannot choose a Wine prefix: HOME is not set");
+}
 
 std::string toWinePath(const std::string& unixPath) {
     std::string s = "Z:" + unixPath;
@@ -86,6 +96,12 @@ WorkerClient::~WorkerClient() { shutdown(); }
 
 void WorkerClient::spawn() {
     if (opt_.command.empty()) throw WorkerGone("no worker command");
+    // Wine creates the prefix itself, but not the directories above it.
+    const std::string prefix = opt_.winePrefix.empty() ? defaultWinePrefix() : opt_.winePrefix;
+    const auto parent = std::filesystem::path(prefix).parent_path();
+    std::error_code ec;
+    std::filesystem::create_directories(parent, ec);
+    if (ec) throw WorkerGone("cannot create " + parent.string() + ": " + ec.message());
     int toChild[2], fromChild[2];
     if (pipe2(toChild, O_CLOEXEC)) throw WorkerGone("pipe failed");
     if (pipe2(fromChild, O_CLOEXEC)) {
@@ -108,7 +124,7 @@ void WorkerClient::spawn() {
     posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGDEF);
 
     auto argv = opt_.command;
-    auto env = childEnvironment(opt_.winePrefix);
+    auto env = childEnvironment(prefix);
     int rc = posix_spawnp(&pid_, argv[0].c_str(), &files, &attr, pointers(argv).data(), pointers(env).data());
     posix_spawn_file_actions_destroy(&files);
     posix_spawnattr_destroy(&attr);

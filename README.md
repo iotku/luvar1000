@@ -35,4 +35,8 @@ Try a component:
 
     build/bridge-cli --worker wine worker/build/x64/luvar-worker64.exe -- run in.wav out.wav component.dll
 
+Components run in their own Wine prefix, `~/.local/share/luvar1000/wine`. Your `~/.wine`,
+`WINEPREFIX` and `WINEARCH` are not used. Set `LUVAR_WINEPREFIX` to use another place, and
+delete the prefix to start afresh.
+
 Licensed under MIT. See `THIRD-PARTY-NOTICES.md` for the worker's dependencies.
