@@ -4,15 +4,17 @@
     sudo modprobe snd-aloop
     tests/loopback_test.py build/luvar-play [WORKER_COMMAND DECODER_DLL FILE.dsf RAW]
 
-Needs ffmpeg, arecord and access to the sound devices. The sound server must not be using the
-loopback card: wait a few seconds after it last played there. The optional arguments test DSD as DoP:
+Needs ffmpeg, arecord and access to the sound devices. The optional arguments test DSD as DoP:
 RAW holds the expected stereo DSD bytes, interleaved, most significant bit first.
 """
 import fcntl, os, pty, random, struct, subprocess, sys, tempfile, termios, time
 
-PLAY, CAPTURE = "hw:CARD=Loopback,DEV=0", "hw:CARD=Loopback,DEV=1"
+# The card has 8 separate cables. Name one, as the sound server may briefly hold the first at either
+# end after a test, and then the player and the recorder would be given different ones.
+PLAY, CAPTURE = "hw:CARD=Loopback,DEV=0,SUBDEV=7", "hw:CARD=Loopback,DEV=1,SUBDEV=7"
 player = os.path.abspath(sys.argv[1])
 failed = False
+details = "" # about the last capture, shown if a check fails
 
 
 def noise(seconds, rate, bits, seed):
@@ -32,8 +34,8 @@ def encode(path, s32, rate, bits):
 
 def capture(rate, args, keys=()):
     """Returns the captured audio and what the player printed. keys: (seconds, key) pairs."""
-    out = tempfile.TemporaryFile()
-    recorder = subprocess.Popen(["arecord", "-q", "-D", CAPTURE, "-f", "S32_LE", "-r", str(rate), "-c", "2", "-t", "raw"], stdout=out)
+    out, log = tempfile.TemporaryFile(), tempfile.TemporaryFile()
+    recorder = subprocess.Popen(["arecord", "-D", CAPTURE, "-f", "S32_LE", "-r", str(rate), "-c", "2", "-t", "raw"], stdout=out, stderr=log)
     time.sleep(0.3)
     master, slave = pty.openpty()
     # The player only reads keys from a terminal it is in the foreground of.
@@ -50,7 +52,11 @@ def capture(rate, args, keys=()):
     os.close(master)
     os.close(slave)
     out.seek(0)
-    return out.read(), text
+    log.seek(0)
+    global details
+    got = out.read()
+    details = f"captured {len(got) // 8} frames, {'some' if any(got) else 'no'} sound\n{log.read().decode()}{text}"
+    return got, text
 
 
 def difference(source, got, rate):
@@ -81,6 +87,8 @@ def report(name, ok, detail=""):
     global failed
     failed |= not ok
     print("ok  " if ok else "FAIL", name, detail, flush=True)
+    if not ok:
+        print("    " + details.strip().replace("\n", "\n    "), flush=True)
 
 
 with tempfile.TemporaryDirectory() as d:

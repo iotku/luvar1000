@@ -16,7 +16,7 @@ foobar2000 or its author. That name is used here only to state compatibility.
 
 `nix develop` provides everything: compilers, xwin, and on x86-64 also Wine and a virtual
 display. Without Nix, install CMake, Ninja, pkg-config, a C++20 compiler, and the
-development files of FFmpeg and alsa-lib. The worker also needs clang-cl, lld, LLVM and xwin.
+development files of FFmpeg, alsa-lib and libdbus. The worker also needs clang-cl, lld, LLVM and xwin.
 
     nix develop
     cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build

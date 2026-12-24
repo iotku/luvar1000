@@ -17,6 +17,13 @@ Source (FFmpeg or component) -> DSP chain -> 2 s buffer -> Output (ALSA)
 - DoP bypasses the DSP chain and volume, since any change turns it into noise.
 - When a stream ends, silence follows the last samples until they have played. `snd_pcm_drain`
   is avoided: with snd-aloop it blanks about 1 ms near the end (`aplay` shows the same).
+- For a `hw:` device the player reserves the card over D-Bus (`org.freedesktop.ReserveDevice1`),
+  so PipeWire or PulseAudio lets go of its outputs and inputs, and takes it back afterwards.
+  This matters when both share one clock: while anything records at 48 kHz, only 48 kHz can be
+  played. A program that ignores the convention is waited for (2 s for the clock, 6 s if it has
+  the output open), then named in the error.
+- Many DACs use 24 bits of a 32-bit container. The player asks how many, and calls output
+  bit-perfect only if the file fits. A 32-bit file is dithered to what the DAC uses.
 - Decoder and DSP components run in separate workers, so one crashing leaves the other running.
 
 ## Tests
@@ -35,5 +42,4 @@ through DSD Decoder 3.0.6 were all bit-exact.
 
 - No test on a real sound card or DAC, or with more than two channels.
 - PipeWire is reached through its ALSA plugin, not natively. No JACK output.
-- A busy `hw:` device is retried for 6 s, not requested from the sound server over D-Bus.
 - No resampler, ReplayGain, cue sheets, or raw DSD output.

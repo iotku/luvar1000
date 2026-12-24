@@ -45,6 +45,16 @@ std::string clock(double s) {
     return text;
 }
 
+// "flac, 16-bit 44.1 kHz"
+std::string describe(const TrackInfo& i) {
+    const Format& f = i.format;
+    std::string text = i.codec.empty() ? "" : i.codec + ", ";
+    if (f.dop) return text + "DSD" + std::to_string(f.rate * 16 / 44100) + " as DoP";
+    if (f.bits) text += std::to_string(f.bits) + "-bit ";
+    text += rateName(f.rate);
+    return f.channels == 2 ? text : text + ", " + std::to_string(f.channels) + (f.channels == 1 ? " channel" : " channels");
+}
+
 std::string tag(const TrackInfo& i, const char* name) {
     for (auto& [k, v] : i.tags) if (k == name) return v;
     return "";
@@ -156,10 +166,10 @@ int main(int argc, char** argv) try {
             shown = s.track;
             const std::string title = tag(s.info, "title"), artist = tag(s.info, "artist");
             const std::string& path = queue[s.track].path;
-            std::printf("%s[%zu/%zu] %s%s%s  (%s)\n", clear, s.track + 1, queue.size(), artist.c_str(), artist.empty() ? "" : " - ",
-                        title.empty() ? path.substr(path.rfind('/') + 1).c_str() : title.c_str(), s.info.codec.c_str());
+            std::printf("%s[%zu/%zu] %s%s%s\n", clear, s.track + 1, queue.size(), artist.c_str(), artist.empty() ? "" : " - ",
+                        title.empty() ? path.substr(path.rfind('/') + 1).c_str() : title.c_str());
         }
-        const std::string now = s.output.empty() ? "" : s.output + (s.bitPerfect ? ", bit-perfect" : ", not bit-perfect: " + s.why);
+        const std::string now = s.output.empty() ? "" : describe(s.info) + " → " + s.output + (s.bitPerfect ? ", bit-perfect" : ", not bit-perfect: " + s.why);
         if (now != output) { output = now; std::printf("%s  %s\n", clear, now.c_str()); }
         if (terminal) std::printf("%s  %s / %s%s%s", clear, clock(s.position).c_str(), clock(s.info.length).c_str(),
                                   s.state == Player::State::Paused ? "  paused" : "",

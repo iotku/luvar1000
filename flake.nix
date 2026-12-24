@@ -22,6 +22,8 @@
               pkgs.pkg-config
               pkgs.ffmpeg
               pkgs.alsa-lib
+              pkgs.dbus
+              pkgs.systemdLibs # dbus-1.pc refers to it
               pkgs.python3
               pkgs.xwin
               llvmPackages.lld

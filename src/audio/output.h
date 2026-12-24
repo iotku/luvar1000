@@ -25,6 +25,8 @@ std::unique_ptr<Output> openAlsa(const std::string& device);
 struct AlsaDevice { std::string name, description; };
 std::vector<AlsaDevice> listAlsaDevices(); // direct hardware devices only
 
+std::string rateName(uint32_t rate); // "44.1 kHz"
+
 // Integers of the given precision, left-justified in 32 bits. Dithers only if that loses precision.
 class Quantiser {
     uint64_t random_ = 0x9E3779B97F4A7C15;

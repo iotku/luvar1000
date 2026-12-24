@@ -1,30 +1,61 @@
 #include "output.h"
+#include "reservation.h"
 
 #include <alsa/asoundlib.h>
 
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <thread>
+#include <unistd.h>
 
 namespace lv::audio {
 namespace {
 
-struct Encoding { snd_pcm_format_t format; uint32_t bits, bytes; const char* name; };
+struct Encoding { snd_pcm_format_t format; uint32_t bits, bytes; };
 // Most precise first. All are little endian.
 constexpr Encoding kEncodings[] = {
-    {SND_PCM_FORMAT_S32_LE, 32, 4, "32-bit"}, {SND_PCM_FORMAT_S24_LE, 24, 4, "24-bit"},
-    {SND_PCM_FORMAT_S24_3LE, 24, 3, "24-bit packed"}, {SND_PCM_FORMAT_S16_LE, 16, 2, "16-bit"}};
+    {SND_PCM_FORMAT_S32_LE, 32, 4}, {SND_PCM_FORMAT_S24_LE, 24, 4},
+    {SND_PCM_FORMAT_S24_3LE, 24, 3}, {SND_PCM_FORMAT_S16_LE, 16, 2}};
 
 struct Speaker { uint32_t bit; unsigned alsa; };
 constexpr Speaker kSpeakers[] = {
     {0x1, SND_CHMAP_FL}, {0x2, SND_CHMAP_FR}, {0x4, SND_CHMAP_FC}, {0x8, SND_CHMAP_LFE}, {0x10, SND_CHMAP_RL}, {0x20, SND_CHMAP_RR},
     {0x40, SND_CHMAP_FLC}, {0x80, SND_CHMAP_FRC}, {0x100, SND_CHMAP_RC}, {0x200, SND_CHMAP_SL}, {0x400, SND_CHMAP_SR}};
 
+// Which other program has a stream of this card open, as "name (pid)"; empty if none.
+std::string cardUser(int card) {
+    std::error_code ignored;
+    for (auto& pcm : std::filesystem::directory_iterator("/proc/asound/card" + std::to_string(card), ignored)) {
+        if (pcm.path().filename().string().rfind("pcm", 0) != 0) continue;
+        for (auto& sub : std::filesystem::directory_iterator(pcm, ignored)) {
+            std::ifstream status(sub.path() / "status");
+            for (std::string line; std::getline(status, line);) {
+                if (line.rfind("owner_pid", 0) != 0) continue;
+                const std::string pid = line.substr(line.find_first_of("0123456789"));
+                // The owner is a thread; its process has the name people know.
+                std::string group = pid, name;
+                std::ifstream info("/proc/" + pid + "/status");
+                for (std::string l; std::getline(info, l);) if (l.rfind("Tgid:", 0) == 0) group = l.substr(l.find_first_of("0123456789"));
+                if (group == std::to_string(getpid())) continue; // our own stream
+                std::getline(std::ifstream("/proc/" + group + "/comm") >> std::ws, name);
+                return (name.empty() ? "a program" : name) + " (" + group + ")";
+            }
+        }
+    }
+    return "";
+}
+
 class AlsaOutput : public Output {
+    struct Locked : Error { using Error::Error; };
+
     const std::string device_;
     snd_pcm_t* pcm_ = nullptr;
     Format format_;
+    std::unique_ptr<Reservation> reservation_; // held until the player is done with the device
     const Encoding* encoding_ = nullptr;
+    uint32_t bits_ = 0; // that the device uses, which may be fewer than the encoding has
     snd_pcm_uframes_t period_ = 0;
     std::vector<uint32_t> order_; // device channel -> our channel; empty if the same
     bool canPause_ = false;
@@ -42,6 +73,31 @@ class AlsaOutput : public Output {
     void close() {
         if (pcm_) snd_pcm_close(pcm_);
         pcm_ = nullptr;
+    }
+
+    int card() const { // -1 if unknown
+        snd_pcm_info_t* info;
+        snd_pcm_info_alloca(&info);
+        return pcm_ && snd_pcm_info(pcm_, info) >= 0 ? snd_pcm_info_get_card(info) : -1;
+    }
+    int cardByName() const { // before opening: "hw:2,0" or "hw:CARD=Name,DEV=0"
+        std::string id = device_.substr(3, device_.find(',') - 3);
+        if (id.rfind("CARD=", 0) == 0) id.erase(0, 5);
+        return snd_card_get_index(id.c_str());
+    }
+
+    // Input and output of a device often share one clock. While something else has the other side
+    // open, only that rate is offered. The sound server may need a moment to let go.
+    void setRate(snd_pcm_hw_params_t* hw, uint32_t rate) {
+        if (snd_pcm_hw_params_set_rate(pcm_, hw, rate, 0) >= 0) return;
+        unsigned low = 0, high = 0;
+        snd_pcm_hw_params_get_rate_min(hw, &low, nullptr);
+        snd_pcm_hw_params_get_rate_max(hw, &high, nullptr);
+        const std::string user = low == high && direct() ? cardUser(card()) : "";
+        if (!user.empty()) throw Locked(device_ + ": fixed at " + std::to_string(low) + " Hz while " + user +
+                                        " uses the same device, perhaps to record; this needs " + std::to_string(rate) + " Hz");
+        throw Error(device_ + ": does not support " + std::to_string(rate) + " Hz (offers " + std::to_string(low) +
+                    (low == high ? "" : " to " + std::to_string(high)) + " Hz)");
     }
 
     void openDevice() {
@@ -84,7 +140,7 @@ class AlsaOutput : public Output {
 
     void send(const Block& block) {
         const uint32_t channels = format_.channels, width = encoding_->bytes;
-        quantiser_.convert(block, encoding_->bits, integers_);
+        quantiser_.convert(block, bits_, integers_);
         bytes_.resize(integers_.size() * width);
         for (size_t i = 0; i < integers_.size(); ++i) {
             const size_t from = order_.empty() ? i : i / channels * channels + order_[i % channels];
@@ -111,6 +167,25 @@ public:
     ~AlsaOutput() override { close(); }
 
     void open(const Format& f) override {
+        if (direct() && !reservation_)
+            if (const int n = cardByName(); n >= 0) {
+                try { reservation_ = std::make_unique<Reservation>(n); }
+                catch (const Error& e) { throw Error(device_ + ": " + e.what()); }
+            }
+        for (int tries = 0;; ++tries) {
+            try {
+                configure(f);
+                return;
+            } catch (const Locked&) {
+                if (tries == 20) throw;
+                close();
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        }
+    }
+
+private:
+    void configure(const Format& f) {
         close();
         openDevice();
         format_ = f;
@@ -122,9 +197,8 @@ public:
         check(snd_pcm_hw_params_any(pcm_, hw), "no usable settings");
         if (direct()) check(snd_pcm_hw_params_set_rate_resample(pcm_, hw, 0), "cannot turn off resampling");
         check(snd_pcm_hw_params_set_access(pcm_, hw, SND_PCM_ACCESS_RW_INTERLEAVED), "no interleaved access");
-        const std::string what = std::to_string(f.rate) + " Hz, " + std::to_string(f.channels) + " channels";
-        check(snd_pcm_hw_params_set_channels(pcm_, hw, f.channels), "does not support " + what);
-        check(snd_pcm_hw_params_set_rate(pcm_, hw, f.rate, 0), "does not support " + what);
+        check(snd_pcm_hw_params_set_channels(pcm_, hw, f.channels), "does not support " + std::to_string(f.channels) + " channels");
+        setRate(hw, f.rate);
         for (auto& e : kEncodings) {
             if (f.dop && e.bits < 24) continue;
             if (snd_pcm_hw_params_set_format(pcm_, hw, e.format) >= 0) { encoding_ = &e; break; }
@@ -133,7 +207,9 @@ public:
         unsigned buffer = 400000, period = 50000; // microseconds
         check(snd_pcm_hw_params_set_buffer_time_near(pcm_, hw, &buffer, nullptr), "cannot set the buffer size");
         check(snd_pcm_hw_params_set_period_time_near(pcm_, hw, &period, nullptr), "cannot set the period size");
-        check(snd_pcm_hw_params(pcm_, hw), "does not support " + what);
+        check(snd_pcm_hw_params(pcm_, hw), "refused the settings");
+        const int used = snd_pcm_hw_params_get_sbits(hw); // many DACs use 24 bits of 32
+        bits_ = used >= 16 ? std::min(uint32_t(used), encoding_->bits) : encoding_->bits;
         snd_pcm_uframes_t size = 0;
         check(snd_pcm_get_params(pcm_, &size, &period_), "cannot read the settings");
         canPause_ = snd_pcm_hw_params_can_pause(hw) == 1;
@@ -146,6 +222,7 @@ public:
         findChannelOrder();
     }
 
+public:
     void write(const Block& block) override {
         send(block);
         last_.format = block.format;
@@ -157,7 +234,7 @@ public:
         // Not snd_pcm_drain: some drivers damage the last samples (snd-aloop blanks 1 ms of them).
         // Follow them with silence instead, and stop once only silence is left.
         if (last_.frames()) {
-            const size_t tail = 2 * period_;
+            const size_t tail = std::max<size_t>(2 * period_, format_.rate / 10); // periods can be tiny
             send(silence(format_, tail, last_));
             if (snd_pcm_state(pcm_) == SND_PCM_STATE_PREPARED) snd_pcm_start(pcm_);
             snd_pcm_sframes_t left = 0;
@@ -184,10 +261,11 @@ public:
         if (!pcm_ || snd_pcm_delay(pcm_, &frames) < 0 || frames < 0) return 0;
         return double(frames) / format_.rate;
     }
-    bool exact(const Format& f) const override { return direct() && encoding_ && f.bits && f.bits <= encoding_->bits; }
+    bool exact(const Format& f) const override { return direct() && encoding_ && f.bits && f.bits <= bits_; }
     std::string description() const override {
         if (!encoding_) return device_;
-        return device_ + ", " + std::to_string(format_.rate) + " Hz, " + encoding_->name + ", " + std::to_string(format_.channels) + " channels";
+        const std::string container = std::to_string(encoding_->bits) + "-bit container";
+        return device_ + ", " + rateName(format_.rate) + ", " + container + (bits_ < encoding_->bits ? " (" + std::to_string(bits_) + " used)" : "");
     }
     unsigned underruns() const override { return underruns_; }
 };

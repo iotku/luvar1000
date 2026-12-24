@@ -28,14 +28,15 @@ add_executable(bridge-cli tools/bridge_cli.cpp)
 target_link_libraries(bridge-cli PRIVATE bridge)
 
 # Playback. The Wine test image does without it.
-option(AUDIO "Build the audio engine (needs FFmpeg and alsa-lib)" ON)
+option(AUDIO "Build the audio engine (needs FFmpeg, alsa-lib and libdbus)" ON)
 if(AUDIO)
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libavutil)
   pkg_check_modules(ALSA REQUIRED IMPORTED_TARGET alsa)
+  pkg_check_modules(DBUS REQUIRED IMPORTED_TARGET dbus-1)
   add_library(audio STATIC src/audio/native_source.cpp src/audio/component_source.cpp src/audio/samples.cpp
-                           src/audio/alsa_output.cpp src/audio/player.cpp)
-  target_link_libraries(audio PUBLIC bridge PRIVATE PkgConfig::FFMPEG PkgConfig::ALSA)
+                           src/audio/alsa_output.cpp src/audio/reservation.cpp src/audio/player.cpp)
+  target_link_libraries(audio PUBLIC bridge PRIVATE PkgConfig::FFMPEG PkgConfig::ALSA PkgConfig::DBUS)
   add_executable(luvar-play tools/luvar_play.cpp)
   target_link_libraries(luvar-play PRIVATE audio)
 endif()

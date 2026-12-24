@@ -1,9 +1,17 @@
 #include "output.h"
 
+#include <cstdio>
+
 #include <algorithm>
 #include <cmath>
 
 namespace lv::audio {
+
+std::string rateName(uint32_t rate) {
+    char text[32];
+    std::snprintf(text, sizeof text, "%g kHz", rate / 1000.0);
+    return text;
+}
 
 double Quantiser::uniform() { // xorshift; 0..1
     random_ ^= random_ << 13;
