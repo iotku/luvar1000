@@ -22,6 +22,7 @@ constexpr Speaker kSpeakers[] = {
 
 class PipewireOutput : public RingOutput {
     const std::string target_; // empty: the default sink
+    const int buffer_;         // as for openOutput()
     pw_thread_loop* loop_ = nullptr;
     pw_stream* stream_ = nullptr;
     std::string error_;   // guarded by the loop's lock, as is state_
@@ -94,7 +95,14 @@ class PipewireOutput : public RingOutput {
                                              PW_KEY_APP_NAME, APP_NAME, PW_KEY_NODE_NAME, APP_NAME, nullptr);
         pw_properties_set(p, PW_KEY_NODE_RATE, ("1/" + rate).c_str());
         pw_properties_set(p, PW_KEY_NODE_FORCE_RATE, rate.c_str()); // servers otherwise stay at 48 kHz
-        pw_properties_set(p, PW_KEY_NODE_LATENCY, (std::to_string(f.rate / 20) + "/" + rate).c_str());
+        if (buffer_ >= 0) {
+            // Asking is not enough: a server set to at most 128 at 48 kHz goes down to 64 at 44.1 kHz, as it
+            // scales its limits and rounds down to a power of two.
+            uint32_t frames = uint32_t(buffer_);
+            if (!frames) for (frames = 1024; frames < 8192 && f.rate > 50000 * (frames / 1024); ) frames *= 2;
+            pw_properties_set(p, "node.force-quantum", std::to_string(frames).c_str());
+            pw_properties_set(p, PW_KEY_NODE_LATENCY, (std::to_string(frames) + "/" + rate).c_str());
+        } else pw_properties_set(p, PW_KEY_NODE_LATENCY, (std::to_string(f.rate / 20) + "/" + rate).c_str());
         if (!target_.empty()) {
             pw_properties_set(p, PW_KEY_TARGET_OBJECT, target_.c_str());
             pw_properties_set(p, "node.dont-fallback", "true"); // an error rather than some other device
@@ -150,7 +158,7 @@ protected:
     std::string failure() override { Lock lock(loop_); return "PipeWire: " + error_; }
 
 public:
-    explicit PipewireOutput(std::string target) : target_(std::move(target)) {
+    PipewireOutput(std::string target, int buffer) : target_(std::move(target)), buffer_(std::min(buffer, 8192)) {
         initialise();
         loop_ = pw_thread_loop_new(APP_NAME, nullptr);
         if (!loop_ || pw_thread_loop_start(loop_) < 0) throw Error("cannot start PipeWire");
@@ -222,7 +230,7 @@ template <class F> bool eachSink(F found) {
 
 } // namespace
 
-std::unique_ptr<Output> openPipewire(const std::string& target) { return std::make_unique<PipewireOutput>(target); }
+std::unique_ptr<Output> openPipewire(const std::string& target, int buffer) { return std::make_unique<PipewireOutput>(target, buffer); }
 bool pipewireRuns() { return eachSink([](const char*, const char*) {}); }
 std::vector<Device> listPipewireDevices() {
     std::vector<Device> out;

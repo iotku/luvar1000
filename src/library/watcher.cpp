@@ -14,8 +14,8 @@ namespace lv::library {
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
 
-Watcher::Watcher(std::vector<std::string> folders, std::function<void()> changed, int quiet)
-    : folders_(std::move(folders)), changed_(std::move(changed)), quiet_(quiet) {
+Watcher::Watcher(std::vector<std::string> folders, std::function<void()> changed, int quiet, const std::atomic<bool>* cancel)
+    : folders_(std::move(folders)), changed_(std::move(changed)), quiet_(quiet), cancel_(cancel) {
     stop_ = eventfd(0, EFD_CLOEXEC);
     notify_ = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
     if (stop_ < 0 || notify_ < 0) {
@@ -29,6 +29,7 @@ Watcher::Watcher(std::vector<std::string> folders, std::function<void()> changed
 }
 
 Watcher::~Watcher() {
+    ending_ = true;
     const uint64_t one = 1;
     if (write(stop_, &one, sizeof one) < 0) {} // cannot fail for an eventfd at 0
     thread_.join();
@@ -38,7 +39,7 @@ Watcher::~Watcher() {
 
 void Watcher::watch(const std::string& folder) {
     std::vector<std::string> pending{folder};
-    while (!pending.empty()) {
+    while (!pending.empty() && !ending_ && !(cancel_ && *cancel_)) {
         const std::string at = std::move(pending.back());
         pending.pop_back();
         const int id = inotify_add_watch(notify_, at.c_str(), IN_CLOSE_WRITE | IN_CREATE | IN_MOVE | IN_DELETE | IN_DELETE_SELF | IN_ATTRIB | IN_ONLYDIR);

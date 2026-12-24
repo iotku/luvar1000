@@ -11,13 +11,17 @@ it was. Searches run in memory on a snapshot that a scan does not disturb.
 - If a library folder is missing, empty or partly unreadable, none of its tracks are removed. It is
   probably a drive that is not connected.
 - A file with a cue sheet in its tags gives one entry per track.
-- A file that cannot be read is reported at every scan.
+- A file that cannot be read is reported once, and tried again when it changes. A `.cue` file is also
+  tried again when something was added to its folder. Files that need a component get another try each
+  time the program starts, and all do after an update.
+- If a file cannot even be opened, as when a share goes away during a scan, what is known of it stays.
+- Folders are looked through 8 at a time, as on a network nearly all of the time is waiting.
 
 - A `.cue` file gives one entry per track, which plays from the audio file it names. That audio file is
   listed too. A sheet whose audio is missing is reported.
 
 `luvar-library watch` keeps the library up to date while it runs. It scans about two seconds after the
-last change. Network drives often do not report changes made by other computers; scan those by hand.
+last change. Network drives do not report changes made by other computers; scan those by hand.
 
 Not done yet: files that need a decoder component.
 

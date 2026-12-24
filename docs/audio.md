@@ -38,6 +38,10 @@ Source (FFmpeg or component) -> DSP chain -> 2 s buffer -> Output (ALSA, PipeWir
   and converts with a lesser resampler. If something keeps it at another rate, soxr converts here.
   Samples up to 24 bits arrive unchanged as long as its mixer is at 100% and nothing else plays, but
   since neither can be promised the status never says bit-perfect. It does say when the mixer is lower.
+- PipeWire is told to use 1024 samples per cycle, more above 48 kHz (`node.force-quantum`). A server
+  limited to 128 at 48 kHz would otherwise go down to 64 at 44.1 kHz, as it scales the limit and rounds
+  down to a power of two. The size holds for the whole server while something plays. *Preferences >
+  Output* or `--buffer` sets another, or leaves it to PipeWire.
 - JACK sets the rate, so other rates are resampled. Ports connect to the first physical outputs.
 - Neither takes DoP: choose a `hw:` device for that.
 - Without `-d`, PipeWire is used if it runs, and ALSA's `default` otherwise.

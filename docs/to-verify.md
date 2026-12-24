@@ -33,7 +33,10 @@ bypasses the desktop volume.
 
 - [ ] The status says `PipeWire, 44.1 kHz` for a CD-quality file, and it sounds right.
 - [ ] Another program playing at the same time (a browser) still sounds normal, and so does its video.
-- [ ] After playback, `pw-top` shows the device back at its usual rate.
+- [ ] After playback, `pw-top` shows the device back at its usual rate and buffer size (QUANT).
+- [ ] While playing, `pw-top` shows 1024, or what Preferences > Output is set to, and no new errors (ERR)
+      with whatever caused dropouts before
+- [ ] Other low-latency programs cope with that size while music plays. "As PipeWire decides" is there if not
 - [ ] Lowering the player's own volume in the system mixer shows as `turned to N% in the system mixer`.
 - [ ] Unplugging the interface, or changing the default output while playing: music moves over or stops
       with an error, and the player still answers to `q`.
@@ -78,6 +81,10 @@ bypasses the desktop volume.
 
 - [ ] It starts under your desktop (Wayland or X11), and text and icons look right
 - [ ] Preferences > Media Library: add your music folder; the album list fills
+- [ ] With the library on the NAS: the window opens at once, also right after a reboot, and stays usable
+      while a scan runs. Note how long adding the folder and a later start take until the scan ends
+- [ ] A second scan of it reads nothing again: the status bar only says "looking for files"
+- [ ] With "Look for changes by itself" off, nothing is scanned until Library > Rescan folders
 - [ ] Playing through the default output, then with `hw:CARD=U192k,DEV=0` under Preferences > Output;
       the status bar says "bit-perfect" at full volume
 - [ ] The volume follows the slider while dragging it, without crackling, through PipeWire and with `hw:`

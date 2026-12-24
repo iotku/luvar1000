@@ -30,7 +30,8 @@ public:
 
 // device is "pipewire", "pipewire:SINK", "jack", "null" (silence, for tests) or an ALSA name: "hw:CARD=...,DEV=0" has direct access.
 // Empty means the system's default, through PipeWire if it runs and ALSA otherwise.
-std::unique_ptr<Output> openOutput(const std::string& device);
+// pipewireBuffer: samples per cycle that PipeWire is told to use, 0 for a safe choice, or -1 to leave it alone.
+std::unique_ptr<Output> openOutput(const std::string& device, int pipewireBuffer = 0);
 struct Device { std::string name, description; };
 std::vector<Device> listDevices();
 

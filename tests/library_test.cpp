@@ -74,7 +74,7 @@ int main() {
     CHECK(l.tracks()->size() == 4 && l.folders().size() == 2);
     const int64_t added = l.tracks()->at(1).added;
     auto r = l.scan(fake);
-    CHECK(r.unchanged == 3 && r.added + r.updated + r.removed == 0 && g_reads == before + 1); // only the broken file again
+    CHECK(r.unchanged == 3 && r.added + r.updated + r.removed == 0 && r.failedBefore == 1 && g_reads == before); // nor is the broken file tried again
 
     const auto old = l.tracks();
     put(music + "/a.flac", "Uno", 2000);
@@ -96,9 +96,9 @@ int main() {
     for (int i = 0; i < 1000; ++i) put(music + "/many/" + std::to_string(i) + ".flac", "M" + std::to_string(i));
     std::atomic<bool> cancel{false};
     r = l.scan(fake, [&](size_t done, size_t) { if (done == 500) cancel = true; }, &cancel);
-    CHECK(r.added == 399 && l.tracks()->size() == 401); // whole batches only, the broken file among them
+    CHECK(r.added == 400 && l.tracks()->size() == 402); // whole batches only
     r = l.scan(fake);
-    CHECK(r.added == 601 && l.tracks()->size() == 1002);
+    CHECK(r.added == 600 && l.tracks()->size() == 1002);
 
     std::ofstream(root + "/junk.db") << std::string(5000, 'x');
     CHECK_THROWS(Library(root + "/junk.db"), Error);
@@ -120,6 +120,74 @@ int main() {
         CHECK(s.scan(reader).unchanged == 2);
         fs::remove(root + "/s/disc.cue");
         CHECK(s.scan(reader).removed == 1 && s.tracks()->size() == 1);
+    }
+    { // files that cannot be read
+        const std::string f = root + "/failing", sheet = f + "/x.cue";
+        put(f + "/bad.flac", "bad");
+        put(sheet, "bad");
+        put(f + "/good.flac", "Good");
+        const timeval old[2] = {{5000, 0}, {5000, 0}};
+        CHECK(utimes(f.c_str(), old) == 0);
+        Library s(":memory:");
+        s.addFolder(f);
+        ScanOptions o;
+        std::string readers = "1";
+        o.readers = [&](const std::string&) { return readers; };
+        const auto reads = [&](const ScanOptions& options) { const int before = g_reads; const auto r = s.scan(fake, {}, nullptr, options); return std::pair{g_reads - before, r}; };
+        CHECK(reads(o).second.errors.size() == 2);
+        CHECK(reads(o).first == 0 && reads(o).second.failedBefore == 2);
+        readers = "2"; // something new can read files
+        CHECK(reads(o).first == 2 && reads(o).first == 0);
+        const timeval later[2] = {{6000, 0}, {6000, 0}};
+        CHECK(utimes(f.c_str(), later) == 0); // what the sheet names may have arrived
+        CHECK(reads(o).first == 1 && reads(o).first == 0);
+        put(f + "/bad.flac", "Better", 7000);
+        CHECK(utimes(f.c_str(), later) == 0);
+        CHECK(reads(o).second.added == 1 && s.tracks()->size() == 2);
+        put(f + "/bad.flac", "bad", time(nullptr)); // perhaps still being written
+        CHECK(reads(o).second.removed == 1 && reads(o).first == 1);
+        if (geteuid()) { // a share that goes away while scanning takes nothing with it
+            put(f + "/good.flac", "Changed", 8000);
+            CHECK(chmod((f + "/good.flac").c_str(), 0) == 0);
+            const Reader closed = [](const std::string& path) -> std::vector<core::Track> { throw std::runtime_error("no connection to " + path); };
+            CHECK(s.scan(closed, {}, nullptr, o).removed == 0 && s.tracks()->size() == 1);
+            CHECK(chmod((f + "/good.flac").c_str(), 0644) == 0);
+            CHECK(reads(o).second.updated == 1);
+        }
+    }
+    { // only a part
+        const std::string p = root + "/parts";
+        put(p + "/a/1.flac", "1");
+        put(p + "/b/2.flac", "2");
+        Library s(root + "/parts.db", false);
+        s.addFolder(p + "/a");
+        s.addFolder(p + "/b");
+        ScanOptions o;
+        o.all = false;
+        o.folders = {p + "/b"};
+        CHECK(s.scan(fake, {}, nullptr, o).added == 1 && s.tracks()->size() == 1);
+        s.scan(fake);
+        fs::remove(p + "/a/1.flac");
+        put(p + "/b/2.flac", "Two", 3000);
+        put(p + "/b/3.flac", "3");
+        o.folders = {};
+        o.files = {p + "/b/2.flac", root + "/neighbour.flac"};
+        auto r = s.scan(fake, {}, nullptr, o);
+        CHECK(r.updated == 1 && r.added + r.removed == 0 && s.tracks()->size() == 2);
+        o.files = {p + "/a/1.flac"};
+        CHECK(s.scan(fake, {}, nullptr, o).removed == 1);
+        s.removeFolder(p + "/b"); // goes with any scan
+        o.files = {};
+        CHECK(s.scan(fake, {}, nullptr, o).removed == 1 && s.tracks()->empty());
+        Library later(root + "/parts.db", false);
+        CHECK(later.folders().size() == 1 && later.tracks()->empty());
+    }
+    {
+        const std::string mounts = "/dev/sda1 / ext4 rw 0 0\nnas:/m /mnt/my\\040music nfs4 rw 0 0\n//nas/x /mnt/smb cifs rw 0 0\ngvfsd-fuse /run/user/1000/gvfs fuse.gvfsd-fuse rw 0 0\n"
+                                   "/dev/sdb1 /mnt/smb/local ext4 rw 0 0\nmergerfs /pool fuse.mergerfs rw 0 0\n";
+        for (auto* yes : {"/mnt/my music", "/mnt/my music/a", "/mnt/smb/b", "/run/user/1000/gvfs/smb-share:server=nas,share=x/y"}) CHECK(onNetwork(yes, mounts));
+        for (auto* no : {"/home/me/Music", "/mnt/smbx", "/mnt/smb/local/a", "/pool/music"}) CHECK(!onNetwork(no, mounts));
+        CHECK(!onNetwork(root));
     }
     { // a database of the first version
         const std::string old = root + "/old.db";

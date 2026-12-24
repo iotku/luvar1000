@@ -30,7 +30,14 @@ file manager. `QT_QPA_PLATFORMTHEME`, if set, decides instead. Files dropped fro
 (needs `gvfs-fuse`) or by KDE (needs `kio-fuse`). GNOME's mounts last until logging out, and the
 player does not make them: tracks from there fail until the share is opened again. For a music
 library, mount the share permanently (`/etc/fstab`). Changes made on a share by other computers are
-found by *Library > Rescan folders*, not at once.
+found at the next start or by *Library > Rescan folders*, not at once.
+
+## Large libraries
+
+The window opens first and the library is read after that. During a long scan, what has been found
+shows up in the album list every now and then. *Preferences > Media Library* can turn off looking for
+changes, at the start as well as while the program runs; *Rescan folders* then finds them. Adding a
+folder scans only that folder, and editing tags reads only the files that were edited.
 
 ## Adding files
 
@@ -133,5 +140,6 @@ only. Scans, tag changes and reading added files run on its thread pool and hand
 events. It tells the player one track ahead what comes next, so gapless playback works while
 playlists, order and queue can still change.
 
-`ui-test speed 50000` times the interface with a large library, `ui-test picture OUT FOLDER` writes
+`ui-test speed 50000` times the interface with a large library, `ui-test scan FOLDER` a scan and
+the starts after it, `ui-test picture OUT FOLDER` writes
 pictures of the windows, and `ui-test wine OUT MUSIC COMPONENT...` tries real components.

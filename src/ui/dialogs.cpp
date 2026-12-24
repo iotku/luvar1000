@@ -430,7 +430,7 @@ QWidget* PreferencesDialog::displayPage() {
 QWidget* PreferencesDialog::libraryPage() {
     auto* page = new QWidget;
     auto* layout = new QVBoxLayout(page);
-    layout->addWidget(new QLabel("Music folders. Changes in them are noticed by themselves."));
+    layout->addWidget(new QLabel("Music folders"));
     auto* list = new QListWidget;
     list->setObjectName("folders");
     for (auto& f : c_->library().folders()) list->addItem(qt(f));
@@ -442,25 +442,38 @@ QWidget* PreferencesDialog::libraryPage() {
     layout->addLayout(row);
     auto* note = new QLabel(QString("%1 tracks").arg(c_->library().tracks()->size()));
     layout->addWidget(note);
+    auto* automatic = new QCheckBox("Look for changes by itself, when the program starts and while it runs");
+    automatic->setObjectName("automatic");
+    automatic->setChecked(c_->automatic());
+    automatic->setToolTip("Without this, new and changed files are found by Library > Rescan folders");
+    layout->addWidget(automatic);
+    auto* hint = new QLabel("Folders on network shares are only looked through at the start, as changes there are not reported to this computer.");
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
     connect(add, &QPushButton::clicked, page, [this, list] {
         const QString f = QFileDialog::getExistingDirectory(this, "Add music folder");
         if (!f.isEmpty() && list->findItems(f, Qt::MatchExactly).isEmpty()) list->addItem(f);
     });
     connect(remove, &QPushButton::clicked, page, [list] { delete list->currentItem(); });
-    connect(scan, &QPushButton::clicked, c_, &Controller::rescan);
+    connect(scan, &QPushButton::clicked, c_, [this] { c_->rescan(); });
     connect(c_, &Controller::scanProgress, note, [this, note](qulonglong done, qulonglong total) {
-        note->setText(total ? QString("Reading %1 of %2 files").arg(done).arg(total) : QString("%1 tracks").arg(c_->library().tracks()->size()));
+        note->setText(done && !total ? QString("Looking for files, %1 so far").arg(done) : total ? QString("Reading %1 of %2 files").arg(done).arg(total) : QString("%1 tracks").arg(c_->library().tracks()->size()));
     });
-    apply_.push_back([this, list] {
+    apply_.push_back([this, list, automatic] {
         std::vector<std::string> now;
         for (int i = 0; i < list->count(); ++i) now.push_back(std8(list->item(i)->text()));
         const auto before = c_->library().folders();
+        const bool wasAutomatic = c_->automatic();
+        c_->settings().setValue("library/automatic", automatic->isChecked());
         bool changed = false;
+        std::vector<std::string> fresh; // as the library writes them
         try {
             for (auto& f : before) if (std::find(now.begin(), now.end(), f) == now.end()) { c_->library().removeFolder(f); changed = true; }
             for (auto& f : now) if (std::find(before.begin(), before.end(), f) == before.end()) { c_->library().addFolder(f); changed = true; }
         } catch (const std::exception& e) { QMessageBox::warning(this, "Media Library", qt(e.what())); }
-        if (changed) { c_->watchFolders(); c_->rescan(); }
+        for (auto& f : c_->library().folders()) if (std::find(before.begin(), before.end(), f) == before.end()) fresh.push_back(f);
+        if (wasAutomatic != c_->automatic()) { c_->watchFolders(); if (c_->automatic()) return c_->rescan(); }
+        if (changed) { c_->watchFolders(); c_->rescan({false, fresh, {}}); }
     });
     return page;
 }
@@ -541,12 +554,26 @@ QWidget* PreferencesDialog::outputPage() {
     auto* dop = new QCheckBox("Send DSD as DoP. Only for devices that support it, others play noise");
     dop->setChecked(c_->settings().value("dop", false).toBool());
     layout->addWidget(dop);
-    apply_.push_back([this, device, dop] {
+    auto* buffer = new QComboBox;
+    buffer->setObjectName("pipewire_buffer");
+    buffer->addItem("Automatic (1024 at 44.1 and 48 kHz)", 0);
+    buffer->addItem("As PipeWire decides", -1);
+    for (int n = 64; n <= 8192; n *= 2) buffer->addItem(QString("%1 samples (%2 ms at 48 kHz)").arg(n).arg(n / 48.0, 0, 'f', n < 480 ? 1 : 0), n);
+    buffer->setCurrentIndex(std::max(0, buffer->findData(c_->settings().value("pipewire_buffer", 0).toInt())));
+    buffer->setToolTip("Larger is safer against dropouts. The whole PipeWire server uses this size while something plays.");
+    auto* sizes = new QHBoxLayout;
+    sizes->addWidget(new QLabel("PipeWire buffer size"));
+    sizes->addWidget(buffer);
+    sizes->addStretch();
+    layout->addLayout(sizes);
+    apply_.push_back([this, device, dop, buffer] {
         c_->settings().setValue("dop", dop->isChecked());
         c_->applyDop();
         const QString now = device->currentItem()->data(0, Qt::UserRole).toString();
-        if (now == c_->settings().value("device").toString()) return;
+        const int size = buffer->currentData().toInt();
+        if (now == c_->settings().value("device").toString() && size == c_->settings().value("pipewire_buffer", 0).toInt()) return;
         c_->settings().setValue("device", now);
+        c_->settings().setValue("pipewire_buffer", size);
         c_->restartOutput();
     });
     return page;

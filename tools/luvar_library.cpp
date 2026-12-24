@@ -41,6 +41,7 @@ void scan(library::Library& l) {
     const auto r = l.scan(library::readTracks, [&](size_t done, size_t total) {
         if (terminal && (done % 20 == 0 || done == total)) std::fprintf(stderr, "\r%zu / %zu files", done, total);
     }, &g_stop);
+    if (r.failedBefore) std::fprintf(stderr, "%zu files could not be read before and have not changed\n", r.failedBefore);
     if (terminal) std::fputs("\r\033[K", stderr);
     for (auto& e : r.errors) std::fprintf(stderr, "skipped %s\n", e.c_str());
     std::printf("%s%zu added, %zu updated, %zu removed, %zu unchanged; %zu tracks\n", g_stop ? "stopped: " : "", r.added, r.updated, r.removed, r.unchanged, l.tracks()->size());

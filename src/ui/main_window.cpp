@@ -145,7 +145,8 @@ MainWindow::MainWindow(Controller* controller)
     connect(c_, &Controller::optionsChanged, this, &MainWindow::showOptions);
     connect(c_, &Controller::message, this, [this](const QString& text) { statusBar()->showMessage(text, 6000); });
     connect(c_, &Controller::scanProgress, this, [this](qulonglong done, qulonglong total) {
-        if (total) statusBar()->showMessage(QString("Media library: %1 of %2 files").arg(done).arg(total), 5000);
+        if (done && !total) statusBar()->showMessage(QString("Media library: looking for files, %1 so far").arg(done), 5000);
+        else if (total) statusBar()->showMessage(QString("Media library: %1 of %2 files").arg(done).arg(total), 5000);
         else statusBar()->clearMessage();
     });
     restoreGeometry(c_->settings().value("window/geometry").toByteArray());

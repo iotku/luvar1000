@@ -13,6 +13,8 @@
 #include "ui/visualisation.h"
 
 #include <QCheckBox>
+#include <QComboBox>
+#include <QDialogButtonBox>
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QElapsedTimer>
@@ -21,6 +23,7 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QPainter>
+#include <QPushButton>
 #include <QSplitter>
 #include <QLabel>
 #include <QLineEdit>
@@ -288,6 +291,16 @@ static void media() {
     PreferencesDialog p(c.get(), &w);
     p.setAttribute(Qt::WA_DeleteOnClose, false);
     CHECK(p.findChild<QTableWidget*>("columns")->rowCount() == 5);
+    CHECK(p.findChild<QComboBox*>("pipewire_buffer")->currentData().toInt() == 0);
+    p.findChild<QComboBox*>("pipewire_buffer")->setCurrentIndex(p.findChild<QComboBox*>("pipewire_buffer")->findData(256));
+    p.findChild<QCheckBox*>("automatic")->setChecked(false);
+    p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+    CHECK(c->settings().value("pipewire_buffer").toInt() == 256 && !c->automatic());
+    wav("music/four.wav", 1); // nobody looks
+    until([] { return false; }, 3000);
+    CHECK(c->library().tracks()->size() == 3 && !c->scanning());
+    c->rescan();
+    CHECK(until([&] { return c->library().tracks()->size() == 4; }));
     auto* devices = p.findChild<QTreeWidget*>("device");
     CHECK(devices->topLevelItemCount() >= 3 && devices->currentItem()->text(2) == "null"); // the one that is set, though not listed
     p.showPage("Output");
@@ -597,7 +610,7 @@ static void places() {
     CHECK(QDir(g_dir->path()).mkpath("run/gvfs/smb-share:server=nas,share=music"));
     CHECK(QFile::copy(wav("net.wav", 1), qt(path("run/gvfs/smb-share:server=nas,share=music/net 1.wav"))));
     qputenv("XDG_RUNTIME_DIR", QByteArray::fromStdString(path("run")));
-    qunsetenv("DBUS_SESSION_BUS_ADDRESS"); // nobody is asked in tests
+    qputenv("DBUS_SESSION_BUS_ADDRESS", "disabled:"); // nobody is asked in tests, nor is a bus started
     auto c = open();
     TrackModel m(c.get(), nullptr);
     m.setItems({}, c->active());
@@ -938,6 +951,34 @@ int main(int argc, char** argv) {
         CHECK(slowly([&] { return c->state() == State::Playing && !c->status().bitPerfect; }));
         lap("playing with all DSPs after a restart");
     }
+    else if (t == "scan") { // ui-test scan FOLDER: adds it, then starts again with it there
+        for (int start = 0; start < 3; ++start) {
+            QElapsedTimer clock, beat;
+            clock.start();
+            auto c = open();
+            const qint64 made = clock.elapsed();
+            MainWindow w(c.get());
+            w.show();
+            QApplication::processEvents();
+            std::printf("start %d: ready in %lld ms, window shown in %lld ms\n", start + 1, made, clock.elapsed());
+            qint64 worst = 0;
+            QTimer pulse;
+            QObject::connect(&pulse, &QTimer::timeout, [&] { worst = std::max(worst, beat.restart()); });
+            beat.start();
+            pulse.start(5);
+            if (!start) { c->library().addFolder(argv[2]); c->watchFolders(); }
+            CHECK(until([&] { return c->libraryLoaded(); }));
+            std::printf("  library loaded after %lld ms\n", clock.elapsed());
+            c->rescan();
+            qint64 first = 0;
+            QObject::connect(c.get(), &Controller::scanProgress, [&](qulonglong, qulonglong total) { if (total && !first) first = clock.elapsed(); });
+            CHECK(until([&] { return !c->scanning(); }, 600000));
+            const qint64 done = clock.elapsed();
+            until([] { return false; }, 1500); // the album list
+            std::printf("  scanned after %lld ms (reading from %lld), %zu tracks, %lld messages, longest hang %lld ms\n", done, first, c->library().tracks()->size(), (long long)c->messages().size(), worst);
+            std::fflush(stdout);
+        }
+    }
     else if (t == "speed") { // ui-test speed COUNT
         const int n = QString(argv[2]).toInt();
         for (int i = 0; i < n; ++i) {
@@ -946,7 +987,8 @@ int main(int argc, char** argv) {
             CHECK(QFile(qt(path(folder + "/" + std::to_string(i) + ".flac"))).open(QIODevice::WriteOnly));
         }
         auto c = open();
-        MainWindow w(c.get());
+        auto window = std::make_unique<MainWindow>(c.get());
+        MainWindow& w = *window;
         w.show();
         QElapsedTimer clock;
         const auto lap = [&](const char* what) { std::printf("%s: %lld ms\n", what, clock.restart()); std::fflush(stdout); };
@@ -962,7 +1004,9 @@ int main(int argc, char** argv) {
         });
         lap("scan");
         emit c->libraryChanged();
-        lap("album list");
+        lap("album list, in the background");
+        CHECK(until([&] { return albums(w)->tree()->topLevelItem(0)->text(0) == QString("All Music (%1)").arg(n); }, 60000));
+        lap("until it shows");
         albums(w)->tree()->selectAll();
         albums(w)->sendToCurrent();
         lap("send everything to the playlist");
@@ -985,6 +1029,19 @@ int main(int argc, char** argv) {
         lap("draw");
         c->save();
         lap("save");
+        window.reset();
+        c.reset();
+        clock.restart();
+        c = open();
+        lap("start again");
+        MainWindow again(c.get());
+        again.show();
+        QApplication::processEvents();
+        lap("window");
+        CHECK(until([&] { return c->libraryLoaded(); }));
+        lap("library loaded");
+        CHECK(until([&] { return albums(again)->tree()->topLevelItem(0)->text(0) == QString("All Music (%1)").arg(n); }, 60000));
+        lap("album list");
     }
     else return 2;
 }

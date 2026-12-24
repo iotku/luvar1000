@@ -21,7 +21,7 @@ int main(int argc, char** argv) {
         ui::MainWindow window(&controller);
         window.show();
         if (!controller.settings().contains("layout")) window.showQuickSetup(); // the first start
-        if (!controller.library().folders().empty()) controller.rescan();
+        if (controller.automatic() && !controller.library().folders().empty()) controller.rescan();
         QStringList files;
         for (auto& a : QApplication::arguments().mid(1)) files.append(a.contains("://") ? a : QFileInfo(a).absoluteFilePath());
         if (!files.isEmpty()) controller.addFiles(files, controller.active(), SIZE_MAX);

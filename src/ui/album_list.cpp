@@ -91,7 +91,9 @@ AlbumList::AlbumList(Controller* controller, QWidget* parent) : QWidget(parent),
     wait->setInterval(200);
     connect(filter_, &QLineEdit::textChanged, wait, qOverload<>(&QTimer::start));
     connect(wait, &QTimer::timeout, this, &AlbumList::rebuild);
+    pool_.setMaxThreadCount(1);
     connect(c_, &Controller::libraryChanged, this, &AlbumList::rebuild);
+    connect(c_, &Controller::libraryGrew, this, &AlbumList::rebuild);
     // Children are made when first shown: a large library has far more tracks than anyone opens.
     connect(tree_, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem* item) {
         if (!item->childCount()) fill(item, *static_cast<const Node*>(item->data(0, Qt::UserRole).value<void*>()));
@@ -104,38 +106,36 @@ AlbumList::AlbumList(Controller* controller, QWidget* parent) : QWidget(parent),
 }
 
 void AlbumList::rebuild() {
-    QStringList open; // stays open
-    const std::function<void(QTreeWidgetItem*, const QString&)> remember = [&](QTreeWidgetItem* item, const QString& path) {
-        for (int i = 0; i < item->childCount(); ++i)
-            if (auto* child = item->child(i); child->isExpanded()) {
-                const QString p = path + QChar(1) + child->data(0, Qt::UserRole + 1).toString();
-                open.append(p);
-                remember(child, p);
-            }
-    };
-    remember(tree_->invisibleRootItem(), "");
-    tree_->clear(); // its items point into top_
-    library_ = c_->library().tracks();
+    const uint64_t version = ++version_;
+    const auto library = c_->library().tracks();
+    const auto work = [library, filter = std8(filter_->text().trimmed()), format = std::string(kViews[view_->currentIndex()].format), folders = c_->library().folders()] { return build(library, filter, format, folders); };
+    if (library->size() < 3000) return show(work()); // takes a moment only
+    pool_.clear();
+    pool_.start([this, work, version] {
+        auto built = std::make_shared<Built>(work());
+        QMetaObject::invokeMethod(this, [this, built, version] { if (version == version_) show(std::move(*built)); });
+    });
+}
+
+AlbumList::Built AlbumList::build(std::shared_ptr<const std::vector<core::Track>> library, const std::string& filter, const std::string& source, const std::vector<std::string>& folders) {
     std::vector<size_t> which;
-    if (const QString text = filter_->text().trimmed(); !text.isEmpty()) {
-        try { which = core::Query(std8(text)).select(*library_, int64_t(time(nullptr))); }
+    if (!filter.empty()) {
+        try { which = core::Query(filter).select(*library, int64_t(time(nullptr))); }
         catch (const core::QueryError&) {} // half typed
         std::sort(which.begin(), which.end());
     } else {
-        which.resize(library_->size());
+        which.resize(library->size());
         for (size_t i = 0; i < which.size(); ++i) which[i] = i;
     }
 
-    const std::string source = kViews[view_->currentIndex()].format;
     const core::TitleFormat format(source), title("%filename_ext%");
-    const auto folders = c_->library().folders();
     // Each name once, then sorted, so that rows compare as numbers.
     std::unordered_map<std::string, uint32_t> ids;
     std::vector<const std::string*> names;
     std::vector<std::pair<std::vector<uint32_t>, uint32_t>> rows; // names, and the track
     rows.reserve(which.size());
     for (const size_t i : which) {
-        const core::Track& t = (*library_)[i];
+        const core::Track& t = (*library)[i];
         std::string text = source.empty() ? t.path : format(t);
         if (source.empty()) {
             for (auto& f : folders) if (t.path.compare(0, f.size() + 1, f + "/") == 0) { text = f.substr(f.rfind('/') + 1) + t.path.substr(f.size()); break; }
@@ -167,9 +167,9 @@ void AlbumList::rebuild() {
         if (a.first.size() != b.first.size()) return a.first.size() < b.first.size();
         return a.second < b.second;
     });
-    top_ = {};
-    top_.children.push_back({"All Music", 0, {}, {}});
-    Node& root = top_.children[0];
+    Node top;
+    top.children.push_back({"All Music", 0, {}, {}});
+    Node& root = top.children[0];
     for (auto& [levels, track] : rows) {
         Node* node = &root;
         for (const uint32_t name : levels) {
@@ -178,7 +178,25 @@ void AlbumList::rebuild() {
         }
         node->tracks.push_back(track);
     }
+    return {std::move(library), std::move(top)};
+}
+
+void AlbumList::show(Built built) {
+    QStringList open; // stays open
+    const std::function<void(QTreeWidgetItem*, const QString&)> remember = [&](QTreeWidgetItem* item, const QString& path) {
+        for (int i = 0; i < item->childCount(); ++i)
+            if (auto* child = item->child(i); child->isExpanded()) {
+                const QString p = path + QChar(1) + child->data(0, Qt::UserRole + 1).toString();
+                open.append(p);
+                remember(child, p);
+            }
+    };
+    remember(tree_->invisibleRootItem(), "");
+    tree_->clear(); // its items point into top_
+    library_ = std::move(built.library);
+    top_ = std::move(built.top);
     fill(tree_->invisibleRootItem(), top_);
+    if (!c_->libraryLoaded()) tree_->topLevelItem(0)->setText(0, "Loading...");
     tree_->topLevelItem(0)->setExpanded(true);
     const std::function<void(QTreeWidgetItem*, const QString&)> restore = [&](QTreeWidgetItem* item, const QString& path) {
         for (int i = 0; i < item->childCount(); ++i) {

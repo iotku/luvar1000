@@ -23,6 +23,7 @@ volatile std::sig_atomic_t g_stop = 0;
     std::fputs("usage: luvar-play [options] FILE...\n"
                "Files may be audio, or cue sheets (.cue or in a file's tags).\n"
                "  -d, --device NAME     where to play; a hw: name gives bit-perfect output.\n"
+               "  --buffer N            samples per PipeWire cycle, -1 to leave that to PipeWire\n"
                "                        Also: pipewire, pipewire:SINK, jack, or any ALSA name\n"
                "  -l, --list-devices    show the devices\n"
                "      --start SECONDS   start position in the first file\n"
@@ -99,6 +100,7 @@ int main(int argc, char** argv) try {
     ReplayGainMode replayGain;
     double start = 0, gain = 0;
     long subsong = 0;
+    int buffer = 0;
     bool dsd = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -109,6 +111,7 @@ int main(int argc, char** argv) try {
             return 0;
         }
         else if (a == "-d" || a == "--device") device = value();
+        else if (a == "--buffer") buffer = std::atoi(value().c_str());
         else if (a == "--start") start = std::atof(value().c_str());
         else if (a == "--track") subsong = std::max(1L, std::atol(value().c_str()));
         else if (a == "--gain") gain = std::atof(value().c_str());
@@ -160,7 +163,7 @@ int main(int argc, char** argv) try {
     }
 
     Player player([&](const Track& t) { return components.handles(t.path) ? components.open(t, dsd) : openNative(t); },
-                  openOutput(device), chain);
+                  openOutput(device, buffer), chain);
     player.setGain(gain);
     player.setReplayGain(replayGain);
     for (int s : {SIGINT, SIGTERM}) std::signal(s, [](int) { g_stop = 1; });

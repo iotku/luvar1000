@@ -39,9 +39,13 @@ public:
 
     // Library
     library::Library& library() { return library_; }
-    void rescan();
-    bool scanning() const { return scanning_; }
-    void watchFolders(); // after they changed
+    struct Scope { bool all = true; std::vector<std::string> folders, files; }; // all, or only these
+    void rescan() { rescan(Scope{}); }
+    void rescan(const Scope& scope);
+    bool scanning() const { return scanning_ || nextScan_; }
+    bool libraryLoaded() const { return loaded_; } // it is read after the windows are shown
+    bool automatic() const { return settings_->value("library/automatic", true).toBool(); } // looks for changes by itself
+    void watchFolders(); // after they or the setting changed; begins with the next scan
     void writeTags(const std::vector<core::Track>& tracks, const std::map<std::string, std::vector<std::string>>& changes);
 
     size_t unread() const { return unread_; } // entries whose tags are still being read
@@ -101,7 +105,8 @@ signals:
     void listsChanged();     // contents, names or which there are
     void activeChanged();
     void libraryChanged();
-    void scanProgress(qulonglong done, qulonglong total); // 0, 0: finished
+    void libraryGrew(); // more of it has been read; files known before are the same
+    void scanProgress(qulonglong done, qulonglong total); // total 0: still looking for files, done so far; 0, 0: finished
     void trackChanged();
     void selectionChanged();
     void componentsChanged();
@@ -127,6 +132,9 @@ private:
     void useOffers(std::vector<components::Offer> offers);
     void startChain();
     std::shared_ptr<components::Decoders> decoders() const { std::lock_guard lock(decodersMutex_); return decoders_; }
+    std::string readers(const std::string& path) const; // for the library
+    void loadLibrary();
+    void scan(const Scope& scope);
     std::unique_ptr<audio::Source> openTrack(const audio::Track& track); // these two in any thread
     std::vector<core::Track> readTracks(const std::string& path);
 
@@ -143,6 +151,7 @@ private:
     int examining_ = 0;
     mutable std::mutex decodersMutex_;
     std::shared_ptr<components::Decoders> decoders_;
+    std::string decoderNames_; // changes when they do
     std::atomic<bool> dop_{false};
     std::vector<components::Dsp> dsps_;
     std::shared_ptr<components::Chain> chain_; // null while there is none
@@ -161,8 +170,12 @@ private:
     double volume_ = 0;
     bool playing_ = false, stopAfter_ = false;
 
-    std::unique_ptr<library::Watcher> watcher_;
-    bool scanning_ = false, scanAgain_ = false;
+    std::shared_ptr<library::Watcher> watcher_;
+    bool watch_ = true;         // to be started with the next scan
+    uint64_t watchVersion_ = 0;
+    bool loaded_ = false, scanning_ = false;
+    std::optional<Scope> nextScan_;
+    const std::string run_;     // different each time the program runs
     std::atomic<bool> quit_{false};
     std::mutex readMutex_;
     std::unordered_map<const core::Track*, std::vector<core::TrackRef>> read_; // to be shown by fill()

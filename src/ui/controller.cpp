@@ -26,14 +26,14 @@ using core::TrackRef;
 using core::Value;
 
 Controller::Controller(const std::string& libraryPath, const std::string& playlistsPath, QSettings* settings)
-    : settings_(settings), library_(libraryPath), store_(playlistsPath), componentStore_((fs::path(libraryPath).parent_path() / "components").string()) {
+    : settings_(settings), library_(libraryPath, false), store_(playlistsPath), componentStore_((fs::path(libraryPath).parent_path() / "components").string()), run_(std::to_string(QDateTime::currentMSecsSinceEpoch())) {
     lists_.load(store_.load());
     if (lists_.all().empty()) lists_.create("Default");
     active_ = settings_->value("playlist").toULongLong();
     if (!lists_.find(active_)) active_ = lists_.all()[0].id;
     lists_.order = core::Order(std::clamp(settings_->value("order", 0).toInt(), 0, 6));
     volume_ = std::clamp(settings_->value("volume", 0).toDouble(), -100.0, 0.0);
-    pool_.setMaxThreadCount(2);
+    pool_.setMaxThreadCount(4);
     componentPool_.setMaxThreadCount(4);
     dop_ = settings_->value("dop", false).toBool();
     loadComponents();
@@ -41,8 +41,7 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     save_.setSingleShot(true);
     save_.setInterval(3000);
     connect(&save_, &QTimer::timeout, this, &Controller::save);
-    lists_.refresh(library_.tracks(), int64_t(time(nullptr)));
-    watchFolders();
+    loadLibrary();
     fill_.setSingleShot(true);
     connect(&fill_, &QTimer::timeout, this, &Controller::fill);
     readPool_.setMaxThreadCount(8);
@@ -194,7 +193,14 @@ void Controller::read(const std::vector<Unread>& tracks) {
             QString problem;
             try { for (auto& t : readTracks(u.track->path)) found.push_back(std::make_shared<const Track>(std::move(t))); }
             catch (const std::exception& e) { problem = qt(e.what()); }
-            if (found.empty() && u.keep) found.push_back(u.track);
+            if (found.empty() && u.keep) {
+                Track t = *u.track;
+                if (std::error_code error; library::isReadable(t.path)) { // not to be tried again at each start
+                    t.size = int64_t(fs::file_size(t.path, error));
+                    t.modified = std::max<int64_t>(1, QFileInfo(qt(t.path)).lastModified().toSecsSinceEpoch());
+                }
+                found.push_back(std::make_shared<const Track>(std::move(t)));
+            }
             std::lock_guard lock(readMutex_);
             if (!problem.isEmpty() && !u.keep) readProblems_.append(problem);
             read_.emplace(u.track.get(), std::move(found));
@@ -227,38 +233,93 @@ void Controller::fill() {
 
 // Library
 
-void Controller::watchFolders() {
-    watcher_.reset();
-    const auto folders = library_.folders();
-    if (folders.empty()) return;
-    try {
-        watcher_ = std::make_unique<library::Watcher>(folders, [this] { QMetaObject::invokeMethod(this, &Controller::rescan); });
-        if (!watcher_->complete()) report("Too many folders to watch them all; raise fs.inotify.max_user_watches");
-    } catch (const std::exception& e) { report(qt(e.what())); }
+void Controller::loadLibrary() {
+    later([this] {
+        QString problem;
+        try { library_.load(); }
+        catch (const std::exception& e) { problem = qt(e.what()); }
+        QMetaObject::invokeMethod(this, [this, problem] {
+            if (!problem.isEmpty()) report("Cannot read the library: " + problem);
+            loaded_ = true;
+            if (problem.isEmpty()) lists_.refresh(library_.tracks(), int64_t(time(nullptr)));
+            emit libraryGrew();
+            emit listsChanged();
+            if (nextScan_) scan(*std::exchange(nextScan_, {}));
+        });
+    });
 }
 
-void Controller::rescan() {
-    if (scanning_) { scanAgain_ = true; return; }
+void Controller::watchFolders() {
+    ++watchVersion_;
+    watcher_.reset();
+    watch_ = true;
+}
+
+std::string Controller::readers(const std::string& path) const {
+    if (library::isNativeAudioFile(path)) return APP_VERSION;
+    std::lock_guard lock(decodersMutex_);
+    return run_ + decoderNames_; // a component may fail for reasons that pass
+}
+
+void Controller::rescan(const Scope& scope) {
+    if (loaded_ && !scanning_) return scan(scope);
+    if (!nextScan_) { nextScan_ = scope; return; }
+    nextScan_->all |= scope.all;
+    nextScan_->folders.insert(nextScan_->folders.end(), scope.folders.begin(), scope.folders.end());
+    nextScan_->files.insert(nextScan_->files.end(), scope.files.begin(), scope.files.end());
+}
+
+void Controller::scan(const Scope& scope) {
     scanning_ = true;
-    later([this] {
+    const bool watch = std::exchange(watch_, false) && automatic();
+    later([this, scope, watch, version = watchVersion_] {
+        if (watch) { // before the scan, so that nothing falls between
+            std::vector<std::string> local; // the system does not tell of changes that others make on a network
+            for (auto& f : library_.folders()) if (!library::onNetwork(f)) local.push_back(f);
+            std::shared_ptr<library::Watcher> watcher;
+            QString problem;
+            try {
+                if (!local.empty()) watcher = std::make_shared<library::Watcher>(local, [this, local] { QMetaObject::invokeMethod(this, [this, local] { rescan({false, local, {}}); }); }, 2000, &quit_);
+                if (watcher && !watcher->complete()) problem = "Too many folders to watch them all; raise fs.inotify.max_user_watches";
+            } catch (const std::exception& e) { problem = qt(e.what()); }
+            QMetaObject::invokeMethod(this, [this, watcher = std::move(watcher), problem, version] {
+                if (!problem.isEmpty()) report(problem);
+                if (version == watchVersion_) watcher_ = watcher;
+            });
+        }
+        std::atomic<qint64> told{0};
+        const auto due = [&told] { // a few times a second
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            qint64 last = told;
+            return now - last > 200 && told.compare_exchange_strong(last, now);
+        };
+        library::ScanOptions options;
+        options.all = scope.all;
+        options.folders = scope.folders;
+        options.files = scope.files;
+        options.readers = [this](const std::string& path) { return readers(path); };
+        options.looking = [&](size_t found) { if (due()) QMetaObject::invokeMethod(this, [this, found] { emit scanProgress(found, 0); }); };
+        options.partly = [this] { QMetaObject::invokeMethod(this, [this] { emit libraryGrew(); }); };
         library::ScanResult r;
         QString problem;
         try {
-            r = library_.scan([this](const std::string& path) { return readTracks(path); }, [this](size_t done, size_t total) {
-                if (done % 25 == 0) QMetaObject::invokeMethod(this, [this, done, total] { emit scanProgress(done, total); });
-            }, &quit_);
+            r = library_.scan([this](const std::string& path) { return readTracks(path); }, [&](size_t done, size_t total) {
+                if (due()) QMetaObject::invokeMethod(this, [this, done, total] { emit scanProgress(done, total); });
+            }, &quit_, options);
         } catch (const std::exception& e) { problem = qt(e.what()); }
         QMetaObject::invokeMethod(this, [this, r, problem] {
             scanning_ = false;
             if (!problem.isEmpty()) report(problem);
-            for (auto& e : r.errors) report("Skipped " + qt(e));
+            constexpr size_t kShown = 50;
+            for (size_t i = 0; i < std::min(kShown, r.errors.size()); ++i) report("Skipped " + qt(r.errors[i]));
+            if (r.errors.size() > kShown) report(QString("Skipped %1 more files").arg(r.errors.size() - kShown));
             emit scanProgress(0, 0);
             if (r.added || r.updated || r.removed) {
                 lists_.refresh(library_.tracks(), int64_t(time(nullptr)));
                 emit libraryChanged();
                 edited();
             }
-            if (std::exchange(scanAgain_, false)) rescan();
+            if (nextScan_) scan(*std::exchange(nextScan_, {}));
         });
     });
 }
@@ -276,11 +337,11 @@ void Controller::writeTags(const std::vector<Track>& tracks, const std::map<std:
                 for (auto& again : readTracks(t.path)) { again.added = t.added; fresh.push_back(std::move(again)); }
             } catch (const std::exception& e) { problems.append(qt(e.what())); }
         }
-        QMetaObject::invokeMethod(this, [this, fresh, problems] {
+        QMetaObject::invokeMethod(this, [this, fresh, problems, done] {
             for (auto& p : problems) report(p);
             lists_.update(fresh);
             edited();
-            if (!library_.folders().empty()) rescan();
+            rescan({false, {}, {done.begin(), done.end()}});
         });
     });
 }
@@ -291,7 +352,10 @@ void Controller::filesMoved(const std::map<std::string, std::string>& paths) {
     later([this, paths] {
         try { if (!paths.empty()) library_.moved(paths); }
         catch (const std::exception& e) { QMetaObject::invokeMethod(this, [this, text = qt(e.what())] { report(text); }); }
-        QMetaObject::invokeMethod(this, [this] { if (!library_.folders().empty()) rescan(); });
+        QMetaObject::invokeMethod(this, [this] {
+            if (automatic() && !library_.folders().empty()) rescan();
+            else emit libraryChanged();
+        });
     });
 }
 
@@ -351,14 +415,17 @@ void Controller::useOffers(std::vector<components::Offer> offers) {
     auto fresh = std::make_shared<components::Decoders>(offers_);
     const auto before = decoders() ? decoders()->extensions() : std::vector<std::string>{};
     const auto now = fresh->extensions();
-    { std::lock_guard lock(decodersMutex_); std::swap(decoders_, fresh); }
+    const bool first = !decoders();
+    std::string names;
+    for (auto& o : offers_) names += o.component.path + " " + std::to_string(stamp(o.component)) + "\n";
+    { std::lock_guard lock(decodersMutex_); std::swap(decoders_, fresh); decoderNames_ = names; }
     if (fresh) componentPool_.start([old = std::move(fresh)]() mutable { old.reset(); }); // may take a while
     library::setMoreAudioFiles(now);
     dsps_ = readDsps(writeDsps(dsps_)); // finds the components again
     startChain();
     emit componentsChanged();
     emit dspsChanged();
-    if (now != before && !library_.folders().empty()) QMetaObject::invokeMethod(this, &Controller::rescan, Qt::QueuedConnection);
+    if (!first && now != before && automatic() && !library_.folders().empty()) QMetaObject::invokeMethod(this, [this] { rescan(); }, Qt::QueuedConnection);
 }
 
 void Controller::installComponents(const QStringList& files) {
@@ -502,7 +569,7 @@ core::TrackRef Controller::viewed() const {
 audio::Player* Controller::player() {
     if (!player_) {
         try {
-            player_ = std::make_unique<audio::Player>([this](const audio::Track& t) { return openTrack(t); }, audio::openOutput(std8(settings_->value("device").toString())), chain_);
+            player_ = std::make_unique<audio::Player>([this](const audio::Track& t) { return openTrack(t); }, audio::openOutput(std8(settings_->value("device").toString()), settings_->value("pipewire_buffer", 0).toInt()), chain_);
         } catch (const std::exception& e) { report("Cannot open the output: " + qt(e.what())); return nullptr; }
         errors_ = 0;
         player_->setGain(volume_);

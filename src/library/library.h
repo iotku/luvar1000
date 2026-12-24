@@ -19,11 +19,21 @@ struct Error : std::runtime_error { using std::runtime_error::runtime_error; };
 using Reader = std::function<std::vector<core::Track>(const std::string& path)>;
 std::vector<core::Track> readTracks(const std::string& path); // tags and length, through FFmpeg
 
-struct ScanResult { size_t added = 0, updated = 0, removed = 0, unchanged = 0; std::vector<std::string> errors; };
+struct ScanResult { size_t added = 0, updated = 0, removed = 0, unchanged = 0, failedBefore = 0; std::vector<std::string> errors; };
+
+struct ScanOptions {
+    bool all = true;                         // every folder; otherwise these folders and files of the library
+    std::vector<std::string> folders, files;
+    // Names what would read a file. Those that could not be read are tried again once they or this change.
+    std::function<std::string(const std::string& path)> readers;
+    std::function<void(size_t)> looking;     // files found so far, from several threads
+    std::function<void()> partly;            // tracks() has some of the new ones, during a long scan
+};
 
 class Library {
 public:
-    explicit Library(const std::string& databasePath); // created if missing; ":memory:" keeps it in memory
+    // Created if missing; ":memory:" keeps it in memory. Without load, tracks() is empty until load().
+    explicit Library(const std::string& databasePath, bool load = true);
     ~Library();
     Library(const Library&) = delete;
     Library& operator=(const Library&) = delete;
@@ -34,9 +44,11 @@ public:
     void addFolder(const std::string& path);
     void removeFolder(const std::string& path); // its tracks go at the next scan
 
+    void load(); // reads the database, which takes a while if there is much in it
+
     // Reads new and changed files, and forgets those that are gone. Tracks in a folder that is itself
     // missing, such as an unplugged drive, are kept. progress(done, total) comes from this thread.
-    ScanResult scan(const Reader& reader, const std::function<void(size_t, size_t)>& progress = {}, const std::atomic<bool>* cancel = nullptr);
+    ScanResult scan(const Reader& reader, const std::function<void(size_t, size_t)>& progress = {}, const std::atomic<bool>* cancel = nullptr, const ScanOptions& options = {});
 
     // Files that were moved, by old path. They keep the date they were added.
     void moved(const std::map<std::string, std::string>& paths);
@@ -45,12 +57,21 @@ public:
     std::shared_ptr<const std::vector<core::Track>> tracks() const;
 
 private:
-    void load();
+    void read();       // the tracks; these two with database_ locked
+    void readFolders();
     sqlite3* db_ = nullptr;
-    mutable std::mutex mutex_; // guards the database and the snapshot
+    std::mutex database_;      // first, if both are needed
+    mutable std::mutex mutex_; // guards what is below, and is never held for long
     std::mutex scanning_;      // one scan at a time
-    std::shared_ptr<const std::vector<core::Track>> tracks_;
+    std::vector<std::string> folders_;
+    std::shared_ptr<const std::vector<core::Track>> tracks_ = std::make_shared<const std::vector<core::Track>>();
 };
+
+// Whether a folder is on another computer. Changes made there are not noticed. mounts: as in /proc/self/mounts
+bool onNetwork(const std::string& path);
+bool onNetwork(const std::string& path, const std::string& mounts);
+
+bool isReadable(const std::string& path); // whether its contents can be had at all, whatever they are
 
 bool isAudioFile(const std::string& path); // by extension
 bool isNativeAudioFile(const std::string& path); // without components

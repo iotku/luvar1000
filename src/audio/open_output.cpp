@@ -7,11 +7,11 @@
 namespace lv::audio {
 
 #ifdef HAVE_PIPEWIRE
-std::unique_ptr<Output> openPipewire(const std::string& target);
+std::unique_ptr<Output> openPipewire(const std::string& target, int buffer);
 std::vector<Device> listPipewireDevices();
 bool pipewireRuns();
 #else
-static std::unique_ptr<Output> openPipewire(const std::string&) { throw Error("built without PipeWire"); }
+static std::unique_ptr<Output> openPipewire(const std::string&, int) { throw Error("built without PipeWire"); }
 static std::vector<Device> listPipewireDevices() { return {}; }
 static bool pipewireRuns() { return false; }
 #endif
@@ -45,12 +45,12 @@ public:
 };
 } // namespace
 
-std::unique_ptr<Output> openOutput(const std::string& device) {
-    if (device.empty()) return pipewireRuns() ? openPipewire("") : openAlsa("default");
+std::unique_ptr<Output> openOutput(const std::string& device, int buffer) {
+    if (device.empty()) return pipewireRuns() ? openPipewire("", buffer) : openAlsa("default");
     if (device == "null") return std::make_unique<NullOutput>();
     if (device == "jack") return openJack();
-    if (device == "pipewire") return openPipewire("");
-    if (device.rfind("pipewire:", 0) == 0) return openPipewire(device.substr(9));
+    if (device == "pipewire") return openPipewire("", buffer);
+    if (device.rfind("pipewire:", 0) == 0) return openPipewire(device.substr(9), buffer);
     return openAlsa(device);
 }
 
