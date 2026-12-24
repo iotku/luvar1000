@@ -238,4 +238,13 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
     return result;
 }
 
+void Library::moved(const std::map<std::string, std::string>& paths) {
+    std::lock_guard lock(mutex_);
+    Transaction t(db_);
+    Statement file(db_, "UPDATE OR REPLACE tracks SET path = ? WHERE path = ?"), audio(db_, "UPDATE tracks SET audio = ? WHERE audio = ?");
+    for (auto& [from, to] : paths) { file.run(to, from); audio.run(to, from); }
+    t.commit();
+    load();
+}
+
 } // namespace lv::library

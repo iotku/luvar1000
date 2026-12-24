@@ -11,6 +11,7 @@ foobar2000 or its author. That name is used here only to state compatibility.
 - `src/core/` title formatting, searches and playlists, described in `docs/titleformat.md`,
   `docs/query.md` and `docs/playlists.md`
 - `src/library/` the music library, described in `docs/library.md`
+- `src/convert/` the converter, described in `docs/converter.md`
 - `src/audio/` decoding, gapless playback and output, described in `docs/audio.md`
 - `worker/` the Windows side, a separate CMake project
 - `docs/bridge-protocol.md` wire format, `docs/bridge-findings.md` test results
@@ -49,9 +50,11 @@ Play something:
     build/luvar-play -d hw:CARD=DAC,DEV=0 --worker "wine worker/build/x64/luvar-worker64.exe" --decoder component.dll --dsd song.dsf
     build/luvar-play album.cue                           # --track N for one of its tracks
     build/luvar-play --replaygain album *.flac
+    build/luvar-convert -f opus -o ~/Phone -p '%artist%/%album%/%tracknumber%. %title%' album.cue *.flac
     build/luvar-library add ~/Music                      # then: scan, search, folders, remove
     build/luvar-library search 'artist HAS bach SORT BY %date%'
     build/luvar-library tag artist='New name' song.flac    # and: tags song.flac
+    build/luvar-library move ~/Music '%album artist%/%album%/%tracknumber%. %title%' 'genre IS jazz'   # shows; --go does it
     build/luvar-library play 'genre IS jazz' | xargs -o -d '\n' build/luvar-play
 
 `--dsd` sends DSD as DoP. Use it only with a DAC that supports DoP; others play it as noise.

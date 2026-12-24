@@ -1,15 +1,25 @@
 #include "tag_file.h"
 #include "core/text.h"
 
+#include <taglib/aifffile.h>
 #include <taglib/apefile.h>
+#include <taglib/apetag.h>
 #include <taglib/asffile.h>
+#include <taglib/attachedpictureframe.h>
 #include <taglib/fileref.h>
 #include <taglib/flacfile.h>
+#include <taglib/id3v2tag.h>
 #include <taglib/mp4file.h>
+#if __has_include(<taglib/mp4itemfactory.h>)
+#include <taglib/mp4itemfactory.h>
+#define TAGLIB_FILLS_TABLES
+#endif
 #include <taglib/mpcfile.h>
+#include <taglib/mpegfile.h>
 #include <taglib/tpropertymap.h>
 #include <taglib/trueaudiofile.h>
 #include <taglib/vorbisfile.h>
+#include <taglib/wavfile.h>
 #include <taglib/wavpackfile.h>
 
 #include <algorithm>
@@ -41,6 +51,21 @@ const std::map<std::string, std::vector<std::string>> kNames = {
     {"albumsortorder", {"ALBUMSORT", "ALBUMSORTORDER"}},
     {"titlesortorder", {"TITLESORT", "TITLESORTORDER"}},
     {"albumartistsortorder", {"ALBUMARTISTSORT", "ALBUMARTISTSORTORDER"}}};
+
+// TagLib 2 fills its tables of MP4 names when they are first used, without a lock, so two threads
+// doing that at once could crash. Call this before opening files.
+void prepare() {
+#ifdef TAGLIB_FILLS_TABLES
+    static const bool done = [] {
+        const auto* factory = TagLib::MP4::ItemFactory::instance();
+        factory->propertyKeyForName("\251nam");
+        factory->nameForPropertyKey("TITLE");
+        factory->itemFromProperty("TITLE", TagLib::StringList("x"));
+        return true;
+    }();
+    (void)done;
+#endif
+}
 
 TagLib::String str(const std::string& s) { return {core::encode(core::decode(s)), TagLib::String::UTF8}; }
 
@@ -146,6 +171,7 @@ constexpr Pair kPairs[] = {{"tracknumber", "totaltracks"}, {"discnumber", "total
 std::string firstOf(const std::vector<std::string>& v) { return v.empty() ? "" : v[0]; }
 
 void edit(const std::string& file, const std::string& shown, TagChanges changes) {
+    prepare();
     TagLib::FileRef ref(file.c_str(), false);
     if (ref.isNull()) throw Error("cannot write tags to this kind of file: " + shown);
     if (hiddenTags(ref.file(), file)) throw Error("cannot change APE tags in a TTA file: " + shown);
@@ -189,6 +215,7 @@ void edit(const std::string& file, const std::string& shown, TagChanges changes)
 } // namespace
 
 std::optional<Tags> readTags(const std::string& path) {
+    prepare();
     const TagLib::FileRef ref(path.c_str(), false);
     if (ref.isNull() || hiddenTags(ref.file(), path)) return std::nullopt;
     Tags out;
@@ -218,9 +245,10 @@ std::optional<Tags> readTags(const std::string& path) {
     return out;
 }
 
-void writeTags(const std::string& path, const TagChanges& changes) {
+void writeTags(const std::string& path, const TagChanges& changes, bool direct) {
     for (auto& [name, values] : changes)
         if (name.empty() || core::lower(name) != name) throw Error("not a field name: \"" + name + "\"");
+    if (direct) { edit(path, path, changes); return; }
     std::error_code error;
     const std::string real = fs::canonical(path, error); // through links
     struct stat s{};
@@ -248,6 +276,103 @@ void writeTags(const std::string& path, const TagChanges& changes) {
         unlink(copy.c_str());
         throw;
     }
+}
+
+namespace {
+
+using Picture = TagLib::FLAC::Picture; // also ID3v2's kinds of picture, by the same numbers
+
+TagLib::ID3v2::Tag* id3(TagLib::File* f) {
+    if (auto* x = dynamic_cast<TagLib::MPEG::File*>(f)) return x->ID3v2Tag(true);
+    if (auto* x = dynamic_cast<TagLib::RIFF::WAV::File*>(f)) return x->ID3v2Tag();
+    if (auto* x = dynamic_cast<TagLib::RIFF::AIFF::File*>(f)) return x->tag();
+    return nullptr;
+}
+TagLib::APE::Tag* ape(TagLib::File* f, bool create) {
+    if (auto* x = dynamic_cast<TagLib::WavPack::File*>(f)) return x->APETag(create);
+    if (auto* x = dynamic_cast<TagLib::APE::File*>(f)) return x->APETag(create);
+    if (auto* x = dynamic_cast<TagLib::MPC::File*>(f)) return x->APETag(create);
+    return nullptr;
+}
+TagLib::Ogg::XiphComment* xiph(TagLib::File* f) {
+    return dynamic_cast<TagLib::Ogg::File*>(f) ? dynamic_cast<TagLib::Ogg::XiphComment*>(f->tag()) : nullptr;
+}
+
+std::string mimeOf(const TagLib::ByteVector& d) {
+    return d.startsWith("\x89PNG") ? "image/png" : d.startsWith("GIF8") ? "image/gif" : d.startsWith("BM") ? "image/bmp" : "image/jpeg";
+}
+std::unique_ptr<Picture> picture(const TagLib::ByteVector& data, int type, const TagLib::String& description, const std::string& mime = "") {
+    auto p = std::make_unique<Picture>();
+    p->setData(data);
+    p->setType(Picture::Type(type));
+    p->setDescription(description);
+    p->setMimeType(str(mime.find('/') == mime.npos ? mimeOf(data) : mime));
+    return p;
+}
+
+std::vector<std::unique_ptr<Picture>> pictures(TagLib::File* f) {
+    std::vector<std::unique_ptr<Picture>> out;
+    TagLib::List<Picture*> list;
+    if (auto* x = dynamic_cast<TagLib::FLAC::File*>(f)) list = x->pictureList();
+    else if (auto* c = xiph(f)) list = c->pictureList();
+    for (auto* p : list) out.push_back(picture(p->data(), p->type(), p->description(), p->mimeType().to8Bit(true)));
+    if (auto* t = id3(f)) {
+        const auto frames = t->frameList("APIC");
+        for (auto* frame : frames)
+            if (auto* p = dynamic_cast<TagLib::ID3v2::AttachedPictureFrame*>(frame)) out.push_back(picture(p->picture(), int(p->type()), p->description(), p->mimeType().to8Bit(true)));
+    }
+    if (auto* x = dynamic_cast<TagLib::MP4::File*>(f)) {
+        const auto covers = x->tag()->item("covr").toCoverArtList();
+        for (auto& c : covers) out.push_back(picture(c.data(), Picture::FrontCover, {}));
+    }
+    if (auto* t = ape(f, false))
+        for (const char* key : {"COVER ART (FRONT)", "COVER ART (BACK)"}) {
+            const auto item = t->itemListMap().find(key);
+            if (item == t->itemListMap().end()) continue;
+            const TagLib::ByteVector data = item->second.binaryData(); // a file name, a zero, the picture
+            const int zero = data.find('\0');
+            if (zero >= 0) out.push_back(picture(data.mid(unsigned(zero) + 1), key[11] == 'F' ? Picture::FrontCover : Picture::BackCover, {}));
+        }
+    return out;
+}
+
+} // namespace
+
+void copyPictures(const std::string& from, const std::string& to) {
+    prepare();
+    const TagLib::FileRef in(from.c_str(), false);
+    if (in.isNull()) return;
+    const auto all = pictures(in.file());
+    if (all.empty()) return;
+    TagLib::FileRef out(to.c_str(), false);
+    if (out.isNull()) throw Error("cannot write to " + to);
+    TagLib::File* f = out.file();
+    TagLib::MP4::CoverArtList covers;
+    for (auto& p : all) {
+        const std::string mime = p->mimeType().to8Bit(true);
+        if (auto* x = dynamic_cast<TagLib::FLAC::File*>(f)) x->addPicture(new Picture(p->render())); // takes it over
+        else if (auto* c = xiph(f)) c->addPicture(new Picture(p->render()));
+        else if (auto* t = id3(f)) {
+            auto* frame = new TagLib::ID3v2::AttachedPictureFrame;
+            frame->setPicture(p->data());
+            frame->setType(TagLib::ID3v2::AttachedPictureFrame::Type(p->type()));
+            frame->setDescription(p->description());
+            frame->setMimeType(p->mimeType());
+            t->addFrame(frame); // takes it over
+        } else if (dynamic_cast<TagLib::MP4::File*>(f)) {
+            using Art = TagLib::MP4::CoverArt;
+            covers.append(Art(mime == "image/png" ? Art::PNG : mime == "image/gif" ? Art::GIF : mime == "image/bmp" ? Art::BMP : Art::JPEG, p->data()));
+        } else if (auto* a = ape(f, true)) {
+            if (p->type() != Picture::FrontCover && p->type() != Picture::BackCover && all.size() > 1) continue; // no agreed name
+            const bool back = p->type() == Picture::BackCover;
+            TagLib::ByteVector data(mime == "image/png" ? "cover.png" : "cover.jpg");
+            data.append('\0');
+            data.append(p->data());
+            a->setData(back ? "Cover Art (Back)" : "Cover Art (Front)", data);
+        }
+    }
+    if (auto* x = dynamic_cast<TagLib::MP4::File*>(f)) x->tag()->setItem("covr", covers);
+    if (!out.save()) throw Error("cannot write to " + to);
 }
 
 } // namespace lv::library

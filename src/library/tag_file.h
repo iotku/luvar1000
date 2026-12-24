@@ -12,6 +12,11 @@ std::optional<Tags> readTags(const std::string& path); // nothing if TagLib does
 // as pictures, stays. The change is made to a copy that then takes the file's place, so a crash or a
 // full disk cannot damage the file. Throws Error, leaving the file as it was.
 using TagChanges = std::map<std::string, std::vector<std::string>>;
-void writeTags(const std::string& path, const TagChanges& changes);
+// direct: change the file itself, for one that is still being made.
+void writeTags(const std::string& path, const TagChanges& changes, bool direct = false);
+
+// Adds the pictures in one file to another, which is still being made. Does nothing for formats
+// that hold none.
+void copyPictures(const std::string& from, const std::string& to);
 
 } // namespace lv::library

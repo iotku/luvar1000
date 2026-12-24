@@ -253,6 +253,29 @@ void Playlists::refresh(const std::shared_ptr<const std::vector<Track>>& library
     }
 }
 
+void Playlists::moved(const std::map<std::string, std::string>& paths) {
+    const auto follow = [&](std::vector<Item>& items) {
+        bool changed = false;
+        for (auto& item : items) {
+            const auto file = paths.find(item.track->path), sheet = paths.find(item.track->sheet);
+            if (file == paths.end() && sheet == paths.end()) continue;
+            Track t = *item.track;
+            if (file != paths.end()) t.path = file->second;
+            if (sheet != paths.end()) t.sheet = sheet->second;
+            item.track = std::make_shared<const Track>(std::move(t));
+            changed = true;
+        }
+        return changed;
+    };
+    for (auto& p : lists_) if (follow(p.items)) p.revision = nextRevision_++;
+    for (auto& [p, at] : removed_) follow(p.items);
+    for (auto& [id, h] : history_) for (auto* steps : {&h.undo, &h.redo}) for (auto& items : *steps) follow(items);
+    for (auto& q : queue_) {
+        std::vector<Item> one{{0, q.track}};
+        if (follow(one)) q.track = one[0].track;
+    }
+}
+
 // Playback
 
 bool Playlists::enqueue(uint64_t list, size_t index) {

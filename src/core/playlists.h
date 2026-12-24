@@ -53,6 +53,8 @@ public:
     // Updates tracks from the library, and the contents of autoplaylists.
     void refresh(const std::shared_ptr<const std::vector<Track>>& library, int64_t now);
 
+    void moved(const std::map<std::string, std::string>& paths); // files, by old path
+
     // The queue is played before anything else.
     struct Queued { uint64_t list, item; TrackRef track; };
     bool enqueue(uint64_t list, size_t index);

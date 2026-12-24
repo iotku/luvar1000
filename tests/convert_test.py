@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Converts real files and checks the results with FFmpeg's own programs.
+
+usage: convert_test.py path/to/luvar-convert path/to/luvar-library
+"""
+import array, math, os, pathlib, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+CONVERT, LIBRARY = map(os.path.abspath, sys.argv[1:3])
+LOSSLESS = {"flac": "flac", "wav": "wav", "wavpack": "wv", "alac": "m4a"}
+LOSSY = {"mp3": "mp3", "opus": "opus", "vorbis": "ogg", "aac": "m4a"}
+failures = []
+
+def run(*args, ok=True, binary=False):
+    r = subprocess.run([str(a) for a in args], capture_output=True, text=not binary)
+    if ok and r.returncode:
+        raise RuntimeError(f"{r.stderr} from {args}")
+    return r
+
+def ffmpeg(*args, **kw):
+    return run("ffmpeg", "-v", "error", "-nostdin", "-y", *args, **kw).stdout
+
+def check(name, condition, detail=""):
+    if not condition:
+        failures.append(name)
+        print(f"FAILED {name} {detail}")
+
+def pcm(path, form="s32le"):
+    return ffmpeg("-i", path, "-map", "0:a", "-f", form, "-", binary=True)
+
+def floats(path):
+    return array.array("f", pcm(path, "f32le"))
+
+def probe(path, what):
+    return run("ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", f"stream={what}", "-of", "csv=p=0", path).stdout.strip(" ,\n")
+
+def tags(path):
+    out = {}
+    for line in run(LIBRARY, "tags", path).stdout.splitlines():
+        name, _, value = line.partition("=")
+        out.setdefault(name, []).append(value)
+    return out
+
+def pictures(path):
+    r = run("ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=codec_name", "-of", "csv=p=0", path)
+    return r.stdout.split()
+
+def loudness(samples):
+    return 10 * math.log10(sum(s * s for s in samples) / len(samples) + 1e-20)
+
+def make(d):
+    tone = "0.3*sin(2*PI*441*t)+0.1*sin(2*PI*3001*t)"
+    ffmpeg("-f", "lavfi", "-i", "color=red:s=16x16", "-frames:v", "1", d / "cover.png")
+    noise = f"{tone}+0.05*(random(0)-0.5)"
+    ffmpeg("-f", "lavfi", "-i", f"aevalsrc={noise}|0.2*sin(2*PI*700*t):d=1.3:s=44100", "-i", d / "cover.png", "-map", "0:a", "-map", "1:v",
+           "-disposition:v", "attached_pic", "-sample_fmt", "s16", d / "cd.flac")
+    run(LIBRARY, "tag", "title=Título", "artist=A/B", "artist=Two", "album=Al", "tracknumber=3", "totaltracks=9", "date=1999",
+        "replaygain_track_gain=-6.02 dB", "own field=x", d / "cd.flac")
+    ffmpeg("-f", "lavfi", "-i", f"aevalsrc={noise}:d=0.7:s=96000", "-c:a", "pcm_s24le", d / "mono24.wav")
+    ffmpeg("-f", "lavfi", "-i", f"aevalsrc={noise}:d=0.5:s=48000", "-c:a", "pcm_s32le", d / "int32.wav")
+    ffmpeg("-f", "lavfi", "-i", f"aevalsrc={noise}:d=0.5:s=48000", "-c:a", "pcm_f32le", d / "float.wav")
+    ffmpeg("-f", "lavfi", "-i", "aevalsrc=" + "|".join(f"{a}*sin(2*PI*{f}*t)" for a, f in ((.4, 440), (.2, 440), (.1, 440), (.3, 50), (.05, 440), (.025, 440)))
+           + ":c=5.1:d=1:s=48000", "-c:a", "pcm_s16le", d / "surround.wav")
+
+def lossless_test(d, form):
+    ext, out = LOSSLESS[form], d / form
+    run(CONVERT, "-f", form, "-o", out, d / "cd.flac", d / "mono24.wav", d / "int32.wav", d / "float.wav", d / "surround.wav")
+    for name, source, bits in (("cd", "cd.flac", 16), ("mono24", "mono24.wav", 24), ("surround", "surround.wav", 16)):
+        made = out / f"{name}.{ext}"
+        check(f"{form}: {name} is identical", pcm(made) == pcm(d / source))
+        real = probe(made, "bits_per_sample" if form == "wav" else "bits_per_raw_sample")
+        check(f"{form}: {name} has {bits} bits", real == str(bits), real)
+    if form in ("wav", "wavpack"):
+        check(f"{form}: int32 is identical", pcm(out / f"int32.{ext}") == pcm(d / "int32.wav"))
+    if form == "wav":
+        check("wav: float is identical", pcm(out / "float.wav", "f32le") == pcm(d / "float.wav", "f32le"))
+    else:
+        a, b = floats(out / f"float.{ext}"), floats(d / "float.wav")
+        check(f"{form}: float is dithered to 24 bits", len(a) == len(b) and max(abs(x - y) for x, y in zip(a, b)) < 4 / 2**23)
+    tag_test(form, out / f"cd.{ext}")
+
+def tag_test(form, made):
+    got = tags(made)
+    want = {"title": ["Título"], "artist": ["A/B", "Two"], "album": ["Al"], "tracknumber": ["3"], "totaltracks": ["9"], "date": ["1999"],
+            "replaygain_track_gain": ["-6.02 dB"], "own field": ["x"]}
+    for name, value in want.items():
+        check(f"{form}: tag {name}", got.get(name) == value, got.get(name))
+    if form not in ("wav", "wavpack", "opus", "vorbis"):  # FFmpeg shows no pictures for the first two
+        check(f"{form}: picture", pictures(made) == ["png"], pictures(made))
+
+def lossy_test(d, form):
+    ext, out = LOSSY[form], d / form
+    run(CONVERT, "-f", form, "-o", out, d / "cd.flac", d / "surround.wav" if form != "mp3" else d / "mono24.wav")
+    made = out / f"cd.{ext}"
+    rate = 48000 if form == "opus" else 44100
+    want = array.array("f", ffmpeg("-i", d / "cd.flac", "-map", "0:a", "-ar", str(rate), "-f", "f32le", "-", binary=True))
+    got = floats(made)
+    slack = 1024 if form == "aac" else 1  # the last AAC frame is not cut
+    check(f"{form}: same length", 0 <= len(got) - len(want) <= 2 * slack or abs(len(got) - len(want)) <= 2, f"{len(got)} for {len(want)}")
+    n = min(len(got), len(want))
+    noise = loudness([a - b for a, b in zip(got[:n], want[:n])]) - loudness(want[:n])
+    check(f"{form}: sounds the same, and is not shifted", noise < -15, f"{noise:.1f} dB")
+    if form != "mp3":
+        a, b = floats(out / f"surround.{ext}"), floats(d / "surround.wav")
+        for c in range(6):
+            x, y = loudness(a[c::6]), loudness(b[c::6])
+            check(f"{form}: channel {c}", abs(x - y) < 1.5, f"{x:.1f} for {y:.1f} dB")
+    else:
+        check("mp3: 96 kHz becomes 48", probe(out / "mono24.mp3", "sample_rate,channels") == "48000,1", probe(out / "mono24.mp3", "sample_rate,channels"))
+    tag_test(form, made)
+
+def options_test(d):
+    out = d / "options"
+    run(CONVERT, "-f", "wav", "--bits", "24", "--replaygain", "track", "-o", out, d / "cd.flac")
+    change = loudness(floats(out / "cd.wav")) - loudness(floats(d / "cd.flac"))
+    check("ReplayGain is applied once", abs(change + 6.02) < 0.01 and "replaygain_track_gain" not in tags(out / "cd.wav"), change)
+    run(CONVERT, "--rate", "48000", "-o", out, d / "mono24.wav")
+    check("rate", probe(out / "mono24.flac", "sample_rate,bits_per_raw_sample") == "48000,24", probe(out / "mono24.flac", "sample_rate,bits_per_raw_sample"))
+    run(CONVERT, "-o", out, "-p", "%artist%/%album%/%tracknumber% %title%", d / "cd.flac")
+    check("pattern", (out / "A-B, Two/Al/03 Título.flac").exists(), list(out.rglob("*")))
+    before = (out / "mono24.flac").read_bytes()
+    r = run(CONVERT, "-o", out, d / "mono24.wav", ok=False)
+    check("an existing file is kept", r.returncode == 1 and "exists" in r.stderr and (out / "mono24.flac").read_bytes() == before, r)
+    run(CONVERT, "--overwrite", "-o", out, d / "mono24.wav")
+    check("unless told otherwise", (out / "mono24.flac").read_bytes() != before)
+    before = (out / "mono24.flac").read_bytes()
+    r = run(CONVERT, "--overwrite", out / "mono24.flac", ok=False)
+    check("but never the original", r.returncode == 1 and (out / "mono24.flac").read_bytes() == before, r)
+    r = run(CONVERT, "-f", "wav", "-p", "same", "-o", out, d / "cd.flac", d / "mono24.wav", ok=False)
+    check("two tracks do not share a name", r.returncode == 1 and "two tracks" in r.stderr, r)
+    whole = (d / "cd.flac").read_bytes()
+    (d / "cut.flac").write_bytes(whole[: len(whole) // 2])
+    r = run(CONVERT, "-f", "wav", "-o", out, d / "cut.flac", ok=False)
+    check("a damaged file is refused", r.returncode == 1 and not (out / "cut.wav").exists(), r)
+    r = run(CONVERT, "-f", "mp3", "-o", out, d / "surround.wav", ok=False)
+    check("too many channels are refused", r.returncode == 1 and "6 channels" in r.stderr, r)
+    check("nothing left behind", not [p for p in out.rglob(".*")])
+
+def cue_test(d):
+    folder = d / "disc"
+    folder.mkdir()
+    ffmpeg("-i", d / "cd.flac", "-map", "0:a", "-map_metadata", "-1", folder / "disc.flac")
+    (folder / "disc.cue").write_text('PERFORMER "P"\nTITLE "Disc"\nFILE "disc.flac" WAVE\n  TRACK 01 AUDIO\n    TITLE "a/b"\n    INDEX 01 00:00:00\n'
+                                     '  TRACK 02 AUDIO\n    TITLE "c"\n    INDEX 01 00:00:31\n  TRACK 03 AUDIO\n    TITLE "d"\n    INDEX 01 00:01:02\n')
+    run(CONVERT, "-o", d / "split", folder / "disc.cue")
+    parts = [d / "split" / n for n in ("01. a-b.flac", "02. c.flac", "03. d.flac")]
+    check("a sheet gives a file per track", all(p.exists() for p in parts), list((d / "split").iterdir()))
+    check("which join to the original", b"".join(pcm(p) for p in parts) == pcm(folder / "disc.flac"))
+    got = tags(parts[1])
+    got.pop("encoder", None)
+    check("with its tags", got == {"title": ["c"], "artist": ["P"], "album artist": ["P"], "album": ["Disc"], "tracknumber": ["02"]}, got)
+
+def move_test(d):
+    music, db = d / "music", ["--database", d / "move.db"]
+    (music / "in").mkdir(parents=True)
+    (music / "in/x.flac").write_bytes((d / "cd.flac").read_bytes())
+    (music / "in/cover.jpg").write_text("cover")
+    run(LIBRARY, *db, "add", music)
+    move = [LIBRARY, *db, "move"]
+    r = run(*move, "--others", music, "%album artist%/%title%", "title PRESENT")
+    check("a move is only shown", "2 files would be moved" in r.stdout and (music / "in/x.flac").exists(), r)
+    run(*move, "--others", "--go", music, "%album artist%/%title%", "title PRESENT")
+    names = sorted(str(p.relative_to(music)) for p in music.rglob("*"))
+    check("then done", names == ["A-B, Two", "A-B, Two/Título.flac", "A-B, Two/cover.jpg"], names)
+    r = run(LIBRARY, *db, "scan")
+    check("and the library knows", "0 added, 0 updated, 0 removed, 1 unchanged" in r.stdout, r)
+
+with tempfile.TemporaryDirectory() as t:
+    d = pathlib.Path(t).resolve()
+    make(d)
+    with ThreadPoolExecutor(4) as pool:
+        jobs = [pool.submit(lossless_test, d, f) for f in LOSSLESS] + [pool.submit(lossy_test, d, f) for f in LOSSY]
+        jobs += [pool.submit(f, d) for f in (options_test, cue_test, move_test)]
+        for j in jobs:
+            try:
+                j.result()
+            except Exception as e:
+                failures.append(str(e))
+                print("FAILED", e)
+print("failed" if failures else "all good")
+sys.exit(bool(failures))

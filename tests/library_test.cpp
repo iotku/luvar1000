@@ -1,10 +1,12 @@
 #include "check.h"
+#include "library/file_operations.h"
 #include "library/library.h"
 #include "library/playlist_store.h"
 #include "library/watcher.h"
 
 #include <sqlite3.h>
 
+#include <algorithm>
 #include <cstring>
 #include <fstream>
 #include <sys/stat.h>
@@ -132,6 +134,78 @@ int main() {
         CHECK(sqlite3_open(old.c_str(), &raw) == SQLITE_OK && sqlite3_exec(raw, "PRAGMA user_version = 99", nullptr, nullptr, nullptr) == SQLITE_OK);
         sqlite3_close(raw);
         CHECK_THROWS(Library{old}, Error);
+    }
+    { // moving and copying
+        const std::string m = root + "/moving";
+        put(m + "/in/one/1.flac", "One");
+        put(m + "/in/one/2.flac", "Two");
+        put(m + "/in/one/cover.jpg", "cover");
+        put(m + "/in/two/3.flac", "Three");
+        put(m + "/in/two/4.flac", "Four");
+        put(m + "/in/two/notes.txt", "notes");
+        put(m + "/in/two/twin.flac", "One");
+        put(m + "/in/cue/c.flac", "Five|Six");
+        put(m + "/in/sheet/s.flac", "Seven");
+        put(m + "/in/sheet/s.cue", "Eight");
+        put(m + "/out/A/Three.flac", "in the way");
+        Library l2(m + "/l.db");
+        l2.addFolder(m);
+        l2.scan([&](const std::string& path) {
+            auto out = fake(path);
+            if (path.ends_with(".cue")) for (auto& t : out) { t.sheet = path; t.path = m + "/in/sheet/s.flac"; }
+            for (auto& t : out) t.tags = {{"title", t.tags[0].second}, {"artist", "A"}};
+            return out;
+        });
+        const auto all = l2.tracks();
+        const int64_t added = all->at(0).added;
+        std::vector<core::Track> tracks;
+        for (auto& t : *all) if (t.path.find("/in/") != std::string::npos) tracks.push_back(t);
+        const auto plan = planMoves(tracks, *all, m + "/out", core::TitleFormat("%artist%/%title%"), true);
+        std::map<std::string, FileMove> by;
+        for (auto& p : plan) by[fs::path(p.from).filename()] = p;
+        CHECK(by["1.flac"].problem.empty() && by["1.flac"].to == m + "/out/A/One.flac" && by["cover.jpg"].to == m + "/out/A/cover.jpg" && by["cover.jpg"].problem.empty());
+        CHECK(by["3.flac"].problem.find("already exists") == 0 && by["twin.flac"].problem.find("same name") != std::string::npos);
+        CHECK(by["c.flac"].problem.find("different names") != std::string::npos && by["s.flac"].problem.find("s.cue") != std::string::npos);
+        CHECK(fs::exists(m + "/in/one/1.flac")); // so far only a plan
+
+        const auto one = [](std::string from, std::string to, bool copy, std::string keep = "") {
+            std::vector<FileMove> moves(1);
+            moves[0].from = std::move(from);
+            moves[0].to = std::move(to);
+            return runMoves(moves, copy, {keep});
+        };
+        const auto copied = one(m + "/in/one/1.flac", m + "/copy/1.flac", true);
+        CHECK(copied.done.size() == 1 && fs::exists(m + "/in/one/1.flac") && fs::last_write_time(m + "/copy/1.flac") == fs::last_write_time(m + "/in/one/1.flac"));
+        const auto r = runMoves(plan, false, {m});
+        CHECK(r.errors.empty() && r.done.count(m + "/in/one/1.flac") && fs::exists(m + "/out/A/One.flac") && fs::exists(m + "/out/A/cover.jpg"));
+        CHECK(!fs::exists(m + "/in/one") && fs::exists(m + "/in/two/3.flac") && fs::exists(m + "/in"));
+        std::string content;
+        std::getline(std::ifstream(m + "/out/A/Three.flac"), content);
+        CHECK(content == "in the way");
+        l2.moved(r.done);
+        const auto now = l2.tracks();
+        CHECK(now->size() == all->size() && std::any_of(now->begin(), now->end(), [&](auto& t) { return t.path == m + "/out/A/One.flac" && t.added == added; }));
+        const int reads = g_reads;
+        fs::remove_all(m + "/copy");
+        l2.scan(fake);
+        CHECK(g_reads == reads); // nothing had to be read again
+
+        // Never over a file that turned up after planning, nor out of kept folders.
+        put(m + "/last/x.flac", "x");
+        put(m + "/new/y.flac", "y");
+        CHECK(one(m + "/last/x.flac", m + "/new/y.flac", false).errors.size() == 1);
+        CHECK(one(m + "/last/x.flac", m + "/new/y.flac", true).errors.size() == 1 && std::distance(fs::directory_iterator(m + "/new"), {}) == 1);
+        CHECK(one(m + "/last/x.flac", m + "/new/x.flac", false, m + "/last").done.size() == 1 && fs::exists(m + "/last"));
+
+        core::Playlists p(1);
+        const auto list = p.create("P");
+        core::Track x;
+        x.path = "/old";
+        p.insert(list, 0, {std::make_shared<const core::Track>(x)});
+        p.enqueue(list, 0);
+        p.erase(list, {0});
+        p.moved({{"/old", "/new"}});
+        CHECK(p.undo(list) && p.find(list)->items[0].track->path == "/new" && p.queue()[0].track->path == "/new");
     }
     { // watching
         const std::string w = root + "/watched";

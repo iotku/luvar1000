@@ -1,6 +1,8 @@
 // Manages and searches the music library from the command line.
 #include "core/text.h"
+#include "library/file_operations.h"
 #include "library/library.h"
+#include "library/playlist_store.h"
 #include "library/tag_file.h"
 #include "library/watcher.h"
 
@@ -24,6 +26,11 @@ int usage(int code) {
                "  watch                      scan, then scan again whenever something changes, until Ctrl+C\n"
                "  search [-f FORMAT] QUERY   list matching tracks, such as: artist HAS bach SORT BY %date%\n"
                "  play QUERY                 print matching files for luvar-play, one per line\n"
+               "  move [OPTIONS] FOLDER PATTERN QUERY   move and rename matching files, such as:\n"
+               "       move ~/Music '%album artist%/%album%/%tracknumber%. %title%' 'genre IS jazz'\n"
+               "  copy [OPTIONS] FOLDER PATTERN QUERY   the same, keeping the originals\n"
+               "       Without --go these only show what would happen. --others takes covers and the\n"
+               "       like along, --portable avoids characters Windows does not allow.\n"
                "  tags FILE...               show the tags in files\n"
                "  tag NAME=VALUE... FILE...  change them; repeat a name for several values, NAME= removes it\n", code ? stderr : stdout);
     return code;
@@ -87,6 +94,45 @@ int main(int argc, char** argv) try {
         for (auto& f : l.folders()) std::puts(f.c_str());
     } else if (command == "scan") {
         scan(l);
+    } else if (command == "move" || command == "copy") {
+        bool go = false, others = false, portable = false;
+        for (; !a.empty() && a[0].rfind("--", 0) == 0; a.erase(a.begin())) {
+            if (a[0] == "--go") go = true;
+            else if (a[0] == "--others") others = true;
+            else if (a[0] == "--portable") portable = true;
+            else return usage(2);
+        }
+        if (a.size() < 3) return usage(2);
+        std::string query;
+        for (size_t i = 2; i < a.size(); ++i) query += (i > 2 ? " " : "") + a[i];
+        const auto all = l.tracks();
+        std::vector<core::Track> tracks;
+        for (const size_t i : core::Query(query).select(*all, int64_t(time(nullptr)))) tracks.push_back((*all)[i]);
+        const auto plan = library::planMoves(tracks, *all, a[0], core::TitleFormat(a[1]), others, portable);
+        size_t bad = 0;
+        for (auto& m : plan) {
+            if (m.problem.empty()) std::printf("%s\n  -> %s\n", m.from.c_str(), m.to.c_str());
+            else { ++bad; std::fprintf(stderr, "not %s: %s\n", m.from.c_str(), m.problem.c_str()); }
+        }
+        if (!go) {
+            std::printf("%zu files would be %s, %zu would not; %zu tracks match. Add --go to do it.\n", plan.size() - bad, command == "move" ? "moved" : "copied", bad, tracks.size());
+            return bad > 0;
+        }
+        const auto r = library::runMoves(plan, command == "copy", l.folders(), {}, &g_stop);
+        for (auto& e : r.errors) std::fprintf(stderr, "error: %s\n", e.c_str());
+        if (command == "move" && !r.done.empty()) {
+            l.moved(r.done);
+            const std::string file = library::PlaylistStore::defaultPath();
+            if (database.empty() && std::filesystem::exists(file)) {
+                library::PlaylistStore store(file);
+                core::Playlists lists;
+                lists.load(store.load());
+                lists.moved(r.done);
+                store.save(lists.all());
+            }
+        }
+        std::printf("%s%zu files %s\n", g_stop ? "stopped: " : "", r.done.size(), command == "move" ? "moved" : "copied");
+        return bad || !r.errors.empty();
     } else if (command == "watch") {
         std::atomic<bool> changed{false};
         library::Watcher watcher(l.folders(), [&] { changed = true; }); // before the scan, so nothing falls between

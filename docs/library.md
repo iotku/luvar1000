@@ -32,3 +32,15 @@ that are not named, and pictures, stay as they are.
 - Tested with FLAC, MP3, Ogg Vorbis, Opus, M4A, WAV, AIFF, WavPack, TTA and WMA.
 - WMA holds a single title, artist, copyright and comment, so several values are joined with `; `.
 - TTA files with APE tags are refused, because TagLib cannot see those tags.
+
+## Moving, renaming and copying
+
+`luvar-library move FOLDER PATTERN QUERY` names files by title formatting, and `copy` does the same with
+copies. Both only show what would happen until `--go` is added.
+
+- Nothing is ever replaced. A file whose new name is taken is reported and stays.
+- `/` in the pattern makes folders, `/` in a tag becomes `-`. Names never start with a dot.
+- `--others` takes covers and other files along when all music in a folder goes to one new folder.
+- Folders left empty are removed, but not the library's own.
+- Files that a `.cue` file refers to stay where they are, as the sheet would no longer find them.
+- The library and the saved playlists follow a move. Moving to another drive copies first, then removes.

@@ -58,3 +58,12 @@ bypasses the desktop volume.
 - [ ] Change a title and add a second artist with `build/luvar-library tag`, on files from your own
       collection. Other players, and foobar2000 if you have it at hand, show the new tags, the cover
       and everything else as before.
+
+## Converter and moving files (try on copies first)
+
+- [ ] Convert an album to what your phone or car plays. Names, tags and cover look right there, and
+      tracks still join without a gap.
+- [ ] `build/luvar-convert --worker ... --dsp ...` with one of your DSP components sounds as it does in
+      `luvar-play`.
+- [ ] `build/luvar-library move` without `--go` on part of your library: do the names look as you expect?
+- [ ] The same with `--go` on a copied album, once within a drive and once to another drive.

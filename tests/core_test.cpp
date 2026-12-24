@@ -1,4 +1,5 @@
 #include "check.h"
+#include "core/file_names.h"
 #include "core/playlists.h"
 #include "core/text.h"
 
@@ -332,6 +333,20 @@ static void playlistFiles() {
     fs::remove_all(d);
 }
 
+static void fileNames() {
+    Track t;
+    t.path = "/m/x.flac";
+    t.tags = {{"artist", "AC/DC"}, {"title", "../..//a:b?\n"}, {"album", " . "}, {"long", std::string(150, 'x') + "\u4e2d\u4e2d" + std::string(150, 'y')}};
+    const auto name = [&](const char* f, bool portable = false) { return fileName(TitleFormat(f), t, portable); };
+    CHECK(name("%artist%/%title%") == "AC-DC/_.-..--a:b?_");
+    CHECK(name("%artist%/%title%", true) == "AC-DC/_.-..--a_b__");
+    CHECK(name("/a//../ b /%filename%") == "a/_./b/x");
+    CHECK(name("aux.x/com1/comet./n", true) == "_aux.x/_com1/comet/n" && name("comet.") == "comet.");
+    CHECK(name("%long%%long%").size() <= 230 && decode(name("%long%%long%")).find(U'\uFFFD') == std::u32string::npos);
+    CHECK(name("$directory(%path%)/%title%").rfind("m/", 0) == 0);
+    for (const char* bad : {"", "a/", " ", "[%nothing%]"}) CHECK_THROWS(name(bad), std::runtime_error);
+}
+
 int main(int argc, char** argv) {
     CHECK(argc == 2);
     const std::string t = argv[1];
@@ -343,6 +358,7 @@ int main(int argc, char** argv) {
     else if (t == "playlists") playlists();
     else if (t == "playback") playback();
     else if (t == "playlist_files") playlistFiles();
+    else if (t == "file_names") fileNames();
     else return 2;
     return g_failed;
 }

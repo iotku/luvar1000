@@ -5,6 +5,7 @@
 #include <atomic>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <mutex>
 
 struct sqlite3;
@@ -36,6 +37,9 @@ public:
     // Reads new and changed files, and forgets those that are gone. Tracks in a folder that is itself
     // missing, such as an unplugged drive, are kept. progress(done, total) comes from this thread.
     ScanResult scan(const Reader& reader, const std::function<void(size_t, size_t)>& progress = {}, const std::atomic<bool>* cancel = nullptr);
+
+    // Files that were moved, by old path. They keep the date they were added.
+    void moved(const std::map<std::string, std::string>& paths);
 
     // A snapshot, ordered by path. Cheap to copy; unaffected by later scans.
     std::shared_ptr<const std::vector<core::Track>> tracks() const;
