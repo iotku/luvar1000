@@ -29,13 +29,25 @@ bool hasExited(pid_t pid) {
     return waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT) != 0 || info.si_pid == pid;
 }
 
+// Wine cannot open files with non-ASCII names unless the locale uses UTF-8.
+bool localeIsUtf8() {
+    for (const char* name : {"LC_ALL", "LC_CTYPE", "LANG"}) {
+        const char* value = std::getenv(name);
+        if (value && *value) return strcasestr(value, "utf-8") || strcasestr(value, "utf8");
+    }
+    return false;
+}
+
 std::vector<std::string> childEnvironment(const std::string& prefix) {
     std::vector<std::string> env;
+    const bool utf8 = localeIsUtf8();
     for (char** e = environ; *e; ++e) {
         // Meant for the user's other Wine programs. WINEARCH=win32 would rule out 64-bit components.
         if (!std::strncmp(*e, "WINEPREFIX=", 11) || !std::strncmp(*e, "WINEARCH=", 9)) continue;
+        if (!utf8 && !std::strncmp(*e, "LC_ALL=", 7)) continue;
         env.emplace_back(*e);
     }
+    if (!utf8) env.push_back("LC_ALL=C.UTF-8");
     env.push_back("WINEPREFIX=" + prefix);
     if (!std::getenv("WINEDEBUG")) env.push_back("WINEDEBUG=-all");
     // A new prefix would otherwise wait on a dialog offering to install Mono or Gecko.

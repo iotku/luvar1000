@@ -499,7 +499,8 @@ void writeFields(Writer& w, const file_info& info) {
 
 void decodeThread() {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    std::map<uint32_t, input_decoder::ptr> open;
+    struct Input { input_decoder::ptr decoder; uint32_t subsong, flags; bool ended; };
+    std::map<uint32_t, Input> open;
     uint32_t nextHandle = 1;
     for (;;) {
         DecodeJob job = g_decodeQueue.pop();
@@ -532,13 +533,13 @@ void decodeThread() {
                 w.f64(orNan(gain.is_track_peak_present(), gain.m_track_peak));
                 w.f64(orNan(gain.is_album_peak_present(), gain.m_album_peak));
                 writeFields(w, info);
-                open[nextHandle++] = d;
+                open[nextHandle++] = {d, subsong, flags, false};
                 send(Msg::InputOpened, q.id, w.data);
                 return;
             }
             auto it = open.find(r.u32());
             if (it == open.end()) throw RequestError("no such open file");
-            auto& d = it->second;
+            auto& d = it->second.decoder;
             if (q.type == Msg::ReadInput) {
                 const uint32_t wanted = r.u32();
                 r.end();
@@ -547,7 +548,7 @@ void decodeThread() {
                 audio_chunk_impl c;
                 do {
                     c.reset(); // some decoders report the end by leaving the chunk empty
-                    if (!d->run(c, fb2k::noAbort)) break;
+                    if (!d->run(c, fb2k::noAbort)) { it->second.ended = true; break; }
                     if (c.is_empty()) continue;
                     output.push_back(toWire(c));
                     frames += output.back().frames();
@@ -560,6 +561,9 @@ void decodeThread() {
                 const double seconds = r.f64();
                 r.end();
                 if (!d->can_seek()) throw RequestError("this file cannot seek");
+                // Some decoders stay at the end once they reach it, whatever they are told to seek to.
+                if (it->second.ended) d->initialize(it->second.subsong, it->second.flags, fb2k::noAbort);
+                it->second.ended = false;
                 d->seek(seconds, fb2k::noAbort);
                 send(Msg::Ok, q.id);
             } else {

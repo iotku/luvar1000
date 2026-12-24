@@ -48,14 +48,18 @@ Wav readWav(const std::string& path) {
     throw std::runtime_error("no audio data in " + path);
 }
 
-void writeWav(const std::string& path, const Chunk& c) { // 32-bit float
+void writeWav(const std::string& path, const Chunk& c, bool pcm24 = false) { // else 32-bit float
     Writer w;
-    uint32_t bytes = uint32_t(c.samples.size() * 4);
+    const uint32_t width = pcm24 ? 3 : 4;
+    uint32_t bytes = uint32_t(c.samples.size() * width);
     auto u16 = [&](uint32_t v) { uint16_t x = uint16_t(v); w.raw(&x, 2); };
     w.raw("RIFF", 4); w.u32(36 + bytes); w.raw("WAVEfmt ", 8); w.u32(16);
-    u16(3); u16(c.channels); w.u32(c.rate); w.u32(c.rate * c.channels * 4); u16(c.channels * 4); u16(32);
+    u16(pcm24 ? 1 : 3); u16(c.channels); w.u32(c.rate); w.u32(c.rate * c.channels * width); u16(c.channels * width); u16(width * 8);
     w.raw("data", 4); w.u32(bytes);
-    for (double s : c.samples) { float v = float(s); w.raw(&v, 4); }
+    for (double s : c.samples) {
+        if (pcm24) { const auto v = int32_t(std::lrint(std::clamp(s * 8388608.0, -8388608.0, 8388607.0))); w.raw(&v, 3); }
+        else { const float v = float(s); w.raw(&v, 4); }
+    }
     std::ofstream f(path, std::ios::binary);
     f.write(reinterpret_cast<const char*>(w.data.data()), std::streamsize(w.data.size()));
     if (!f) throw std::runtime_error("cannot write " + path);
@@ -73,8 +77,9 @@ double peakDb(const std::vector<double>& s) {
         "  bridge-cli --worker CMD... -- run IN.wav[,IN2.wav...] OUT.wav STAGE[,STAGE...]\n"
         "  bridge-cli --worker CMD... -- configure STAGE OUT.preset\n"
         "  bridge-cli --worker CMD... -- inputs DLL\n"
-        "  bridge-cli --worker CMD... -- decode DLL FILE[#SUBSONG] OUT.wav\n"
+        "  bridge-cli --worker CMD... -- decode DLL FILE[#SUBSONG] OUT.wav [dsd]\n"
         "STAGE is DLL[#N][@FILE.preset]; #N picks the Nth DSP in a component (default 0).\n"
+        "dsd keeps DSD files as DoP in a 24-bit file instead of converting them.\n"
         "Several inputs play as consecutive tracks. LUVAR_WINEPREFIX overrides the Wine prefix.\n";
     std::exit(2);
 }
@@ -132,14 +137,15 @@ int main(int argc, char** argv) try {
         auto list = c.listInputs(winePath(a[1]));
         for (auto& n : list.inputs) std::cout << n.guid << "  " << n.name << "\n";
         for (auto& m : list.masks) std::cout << m << "\n";
-    } else if (a[0] == "decode" && a.size() == 4) {
+    } else if (a[0] == "decode" && (a.size() == 4 || (a.size() == 5 && a[4] == "dsd"))) {
+        const bool dsd = a.size() == 5; // DSD as DoP, which must stay in integers
         std::string file = a[2];
         uint32_t subsong = 0;
         if (auto hash = file.rfind('#'); hash != std::string::npos && !std::ifstream(file)) {
             subsong = uint32_t(std::stoul(file.substr(hash + 1)));
             file.resize(hash);
         }
-        auto o = c.openInput(winePath(a[1]), winePath(file), subsong, kPlayback | kNoLooping);
+        auto o = c.openInput(winePath(a[1]), winePath(file), subsong, (dsd ? kDsd : kPlayback) | kNoLooping);
         std::cout << "subsong " << subsong << " of " << o.subsongs << ", " << o.length << " s" << (o.canSeek ? "" : ", cannot seek") << "\n";
         for (auto* fields : {&o.tech, &o.tags}) for (auto& [name, value] : *fields) std::cout << "  " << name << " = " << value << "\n";
         Chunk out;
@@ -158,7 +164,7 @@ int main(int argc, char** argv) try {
         const double length = double(out.frames()) / out.rate;
         std::cout << "out: " << out.rate << " Hz, " << out.channels << " ch, " << out.frames() << " frames, " << length << " s, peak " << peakDb(out.samples) << " dBFS\n"
                   << "speed: " << length / elapsed << "x real time\n";
-        writeWav(a[3], out);
+        writeWav(a[3], out, dsd);
     } else if (a[0] == "configure" && a.size() == 3) {
         c.setChain({resolve(c, a[1])});
         Bytes preset = c.configure(0);

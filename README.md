@@ -43,6 +43,7 @@ Try a component:
 
     build/bridge-cli --worker wine worker/build/x64/luvar-worker64.exe -- run in.wav out.wav component.dll
     build/bridge-cli --worker wine worker/build/x64/luvar-worker64.exe -- decode component.dll song.ext out.wav
+    build/bridge-cli --worker wine worker/build/x64/luvar-worker64.exe -- decode component.dll song.dsf out.wav dsd   # DoP, not converted
 
 Components run in their own Wine prefix, `~/.local/share/luvar1000/wine`. Your `~/.wine`,
 `WINEPREFIX` and `WINEARCH` are not used. Set `LUVAR_WINEPREFIX` to use another place.

@@ -155,19 +155,22 @@ static void winePrefix() {
     setenv("WINEPREFIX", "/home/someone/.wine", 1);
     setenv("WINEARCH", "win32", 1);
     setenv("XDG_DATA_HOME", (root + "/data").c_str(), 1);
-    auto worker = [&](const std::string& expected) {
+    auto worker = [&](const std::string& expected, const std::string& locale) {
         WorkerOptions o;
-        o.command = {"sh", "-c", "echo \"$WINEPREFIX|$WINEARCH\" > " + seen};
+        o.command = {"sh", "-c", "echo \"$WINEPREFIX|$WINEARCH|$LC_ALL\" > " + seen};
         CHECK_THROWS(WorkerClient(o), WorkerGone); // the script is not a worker
         std::string line;
         std::getline(std::ifstream(seen) >> std::ws, line);
-        CHECK(line == expected + "|");
+        CHECK(line == expected + "||" + locale);
         CHECK(std::filesystem::is_directory(std::filesystem::path(expected).parent_path()));
     };
     unsetenv("LUVAR_WINEPREFIX");
-    worker(root + "/data/" APP_NAME "/wine");
+    // Wine needs a UTF-8 locale to open files with non-ASCII names.
+    setenv("LC_ALL", "C", 1);
+    worker(root + "/data/" APP_NAME "/wine", "C.UTF-8");
+    setenv("LC_ALL", "en_US.UTF-8", 1);
     setenv("LUVAR_WINEPREFIX", (root + "/a/b").c_str(), 1);
-    worker(root + "/a/b");
+    worker(root + "/a/b", "en_US.UTF-8");
     std::filesystem::remove_all(root);
 }
 

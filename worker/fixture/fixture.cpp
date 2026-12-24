@@ -4,7 +4,11 @@
 #include <SDK/component.h>
 #include <SDK/filesystem.h>
 #include <SDK/input_file_type.h>
+#include <SDK/hasher_md5.h>
 #include <SDK/input_impl.h>
+#include <SDK/metadb.h>
+#include <SDK/output.h>
+#include <SDK/tag_processor.h>
 #include <windows.h>
 #include <cstdio>
 #include <vector>
@@ -113,6 +117,7 @@ struct PresetGain : Base {
 class Decoder : public input_stubs {
     file::ptr file_;
     uint32_t rate_ = 0, channels_ = 0, frames_ = 0, subsongs_ = 0, subsong_ = 0, position_ = 0;
+    bool ended_ = false; // like real decoders, only decode_initialize gets out of this
     static constexpr uint32_t kHeader = 20, kBlock = 1000;
 
 public:
@@ -131,6 +136,23 @@ public:
         for (uint32_t* v : {&rate_, &channels_, &frames_, &subsongs_}) file_->read_lendian_t(*v, a);
         if (!rate_ || !channels_ || channels_ > 8) throw exception_io_data();
     }
+    // Uses the player services that real decoders rely on.
+    static void checkPlayer(file_info& info) {
+        auto& a = fb2k::noAbort;
+        info.info_set("md5", hasher_md5::get()->process_single("abc", 3).asString());
+        info.info_set_int("output_bits", output_manager_v2::get()->getCoreConfig().m_bitDepth);
+        auto track = [](t_uint32 n) { return metadb::get()->handle_create("file://C:\\x.lvt", n); };
+        metadb_info_container::ptr none;
+        info.info_set("track_handles", track(1) == track(1) && track(1) != track(2) && !track(1)->get_info_ref(none) ? "ok" : "wrong");
+        file::ptr f;
+        filesystem::g_open_tempmem(f, a);
+        const char tag[] = "ID3\x04\0\0\0\0\0\x0FTIT2\0\0\0\x05\0\0\x03Test";
+        f->write(tag, sizeof tag - 1, a);
+        file_info_impl read;
+        tag_processor::read_id3v2(f, read, a);
+        info.info_set("id3_title", read.meta_get("title", 0));
+        try { tag_processor::read_trailing(f, read, a); } catch (exception_tag_not_found const&) { info.info_set("trailing", "none"); }
+    }
     // Numbers start at 1 here, so the worker must not confuse them with positions.
     t_uint32 get_subsong_count() { return subsongs_; }
     t_uint32 get_subsong(t_uint32 i) { return i + 1; }
@@ -146,16 +168,17 @@ public:
         replaygain_info g = replaygain_info_invalid;
         g.m_track_gain = -6.5f;
         info.set_replaygain(g);
+        checkPlayer(info);
     }
-    void decode_initialize(t_uint32 subsong, unsigned, abort_callback& a) { subsong_ = subsong - 1; decode_seek(0, a); }
+    void decode_initialize(t_uint32 subsong, unsigned, abort_callback& a) { subsong_ = subsong - 1; ended_ = false; decode_seek(0, a); }
     bool decode_can_seek() { return true; }
     void decode_seek(double seconds, abort_callback& a) {
         position_ = uint32_t(pfc::min_t<t_uint64>(audio_math::time_to_samples(seconds, rate_), frames_));
         file_->seek(kHeader + (t_filesize(subsong_) * frames_ + position_) * channels_ * 4, a);
     }
     bool decode_run(audio_chunk& chunk, abort_callback& a) {
-        const uint32_t n = pfc::min_t<uint32_t>(kBlock, frames_ - position_);
-        if (!n) return false;
+        const uint32_t n = ended_ ? 0 : pfc::min_t<uint32_t>(kBlock, frames_ - position_);
+        if (!n) { ended_ = true; return false; }
         std::vector<int32_t> raw(size_t(n) * channels_);
         file_->read_object(raw.data(), raw.size() * 4, a);
         std::vector<audio_sample> out(raw.size());

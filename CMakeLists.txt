@@ -37,6 +37,10 @@ foreach(t codec round_trip format_change audio_during_dialog failures recovery w
   set_tests_properties(bridge.${t} PROPERTIES TIMEOUT 30)
 endforeach()
 
+add_executable(tags-test tests/tags_test.cpp src/tags/tags.cpp)
+target_include_directories(tags-test PRIVATE src)
+add_test(NAME tags COMMAND tags-test)
+
 # Needs Wine, a display, and the Windows binaries from worker/build.ps1.
 add_executable(wine-test tests/wine_test.cpp)
 target_link_libraries(wine-test PRIVATE bridge)

@@ -56,7 +56,7 @@ info and tags. A field list is u32 n, n × { string name, string value }; a tag 
 values appears several times.
 
 Subsongs count from 0. Input flags: 1 = no seeking, 2 = no looping, 4 = playback, 64 = DSD
-as DoP. These match the SDK. ReadInput returns whole decoder blocks, so it may return more
+as DoP. These match the SDK. Other bits reach the decoder unchanged. ReadInput returns whole decoder blocks, so it may return more
 frames than asked for.
 
 ## Events (id 0)

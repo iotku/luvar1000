@@ -29,6 +29,9 @@ enum class Msg : uint32_t {
 
 enum ProcessFlags : uint32_t { kEndOfTrack = 1, kFlush = 2 };
 enum InputFlags : uint32_t { kNoSeeking = 1, kNoLooping = 2, kPlayback = 4, kDop = 64 }; // the SDK's values
+// The SACD decoders send PCM whenever kPlayback is set, and older ones ignore kDop. This asks
+// them for DSD as DoP. The second bit is private to those decoders.
+constexpr uint32_t kDsd = kDop | 1u << 17;
 
 struct Header {
     uint32_t magic, type, id, size;

@@ -16,7 +16,7 @@ the worker built by `tools/build-worker.sh` (clang-cl). CI's worker is built by 
 | Dialog while audio continues | **Passed** with the fixture (CI). All three real dialogs open and draw correctly (Mac) |
 | Crash and recovery | **Passed**: bypassed, then replaced in under 0.1 s (CI), 2-4 s (VM) |
 | 32-bit component | **Passed** with the fixture (CI, VM) and the 3 real components (VM) |
-| Decoder | **Passed** with the test decoder, 64-bit and 32-bit (VM): exact samples, tags, subsongs, seeking, damaged files. No real decoder component tried |
+| Decoder | **Passed** with the test decoder, 64-bit and 32-bit (VM): exact samples, tags, subsongs, seeking, damaged files. Two real DSD decoders also pass, see below |
 
 ## Real components (64-bit, 44.1 kHz stereo, default settings)
 
@@ -37,7 +37,30 @@ if the next track fills its 30 s buffer. Shorter or loud-ended tracks pass throu
 
 The component files are not in this repository and must not be added to it.
 
+## Real decoders (VM)
+
+DSD Decoder 3.0.6 and Super Audio CD Decoder 2.0.30, each 64-bit and 32-bit, on a generated 4 s
+DSD64 stereo file saved as DSF and as DFF. All eight combinations gave the same results:
+
+- DSD as DoP: every bit matches the source, from the start, after seeking, and after seeking
+  back from the end.
+- Converted to 44.1 kHz PCM: 1 and 3 kHz tones at the right level, noise at least 62 dB below them.
+  Audio after a seek is identical to an unbroken decode.
+- ID3v2 tags read from DSF. Speed 10x to 39x real time.
+
+Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above DSD64, a DAC.
+
+- They return PCM whenever the playback flag is set. For DSD, open with `kDsd` and without
+  `kPlayback`. Part of `kDsd` is a private flag of these two decoders.
+- They stay at the end once they reach it. The worker therefore initialises a decoder again
+  before seeking back from the end.
+- Their settings pages, custom filters and tag editing are not available.
+
 ## Decoders
+
+- Decoders ask the player for the output settings, track database, tag readers, MD5, a console
+  and message boxes. A missing one ends the worker, so `worker/host_player.cpp` provides them.
+  The database is empty, and messages go to stderr.
 
 - A component opens files through the player, so the worker provides a read-only `file://` file
   system. Opening for writing is refused: the player will edit tags itself.
@@ -58,6 +81,8 @@ The component files are not in this repository and must not be added to it.
   over 200 ms. Never run the chain close to the output callback.
 - Creating a Wine prefix takes 4-5 s on CI, 16-23 s on the Mac and up to 37 s on the VM. Do it during setup with
   progress shown, not when playback starts.
+- Wine cannot open files with non-ASCII names unless the locale is UTF-8. The client sets
+  `LC_ALL=C.UTF-8` for the worker when it is not.
 - The user's `~/.wine` may be 32-bit only, which cannot run 64-bit components. The worker
   therefore uses its own prefix and ignores `WINEPREFIX` and `WINEARCH`.
 - Stopping Wine while it creates a prefix leaves 32-bit support broken until the prefix is
@@ -74,7 +99,7 @@ The component files are not in this repository and must not be added to it.
 ## Known gaps
 
 - Stream titles and other information that changes during playback are not passed on, nor are
-  album art or unaltered DSD (DoP works only if the decoder makes it).
+  album art or raw DSD. DoP carries the same bits, but only for decoders that can make it.
 - Components get no track information, so DSPs that read tags will not work yet.
 - Component settings stored outside presets are lost when the worker exits.
 - No automated test covers the end-of-track flag; only the manual Crossmix run does.

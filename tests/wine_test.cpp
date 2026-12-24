@@ -61,6 +61,10 @@ static void decoding(WorkerClient& c, const std::string& dll) {
         return std::any_of(f.begin(), f.end(), [&](auto& p) { return p.first == name && p.second == value; });
     };
     CHECK(has(b.tech, "samplerate", "48000") && has(b.tags, "title", "\u00dcbung 2"));
+    // Services the player provides to decoders, exercised by the fixture.
+    CHECK(has(b.tech, "md5", "900150983CD24FB0D6963F7D28E17F72") || has(b.tech, "md5", "900150983cd24fb0d6963f7d28e17f72"));
+    CHECK(has(b.tech, "output_bits", "32") && has(b.tech, "track_handles", "ok"));
+    CHECK(has(b.tech, "id3_title", "Test") && has(b.tech, "trailing", "none"));
     CHECK(has(b.tags, "artist", "First") && has(b.tags, "artist", "Second"));
 
     auto readAll = [&](uint32_t handle) {
@@ -78,6 +82,10 @@ static void decoding(WorkerClient& c, const std::string& dll) {
     CHECK(readAll(b.handle) == std::vector<double>(middle, samples.end()));
     CHECK(c.readInput(b.handle, 1).empty()); // reading past the end stays harmless
     CHECK(readAll(a.handle) == std::vector<double>(samples.begin(), middle));
+    c.seekInput(a.handle, 0);
+    CHECK(!c.readInput(a.handle, 1).empty());
+    c.seekInput(a.handle, 1000.0 / 48000); // not at the end this time
+    CHECK(readAll(a.handle) == std::vector<double>(samples.begin() + 2000, middle));
     c.seekInput(b.handle, 12345.0 / 48000);
     CHECK(readAll(b.handle) == std::vector<double>(middle + 12345 * 2, samples.end()));
     c.closeInput(a.handle);
