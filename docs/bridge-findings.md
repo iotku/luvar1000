@@ -103,6 +103,8 @@ Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above 
 - Windows reports the channel of a vertical slider (`TBM_GETCHANNELRECT`) as if it were horizontal;
   Wine does not. Every click in Graphic Equalizer therefore moved the band to its maximum. The
   worker swaps the axes when Wine has not.
+- The worker's manifest asks for version 6 of the common controls. Without it, drop-down lists in
+  Graphic Equalizer showed one line, and windows had the old look.
 - `LUVAR_TRACE_SERVICES=1` makes the worker name each service that a component missed.
 - 64-bit components use `double` samples and 32-bit ones `float`, so the wire format is f64.
 - 32-bit Wine does not start correctly under Rosetta. Test x86 components on real x86-64.

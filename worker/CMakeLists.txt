@@ -53,6 +53,7 @@ target_link_libraries(component_common INTERFACE component_client sdk pfc shared
 add_executable(luvar-worker main.cpp host_files.cpp host_player.cpp ../src/tags/tags.cpp)
 set_target_properties(luvar-worker PROPERTIES OUTPUT_NAME luvar-worker${BITS})
 target_link_libraries(luvar-worker PRIVATE component_common)
+target_link_options(luvar-worker PRIVATE /MANIFEST:EMBED) # names the newer controls, see main.cpp
 
 add_library(foo_dsp_fixture SHARED fixture/fixture.cpp)
 target_link_libraries(foo_dsp_fixture PRIVATE component_common)

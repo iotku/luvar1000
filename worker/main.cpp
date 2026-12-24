@@ -25,6 +25,9 @@
 #include <windows.h>
 #include <commctrl.h>
 #pragma comment(lib, "comctl32.lib")
+// The newer controls, as in the player. With the old ones, drop-down lists show a single line
+// in dialogs that do not give them a height.
+#pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 #include <fcntl.h>
 #include <io.h>
 

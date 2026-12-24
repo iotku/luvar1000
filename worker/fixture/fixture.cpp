@@ -110,6 +110,10 @@ struct PresetGain : Base {
         SendMessageW(slider, TBM_GETCHANNELRECT, 0, reinterpret_cast<LPARAM>(&channel));
         DestroyWindow(slider);
         if (channel.right - channel.left <= channel.bottom - channel.top) throw exception_io_data("the slider's channel is not reported as Windows does");
+        HWND list = CreateWindowExW(0, WC_COMBOBOXW, L"", WS_CHILD | CBS_DROPDOWNLIST, 0, 0, 80, 14, parent, nullptr, nullptr, nullptr);
+        const LRESULT lines = SendMessageW(list, CB_GETMINVISIBLE, 0, 0); // only the newer controls know this message
+        DestroyWindow(list);
+        if (lines < 2) throw exception_io_data("drop-down lists would show a single line");
         make(p, 0.25f);
         cb.on_preset_changed(p);
         MessageBoxW(parent, L"Press OK", L"Fixture settings", MB_OK);
