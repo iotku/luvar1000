@@ -4,6 +4,7 @@
 #include "layout.h"
 #include "panels.h"
 #include "playlist_view.h"
+#include "spectrum.h"
 
 #include <QActionGroup>
 #include <QCloseEvent>
@@ -37,12 +38,30 @@ constexpr const char* kOrders[] = {"Default", "Repeat (playlist)", "Repeat (trac
 constexpr char kTitle[] = "[%artist% - ]['['%album%[ CD%discnumber%][ #%tracknumber%]']' ]%title%[ // %track artist%]";
 constexpr char kStatus[] = "$if(%ispaused%,Paused | ,)%codec% | %bitrate% kbps | %samplerate% Hz | %channels% | %playback_time%[ / %length%]";
 
-// Jumps to where it is clicked, instead of moving a page at a time.
+// Jumps to where it is clicked, instead of moving a page at a time. A thin line, or a wedge for loudness.
 class Slider : public QSlider {
 public:
-    using QSlider::QSlider;
+    explicit Slider(bool wedge) : QSlider(Qt::Horizontal), wedge_(wedge) {}
 
 protected:
+    void paintEvent(QPaintEvent*) override {
+        QStyleOptionSlider o;
+        initStyleOption(&o);
+        const QRectF groove = style()->subControlRect(QStyle::CC_Slider, &o, QStyle::SC_SliderGroove, this);
+        const QRectF handle = style()->subControlRect(QStyle::CC_Slider, &o, QStyle::SC_SliderHandle, this);
+        const double left = groove.left() + handle.width() / 2, right = groove.right() - handle.width() / 2, middle = height() / 2.0, x = handle.center().x();
+        QPainter p(this);
+        QColor line = palette().color(QPalette::WindowText);
+        line.setAlpha(90);
+        p.setPen(Qt::NoPen);
+        p.setBrush(line);
+        if (wedge_) {
+            p.setRenderHint(QPainter::Antialiasing);
+            p.drawPolygon(QPolygonF({{left, middle + 6}, {right, middle - 7}, {right, middle + 6}}));
+            p.setRenderHint(QPainter::Antialiasing, false);
+        } else p.drawRect(QRectF(left, middle - 1, right - left, 2));
+        if (isEnabled()) p.fillRect(QRectF(std::round(x) - 4, std::round(middle) - 8, 8, 16), palette().color(QPalette::Highlight));
+    }
     void mousePressEvent(QMouseEvent* e) override {
         if (e->button() == Qt::LeftButton && isEnabled()) {
             QStyleOptionSlider o;
@@ -54,6 +73,9 @@ protected:
         }
         QSlider::mousePressEvent(e); // on the handle now, so it can be dragged on
     }
+
+private:
+    const bool wedge_;
 };
 
 // Drawn here so that they fit any palette, and are there without an icon theme.
@@ -96,7 +118,7 @@ int fromDecibels(double db) { return db <= -100 ? 0 : int(std::lround(1000 * std
 
 MainWindow::MainWindow(Controller* controller)
     : c_(controller), layout_(new LayoutView(controller)), hidden_(new TrackView(controller, true, this)),
-      seek_(new Slider(Qt::Horizontal)), volume_(new Slider(Qt::Horizontal)), order_(new QComboBox), status_(new QLabel), output_(new QLabel) {
+      menus_(new QMenuBar), seek_(new Slider(false)), volume_(new Slider(true)), order_(new QComboBox), status_(new QLabel), output_(new QLabel) {
     setWindowTitle(APP_NAME);
     resize(1100, 680);
     makeMenus();
@@ -119,7 +141,7 @@ MainWindow::MainWindow(Controller* controller)
         else statusBar()->clearMessage();
     });
     restoreGeometry(c_->settings().value("window/geometry").toByteArray());
-    restoreState(c_->settings().value("window/toolbars").toByteArray());
+    restoreState(c_->settings().value("window/toolbars").toByteArray(), 2);
     if (const QByteArray saved = c_->settings().value("layout").toByteArray(); !saved.isEmpty()) {
         try { layout_->setLayout(readLayout(saved)); }
         catch (const std::exception&) {} // the default
@@ -136,7 +158,7 @@ MainWindow::MainWindow(Controller* controller)
 void MainWindow::closeEvent(QCloseEvent* e) {
     auto& s = c_->settings();
     s.setValue("window/geometry", saveGeometry());
-    s.setValue("window/toolbars", saveState());
+    s.setValue("window/toolbars", saveState(2));
     s.setValue("layout", writeLayout(layout_->layout()));
     c_->stop();
     c_->save();
@@ -171,7 +193,7 @@ void MainWindow::makeMenus() {
     const auto active = [this] { return c_->active(); };
     const QString audio = "Audio and playlists (*.flac *.mp3 *.ogg *.opus *.m4a *.mp4 *.wav *.wv *.ape *.tta *.mpc *.wma *.aif *.aiff *.dsf *.dff *.cue *.m3u *.m3u8 *.pls);;All files (*)";
 
-    QMenu* file = menuBar()->addMenu("&File");
+    QMenu* file = menus_->addMenu("&File");
     add(file, "&Open...", "Ctrl+O", [this, audio] {
         const QStringList paths = QFileDialog::getOpenFileNames(this, "Open", {}, audio);
         if (paths.isEmpty()) return;
@@ -206,7 +228,7 @@ void MainWindow::makeMenus() {
     file->addSeparator();
     add(file, "E&xit", "", &QWidget::close);
 
-    QMenu* edit = menuBar()->addMenu("&Edit");
+    QMenu* edit = menus_->addMenu("&Edit");
     undo_ = add(edit, "&Undo", "Ctrl+Z", [this, active] { if (c_->lists().undo(active())) c_->edited(); });
     redo_ = add(edit, "&Redo", "Ctrl+Y", [this, active] { if (c_->lists().redo(active())) c_->edited(); });
     edit->addSeparator();
@@ -234,7 +256,7 @@ void MainWindow::makeMenus() {
     });
     add(edit, "Remove dea&d items", "", [this] { removeWhere([](const core::Track& t) { return !QFileInfo::exists(qt(t.path)); }); });
 
-    QMenu* view = menuBar()->addMenu("&View");
+    QMenu* view = menus_->addMenu("&View");
     add(view, "&Console", "", &MainWindow::showConsole);
     QMenu* layout = view->addMenu("&Layout");
     editLayout_ = add(layout, "Enable layout editing mode", "", [this] {
@@ -249,7 +271,18 @@ void MainWindow::makeMenus() {
     add(layout, "Import layout...", "", &MainWindow::importLayout);
     add(layout, "Export layout...", "", &MainWindow::exportLayout);
 
-    QMenu* playback = menuBar()->addMenu("&Playback");
+    add(view->addMenu("&Visualisations"), "Spectrum", "", [this] {
+        auto* d = new QDialog(this);
+        d->setAttribute(Qt::WA_DeleteOnClose);
+        d->setWindowTitle("Spectrum");
+        d->resize(560, 320);
+        auto* l = new QVBoxLayout(d);
+        l->setContentsMargins(0, 0, 0, 0);
+        l->addWidget(new Spectrum(c_, false));
+        d->show();
+    });
+
+    QMenu* playback = menus_->addMenu("&Playback");
     add(playback, "&Stop", "", [this] { c_->stop(); });
     add(playback, "P&ause", "", [this] { if (c_->state() != Controller::State::Stopped) c_->playOrPause(); });
     add(playback, "&Play", "", [this] { c_->play(); });
@@ -271,13 +304,13 @@ void MainWindow::makeMenus() {
     follow_->setCheckable(true);
     connect(playback, &QMenu::aboutToShow, this, &MainWindow::showOptions);
 
-    QMenu* library = menuBar()->addMenu("&Library");
+    QMenu* library = menus_->addMenu("&Library");
     add(library, "&Album list", "", &MainWindow::showAlbumList);
     add(library, "&Search", "", [this] { (new SearchDialog(c_, false, this))->show(); });
     add(library, "&Rescan folders", "", [this] { c_->rescan(); });
     add(library, "&Configure", "", [this] { showPreferences("Media Library"); });
 
-    QMenu* help = menuBar()->addMenu("&Help");
+    QMenu* help = menus_->addMenu("&Help");
     add(help, "&About", "", [this] {
         QMessageBox::about(this, "About " APP_NAME, "<b>" APP_NAME "</b> " APP_VERSION "<p>A music player for Linux. MIT license.<p>"
             "This is an independent project, not affiliated with or endorsed by the maker of any other player.");
@@ -292,6 +325,12 @@ void MainWindow::makeMenus() {
 }
 
 void MainWindow::makeToolbar() {
+    // Menus and buttons share a row, as long as it is wide enough
+    auto *menus = new QToolBar("Menu"), *spectrum = new QToolBar("Spectrum");
+    menus_->setNativeMenuBar(false);
+    menus_->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
+    menus->addWidget(menus_);
+    spectrum->addWidget(new Spectrum(c_, true));
     auto* buttons = new QToolBar("Playback buttons"), *orders = new QToolBar("Playback order"), *seek = new QToolBar("Seekbar"), *volume = new QToolBar("Volume");
     const auto button = [&](const char* name, auto action) {
         QAction* a = buttons->addAction(name);
@@ -327,7 +366,7 @@ void MainWindow::makeToolbar() {
         c_->setVolume(toDecibels(v));
         if (volume_->isSliderDown()) QToolTip::showText(QCursor::pos(), volume_->toolTip(), volume_);
     });
-    for (auto* bar : {buttons, orders, seek, volume}) {
+    for (auto* bar : {menus, buttons, orders, spectrum, volume, seek}) {
         bar->setObjectName(bar->windowTitle());
         bar->setIconSize({18, 18});
         addToolBar(bar);
@@ -366,7 +405,7 @@ void MainWindow::showPreferences(const QString& page) {
     auto* d = new PreferencesDialog(c_, this);
     if (!page.isEmpty()) d->showPage(page);
     connect(d, &PreferencesDialog::displayChanged, this, [this] {
-        for (auto* v : findChildren<TrackView*>()) if (v->model()->list()) v->model()->setColumns(loadColumns(c_->settings()));
+        emit c_->styleChanged();
         loadFormats();
         showOptions();
         showTitle();

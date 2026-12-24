@@ -187,6 +187,12 @@ void Controller::writeTags(const std::vector<Track>& tracks, const std::map<std:
 
 // Playback
 
+core::TrackRef Controller::viewed() const {
+    const TrackRef selected = selection_.empty() ? nullptr : selection_[0];
+    const bool playing = settings_->value("viewers_follow_playback", false).toBool();
+    return playing ? (track_ ? track_ : selected) : selected ? selected : track_;
+}
+
 audio::Player* Controller::player() {
     if (!player_) {
         try {

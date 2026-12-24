@@ -81,4 +81,7 @@ private:
     std::vector<std::function<void()>> apply_; // one per page
 };
 
+QIcon helpIcon(); // a question mark
+void showQueryHelp(QWidget* parent);
+
 } // namespace lv::ui

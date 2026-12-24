@@ -79,6 +79,11 @@ bypasses the desktop volume.
 - [ ] Seeking and pausing while playing
 - [ ] View > Layout: Quick setup, then layout editing mode; right-click to replace, add and remove things
 - [ ] Artwork shows for files with embedded pictures and for folders with cover.jpg
+- [ ] Right-click the playlist's column headers: "Group by album" and "Album cover" on your own albums.
+      Are the headers right, and do covers appear quickly while scrolling?
+- [ ] The spectrum moves in time with the music, through PipeWire and with `hw:`
+- [ ] Preferences > Output lists your devices with their full names
+- [ ] The toolbar's parts are in one row, menus included, and can be dragged around
 - [ ] Dragging tracks, dropping files from your file manager, dragging from the album list
 - [ ] After quitting and starting again, playlists and window size are as before
 - [ ] Editing tags in Properties (on a copy)

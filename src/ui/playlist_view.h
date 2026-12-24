@@ -1,10 +1,13 @@
 // A list of tracks: the active playlist, or search results.
 #pragma once
 #include "controller.h"
+#include "covers.h"
 
 #include <QAbstractTableModel>
 #include <QMimeData>
 #include <QTreeView>
+
+#include <unordered_map>
 
 namespace lv::ui {
 
@@ -14,7 +17,14 @@ struct Column { QString title, format; int width; bool right = false; };
 std::vector<Column> loadColumns(QSettings& settings);
 void saveColumns(QSettings& settings, const std::vector<Column>& columns);
 const std::vector<Column>& defaultColumns();
+constexpr char kCover[] = "%album_cover%"; // as a column's whole pattern: the cover of each album, beside its tracks
+constexpr char kAlbumHeader[] = "[%album artist% - ]['['%date%']' ]%album%[ '('%codec%[ / %codec_profile%]')']";
+// Columns and grouping together, as offered by the quick setup
+struct PlaylistStyle { QString name; std::vector<Column> columns; QString group; };
+const std::vector<PlaylistStyle>& playlistStyles();
+void setPlaylistStyle(Controller* c, const std::vector<Column>& columns, const QString& group); // in all views, and remembered
 
+// Rows are tracks, headers above groups of tracks, and empty rows where a cover needs the space.
 class TrackModel : public QAbstractTableModel {
     Q_OBJECT
 
@@ -22,12 +32,21 @@ public:
     TrackModel(Controller* controller, QObject* parent);
     void setItems(std::vector<core::Item> items, uint64_t list); // list 0: not a playlist, so read-only
     void setColumns(std::vector<Column> columns);
+    void setGrouping(const QString& pattern, int coverRows); // empty: none; coverRows: that a cover takes up, or 0
+    struct Group { QString title; int row, rows; size_t first, count; }; // rows without the header; first: of its tracks
+    const std::vector<Group>& groups() const { return groups_; }
+    const Group* header(int row) const;      // null if this is no header
+    size_t item(int row) const;              // SIZE_MAX if this is no track
+    size_t itemFrom(int row) const;          // the first at or after it
+    int row(size_t item) const { return grouped() ? rowOf_[item] : int(item); }
+    bool grouped() const { return !groups_.empty(); }
+    int coverColumn() const;                 // -1 if there is none
     const std::vector<core::Item>& items() const { return items_; }
     const std::vector<Column>& columns() const { return columns_; }
     uint64_t list() const { return list_; }
     void refresh(); // the playing track, its time or the queue changed
 
-    int rowCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : int(items_.size()); }
+    int rowCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : grouped() ? int(rows_.size()) : int(items_.size()); }
     int columnCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : int(columns_.size()); }
     QVariant data(const QModelIndex& index, int role) const override;
     QVariant headerData(int section, Qt::Orientation orientation, int role) const override;
@@ -43,6 +62,18 @@ private:
     std::vector<Column> columns_;
     std::vector<core::TitleFormat> formats_;
     uint64_t list_ = 0;
+    // Grouping
+    void arrange();
+    QString pattern_;
+    core::TitleFormat groupFormat_;
+    int coverRows_ = 0;
+    std::vector<Group> groups_;
+    std::vector<int> rows_;   // item, or -1 - group for a header, or kEmpty
+    std::vector<int> rowOf_;  // of each item
+    std::vector<uint32_t> keys_;                          // of each item: its group's title
+    std::unordered_map<std::string, uint32_t> titles_;    // and the number of each
+    std::unordered_map<const core::Track*, uint32_t> known_; // worked out before; items_ keeps these tracks
+    std::vector<core::Item> kept_;
 };
 
 class TrackView : public QTreeView {
@@ -65,16 +96,27 @@ public slots:
 
 protected:
     void contextMenuEvent(QContextMenuEvent* e) override;
+    void mousePressEvent(QMouseEvent* e) override;
+    void mouseMoveEvent(QMouseEvent* e) override;
+    void mouseReleaseEvent(QMouseEvent* e) override;
+    void paintEvent(QPaintEvent* e) override;
+    void drawRow(QPainter* p, const QStyleOptionViewItem& o, const QModelIndex& index) const override;
     void keyPressEvent(QKeyEvent* e) override;
 
 private:
     void reload();
+    void reload(bool style); // style: columns and grouping too, as set
+    void showStyle();
+    int coverSize() const;
+    void headerMenu(const QPoint& at);
     void activate(const QModelIndex& index);
 
     Controller* c_;
     TrackModel* model_;
     const bool playlist_;
-    QTimer selected_;
+    QTimer selected_, resized_;
+    Covers covers_;
+    bool onHeader_ = false; // the mouse was pressed there
 };
 
 } // namespace lv::ui

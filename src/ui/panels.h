@@ -49,8 +49,7 @@ class ArtworkPanel : public QWidget {
     Q_OBJECT
 
 public:
-    ArtworkPanel(Controller* controller, bool followCursor, QWidget* parent = nullptr);
-    bool followsCursor() const { return follow_; }
+    explicit ArtworkPanel(Controller* controller, QWidget* parent = nullptr);
     const QImage& image() const { return image_; }
 
 protected:
@@ -60,7 +59,6 @@ protected:
 private:
     void load();
     Controller* c_;
-    bool follow_;
     std::string path_;   // of the track shown
     QImage image_;
     QPixmap scaled_;
@@ -71,8 +69,7 @@ class PropertiesPanel : public QTableWidget {
     Q_OBJECT
 
 public:
-    PropertiesPanel(Controller* controller, bool followPlayback, QWidget* parent = nullptr);
-    bool followsPlayback() const { return follow_; }
+    explicit PropertiesPanel(Controller* controller, QWidget* parent = nullptr);
 
 protected:
     void contextMenuEvent(QContextMenuEvent* e) override;
@@ -80,7 +77,6 @@ protected:
 private:
     void reload();
     Controller* c_;
-    bool follow_;
 };
 
 } // namespace lv::ui

@@ -48,6 +48,9 @@ public:
     void setGain(double decibels); // 0 leaves samples untouched; never applied to DoP
     void setReplayGain(const ReplayGainMode& mode); // applied before the DSPs; never to DoP
     Status status() const;
+    // For visualisations: the latest frames that reached the ear, mixed to mono, before the volume.
+    // Zeros where there are none.
+    std::vector<float> heard(size_t frames, uint32_t& rate) const;
     void wait(); // until stopped
 
 private:
@@ -87,6 +90,7 @@ private:
     bool outputScales_ = false; // the output applies gain_
     ReplayGainMode replayGain_;
     Status status_;
+    struct { std::deque<float> samples; uint32_t rate = 0; double late = 0; std::chrono::steady_clock::time_point at; } tap_; // written lately, and how late it was heard then
     std::thread decoder_, writer_;
 };
 

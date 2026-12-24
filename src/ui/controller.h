@@ -46,6 +46,8 @@ public:
     State state() const { return status_.state; }
     const audio::Player::Status& status() const { return status_; }
     core::TrackRef track() const { return track_; } // being played, or null
+    std::vector<float> heard(size_t frames, uint32_t& rate) const { rate = 0; return player_ ? player_->heard(frames, rate) : std::vector<float>(frames); }
+    core::TrackRef viewed() const; // what artwork and properties show: the selection or the playing track, as set
     double volume() const { return volume_; }       // decibels; 0 is unchanged, -100 is silence
     bool stopAfter() const { return stopAfter_; }
     // The tracks selected last, in whichever panel
@@ -78,6 +80,7 @@ signals:
     void scanProgress(qulonglong done, qulonglong total); // 0, 0: finished
     void trackChanged();
     void selectionChanged();
+    void styleChanged(); // how playlists look, or what the viewers follow
     void stateChanged();
     void positionChanged();
     void optionsChanged();   // order, volume, stop after current

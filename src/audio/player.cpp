@@ -25,6 +25,7 @@ void Player::jump(size_t track, double position) {
     buffer_.clear();
     buffered_ = 0;
     heard_.clear();
+    tap_.samples.clear();
     flush_ = true;
     if (track >= queue_.size()) {
         jump_.reset();
@@ -81,6 +82,17 @@ Player::Status Player::status() const {
     s.buffered = buffered_;
     if (auto i = infos_.find(s.track); i != infos_.end()) s.info = i->second;
     return s;
+}
+
+std::vector<float> Player::heard(size_t frames, uint32_t& rate) const {
+    std::lock_guard lock(mutex_);
+    std::vector<float> out(frames);
+    rate = tap_.rate;
+    const double since = status_.state == State::Playing ? std::chrono::duration<double>(std::chrono::steady_clock::now() - tap_.at).count() : 0;
+    const size_t late = size_t(std::max(0.0, tap_.late - since) * rate), have = tap_.samples.size();
+    const size_t end = have - std::min(have, late), count = std::min(end, frames);
+    std::copy(tap_.samples.begin() + long(end - count), tap_.samples.begin() + long(end), out.end() - long(count));
+    return out;
 }
 
 void Player::wait() {
@@ -191,6 +203,8 @@ void Player::decodeLoop() {
 void Player::updatePosition() {
     double late = output_->delay() + (resampler_ ? resampler_->delay() : 0);
     std::lock_guard lock(mutex_);
+    tap_.late = late;
+    tap_.at = std::chrono::steady_clock::now();
     if (flush_ || heard_.empty()) return;
     size_t i = heard_.size() - 1;
     while (i > 0 && late > heard_[i].length) late -= heard_[i--].length;
@@ -282,6 +296,13 @@ void Player::outputLoop() {
         lock.unlock();
         changed_.notify_all();
 
+        std::vector<float> mono(item.block.format.dop ? 0 : item.block.frames());
+        for (size_t i = 0; i < mono.size(); ++i) {
+            double sum = 0;
+            for (uint32_t c = 0; c < item.block.format.channels; ++c) sum += item.block.samples[i * item.block.format.channels + c];
+            mono[i] = float(sum / item.block.format.channels);
+        }
+
         std::string problem;
         const bool scaled = gain != 1 && !item.block.format.dop;
         try {
@@ -318,6 +339,13 @@ void Player::outputLoop() {
             continue;
         }
         heard_.push_back({item.track, item.position + length, length});
+        if (item.block.format.dop) tap_.samples.clear();
+        else {
+            if (tap_.rate != item.block.format.rate) { tap_.samples.clear(); tap_.rate = item.block.format.rate; }
+            tap_.samples.insert(tap_.samples.end(), mono.begin(), mono.end());
+            tap_.late += length; // until the next look at the delay
+            if (const size_t most = tap_.rate * 2; tap_.samples.size() > most) tap_.samples.erase(tap_.samples.begin(), tap_.samples.end() - long(most));
+        }
         status_.output = description;
         status_.bitPerfect = exact;
         status_.why = exact ? "" : scaled ? "volume is applied" : item.replayGain ? "ReplayGain is applied"

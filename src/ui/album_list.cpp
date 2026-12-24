@@ -1,8 +1,11 @@
 #include "album_list.h"
+#include "dialogs.h"
 #include "playlist_view.h"
 
 #include <QComboBox>
 #include <QContextMenuEvent>
+#include <QGridLayout>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QVBoxLayout>
@@ -17,7 +20,7 @@ namespace lv::ui {
 namespace {
 struct View { const char *name, *format; }; // | separates the levels
 constexpr View kViews[] = {
-    {"by artist/album", "%album artist%|[%date% - ]%album%|[[%discnumber%.]%tracknumber%. ][%track artist% - ]%title%"},
+    {"by artist/album", "%album artist% - ['['%date%']' ]%album%|[[%discnumber%.]%tracknumber%. ][%track artist% - ]%title%"},
     {"by artist", "%album artist%|[%album% - ][[%discnumber%.]%tracknumber%. ]%title%"},
     {"by album", "%album%[ '['%album artist%']']|[[%discnumber%.]%tracknumber%. ][%track artist% - ]%title%"},
     {"by genre", "%genre%|%album artist%|%album%|[[%discnumber%.]%tracknumber%. ][%track artist% - ]%title%"},
@@ -55,7 +58,7 @@ private:
 AlbumList::AlbumList(Controller* controller, QWidget* parent) : QWidget(parent), c_(controller), view_(new QComboBox), filter_(new QLineEdit), tree_(new Tree(this)) {
     for (auto& v : kViews) view_->addItem(v.name);
     view_->setCurrentIndex(std::clamp(c_->settings().value("album_list/view", 0).toInt(), 0, int(std::size(kViews)) - 1));
-    filter_->setPlaceholderText("Filter");
+    connect(filter_->addAction(helpIcon(), QLineEdit::TrailingPosition), &QAction::triggered, this, [this] { showQueryHelp(this); });
     filter_->setClearButtonEnabled(true);
     tree_->setObjectName("album_list");
     tree_->setHeaderHidden(true);
@@ -66,9 +69,19 @@ AlbumList::AlbumList(Controller* controller, QWidget* parent) : QWidget(parent),
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(2);
-    layout->addWidget(view_);
     layout->addWidget(tree_, 1);
-    layout->addWidget(filter_);
+    auto* below = new QGridLayout;
+    below->setContentsMargins(4, 0, 4, 4);
+    below->setHorizontalSpacing(8);
+    below->setVerticalSpacing(1);
+    below->addWidget(new QLabel("View"), 0, 0);
+    below->addWidget(new QLabel("Filter"), 0, 1);
+    below->addWidget(view_, 1, 0);
+    below->addWidget(filter_, 1, 1);
+    below->setColumnStretch(0, 1);
+    below->setColumnStretch(1, 1);
+    for (auto* w : std::initializer_list<QWidget*>{view_, filter_}) { w->setMinimumWidth(40); w->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed); }
+    layout->addLayout(below);
     connect(view_, &QComboBox::currentIndexChanged, this, [this](int i) { c_->settings().setValue("album_list/view", i); rebuild(); });
     auto* wait = new QTimer(this);
     wait->setSingleShot(true);
@@ -98,7 +111,7 @@ void AlbumList::rebuild() {
             }
     };
     remember(tree_->invisibleRootItem(), "");
-    tree_->clear(); // its items point into root_
+    tree_->clear(); // its items point into top_
     library_ = c_->library().tracks();
     std::vector<size_t> which;
     if (const QString text = filter_->text().trimmed(); !text.isEmpty()) {
@@ -151,16 +164,19 @@ void AlbumList::rebuild() {
         if (a.first.size() != b.first.size()) return a.first.size() < b.first.size();
         return a.second < b.second;
     });
-    root_ = {};
+    top_ = {};
+    top_.children.push_back({"All Music", 0, {}, {}});
+    Node& root = top_.children[0];
     for (auto& [levels, track] : rows) {
-        Node* node = &root_;
+        Node* node = &root;
         for (const uint32_t name : levels) {
             if (node->children.empty() || node->children.back().rank != rank[name]) node->children.push_back({*names[name], rank[name], {}, {}});
             node = &node->children.back();
         }
         node->tracks.push_back(track);
     }
-    fill(tree_->invisibleRootItem(), root_);
+    fill(tree_->invisibleRootItem(), top_);
+    tree_->topLevelItem(0)->setExpanded(true);
     const std::function<void(QTreeWidgetItem*, const QString&)> restore = [&](QTreeWidgetItem* item, const QString& path) {
         for (int i = 0; i < item->childCount(); ++i) {
             auto* child = item->child(i);

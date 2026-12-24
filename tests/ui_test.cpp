@@ -6,6 +6,7 @@
 #include "ui/main_window.h"
 #include "ui/panels.h"
 #include "ui/playlist_view.h"
+#include "ui/spectrum.h"
 
 #include <QApplication>
 #include <QContextMenuEvent>
@@ -63,7 +64,7 @@ static std::unique_ptr<Controller> open() {
 }
 static size_t count(Controller& c) { return c.lists().find(c.active())->items.size(); }
 static QAction* action(MainWindow& w, const QString& menu, const QString& name) {
-    for (auto* m : w.menuBar()->actions())
+    for (auto* m : w.findChild<QMenuBar*>()->actions())
         if (m->text().remove('&') == menu) for (auto* a : m->menu()->actions()) if (a->text().remove('&') == name) return a;
     return nullptr;
 }
@@ -74,7 +75,7 @@ static void menus(const char* file) {
     auto c = open();
     MainWindow w(c.get());
     QStringList real;
-    for (auto* m : w.menuBar()->actions()) {
+    for (auto* m : w.findChild<QMenuBar*>()->actions()) {
         real.append(m->text().remove('&') + ":");
         for (auto* a : m->menu()->actions()) {
             if (a->isSeparator()) continue;
@@ -217,17 +218,19 @@ static void media() {
     c->watchFolders();
     c->rescan();
     QTreeWidget* tree = albums(w)->tree();
-    CHECK(until([&] { return tree->topLevelItemCount() == 1; }) && tree->topLevelItem(0)->text(0) == "music (2)");
-    tree->topLevelItem(0)->setExpanded(true);
-    CHECK(tree->topLevelItem(0)->childCount() == 2);
-    tree->topLevelItem(0)->setSelected(true);
+    CHECK(until([&] { return tree->topLevelItem(0)->text(0) == "All Music (2)"; }) && tree->topLevelItem(0)->isExpanded());
+    const auto folder = [&] { return tree->topLevelItem(0)->child(0); };
+    CHECK(folder()->text(0) == "music (2)");
+    folder()->setExpanded(true);
+    CHECK(folder()->childCount() == 2);
+    folder()->setSelected(true);
     albums(w)->sendToCurrent();
     CHECK(count(*c) == 2);
 
     // A new file is noticed, and the tree stays open
     wav("music/three.wav", 1);
     CHECK(until([&] { return c->library().tracks()->size() == 3; }, 20000));
-    CHECK(until([&] { return tree->topLevelItem(0)->text(0) == "music (3)"; }) && tree->topLevelItem(0)->isExpanded());
+    CHECK(until([&] { return folder() && folder()->text(0) == "music (3)"; }) && folder()->isExpanded());
 
     // Editing tags shows up in the playlist and in the file
     PropertiesDialog d(c.get(), {c->lists().find(c->active())->items[0].track, c->lists().find(c->active())->items[1].track}, &w);
@@ -245,6 +248,102 @@ static void media() {
     PreferencesDialog p(c.get(), &w);
     p.setAttribute(Qt::WA_DeleteOnClose, false);
     CHECK(p.findChild<QTableWidget*>("columns")->rowCount() == 5);
+    auto* devices = p.findChild<QTreeWidget*>("device");
+    CHECK(devices->topLevelItemCount() >= 3 && devices->currentItem()->text(2) == "null"); // the one that is set, though not listed
+    p.showPage("Output");
+    p.show();
+    QApplication::processEvents();
+    for (int i = 0; i < devices->topLevelItemCount(); ++i) // no name is cut
+        CHECK(devices->columnWidth(0) >= devices->fontMetrics().horizontalAdvance(devices->topLevelItem(i)->text(0)));
+}
+
+static void groups() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    std::vector<core::TrackRef> tracks;
+    CHECK(QDir(g_dir->path()).mkpath("one") && QDir(g_dir->path()).mkpath("two"));
+    QImage red(40, 40, QImage::Format_RGB32);
+    red.fill(Qt::red);
+    CHECK(red.save(qt(path("one/folder.png"))));
+    for (int i = 0; i < 5; ++i) { // two of the first album, three of the second
+        core::Track t;
+        t.path = path(i < 2 ? "one/" : "two/") + std::to_string(i) + ".flac";
+        t.tags = {{"artist", "Artist"}, {"album", i < 2 ? "One" : "Two"}, {"date", "2001"}, {"title", std::to_string(i)}};
+        t.info = {{"codec", "FLAC"}};
+        tracks.push_back(std::make_shared<core::Track>(t));
+    }
+    c->lists().insert(c->active(), 0, tracks);
+    c->edited();
+    TrackView* v = w.playlist();
+    TrackModel* m = v->model();
+    CHECK(!m->grouped() && m->rowCount() == 5);
+    v->setCurrentIndex(m->index(3, 0));
+    const auto columns = loadColumns(c->settings());
+    setPlaylistStyle(c.get(), columns, kAlbumHeader);
+    CHECK(m->rowCount() == 7 && m->header(0) && m->header(3) && !m->header(1));
+    CHECK(m->groups()[0].title == "Artist - [2001] One (FLAC)" && m->item(0) == SIZE_MAX && m->item(4) == 2 && m->row(4) == 6);
+    CHECK(v->selection() == std::vector<size_t>{3} && v->currentIndex().row() == 5); // stays selected
+    const auto names = [&] { QString s; for (auto& i : m->items()) s += qt(i.track->values("title")[0]); return s; };
+
+    // A click on a header selects its tracks, and dropping on one puts tracks before its first
+    const auto click = [&](int row) {
+        const QPointF at = v->visualRect(m->index(row, 0)).center();
+        QMouseEvent press(QEvent::MouseButtonPress, at, v->viewport()->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent release(QEvent::MouseButtonRelease, at, v->viewport()->mapToGlobal(at), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(v->viewport(), &press);
+        QApplication::sendEvent(v->viewport(), &release);
+    };
+    QApplication::processEvents();
+    click(3);
+    CHECK(v->selection() == (std::vector<size_t>{2, 3, 4}));
+    std::unique_ptr<QMimeData> drag(m->mimeData({m->index(3, 0), m->index(6, 0)})); // a header is not a track
+    m->dropMimeData(drag.get(), Qt::MoveAction, 0, 0, {});
+    CHECK(names() == "40123" && m->groups().size() == 3 && m->rowCount() == 8);
+    CHECK(c->lists().undo(c->active()));
+    c->edited();
+    v->selectAll();
+    CHECK(v->selection().size() == 5);
+    v->clearSelection();
+
+    // Covers need rows of their own beside short albums
+    auto covers = columns;
+    covers.push_back({"Album cover", kCover, 120, false});
+    setPlaylistStyle(c.get(), covers, "");
+    CHECK(m->grouped() && m->groups().size() == 2 && !m->header(0) && m->groups()[0].rows > 3 && m->item(2) == SIZE_MAX);
+    CHECK(m->index(2, 0).flags() == Qt::NoItemFlags && !m->index(2, 0).data().isValid());
+    w.resize(1400, 700);
+    const auto pixel = [&] {
+        const QRect r = v->visualRect(m->index(0, m->coverColumn()));
+        return v->viewport()->grab().toImage().pixelColor(v->viewport()->mapFrom(v->viewport(), r.topLeft() + QPoint(60, 60)));
+    };
+    CHECK(until([&] { return pixel() == QColor(Qt::red); }));
+    setPlaylistStyle(c.get(), columns, "");
+    CHECK(!m->grouped() && m->rowCount() == 5);
+}
+
+static void visualisation() {
+    // A tone at half of full scale is 6 dB down, in the band that holds its pitch and nowhere else
+    std::vector<float> tone(kSpectrumFrames);
+    for (size_t i = 0; i < tone.size(); ++i) tone[i] = float(0.5 * std::sin(2 * M_PI * 1000 * double(i) / 44100));
+    const auto bands = spectrum(tone, 44100, 40);
+    const size_t loudest = size_t(std::max_element(bands.begin(), bands.end()) - bands.begin());
+    CHECK(loudest == size_t(40 * std::log(1000 / kLowest) / std::log(kHighest / kLowest)) && std::fabs(bands[loudest] + 6) < 1.5);
+    CHECK(bands[loudest - 3] < -60 && bands[loudest + 3] < -60);
+    CHECK(spectrum(tone, 8000, 40).back() == -200); // more than that rate can hold
+    CHECK(spectrum({}, 44100, 3) == std::vector<double>(3, -200));
+
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    CHECK(w.findChild<Spectrum*>());
+    c->addFiles({wav("a.wav", 5)}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 1; }));
+    c->playItem(c->active(), 0);
+    uint32_t rate = 0;
+    CHECK(until([&] { return c->heard(100, rate) == std::vector<float>(100, 257 / 32768.0f); }) && rate == 8000); // what wav() writes
+    c->stop();
+    CHECK(c->heard(3, rate) == std::vector<float>(3));
 }
 
 static QString shape(const QJsonObject& o) { // such as horizontal(album_list,playlist)
@@ -358,7 +457,7 @@ static void layout() {
     for (int i = 0; i < 500; ++i) deep = QJsonObject{{"type", "tabs"}, {"children", QJsonArray{deep}}};
     w.layout()->setLayout(deep);
     CHECK(shape(w.layout()->layout()).endsWith("empty" + QString(25, ')')));
-    const QJsonObject foreign{{"type", "spectrum"}, {"bands", 80}};
+    const QJsonObject foreign{{"type", "from_the_future"}, {"bands", 80}};
     w.layout()->setLayout(foreign);
     CHECK(w.layout()->layout() == foreign); // kept for a version that knows it
 }
@@ -367,7 +466,7 @@ static void panels() {
     auto c = open();
     MainWindow w(c.get());
     w.show();
-    w.layout()->setLayout(presets()[4].layout); // everything
+    w.layout()->setLayout(readLayout(R"({"version":1,"layout":{"type":"vertical","children":[{"type":"artwork"},{"type":"properties"},{"type":"spectrum"},{"type":"playlist"}]}})"));
     CHECK(QDir(g_dir->path()).mkpath("art"));
     const QString a = wav("a.wav", 30), b = wav("art/b.wav", 1);
     QImage red(40, 30, QImage::Format_RGB32);
@@ -382,11 +481,13 @@ static void panels() {
     CHECK(until([&] { return art->image().size() == QSize(40, 30) && value("File name") == "b.wav"; }));
     w.playlist()->selectAll();
     CHECK(until([&] { return value("Tracks") == "2"; }));
+    c->settings().setValue("viewers_follow_playback", true);
+    emit c->styleChanged();
     c->playItem(c->active(), 0); // has no picture, and playing goes before the selection
     CHECK(until([&] { return art->image().isNull(); }));
     c->stop();
 
-    w.layout()->setLayout(presets()[3].layout); // with the playlist manager
+    w.layout()->setLayout(presets().back().layout); // with the playlist manager
     auto* lists = w.layout()->findChild<PlaylistManager*>();
     const uint64_t other = c->lists().create("Other");
     c->edited();
@@ -409,6 +510,8 @@ int main(int argc, char** argv) {
     else if (t == "library") media();
     else if (t == "layout") layout();
     else if (t == "panels") panels();
+    else if (t == "groups") groups();
+    else if (t == "visualisation") visualisation();
     else if (t == "picture") { // of a filled window: ui-test picture OUT FILE...
         auto c = open();
         MainWindow w(c.get());
@@ -420,12 +523,13 @@ int main(int argc, char** argv) {
         c->rescan();
         CHECK(until([&] { return count(*c) > 0 && !c->library().tracks()->empty() && !c->scanning(); }));
         c->playItem(c->active(), 1);
-        w.layout()->setLayout(presets()[4].layout);
         until([] { return false; }, 1500);
         CHECK(w.grab().save(QString(argv[2]) + "/window.png"));
         applyColours("dark");
-        w.layout()->setLayout(presets()[3].layout);
-        until([] { return false; }, 500);
+        w.layout()->setLayout(presets()[1].layout);
+        setPlaylistStyle(c.get(), playlistStyles()[0].columns, playlistStyles()[0].group);
+        w.resize(1300, 800);
+        until([] { return false; }, 1500);
         CHECK(w.grab().save(QString(argv[2]) + "/dark.png"));
         applyColours("");
         QuickSetup q(c.get(), w.layout(), &w);
@@ -440,6 +544,8 @@ int main(int argc, char** argv) {
         p.setAttribute(Qt::WA_DeleteOnClose, false);
         p.show();
         CHECK(p.grab().save(QString(argv[2]) + "/preferences.png"));
+        p.showPage("Output");
+        CHECK(p.grab().save(QString(argv[2]) + "/output.png"));
     }
     else if (t == "speed") { // ui-test speed COUNT
         const int n = QString(argv[2]).toInt();
@@ -478,6 +584,10 @@ int main(int argc, char** argv) {
         lap("select all");
         emit c->listsChanged();
         lap("reload with everything selected");
+        setPlaylistStyle(c.get(), playlistStyles()[0].columns, playlistStyles()[0].group);
+        lap("group by album");
+        emit c->listsChanged();
+        lap("reload grouped");
         c->playItem(c->active(), 5);
         lap("play");
         QApplication::processEvents();

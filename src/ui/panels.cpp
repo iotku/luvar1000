@@ -1,7 +1,6 @@
 #include "panels.h"
-#include "core/text.h"
+#include "covers.h"
 #include "dialogs.h"
-#include "library/tag_file.h"
 
 #include <QContextMenuEvent>
 #include <QFileDialog>
@@ -11,8 +10,6 @@
 #include <QMessageBox>
 #include <QPainter>
 
-#include <algorithm>
-#include <filesystem>
 
 namespace lv::ui {
 
@@ -130,45 +127,24 @@ void PlaylistManager::contextMenuEvent(QContextMenuEvent* e) {
 
 // Artwork
 
-namespace {
-QImage findArtwork(const std::string& path) {
-    namespace fs = std::filesystem;
-    try {
-        auto inside = library::readPictures(path);
-        std::stable_sort(inside.begin(), inside.end(), [](auto& a, auto& b) { return a.front > b.front; });
-        for (auto& p : inside)
-            if (const QImage i = QImage::fromData(QByteArray::fromRawData(p.bytes.data(), qsizetype(p.bytes.size()))); !i.isNull()) return i;
-    } catch (const std::exception&) {} // no tags to read
-    // Next to the file, whatever the case of the name
-    std::map<std::string, std::string> files;
-    std::error_code e;
-    for (fs::directory_iterator i(fs::path(path).parent_path(), e), end; !e && i != end; i.increment(e)) files[core::lower(i->path().filename().string())] = i->path().string();
-    for (auto* name : {"cover", "front", "folder", "album"})
-        for (auto* type : {".jpg", ".jpeg", ".png", ".gif", ".bmp"})
-            if (const auto f = files.find(std::string(name) + type); f != files.end())
-                if (const QImage i(qt(f->second)); !i.isNull()) return i;
-    return {};
-}
-} // namespace
-
-ArtworkPanel::ArtworkPanel(Controller* controller, bool followCursor, QWidget* parent) : QWidget(parent), c_(controller), follow_(followCursor) {
+ArtworkPanel::ArtworkPanel(Controller* controller, QWidget* parent) : QWidget(parent), c_(controller) {
     setObjectName("artwork");
     setMinimumSize(40, 40);
     pool_.setMaxThreadCount(1);
     connect(c_, &Controller::trackChanged, this, &ArtworkPanel::load);
     connect(c_, &Controller::selectionChanged, this, &ArtworkPanel::load);
+    connect(c_, &Controller::styleChanged, this, &ArtworkPanel::load);
     load();
 }
 void ArtworkPanel::load() {
-    core::TrackRef t = follow_ ? nullptr : c_->track();
-    if (!t && !c_->selection().empty()) t = c_->selection()[0];
+    const core::TrackRef t = c_->viewed();
     const std::string path = t ? t->path : "";
     if (path == path_) return;
     path_ = path;
     if (path.empty()) { image_ = {}; scaled_ = {}; return update(); }
     pool_.clear(); // those not begun are no longer wanted
-    pool_.start([this, path] {
-        const QImage image = findArtwork(path);
+    pool_.start([this, path, t] {
+        const QImage image = findArtwork(*t);
         QMetaObject::invokeMethod(this, [this, path, image] {
             if (path != path_) return;
             image_ = image;
@@ -189,21 +165,23 @@ void ArtworkPanel::paintEvent(QPaintEvent*) {
     const QSizeF shown = scaled_.deviceIndependentSize();
     QPainter(this).drawPixmap(QPointF((width() - shown.width()) / 2, (height() - shown.height()) / 2), scaled_);
 }
-// Whether a panel shows the playing track or the selection
-static void followMenu(const QPoint& at, bool cursor, const std::function<void(bool)>& choose) {
+static void followMenu(const QPoint& at, Controller* c) {
     QMenu menu;
-    for (const bool c : {false, true}) {
-        QAction* a = menu.addAction(c ? "Follow cursor" : "Prefer now playing", &menu, [=] { choose(c); });
+    for (const bool playing : {false, true}) {
+        QAction* a = menu.addAction(playing ? "Prefer currently playing track" : "Prefer current selection", c, [=] {
+            c->settings().setValue("viewers_follow_playback", playing);
+            emit c->styleChanged();
+        });
         a->setCheckable(true);
-        a->setChecked(c == cursor);
+        a->setChecked(c->settings().value("viewers_follow_playback", false).toBool() == playing);
     }
     menu.exec(at);
 }
-void ArtworkPanel::contextMenuEvent(QContextMenuEvent* e) { followMenu(e->globalPos(), follow_, [this](bool cursor) { follow_ = cursor; load(); }); }
+void ArtworkPanel::contextMenuEvent(QContextMenuEvent* e) { followMenu(e->globalPos(), c_); }
 
 // Properties
 
-PropertiesPanel::PropertiesPanel(Controller* controller, bool followPlayback, QWidget* parent) : QTableWidget(0, 2, parent), c_(controller), follow_(followPlayback) {
+PropertiesPanel::PropertiesPanel(Controller* controller, QWidget* parent) : QTableWidget(0, 2, parent), c_(controller) {
     setObjectName("properties_panel");
     setHorizontalHeaderLabels({"Name", "Value"});
     horizontalHeader()->setStretchLastSection(true);
@@ -215,12 +193,13 @@ PropertiesPanel::PropertiesPanel(Controller* controller, bool followPlayback, QW
     setWordWrap(false);
     connect(c_, &Controller::trackChanged, this, &PropertiesPanel::reload);
     connect(c_, &Controller::selectionChanged, this, &PropertiesPanel::reload);
+    connect(c_, &Controller::styleChanged, this, &PropertiesPanel::reload);
     connect(c_, &Controller::listsChanged, this, &PropertiesPanel::reload); // tags may have been edited
     reload();
 }
 void PropertiesPanel::reload() {
     std::vector<core::TrackRef> tracks = c_->selection();
-    if (c_->track() && (follow_ || tracks.empty())) tracks = {c_->track()};
+    if (const auto t = c_->viewed(); t && (tracks.empty() || t != tracks[0])) tracks = {t}; // the playing one
     setRowCount(0);
     if (tracks.empty()) return;
     const auto section = [this](const QString& title, const std::vector<Property>& all) {
@@ -239,6 +218,6 @@ void PropertiesPanel::reload() {
     section("Metadata", metadata(tracks));
     section("General", details(tracks));
 }
-void PropertiesPanel::contextMenuEvent(QContextMenuEvent* e) { followMenu(e->globalPos(), !follow_, [this](bool cursor) { follow_ = !cursor; reload(); }); }
+void PropertiesPanel::contextMenuEvent(QContextMenuEvent* e) { followMenu(e->globalPos(), c_); }
 
 } // namespace lv::ui

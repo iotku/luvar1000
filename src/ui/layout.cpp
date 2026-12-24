@@ -2,6 +2,7 @@
 #include "album_list.h"
 #include "panels.h"
 #include "playlist_view.h"
+#include "spectrum.h"
 
 #include <QApplication>
 #include <QContextMenuEvent>
@@ -39,6 +40,7 @@ constexpr Type kTypes[] = {
     {"album_list", "Album list", Type::Panel},
     {"artwork", "Artwork", Type::Panel},
     {"properties", "Selection properties", Type::Panel},
+    {"spectrum", "Spectrum", Type::Panel},
     {"empty", "Empty", Type::Panel}};
 
 const Type* typeOf(const QString& id) {
@@ -117,14 +119,22 @@ protected:
 
 const std::vector<Preset>& presets() {
     static const std::vector<Preset> all = [] {
-        const QJsonObject playlist = make("playlist_tabs", {make("playlist")}), albums = make("album_list"), art = make("artwork"), info = make("properties");
+        const QJsonObject playlist = make("playlist_tabs", {make("playlist")}), albums = make("album_list"), art = make("artwork"),
+                          info = make("properties"), bars = make("spectrum"), both = make("tabs", {albums, info});
+        const auto beside = [&](const QJsonObject& left) { return make("horizontal", {left, playlist}, {330, 820}); };
+        const auto above = [&](const QJsonObject& top, const QJsonObject& bottom, int a, int b) { return make("vertical", {top, bottom}, {a, b}); };
         return std::vector<Preset>{
-            {"Album list + playlist tabs", make("horizontal", {albums, playlist}, {280, 820})},
-            {"Album list + artwork + playlist tabs", make("horizontal", {make("vertical", {albums, art}, {420, 260}), playlist}, {280, 820})},
-            {"Album list + properties + playlist tabs", make("horizontal", {make("vertical", {albums, info}, {400, 280}), playlist}, {300, 800})},
-            {"Playlist manager + artwork + playlist", make("horizontal", {make("vertical", {make("playlist_manager"), art}, {420, 260}), make("playlist")}, {260, 840})},
-            {"Everything", make("horizontal", {albums, playlist, make("vertical", {art, info}, {280, 400})}, {240, 600, 260})},
-            {"Playlist tabs only", playlist},
+            {"Album list", make("horizontal", {albums, playlist}, {280, 820})},
+            {"Album list + visualisation", beside(above(albums, bars, 430, 200))},
+            {"Album list + visualisation (alternate)", make("horizontal", {albums, above(playlist, bars, 480, 150)}, {330, 820})},
+            {"Album list + properties", beside(above(albums, info, 400, 260))},
+            {"Album list + properties (tabbed)", beside(both)},
+            {"Album list + properties (tabbed) + visualisation", beside(above(both, bars, 430, 200))},
+            {"Album list + properties + visualisation", beside(make("vertical", {albums, info, bars}, {300, 200, 160}))},
+            {"Album list + cover art", beside(above(albums, art, 350, 310))},
+            {"Simple playlist + tabs", playlist},
+            {"Visualisation + cover art + tabs", above(make("horizontal", {art, bars}, {200, 900}), playlist, 200, 450)},
+            {"Playlist manager + cover art", make("horizontal", {above(make("playlist_manager"), art, 350, 310), make("playlist")}, {300, 850})},
         };
     }();
     return all;
@@ -209,8 +219,9 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
     } else if (type == "playlist") w = new TrackView(c_, true);
     else if (type == "playlist_manager") w = new PlaylistManager(c_);
     else if (type == "album_list") w = new AlbumList(c_);
-    else if (type == "artwork") w = new ArtworkPanel(c_, node["follow_cursor"].toBool());
-    else if (type == "properties") w = new PropertiesPanel(c_, node["follow_playback"].toBool());
+    else if (type == "artwork") w = new ArtworkPanel(c_);
+    else if (type == "properties") w = new PropertiesPanel(c_);
+    else if (type == "spectrum") w = new Spectrum(c_, false);
     else w = new Placeholder(this, type == "empty" ? "" : nameOf(node));
     widgets_[path] = w;
     return w;
@@ -229,8 +240,6 @@ QJsonObject LayoutView::capture(const QJsonObject& node, const Path& path) const
             out["sizes"] = a;
         }
     } else if (auto* t = qobject_cast<QTabWidget*>(w)) out["current"] = t->currentIndex();
-    else if (auto* a = qobject_cast<ArtworkPanel*>(w)) out["follow_cursor"] = a->followsCursor();
-    else if (auto* p = qobject_cast<PropertiesPanel*>(w)) out["follow_playback"] = p->followsPlayback();
     if (holds(node)) {
         QJsonArray children;
         const QJsonArray before = node["children"].toArray();

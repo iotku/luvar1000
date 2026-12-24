@@ -1,10 +1,10 @@
 # The main menu, compared with the program by tests/ui_test.cpp.
 #
 # The aim is that everything sits where users of the original expect it. No running copy has been
-# looked at yet: names and places are from general knowledge and scattered public documentation,
-# so all of this is UNCONFIRMED. Ctrl+F, N, O, P and S are named in a third-party guide.
+# looked at yet. The top-level menus, and Ctrl+F, N, O, P, S and W, are confirmed by published
+# screenshots. The rest is from general knowledge and scattered documentation, so UNCONFIRMED.
 #
-# Known to be missing: opening audio CDs and network addresses, visualisations,
+# Known to be missing: opening audio CDs and network addresses, visualisations other than the spectrum,
 # "Playback follows cursor", always on top, and the undo of library changes.
 File:
   - Open... [Ctrl+O]
@@ -28,6 +28,7 @@ Edit:
 View:
   - Console
   - Layout
+  - Visualisations
 Playback:
   - Stop
   - Pause

@@ -6,6 +6,7 @@
 
 class QComboBox;
 class QLabel;
+class QMenuBar;
 class QSlider;
 
 namespace lv::ui {
@@ -44,6 +45,7 @@ private:
     Controller* c_;
     LayoutView* layout_;
     TrackView* hidden_;
+    QMenuBar* menus_;
     QSlider *seek_, *volume_;
     QComboBox* order_;
     QLabel *status_, *output_;

@@ -35,7 +35,7 @@ private:
     QLineEdit* filter_;
     QTreeWidget* tree_;
     std::shared_ptr<const std::vector<core::Track>> library_;
-    Node root_;
+    Node top_; // its only child is the whole library
 };
 
 } // namespace lv::ui

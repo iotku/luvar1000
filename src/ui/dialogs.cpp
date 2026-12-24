@@ -5,6 +5,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QPainter>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
@@ -246,7 +247,9 @@ QuickSetup::QuickSetup(Controller* c, LayoutView* view, QWidget* parent) : QDial
     setAttribute(Qt::WA_DeleteOnClose);
     setObjectName("quick_setup");
     setWindowTitle("Quick setup");
-    auto *layouts = new QListWidget, *colours = new QListWidget;
+    auto *layouts = new QListWidget, *colours = new QListWidget, *styles = new QListWidget;
+    styles->setObjectName("styles");
+    for (auto& s : playlistStyles()) styles->addItem(s.name);
     layouts->setObjectName("layouts");
     colours->setObjectName("colours");
     for (auto& p : presets()) layouts->addItem(p.name);
@@ -255,26 +258,60 @@ QuickSetup::QuickSetup(Controller* c, LayoutView* view, QWidget* parent) : QDial
     const QString before = c->settings().value("colours").toString();
     colours->setCurrentRow(std::max(0, int(names.indexOf(before))));
     auto* row = new QHBoxLayout;
-    for (auto& [title, list] : std::initializer_list<std::pair<const char*, QListWidget*>>{{"Main layout", layouts}, {"Colours", colours}}) {
-        auto* column = new QVBoxLayout;
+    auto *left = new QVBoxLayout, *right = new QVBoxLayout;
+    row->addLayout(left, 3);
+    row->addLayout(right, 2);
+    for (auto& [title, list] : std::initializer_list<std::pair<const char*, QListWidget*>>{{"Main layout", layouts}, {"Colours", colours}, {"Playlist layout", styles}}) {
+        auto* column = list == layouts ? left : right;
         column->addWidget(new QLabel(title));
-        column->addWidget(list);
-        row->addLayout(column, list == layouts ? 2 : 1);
+        column->addWidget(list, list == styles ? 3 : 2);
     }
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     auto* all = new QVBoxLayout(this);
     all->addLayout(row);
     all->addWidget(buttons);
-    resize(520, 280);
+    resize(600, 330);
     const QJsonObject old = view->layout();
     connect(layouts, &QListWidget::currentRowChanged, view, [view](int i) { if (i >= 0) view->setLayout(presets()[size_t(i)].layout); });
     connect(colours, &QListWidget::currentRowChanged, this, [names](int i) { applyColours(names.value(i)); });
+    connect(styles, &QListWidget::currentRowChanged, c, [c](int i) { if (i >= 0) setPlaylistStyle(c, playlistStyles()[size_t(i)].columns, playlistStyles()[size_t(i)].group); });
     connect(buttons, &QDialogButtonBox::accepted, this, [this, c, colours, names] { c->settings().setValue("colours", names.value(colours->currentRow())); accept(); });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(this, &QDialog::rejected, view, [view, old, before, layouts] {
+    connect(this, &QDialog::rejected, view, [view, old, before, layouts, styles, c, columns = loadColumns(c->settings()), group = c->settings().value("playlist_group").toString()] {
+        if (styles->currentRow() >= 0) setPlaylistStyle(c, columns, group);
         if (layouts->currentRow() >= 0) view->setLayout(old);
         applyColours(before);
     });
+}
+
+// Help with searches
+
+QIcon helpIcon() {
+    QPixmap picture(48, 48);
+    picture.fill(Qt::transparent);
+    QPainter p(&picture);
+    QFont f = QApplication::font();
+    f.setPixelSize(38);
+    p.setFont(f);
+    p.setPen(QColor(128, 128, 128)); // on light and dark
+    p.drawText(picture.rect(), Qt::AlignCenter, "?");
+    p.end();
+    return QIcon(picture);
+}
+void showQueryHelp(QWidget* parent) {
+    QMessageBox box(QMessageBox::NoIcon, "Searches", "", QMessageBox::Ok, parent);
+    box.setText("<table cellspacing=6>"
+        "<tr><td><tt>abba waterloo</tt><td>both words, anywhere"
+        "<tr><td><tt>\"dancing queen\"</tt><td>exactly that"
+        "<tr><td><tt>artist HAS bach</tt><td>the artist contains it"
+        "<tr><td><tt>genre IS jazz</tt><td>exactly that genre"
+        "<tr><td><tt>%bitrate% GREATER 300</tt><td>also LESS and EQUAL"
+        "<tr><td><tt>comment PRESENT</tt><td>or MISSING"
+        "<tr><td><tt>date BEFORE 1990</tt><td>also AFTER, SINCE, DURING"
+        "<tr><td><tt>%added% DURING LAST 2 WEEKS</tt><td>"
+        "<tr><td><tt>genre IS jazz AND NOT artist HAS miles</tt><td>also OR and parentheses"
+        "</table>");
+    box.exec();
 }
 
 // Preferences
@@ -283,7 +320,7 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
     setAttribute(Qt::WA_DeleteOnClose);
     setObjectName("preferences");
     setWindowTitle("Preferences");
-    resize(780, 520);
+    resize(900, 560);
     pages_->setHeaderHidden(true);
     pages_->setFixedWidth(190);
     const auto add = [this](const QString& name, QWidget* page, QTreeWidgetItem* parent = nullptr) {
@@ -358,8 +395,18 @@ QWidget* PreferencesDialog::displayPage() {
     status->setPlaceholderText("built in");
     form->addRow("Window title", title);
     form->addRow("Status bar", status);
+    auto* group = new QLineEdit(c_->settings().value("playlist_group").toString());
+    group->setObjectName("group");
+    group->setPlaceholderText("no headers");
+    form->addRow("Playlist headers", group);
+    auto* viewers = new QComboBox;
+    viewers->addItems({"Prefer current selection", "Prefer currently playing track"});
+    viewers->setCurrentIndex(c_->settings().value("viewers_follow_playback", false).toBool());
+    form->addRow("Artwork and properties", viewers);
     layout->addLayout(form);
-    apply_.push_back([this, table, title, status] {
+    apply_.push_back([this, table, title, status, group, viewers] {
+        c_->settings().setValue("playlist_group", group->text());
+        c_->settings().setValue("viewers_follow_playback", viewers->currentIndex() == 1);
         std::vector<Column> columns;
         for (int r = 0; r < table->rowCount(); ++r)
             columns.push_back({table->item(r, 0)->text(), table->item(r, 1)->text(), std::max(20, table->item(r, 2)->text().toInt()), table->item(r, 3)->checkState() == Qt::Checked});
@@ -450,25 +497,39 @@ QWidget* PreferencesDialog::playbackPage() {
 
 QWidget* PreferencesDialog::outputPage() {
     auto* page = new QWidget;
-    auto* form = new QFormLayout(page);
-    auto* device = new QComboBox;
+    auto* layout = new QVBoxLayout(page);
+    auto* device = new QTreeWidget;
     device->setObjectName("device");
-    device->addItem("Default", "");
-    try {
-        for (auto& d : audio::listDevices()) device->addItem(qt(d.description.empty() ? d.name : d.name + " (" + d.description + ")"), qt(d.name));
-    } catch (const std::exception&) {}
-    device->addItem("JACK", "jack");
+    device->setRootIsDecorated(false);
+    device->setAlternatingRowColors(true);
+    device->setTextElideMode(Qt::ElideNone);
+    device->setHeaderLabels({"Device", "Through", "Name"});
     const QString current = c_->settings().value("device").toString();
-    if (device->findData(current) < 0) device->addItem(current, current);
-    device->setCurrentIndex(device->findData(current));
-    device->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    form->addRow("Device", device);
-    auto* note = new QLabel("Devices whose name starts with hw: get the samples of a file unchanged, as long as\n"
-                            "the volume is at 0 dB and ReplayGain is off. Other programs cannot use them meanwhile.");
+    const auto row = [&](const QString& text, const QString& through, const QString& name) {
+        auto* i = new QTreeWidgetItem(device, {text, through, name});
+        i->setData(0, Qt::UserRole, name);
+        for (int column = 0; column < 3; ++column) i->setToolTip(column, text);
+        if (name == current) device->setCurrentItem(i);
+    };
+    row("System default", "PipeWire, else ALSA", "");
+    try {
+        for (auto& d : audio::listDevices())
+            row(qt(d.description.empty() ? d.name : d.description).simplified(), d.name.compare(0, 9, "pipewire:") == 0 ? "PipeWire" : "ALSA, direct", qt(d.name));
+    } catch (const std::exception&) {}
+    row("JACK server", "JACK", "jack");
+    if (!device->currentItem()) row(current + " (not found now)", "", current);
+    // Names are shown in full; a scroll bar appears if they do not fit
+    device->header()->setStretchLastSection(false);
+    device->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    device->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    layout->addWidget(new QLabel("Output device"));
+    layout->addWidget(device, 1);
+    auto* note = new QLabel("\"ALSA, direct\" gives the device the samples of a file unchanged, as long as the volume is at 0 dB "
+                            "and ReplayGain is off. Other programs cannot use the device meanwhile.");
     note->setWordWrap(true);
-    form->addRow(note);
+    layout->addWidget(note);
     apply_.push_back([this, device] {
-        const QString now = device->currentData().toString();
+        const QString now = device->currentItem()->data(0, Qt::UserRole).toString();
         if (now == c_->settings().value("device").toString()) return;
         c_->settings().setValue("device", now);
         c_->restartOutput();
