@@ -8,6 +8,7 @@ This project is independent. It is not affiliated with, endorsed by, or derived 
 foobar2000 or its author. That name is used here only to state compatibility.
 
 - `src/bridge/` native client and crash recovery
+- `src/core/` title formatting and searches, described in `docs/titleformat.md` and `docs/query.md`
 - `src/audio/` decoding, gapless playback and output, described in `docs/audio.md`
 - `worker/` the Windows side, a separate CMake project
 - `docs/bridge-protocol.md` wire format, `docs/bridge-findings.md` test results

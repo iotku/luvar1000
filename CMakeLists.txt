@@ -24,6 +24,10 @@ target_include_directories(bridge PUBLIC src)
 target_compile_definitions(bridge PUBLIC APP_NAME="${APP_NAME}")
 target_link_libraries(bridge PUBLIC Threads::Threads)
 
+# Titles, searches and what the player knows about tracks. Needs only the standard library.
+add_library(core STATIC src/core/text.cpp src/core/track_fields.cpp src/core/titleformat.cpp src/core/query.cpp)
+target_include_directories(core PUBLIC src)
+
 add_executable(bridge-cli tools/bridge_cli.cpp)
 target_link_libraries(bridge-cli PRIVATE bridge)
 
@@ -67,6 +71,12 @@ if(AUDIO)
     set_tests_properties(audio.${t} PROPERTIES TIMEOUT 60)
   endforeach()
 endif()
+add_executable(core-test tests/core_test.cpp)
+target_link_libraries(core-test PRIVATE core)
+foreach(t text titleformat query)
+  add_test(NAME core.${t} COMMAND core-test ${t})
+  set_tests_properties(core.${t} PROPERTIES TIMEOUT 60)
+endforeach()
 add_executable(fake-worker tests/fake_worker.cpp)
 target_include_directories(fake-worker PRIVATE src)
 add_executable(bridge-test tests/bridge_test.cpp)
