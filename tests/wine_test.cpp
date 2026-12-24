@@ -94,6 +94,11 @@ static void decoding(WorkerClient& c, const std::string& dll) {
 
     CHECK_THROWS(c.openInput(dll, toWinePath(root + "/missing.lvt")), WorkerError);
     CHECK_THROWS(c.openInput(dll, toWinePath(root + "/other.xyz")), WorkerError);
+    std::ofstream(root + "/mini.lvt") << "LVTR";
+    try { c.openInput(dll, toWinePath(root + "/mini.lvt")); CHECK(!"opened without its shared file"); }
+    catch (const WorkerError& e) { CHECK(e.what() == "fixture could not load (file not found: " + root + "/Shared.LVTLIB)"); }
+    writeTestFile(root + "/shared.lvtlib", 10, 1); // names in such files often differ in case
+    c.closeInput(c.openInput(dll, toWinePath(root + "/mini.lvt")).handle);
     writeTestFile(root + "/cut.lvt", kFrames, 1, 1000);
     auto t = c.openInput(dll, toWinePath(root + "/cut.lvt"));
     CHECK_THROWS(readAll(t.handle), WorkerError);

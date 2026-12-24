@@ -132,6 +132,14 @@ public:
         if (file_.is_empty()) filesystem::g_open_read(file_, path, a);
         char magic[4];
         file_->read_object(magic, 4, a);
+        if (!memcmp(magic, "LVTR", 4)) { // refers to a shared file beside it, like .miniusf
+            pfc::string8 shared = path;
+            shared.truncate(shared.scan_filename());
+            shared += "Shared.LVTLIB";
+            try { file_.release(); filesystem::g_open_read(file_, shared, a); }
+            catch (std::exception const&) { throw exception_io_data("fixture could not load"); } // hides the reason
+            file_->read_object(magic, 4, a);
+        }
         if (memcmp(magic, "LVT1", 4)) throw exception_io_unsupported_format();
         for (uint32_t* v : {&rate_, &channels_, &frames_, &subsongs_}) file_->read_lendian_t(*v, a);
         if (!rate_ || !channels_ || channels_ > 8) throw exception_io_data();

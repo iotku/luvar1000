@@ -11,6 +11,9 @@
 
 #include <algorithm>
 #include <cstring>
+#include <mutex>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -44,6 +47,9 @@ std::wstring nativePath(const char* path) {
     return pfc::stringcvt::string_wide_from_utf8(native.c_str()).get_ptr();
 }
 
+std::mutex g_missingMutex;
+std::string g_missing;
+
 class LocalFile : public file_readonly_t<file_v2> {
     HANDLE handle_ = INVALID_HANDLE_VALUE;
 
@@ -51,7 +57,15 @@ public:
     explicit LocalFile(const char* path) {
         handle_ = CreateFileW(nativePath(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (handle_ == INVALID_HANDLE_VALUE) exception_io_from_win32(GetLastError());
+        if (handle_ != INVALID_HANDLE_VALUE) return;
+        const DWORD error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
+            pfc::string8 shown;
+            if (!extract_native_path(path, shown)) shown = path;
+            std::lock_guard lock(g_missingMutex);
+            g_missing = shown.c_str();
+        }
+        exception_io_from_win32(error);
     }
     ~LocalFile() { if (handle_ != INVALID_HANDLE_VALUE) CloseHandle(handle_); }
 
@@ -271,3 +285,10 @@ service_factory_single_t<InputManager> g_inputManager;
 service_factory_single_t<ReadAhead> g_readAhead;
 
 } // namespace
+
+// The last file a component asked for that does not exist, since the previous call.
+// Components often hide this behind a message of their own.
+std::string takeMissingFile() {
+    std::lock_guard lock(g_missingMutex);
+    return std::exchange(g_missing, {});
+}

@@ -40,6 +40,7 @@
 
 #include "../src/bridge/protocol.h"
 
+std::string takeMissingFile(); // host_files.cpp
 extern "C" foobar2000_client* __cdecl foobar2000_get_interface(foobar2000_api*, HINSTANCE);
 
 using namespace lv::bridge;
@@ -476,6 +477,21 @@ Chunk toWire(const audio_chunk& c) {
     return o;
 }
 
+// Adds the file a component could not find, such as the library that a .miniusf refers to.
+template <class F> auto explainMissing(F f) {
+    takeMissingFile();
+    try { return f(); }
+    catch (std::exception const& e) {
+        std::string missing = takeMissingFile();
+        if (missing.empty()) throw;
+        if (missing.size() > 2 && (missing[0] == 'Z' || missing[0] == 'z') && missing[1] == ':') { // the Linux root
+            missing.erase(0, 2);
+            for (char& ch : missing) if (ch == '\\') ch = '/';
+        }
+        throw RequestError(std::string(e.what()) + " (file not found: " + missing + ")");
+    }
+}
+
 input_decoder::ptr openDecoder(const std::vector<input_entry::ptr>& inputs, const char* path) {
     const auto extension = pfc::string_extension(path);
     pfc::list_t<input_entry::ptr> matches;
@@ -514,13 +530,15 @@ void decodeThread() {
                 r.end();
                 pfc::string8 path;
                 filesystem::g_get_canonical_path(file.c_str(), path);
-                auto d = openDecoder(job.inputs, path);
+                auto d = explainMissing([&] { return openDecoder(job.inputs, path); });
                 const uint32_t count = d->get_subsong_count();
                 if (subsong >= count) throw RequestError("no such subsong");
                 subsong = d->get_subsong(subsong); // position to the decoder's own number
                 file_info_impl info;
-                d->get_info(subsong, info, fb2k::noAbort);
-                d->initialize(subsong, flags, fb2k::noAbort);
+                explainMissing([&] {
+                    d->get_info(subsong, info, fb2k::noAbort);
+                    d->initialize(subsong, flags, fb2k::noAbort);
+                });
 
                 const replaygain_info gain = info.get_replaygain();
                 auto orNan = [](bool present, double v) { return present ? v : std::nan(""); };
