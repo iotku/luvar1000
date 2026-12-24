@@ -67,6 +67,12 @@ meanwhile; splitters and tabs do. *Undo layout change* takes back any of it.
 | Artwork | Embedded pictures, else cover, front, folder or album (.jpg, .png, .gif, .bmp) next to the file. |
 | Selection properties | Tags and details. This and artwork prefer the selection, or the playing track if so set; right-click them. |
 | Spectrum | What is being heard, 50 Hz to 20 kHz, 0 to -60 dB, with falling peaks. |
+| Oscilloscope | The waveform, 25 ms of it, one line per channel. |
+| VU meter | Loudness of each channel over 300 ms, and the highest sample as a line that falls slowly. A full-scale sine is 0 dB in both. |
+
+A double-click shows a visualisation on the whole screen, until another double-click or Escape. That
+also works in the toolbar and in the windows from *View > Visualisations*. All show the sound
+before the volume slider, and nothing for DSD sent as DoP.
 
 *Export layout* writes JSON. Each element has a `type`, containers have `children`, and `sizes` or
 `titles` for them. Elements this version does not know are kept and shown by name:
@@ -116,7 +122,7 @@ Menus are compared with `parity/menus.yaml` by a test. Published screenshots con
 menus, button order, default columns, window title and status bar. The entries inside the menus and
 most shortcuts are **not** confirmed yet.
 
-Missing: visualisations other than the spectrum, some preferences pages, shortcuts that work while
+Missing: some visualisations, some preferences pages, shortcuts that work while
 another program has the focus, scanning for ReplayGain, `.fpl` playlists, the system tray and
 desktop media controls.
 

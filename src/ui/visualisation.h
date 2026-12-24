@@ -1,0 +1,79 @@
+// Moving pictures of what is being heard. A double-click shows any of them on the whole screen.
+#pragma once
+#include "controller.h"
+
+#include <QWidget>
+
+namespace lv::ui {
+
+class Visualisation : public QWidget {
+    Q_OBJECT
+
+public:
+    struct Kind { const char *id, *name; }; // id: as in layouts
+    static const std::vector<Kind>& kinds();
+    static Visualisation* make(const QString& id, Controller* controller, QWidget* parent = nullptr); // null if there is none
+
+    Visualisation* showFullScreen(); // a second one like this, until a double-click or Escape
+    bool isFull() const { return full_; }
+
+protected:
+    Visualisation(const char* id, Controller* controller, QWidget* parent);
+    virtual bool step() = 0;   // to the next picture; false once nothing moves any more
+    QFont small() const;       // for scales: grows with a full screen
+    double unit() const;       // a pixel, or more on a full screen
+    QColor accent() const;     // the highlight colour, bright enough for thin lines
+    bool playing() const { return c_->state() == Controller::State::Playing; }
+    void showEvent(QShowEvent* e) override;
+    void hideEvent(QHideEvent* e) override;
+    void mouseDoubleClickEvent(QMouseEvent* e) override;
+    void keyPressEvent(QKeyEvent* e) override;
+    Controller* c_;
+
+private:
+    void restart();
+    QTimer timer_;
+    bool full_ = false;
+};
+
+// The waveform, one line per channel.
+class Oscilloscope : public Visualisation {
+    Q_OBJECT
+
+public:
+    explicit Oscilloscope(Controller* controller, QWidget* parent = nullptr);
+
+protected:
+    bool step() override;
+    void paintEvent(QPaintEvent* e) override;
+
+private:
+    std::vector<std::vector<float>> lines_;
+};
+
+// Where to start drawing count frames, so that a steady tone stands still: at a rise through zero.
+size_t steadyStart(const audio::Player::Sound& sound, size_t count);
+
+// How loud each channel is, with the highest sample as a line that falls slowly.
+class VuMeter : public Visualisation {
+    Q_OBJECT
+
+public:
+    struct Level { double loud = kSilent, peak = kSilent; }; // decibels; a full-scale sine is 0 in both
+    static constexpr double kSilent = -200, kFloor = -60;
+
+    explicit VuMeter(Controller* controller, QWidget* parent = nullptr);
+    const std::vector<Level>& levels() const { return levels_; }
+
+protected:
+    bool step() override;
+    void paintEvent(QPaintEvent* e) override;
+
+private:
+    std::vector<Level> levels_;
+    uint32_t mask_ = 0;
+};
+std::vector<VuMeter::Level> measure(const audio::Player::Sound& sound);
+QStringList channelNames(uint32_t channels, uint32_t mask); // short, such as L and R
+
+} // namespace lv::ui

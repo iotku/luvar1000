@@ -49,9 +49,10 @@ public:
     void setReplayGain(const ReplayGainMode& mode); // applied before the DSPs; never to DoP
     void setChain(std::shared_ptr<bridge::Processor> chain); // null for none; heard at once
     Status status() const;
-    // For visualisations: the latest frames that reached the ear, mixed to mono, before the volume.
-    // Zeros where there are none.
-    std::vector<float> heard(size_t frames, uint32_t& rate) const;
+    // For visualisations: the latest frames that reached the ear, before the volume. Zeros where there are none.
+    struct Sound { uint32_t rate = 0, channels = 0, mask = 0; std::vector<float> samples; }; // interleaved
+    Sound sound(size_t frames) const;
+    std::vector<float> heard(size_t frames, uint32_t& rate) const; // mixed to mono
     void wait(); // until stopped
 
 private:
@@ -91,7 +92,7 @@ private:
     bool outputScales_ = false; // the output applies gain_
     ReplayGainMode replayGain_;
     Status status_;
-    struct { std::deque<float> samples; uint32_t rate = 0; double late = 0; std::chrono::steady_clock::time_point at; } tap_; // written lately, and how late it was heard then
+    struct { std::deque<float> samples; uint32_t rate = 0, channels = 0, mask = 0; double late = 0; std::chrono::steady_clock::time_point at; } tap_; // written lately, and how late it was heard then
     std::thread decoder_, writer_;
 };
 

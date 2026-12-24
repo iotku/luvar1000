@@ -2,7 +2,7 @@
 #include "album_list.h"
 #include "panels.h"
 #include "playlist_view.h"
-#include "spectrum.h"
+#include "visualisation.h"
 
 #include <QApplication>
 #include <QContextMenuEvent>
@@ -41,6 +41,8 @@ constexpr Type kTypes[] = {
     {"artwork", "Artwork", Type::Panel},
     {"properties", "Selection properties", Type::Panel},
     {"spectrum", "Spectrum", Type::Panel},
+    {"oscilloscope", "Oscilloscope", Type::Panel},
+    {"vu_meter", "VU meter", Type::Panel},
     {"empty", "Empty", Type::Panel}};
 
 const Type* typeOf(const QString& id) {
@@ -221,7 +223,7 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
     else if (type == "album_list") w = new AlbumList(c_);
     else if (type == "artwork") w = new ArtworkPanel(c_);
     else if (type == "properties") w = new PropertiesPanel(c_);
-    else if (type == "spectrum") w = new Spectrum(c_, false);
+    else if (auto* v = Visualisation::make(type, c_)) w = v;
     else w = new Placeholder(this, type == "empty" ? "" : nameOf(node));
     widgets_[path] = w;
     return w;

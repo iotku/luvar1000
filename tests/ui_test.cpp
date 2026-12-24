@@ -10,6 +10,7 @@
 #include "ui/playlist_view.h"
 #include "ui/shortcuts.h"
 #include "ui/spectrum.h"
+#include "ui/visualisation.h"
 
 #include <QCheckBox>
 #include <QApplication>
@@ -409,8 +410,43 @@ static void visualisation() {
     MainWindow w(c.get());
     w.show();
     CHECK(w.findChild<Spectrum*>());
-    c->addFiles({wav("a.wav", 5)}, c->active(), 0);
+    // A sine on the left alone: 0 dB is a full one, and a steady one starts where it rises
+    audio::Player::Sound sine{44100, 2, 3, std::vector<float>(44100)};
+    for (size_t i = 0; i < 22050; ++i) sine.samples[i * 2] = float(0.5 * std::sin(2 * M_PI * 441 * double(i) / 44100 + 1));
+    const auto levels = measure(sine);
+    CHECK(levels.size() == 2 && std::fabs(levels[0].loud + 6.02) < 0.05 && std::fabs(levels[0].peak + 6.02) < 0.05 && levels[1].loud == VuMeter::kSilent);
+    const size_t start = steadyStart(sine, 1000);
+    CHECK(sine.samples[start * 2 - 2] < 0 && sine.samples[start * 2] >= 0);
+    CHECK(steadyStart({}, 5) == 0 && steadyStart(sine, 30000) == 0 && measure({}).empty());
+    CHECK(channelNames(6, 0x3f) == QStringList({"L", "R", "C", "LFE", "BL", "BR"}) && channelNames(2, 0) == QStringList({"L", "R"}) && channelNames(1, 4) == QStringList({"M"}) && channelNames(3, 0).size() == 3);
+
+    // Each kind works as a panel, and fills the screen from a double-click to the next, or to Escape
+    c->addFiles({wav("long.wav", 60)}, c->active(), 0);
     CHECK(until([&] { return count(*c) == 1; }));
+    c->playItem(c->active(), 0);
+    for (auto& kind : Visualisation::kinds()) {
+        w.layout()->setLayout(QJsonObject{{"type", kind.id}});
+        auto* v = w.layout()->findChild<Visualisation*>(kind.id);
+        CHECK(v && !v->isFull());
+        const auto click = [](QWidget* on) {
+            QMouseEvent e(QEvent::MouseButtonDblClick, QPointF(5, 5), on->mapToGlobal(QPointF(5, 5)), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(on, &e);
+        };
+        const auto full = [&]() -> Visualisation* { for (auto* x : w.findChildren<Visualisation*>()) if (x->isFull()) return x; return nullptr; };
+        click(v);
+        CHECK(full() && full()->objectName() == kind.id && full()->isFullScreen() && full()->size() == w.screen()->size());
+        until([] { return false; }, 100);
+        click(full());
+        CHECK(until([&] { return !full(); }));
+        click(v);
+        QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QApplication::sendEvent(full(), &escape);
+        CHECK(until([&] { return !full(); }) && w.isVisible());
+    }
+    CHECK(until([&] { auto* m = w.layout()->findChild<VuMeter*>(); return m && m->levels().size() == 1 && std::fabs(m->levels()[0].peak - 20 * std::log10(257 / 32768.0)) < 0.1; }));
+    c->stop();
+    c->addFiles({wav("a.wav", 5)}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 2; }));
     c->playItem(c->active(), 0);
     uint32_t rate = 0;
     CHECK(until([&] { return c->heard(100, rate) == std::vector<float>(100, 257 / 32768.0f); }) && rate == 8000); // what wav() writes
@@ -805,6 +841,16 @@ int main(int argc, char** argv) {
         w.resize(1300, 800);
         until([] { return false; }, 1500);
         CHECK(w.grab().save(QString(argv[2]) + "/dark.png"));
+        for (auto& kind : Visualisation::kinds()) { // as on a full screen
+            auto* v = Visualisation::make(kind.id, c.get(), &w)->showFullScreen();
+            until([] { return false; }, 1200);
+            v->resize(1920, 1080);
+            CHECK(v->grab().save(QString(argv[2]) + "/full-" + kind.id + ".png"));
+            v->close();
+        }
+        w.layout()->setLayout(QJsonObject{{"type", "horizontal"}, {"children", QJsonArray{QJsonObject{{"type", "oscilloscope"}}, QJsonObject{{"type", "vu_meter"}}, QJsonObject{{"type", "vertical"}, {"children", QJsonArray{QJsonObject{{"type", "vu_meter"}}, QJsonObject{{"type", "spectrum"}}}}}}}, {"sizes", QJsonArray{500, 150, 500}}});
+        until([] { return false; }, 1200);
+        CHECK(w.grab().save(QString(argv[2]) + "/panels.png"));
         applyColours("");
         QuickSetup q(c.get(), w.layout(), &w);
         q.setAttribute(Qt::WA_DeleteOnClose, false);

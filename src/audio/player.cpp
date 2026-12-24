@@ -89,14 +89,23 @@ Player::Status Player::status() const {
     return s;
 }
 
-std::vector<float> Player::heard(size_t frames, uint32_t& rate) const {
+Player::Sound Player::sound(size_t frames) const {
     std::lock_guard lock(mutex_);
-    std::vector<float> out(frames);
-    rate = tap_.rate;
+    Sound out{tap_.rate, tap_.channels, tap_.mask, std::vector<float>(frames * tap_.channels)};
+    if (!tap_.channels) return out;
     const double since = status_.state == State::Playing ? std::chrono::duration<double>(std::chrono::steady_clock::now() - tap_.at).count() : 0;
-    const size_t late = size_t(std::max(0.0, tap_.late - since) * rate), have = tap_.samples.size();
+    const size_t late = size_t(std::max(0.0, tap_.late - since) * tap_.rate), have = tap_.samples.size() / tap_.channels;
     const size_t end = have - std::min(have, late), count = std::min(end, frames);
-    std::copy(tap_.samples.begin() + long(end - count), tap_.samples.begin() + long(end), out.end() - long(count));
+    std::copy(tap_.samples.begin() + long((end - count) * tap_.channels), tap_.samples.begin() + long(end * tap_.channels), out.samples.end() - long(count * tap_.channels));
+    return out;
+}
+
+std::vector<float> Player::heard(size_t frames, uint32_t& rate) const {
+    const Sound all = sound(frames);
+    rate = all.rate;
+    std::vector<float> out(frames);
+    for (size_t i = 0; i < all.samples.size(); ++i) out[i / all.channels] += all.samples[i];
+    if (all.channels) for (float& v : out) v /= float(all.channels);
     return out;
 }
 
@@ -302,12 +311,8 @@ void Player::outputLoop() {
         lock.unlock();
         changed_.notify_all();
 
-        std::vector<float> mono(item.block.format.dop ? 0 : item.block.frames());
-        for (size_t i = 0; i < mono.size(); ++i) {
-            double sum = 0;
-            for (uint32_t c = 0; c < item.block.format.channels; ++c) sum += item.block.samples[i * item.block.format.channels + c];
-            mono[i] = float(sum / item.block.format.channels);
-        }
+        std::vector<float> plain; // for visualisations
+        if (!item.block.format.dop) plain.assign(item.block.samples.begin(), item.block.samples.end());
 
         std::string problem;
         const bool scaled = gain != 1 && !item.block.format.dop;
@@ -347,10 +352,14 @@ void Player::outputLoop() {
         heard_.push_back({item.track, item.position + length, length});
         if (item.block.format.dop) tap_.samples.clear();
         else {
-            if (tap_.rate != item.block.format.rate) { tap_.samples.clear(); tap_.rate = item.block.format.rate; }
-            tap_.samples.insert(tap_.samples.end(), mono.begin(), mono.end());
+            const Format& f = item.block.format;
+            if (tap_.rate != f.rate || tap_.channels != f.channels || tap_.mask != f.mask) {
+                tap_.samples.clear();
+                tap_.rate = f.rate; tap_.channels = f.channels; tap_.mask = f.mask;
+            }
+            tap_.samples.insert(tap_.samples.end(), plain.begin(), plain.end());
             tap_.late += length; // until the next look at the delay
-            if (const size_t most = tap_.rate * 2; tap_.samples.size() > most) tap_.samples.erase(tap_.samples.begin(), tap_.samples.end() - long(most));
+            if (const size_t most = size_t(tap_.rate) * tap_.channels * 2; tap_.samples.size() > most) tap_.samples.erase(tap_.samples.begin(), tap_.samples.end() - long(most));
         }
         status_.output = description;
         status_.bitPerfect = exact;

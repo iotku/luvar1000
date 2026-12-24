@@ -89,7 +89,7 @@ if(AUDIO)
   if(UI)
     find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets)
     add_library(ui STATIC src/ui/controller.cpp src/ui/playlist_view.cpp src/ui/dialogs.cpp src/ui/album_list.cpp
-                          src/ui/panels.cpp src/ui/covers.cpp src/ui/spectrum.cpp src/ui/component_pages.cpp
+                          src/ui/panels.cpp src/ui/covers.cpp src/ui/spectrum.cpp src/ui/visualisation.cpp src/ui/component_pages.cpp
                           src/ui/file_dialogs.cpp src/ui/shortcuts.cpp src/ui/layout.cpp src/ui/main_window.cpp
                           src/ui/places.cpp)
     set_target_properties(ui PROPERTIES AUTOMOC ON)

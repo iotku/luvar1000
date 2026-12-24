@@ -278,16 +278,18 @@ void MainWindow::makeMenus() {
     add(layout, "Import layout...", "", &MainWindow::importLayout);
     add(layout, "Export layout...", "", &MainWindow::exportLayout);
 
-    add(view->addMenu("&Visualisations"), "Spectrum", "", [this] {
-        auto* d = new QDialog(this);
-        d->setAttribute(Qt::WA_DeleteOnClose);
-        d->setWindowTitle("Spectrum");
-        d->resize(560, 320);
-        auto* l = new QVBoxLayout(d);
-        l->setContentsMargins(0, 0, 0, 0);
-        l->addWidget(new Spectrum(c_, false));
-        d->show();
-    });
+    QMenu* visualisations = view->addMenu("&Visualisations");
+    for (auto& kind : Visualisation::kinds())
+        add(visualisations, kind.name, "", [this, kind] {
+            auto* d = new QDialog(this);
+            d->setAttribute(Qt::WA_DeleteOnClose);
+            d->setWindowTitle(kind.name);
+            d->resize(560, 320);
+            auto* l = new QVBoxLayout(d);
+            l->setContentsMargins(0, 0, 0, 0);
+            l->addWidget(Visualisation::make(kind.id, c_));
+            d->show();
+        });
 
     QMenu* playback = menus_->addMenu("&Playback");
     add(playback, "&Stop", "", [this] { c_->stop(); });

@@ -68,6 +68,7 @@ public:
     State state() const { return status_.state; }
     const audio::Player::Status& status() const { return status_; }
     core::TrackRef track() const { return track_; } // being played, or null
+    audio::Player::Sound sound(size_t frames) const { return player_ ? player_->sound(frames) : audio::Player::Sound{}; } // each channel
     std::vector<float> heard(size_t frames, uint32_t& rate) const { rate = 0; return player_ ? player_->heard(frames, rate) : std::vector<float>(frames); }
     core::TrackRef viewed() const; // what artwork and properties show: the selection or the playing track, as set
     double volume() const { return volume_; }       // decibels; 0 is unchanged, -100 is silence

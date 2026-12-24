@@ -64,41 +64,32 @@ std::vector<double> spectrum(const std::vector<float>& samples, uint32_t rate, i
     return out;
 }
 
-Spectrum::Spectrum(Controller* controller, bool small, QWidget* parent) : QWidget(parent), c_(controller), small_(small) {
-    setObjectName("spectrum");
+Spectrum::Spectrum(Controller* controller, bool small, QWidget* parent) : Visualisation("spectrum", controller, parent), small_(small) {
     if (small) setFixedSize(92, 22);
     else setMinimumSize(60, 40);
-    timer_.setInterval(33);
-    connect(&timer_, &QTimer::timeout, this, &Spectrum::step);
-    connect(c_, &Controller::stateChanged, this, &Spectrum::restart);
 }
-void Spectrum::showEvent(QShowEvent*) { restart(); }
-void Spectrum::hideEvent(QHideEvent*) { timer_.stop(); }
-void Spectrum::restart() { if (isVisible()) timer_.start(); }
 
 QRectF Spectrum::area() const {
     if (small_) return QRectF(rect()).adjusted(1, 1, -1, -1);
-    const QFontMetrics m(font());
-    return QRectF(rect()).adjusted(0, m.height() / 2.0, 0, -m.height());
+    const QFontMetrics m(small());
+    return QRectF(rect()).adjusted(0, m.height() * 0.7, 0, -m.height() * 1.4);
 }
-int Spectrum::bars() const { return small_ ? 22 : std::clamp(width() / 16, 4, 80); }
+int Spectrum::bars() const { return small_ ? 22 : std::clamp(int(width() / 16 / std::sqrt(unit())), 4, 80); }
 
-void Spectrum::step() {
+bool Spectrum::step() {
     const size_t count = size_t(bars());
     if (levels_.size() != count) { levels_.assign(count, kFloor); peaks_ = levels_; }
     uint32_t rate = 0;
-    const bool playing = c_->state() == Controller::State::Playing;
     std::vector<double> now(count, -200);
-    if (playing) { const auto samples = c_->heard(kSpectrumFrames, rate); now = spectrum(samples, rate, int(count)); }
-    bool still = !playing;
+    if (playing()) { const auto samples = c_->heard(kSpectrumFrames, rate); now = spectrum(samples, rate, int(count)); }
+    bool still = !playing();
     for (size_t i = 0; i < count; ++i) {
         const double level = std::clamp(now[i], kFloor, 0.0);
         levels_[i] = std::max(level, levels_[i] - 2.5); // rises at once, falls gently
         peaks_[i] = std::max(levels_[i], peaks_[i] - 0.4);
         still &= peaks_[i] <= kFloor;
     }
-    if (still) timer_.stop();
-    update();
+    return !still;
 }
 
 void Spectrum::paintEvent(QPaintEvent*) {
@@ -110,14 +101,13 @@ void Spectrum::paintEvent(QPaintEvent*) {
     QColor faint = text;
     faint.setAlpha(45);
     if (!small_) {
-        QFont f = font();
-        f.setPointSizeF(std::max(6.0, f.pointSizeF() * 0.7));
-        p.setFont(f);
+        p.setFont(small());
+        const double tall = p.fontMetrics().height();
         for (int level = 0; level >= int(kFloor); level -= 10) {
             p.setPen(faint);
             p.drawLine(QPointF(a.left(), y(level)), QPointF(a.right(), y(level)));
             p.setPen(text);
-            p.drawText(QRectF(a.left(), y(level) - 8, a.width() - 2, 16), Qt::AlignRight | Qt::AlignVCenter, QString("%1dB").arg(level));
+            p.drawText(QRectF(a.left(), y(level) - tall / 2, a.width() - 2, tall), Qt::AlignRight | Qt::AlignVCenter, QString("%1dB").arg(level));
         }
     }
     const int count = int(levels_.size());
@@ -128,14 +118,14 @@ void Spectrum::paintEvent(QPaintEvent*) {
     const double width = a.width() / count;
     double labelled = -100;
     for (int i = 0; i < count; ++i) {
-        const double x = a.left() + i * width, gap = small_ ? 1 : 1.5;
+        const double x = a.left() + i * width, gap = small_ ? 1 : 1.5 * unit();
         p.fillRect(QRectF(x, y(levels_[size_t(i)]), width - gap, a.bottom() - y(levels_[size_t(i)])), colours);
         if (small_) continue;
-        if (peaks_[size_t(i)] > kFloor) p.fillRect(QRectF(x, y(peaks_[size_t(i)]), width - gap, 1), text);
+        if (peaks_[size_t(i)] > kFloor) p.fillRect(QRectF(x, y(peaks_[size_t(i)]), width - gap, unit()), text);
         const QString name = hertz(edge(i, count));
         if (x > labelled) {
             p.setPen(text);
-            p.drawText(QPointF(x + 1, height() - 3), name);
+            p.drawText(QPointF(x + 1, height() - 3 * unit()), name);
             labelled = x + p.fontMetrics().horizontalAdvance(name) + 3;
         }
     }
