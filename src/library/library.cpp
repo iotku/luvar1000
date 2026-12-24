@@ -332,7 +332,8 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
     // Reading waits for the disk more than for the processor. The database is written from here only.
     struct Read { std::vector<Track> tracks; std::string error; bool readable = true; };
     std::vector<Read> reads(work.size());
-    std::vector<std::atomic<bool>> ready(work.size());
+    enum : char { Waiting, Done, Left };
+    std::vector<std::atomic<char>> ready(work.size());
     std::atomic<size_t> next{0};
     std::vector<std::thread> readers;
     struct Join { std::vector<std::thread>& t; std::atomic<size_t>& next; ~Join() { next = SIZE_MAX / 2; for (auto& r : t) r.join(); } } join{readers, next};
@@ -344,11 +345,11 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
                 catch (const std::exception& e) { reads[n].error = e.what(); }
                 catch (...) { reads[n].error = "unknown error"; }
                 if (!reads[n].error.empty()) reads[n].readable = isReadable(work[n].first);
-                ready[n] = true;
+                ready[n] = Done;
                 ready[n].notify_one();
             }
             // Wakes the writer if we stopped early.
-            if (stopped()) for (auto& r : ready) { r = true; r.notify_one(); }
+            if (stopped()) for (auto& r : ready) { char waiting = Waiting; r.compare_exchange_strong(waiting, Left); r.notify_one(); }
         });
 
     const int64_t now = int64_t(time(nullptr));
@@ -356,19 +357,15 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
     using Clock = std::chrono::steady_clock;
     auto shown = Clock::now();
     Clock::duration pause = std::chrono::seconds(10);
-    for (size_t at = 0; at < work.size() && !stopped();) {
-        const size_t end = std::min(work.size(), at + 200); // what a crash or a cancel can lose
-        for (size_t i = at; i < end; ++i) {
-            ready[i].wait(false);
-            if (progress && !stopped()) progress(i + 1, work.size());
-        }
-        if (stopped()) break;
-        std::unique_lock lock(database_);
+    size_t at = 0;
+    // Stores what was read from there up to end. After a stop, only what read well: the rest may have failed because of it.
+    const auto store = [&](size_t end) {
         Transaction t(db_);
         Statement insert(db_, "INSERT INTO tracks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
         for (; at < end; ++at) {
             const auto& [path, stamp] = work[at];
             Read& r = reads[at];
+            if (ready[at] != Done || (stopped() && !r.error.empty())) continue;
             const auto k = known.find(path);
             if (!r.error.empty()) result.errors.push_back(r.error.find(path) == r.error.npos ? path + ": " + r.error : r.error);
             if (!r.readable) continue; // the connection was lost, say: what is known stays, and the next scan tries again
@@ -390,6 +387,19 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
             r = {};
         }
         t.commit();
+    };
+    while (at < work.size() && !stopped()) {
+        // At most this much is lost if the program is killed: 200 files, or 5 seconds where they come slowly
+        const auto began = Clock::now();
+        size_t end = at;
+        while (end < work.size() && end < at + 200 && !stopped() && (end == at || Clock::now() - began < std::chrono::seconds(5))) {
+            ready[end].wait(Waiting);
+            if (progress && !stopped()) progress(end + 1, work.size());
+            ++end;
+        }
+        if (stopped()) break;
+        std::unique_lock lock(database_);
+        store(end);
         if (const auto start = Clock::now(); options.partly && at < work.size() && start - shown > pause) {
             read();
             lock.unlock();
@@ -398,7 +408,12 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
             pause = std::max(pause, (shown - start) * 30);
         }
     }
+    if (stopped()) { // the files being read are finished, and the next scan goes on from there
+        for (auto& r : readers) r.join();
+        readers.clear();
+    }
     std::lock_guard lock(database_);
+    if (stopped()) store(work.size());
     if (!stopped() && !gone.empty()) {
         Transaction t(db_);
         for (auto& path : gone) remove(path);

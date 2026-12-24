@@ -4,8 +4,9 @@ An SQLite database, `library.db` in the program's folder under `~/.local/share`.
 the files say, so it can be deleted and built again; the dates tracks were added are lost.
 
 A scan compares each file's size and modification time with the database, then reads only what is new
-or changed, on several threads. Results are stored every 200 files, so a stopped scan continues where
-it was. Searches run in memory on a snapshot that a scan does not disturb.
+or changed, on several threads. Results are stored every 200 files or 5 seconds, and when a scan is
+stopped, so the next one reads only the rest. If the player is closed during a scan, it goes on at the
+next start, even with *Autoscan* off. Searches run in memory on a snapshot that a scan does not disturb.
 
 - Hidden files and folders are skipped. Links are followed, each folder once.
 - If a library folder is missing, empty or partly unreadable, none of its tracks are removed. It is

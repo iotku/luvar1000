@@ -191,6 +191,61 @@ static void unread() {
     CHECK(until([&] { return !c->unread(); }) && c->lists().find(c->active())->items[1].track->length == 5);
 }
 
+static void folders() {
+    for (auto* f : {"one", "two"}) CHECK(QDir(g_dir->path()).mkpath(QString("music/") + f));
+    const auto add = [](const char* folder, const char* name) { wav(std::string("music/") + folder + "/" + name, 1); };
+    add("one", "1.wav");
+    add("two", "1.wav");
+    {
+        auto c = open();
+        c->settings().setValue("library/automatic", false);
+        for (auto* f : {"one", "two"}) c->library().addFolder(path(std::string("music/") + f));
+        c->rescan();
+        const auto tracks = [&] { return c->library().tracks()->size(); };
+        CHECK(until([&] { return !c->scanning() && tracks() == 2; }) && !c->settings().contains("library/unfinished"));
+        PreferencesDialog p(c.get(), nullptr);
+        p.setAttribute(Qt::WA_DeleteOnClose, false);
+        p.showPage("Media Library");
+        p.show();
+        QApplication::processEvents();
+        auto* list = p.findChild<QListWidget*>("folders");
+        auto* rescan = p.findChild<QPushButton*>("rescan");
+        const auto click = [](QWidget* w, QPoint at) {
+            for (auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+                QMouseEvent e(type, at, w->mapToGlobal(at), Qt::LeftButton, type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+                QApplication::sendEvent(w, &e);
+            }
+        };
+        const auto select = [&](int row) { click(list->viewport(), list->visualItemRect(list->item(row)).center()); };
+        CHECK(list->count() == 2 && list->selectedItems().isEmpty());
+
+        // Only the selected folder
+        add("one", "2.wav");
+        add("two", "2.wav");
+        select(1);
+        CHECK(list->selectedItems().size() == 1 && list->selectedItems()[0]->text().endsWith("two"));
+        rescan->click();
+        CHECK(until([&] { return !c->scanning(); }) && tracks() == 3);
+        // A click below the folders or beside the list selects none, which means all
+        click(list->viewport(), {5, list->viewport()->height() - 2});
+        CHECK(list->selectedItems().isEmpty());
+        select(0);
+        CHECK(list->selectedItems().size() == 1);
+        click(list->parentWidget(), {1, 1});
+        CHECK(list->selectedItems().isEmpty());
+        rescan->click();
+        CHECK(until([&] { return !c->scanning(); }) && tracks() == 4);
+
+        // Closed before a scan was done
+        add("one", "3.wav");
+        c->rescan({false, {path("music/one")}, {}});
+        CHECK(c->settings().contains("library/unfinished"));
+    }
+    auto c = open(); // goes on, though it does not look for changes by itself
+    CHECK(!c->automatic() && until([&] { return !c->scanning(); }) && c->library().tracks()->size() == 5);
+    CHECK(!c->settings().contains("library/unfinished"));
+}
+
 static void outputFailure() {
     auto c = open();
     MainWindow w(c.get());
@@ -871,6 +926,7 @@ int main(int argc, char** argv) {
     else if (t == "playlists") playlists();
     else if (t == "playback") playback();
     else if (t == "output_failure") outputFailure();
+    else if (t == "folders") folders();
     else if (t == "library") media();
     else if (t == "layout") layout();
     else if (t == "panels") panels();

@@ -136,6 +136,8 @@ private:
     std::string readers(const std::string& path) const; // for the library
     void loadLibrary();
     void scan(const Scope& scope);
+    static void join(std::optional<Scope>& scope, const Scope& more);
+    void rememberScan(); // so that one cut short by closing the program goes on at the next start
     std::unique_ptr<audio::Source> openTrack(const audio::Track& track); // these two in any thread
     std::vector<core::Track> readTracks(const std::string& path);
 
@@ -175,7 +177,7 @@ private:
     bool watch_ = true;         // to be started with the next scan
     uint64_t watchVersion_ = 0;
     bool loaded_ = false, scanning_ = false;
-    std::optional<Scope> nextScan_;
+    std::optional<Scope> nextScan_, thisScan_;
     const std::string run_;     // different each time the program runs
     std::atomic<bool> quit_{false};
     std::mutex readMutex_;

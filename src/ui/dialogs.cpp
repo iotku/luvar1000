@@ -427,35 +427,54 @@ QWidget* PreferencesDialog::displayPage() {
     return page;
 }
 
+namespace {
+struct Page : QWidget { // tells of clicks beside its widgets
+    std::function<void()> clicked;
+    void mousePressEvent(QMouseEvent*) override { if (clicked) clicked(); }
+};
+} // namespace
+
 QWidget* PreferencesDialog::libraryPage() {
-    auto* page = new QWidget;
+    auto* page = new Page;
     auto* layout = new QVBoxLayout(page);
     layout->addWidget(new QLabel("Music folders"));
     auto* list = new QListWidget;
     list->setObjectName("folders");
+    list->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    page->clicked = [list] { list->clearSelection(); };
     for (auto& f : c_->library().folders()) list->addItem(qt(f));
     layout->addWidget(list, 1);
     auto* row = new QHBoxLayout;
     auto *add = new QPushButton("Add..."), *remove = new QPushButton("Remove"), *scan = new QPushButton("Rescan");
+    scan->setObjectName("rescan");
+    scan->setToolTip("The selected folders, or all if none is selected");
     for (auto* b : {add, remove, scan}) row->addWidget(b);
     row->addStretch();
     layout->addLayout(row);
     auto* note = new QLabel(QString("%1 tracks").arg(c_->library().tracks()->size()));
     layout->addWidget(note);
-    auto* automatic = new QCheckBox("Look for changes by itself, when the program starts and while it runs");
+    auto* automatic = new QCheckBox("Autoscan library for changes");
     automatic->setObjectName("automatic");
     automatic->setChecked(c_->automatic());
-    automatic->setToolTip("Without this, new and changed files are found by Library > Rescan folders");
+    automatic->setToolTip("When the program starts and while it runs. Without this, new and changed files are found by Rescan");
     layout->addWidget(automatic);
-    auto* hint = new QLabel("Folders on network shares are only looked through at the start, as changes there are not reported to this computer.");
+    auto* hint = new QLabel("Network shares likely need manual Rescans, as the OS won't report changes");
     hint->setWordWrap(true);
     layout->addWidget(hint);
     connect(add, &QPushButton::clicked, page, [this, list] {
         const QString f = QFileDialog::getExistingDirectory(this, "Add music folder");
         if (!f.isEmpty() && list->findItems(f, Qt::MatchExactly).isEmpty()) list->addItem(f);
     });
-    connect(remove, &QPushButton::clicked, page, [list] { delete list->currentItem(); });
-    connect(scan, &QPushButton::clicked, c_, [this] { c_->rescan(); });
+    connect(remove, &QPushButton::clicked, page, [list] { qDeleteAll(list->selectedItems()); });
+    connect(scan, &QPushButton::clicked, c_, [this, list, note] {
+        const auto selected = list->selectedItems();
+        if (selected.isEmpty()) return c_->rescan();
+        const auto known = c_->library().folders();
+        Controller::Scope scope{false, {}, {}};
+        for (auto* i : selected) if (std::find(known.begin(), known.end(), std8(i->text())) != known.end()) scope.folders.push_back(std8(i->text()));
+        if (scope.folders.empty()) return note->setText("New folders are scanned once you press Apply or OK");
+        c_->rescan(scope);
+    });
     connect(c_, &Controller::scanProgress, note, [this, note](qulonglong done, qulonglong total) {
         note->setText(done && !total ? QString("Looking for files, %1 so far").arg(done) : total ? QString("Reading %1 of %2 files").arg(done).arg(total) : QString("%1 tracks").arg(c_->library().tracks()->size()));
     });
@@ -472,6 +491,10 @@ QWidget* PreferencesDialog::libraryPage() {
             for (auto& f : now) if (std::find(before.begin(), before.end(), f) == before.end()) { c_->library().addFolder(f); changed = true; }
         } catch (const std::exception& e) { QMessageBox::warning(this, "Media Library", qt(e.what())); }
         for (auto& f : c_->library().folders()) if (std::find(before.begin(), before.end(), f) == before.end()) fresh.push_back(f);
+        if (changed) { // as the library has them
+            list->clear();
+            for (auto& f : c_->library().folders()) list->addItem(qt(f));
+        }
         if (wasAutomatic != c_->automatic()) { c_->watchFolders(); if (c_->automatic()) return c_->rescan(); }
         if (changed) { c_->watchFolders(); c_->rescan({false, fresh, {}}); }
     });

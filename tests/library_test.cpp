@@ -95,10 +95,30 @@ int main() {
 
     for (int i = 0; i < 1000; ++i) put(music + "/many/" + std::to_string(i) + ".flac", "M" + std::to_string(i));
     std::atomic<bool> cancel{false};
-    r = l.scan(fake, [&](size_t done, size_t) { if (done == 500) cancel = true; }, &cancel);
-    CHECK(r.added == 400 && l.tracks()->size() == 402); // whole batches only
+    std::atomic<int> begun{0};
+    r = l.scan([&](const std::string& path) { if (++begun == 500) cancel = true; return fake(path); }, {}, &cancel);
+    const size_t kept = r.added;
+    CHECK(kept >= 500 && kept < 520 && l.tracks()->size() == kept + 2);
+    const int readsBefore = g_reads;
     r = l.scan(fake);
-    CHECK(r.added == 600 && l.tracks()->size() == 1002);
+    CHECK(r.added == 1000 - kept && size_t(g_reads - readsBefore) == r.added && l.tracks()->size() == 1002); // nothing twice
+
+    { // Even a few slow files are kept, but not that one failed while stopping
+        Library s(":memory:");
+        for (int i = 0; i < 40; ++i) put(root + "/slow/" + std::to_string(i) + ".flac", "S");
+        s.addFolder(root + "/slow");
+        std::atomic<bool> stop{false};
+        std::atomic<int> count{0};
+        const Reader slow = [&](const std::string& path) {
+            if (++count == 20) stop = true;
+            if (stop) throw std::runtime_error("stopped");
+            return fake(path);
+        };
+        const auto first = s.scan(slow, {}, &stop);
+        CHECK(first.added == 19 && first.errors.empty() && s.tracks()->size() == 19);
+        const auto second = s.scan(fake);
+        CHECK(second.added == 21 && second.unchanged == 19 && second.failedBefore == 0);
+    }
 
     std::ofstream(root + "/junk.db") << std::string(5000, 'x');
     CHECK_THROWS(Library(root + "/junk.db"), Error);

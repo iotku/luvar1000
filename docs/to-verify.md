@@ -86,7 +86,9 @@ bypasses the desktop volume.
 - [ ] With the library on the NAS: the window opens at once, also right after a reboot, and stays usable
       while a scan runs. Note how long adding the folder and a later start take until the scan ends
 - [ ] A second scan of it reads nothing again: the status bar only says "looking for files"
-- [ ] With "Look for changes by itself" off, nothing is scanned until Library > Rescan folders
+- [ ] Closing the program during the first scan of the NAS, then starting it again: it goes on with the rest
+- [ ] Preferences > Media Library: Rescan takes the selected folders, or all after clicking beside them
+- [ ] With "Autoscan library for changes" off, nothing is scanned until a Rescan
 - [ ] Playing through the default output, then with `hw:CARD=U192k,DEV=0` under Preferences > Output;
       the status bar says "bit-perfect" at full volume
 - [ ] The volume follows the slider while dragging it, without crackling, through PipeWire and with `hw:`

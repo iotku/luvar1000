@@ -35,8 +35,10 @@ found at the next start or by *Library > Rescan folders*, not at once.
 ## Large libraries
 
 The window opens first and the library is read after that. During a long scan, what has been found
-shows up in the album list every now and then. *Preferences > Media Library* can turn off looking for
-changes, at the start as well as while the program runs; *Rescan folders* then finds them. Adding a
+shows up in the album list every now and then. *Autoscan library for changes* in *Preferences > Media
+Library* covers the start as well as while the program runs. Without it, *Rescan folders* finds them, or
+*Rescan* on that page, which takes only the selected folders if there are any. A scan cut short by
+closing the program goes on at the next start. Adding a
 folder scans only that folder, and editing tags reads only the files that were edited.
 
 ## Adding files

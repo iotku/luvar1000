@@ -233,7 +233,13 @@ void Controller::fill() {
 
 // Library
 
+static QJsonArray strings(const std::vector<std::string>& v) { QJsonArray a; for (auto& s : v) a.append(qt(s)); return a; }
+static std::vector<std::string> strings(const QJsonValue& v) { std::vector<std::string> out; for (auto s : v.toArray()) out.push_back(std8(s.toString())); return out; }
+
 void Controller::loadLibrary() {
+    if (const auto left = QJsonDocument::fromJson(settings_->value("library/unfinished").toByteArray()).object(); !left.isEmpty()) {
+        nextScan_ = Scope{left["all"].toBool(), strings(left["folders"]), strings(left["files"])};
+    }
     later([this] {
         QString problem;
         try { library_.load(); }
@@ -263,14 +269,29 @@ std::string Controller::readers(const std::string& path) const {
 
 void Controller::rescan(const Scope& scope) {
     if (loaded_ && !scanning_) return scan(scope);
-    if (!nextScan_) { nextScan_ = scope; return; }
-    nextScan_->all |= scope.all;
-    nextScan_->folders.insert(nextScan_->folders.end(), scope.folders.begin(), scope.folders.end());
-    nextScan_->files.insert(nextScan_->files.end(), scope.files.begin(), scope.files.end());
+    join(nextScan_, scope);
+    rememberScan();
+}
+
+void Controller::join(std::optional<Scope>& scope, const Scope& more) {
+    if (!scope) { scope = more; return; }
+    scope->all |= more.all;
+    const auto add = [](auto& to, auto& from) { for (auto& f : from) if (std::find(to.begin(), to.end(), f) == to.end()) to.push_back(f); };
+    add(scope->folders, more.folders);
+    add(scope->files, more.files);
+}
+
+void Controller::rememberScan() {
+    auto left = thisScan_;
+    if (nextScan_) join(left, *nextScan_);
+    if (!left) return settings_->remove("library/unfinished");
+    settings_->setValue("library/unfinished", QJsonDocument(QJsonObject{{"all", left->all}, {"folders", strings(left->folders)}, {"files", strings(left->files)}}).toJson(QJsonDocument::Compact));
 }
 
 void Controller::scan(const Scope& scope) {
     scanning_ = true;
+    thisScan_ = scope;
+    rememberScan();
     const bool watch = std::exchange(watch_, false) && automatic();
     later([this, scope, watch, version = watchVersion_] {
         if (watch) { // before the scan, so that nothing falls between
@@ -309,6 +330,8 @@ void Controller::scan(const Scope& scope) {
         } catch (const std::exception& e) { problem = qt(e.what()); }
         QMetaObject::invokeMethod(this, [this, r, problem] {
             scanning_ = false;
+            thisScan_.reset();
+            rememberScan();
             if (!problem.isEmpty()) report(problem);
             constexpr size_t kShown = 50;
             for (size_t i = 0; i < std::min(kShown, r.errors.size()); ++i) report("Skipped " + qt(r.errors[i]));
@@ -363,8 +386,6 @@ void Controller::filesMoved(const std::map<std::string, std::string>& paths) {
 
 static QByteArray base64(const bridge::Bytes& b) { return QByteArray(reinterpret_cast<const char*>(b.data()), qsizetype(b.size())).toBase64(); }
 static bridge::Bytes bytes(const QJsonValue& v) { const QByteArray b = QByteArray::fromBase64(v.toString().toLatin1()); return {b.begin(), b.end()}; }
-static QJsonArray strings(const std::vector<std::string>& v) { QJsonArray a; for (auto& s : v) a.append(qt(s)); return a; }
-static std::vector<std::string> strings(const QJsonValue& v) { std::vector<std::string> out; for (auto s : v.toArray()) out.push_back(std8(s.toString())); return out; }
 static qint64 stamp(const components::Component& c) { return QFileInfo(qt(c.path)).lastModified().toMSecsSinceEpoch(); }
 
 void Controller::loadComponents() {

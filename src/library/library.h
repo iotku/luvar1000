@@ -48,6 +48,7 @@ public:
 
     // Reads new and changed files, and forgets those that are gone. Tracks in a folder that is itself
     // missing, such as an unplugged drive, are kept. progress(done, total) comes from this thread.
+    // After cancel, what was read is kept, and the next scan reads only the rest.
     ScanResult scan(const Reader& reader, const std::function<void(size_t, size_t)>& progress = {}, const std::atomic<bool>* cancel = nullptr, const ScanOptions& options = {});
 
     // Files that were moved, by old path. They keep the date they were added.
