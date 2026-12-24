@@ -100,6 +100,9 @@ Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above 
   register the common controls. Without the first, Graphic Equalizer 0.4.8 reported "Service not
   found"; without the second, its dialog did not open and gave no error. The worker does both. A
   component sees only the DSPs in its own process, not those of the other bitness.
+- Windows reports the channel of a vertical slider (`TBM_GETCHANNELRECT`) as if it were horizontal;
+  Wine does not. Every click in Graphic Equalizer therefore moved the band to its maximum. The
+  worker swaps the axes when Wine has not.
 - `LUVAR_TRACE_SERVICES=1` makes the worker name each service that a component missed.
 - 64-bit components use `double` samples and 32-bit ones `float`, so the wire format is f64.
 - 32-bit Wine does not start correctly under Rosetta. Test x86 components on real x86-64.
@@ -110,5 +113,7 @@ Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above 
 - Stream titles and other information that changes during playback are not passed on, nor are
   album art or raw DSD. DoP carries the same bits, but only for decoders that can make it.
 - Components get no track information, so DSPs that read tags will not work yet.
+- A component cannot add, remove or reorder active DSPs. "Enabled" in Graphic Equalizer's window does
+  that, so it has no effect; remove the DSP from the list instead.
 - Component settings stored outside presets are lost when the worker exits.
 - No automated test covers the end-of-track flag; only the manual Crossmix run does.

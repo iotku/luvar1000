@@ -406,6 +406,21 @@ void waitForWindows(const std::set<HWND>& before) {
     }
 }
 
+// Windows describes the channel of a vertical slider as if it were horizontal. Wine does not, so
+// components that place the thumb themselves would put it at one end whatever the user clicks.
+LRESULT CALLBACK fixSliders(int code, WPARAM w, LPARAM l) {
+    auto& m = *reinterpret_cast<const CWPRETSTRUCT*>(l);
+    if (code == HC_ACTION && m.message == TBM_GETCHANNELRECT && m.lParam) {
+        wchar_t name[64] = {};
+        GetClassNameW(m.hwnd, name, 64);
+        if (!lstrcmpiW(name, TRACKBAR_CLASSW) && (GetWindowLongPtrW(m.hwnd, GWL_STYLE) & TBS_VERT)) {
+            RECT& r = *reinterpret_cast<RECT*>(m.lParam);
+            if (r.bottom - r.top > r.right - r.left) r = {r.top, r.left, r.bottom, r.right};
+        }
+    }
+    return CallNextHookEx(nullptr, code, w, l);
+}
+
 void configure(uint32_t id, uint32_t stage) {
     if (g_dialogOpen) throw RequestError("a settings dialog is already open");
     dsp_preset_impl preset = stagePreset(stage);
@@ -750,6 +765,7 @@ int main() {
     INITCOMMONCONTROLSEX controls = {sizeof controls, ICC_WIN95_CLASSES | ICC_STANDARD_CLASSES | ICC_BAR_CLASSES | ICC_COOL_CLASSES | ICC_DATE_CLASSES | ICC_USEREX_CLASSES | ICC_LINK_CLASS};
     InitCommonControlsEx(&controls);
     LoadLibraryW(L"riched20.dll");
+    SetWindowsHookExW(WH_CALLWNDPROCRET, fixSliders, nullptr, GetCurrentThreadId());
     WNDCLASSW wc = {};
     wc.lpfnWndProc = windowProc;
     wc.hInstance = GetModuleHandleW(nullptr);

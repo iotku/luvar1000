@@ -10,6 +10,7 @@
 #include <SDK/output.h>
 #include <SDK/tag_processor.h>
 #include <windows.h>
+#include <commctrl.h>
 #include <cstdio>
 #include <vector>
 
@@ -103,6 +104,12 @@ struct PresetGain : Base {
     static void g_show_config_popup(const dsp_preset&, HWND parent, dsp_preset_edit_callback& cb) {
         dsp_preset_impl p;
         if (!dsp_config_manager::get()->core_query_dsp(g_get_guid(), p)) throw exception_io_data("not among the active DSPs");
+        HWND slider = CreateWindowExW(0, TRACKBAR_CLASSW, L"", WS_CHILD | TBS_VERT, 0, 0, 20, 200, parent, nullptr, nullptr, nullptr);
+        if (!slider) throw exception_io_data("no slider");
+        RECT channel = {};
+        SendMessageW(slider, TBM_GETCHANNELRECT, 0, reinterpret_cast<LPARAM>(&channel));
+        DestroyWindow(slider);
+        if (channel.right - channel.left <= channel.bottom - channel.top) throw exception_io_data("the slider's channel is not reported as Windows does");
         make(p, 0.25f);
         cb.on_preset_changed(p);
         MessageBoxW(parent, L"Press OK", L"Fixture settings", MB_OK);

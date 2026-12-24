@@ -102,8 +102,8 @@ bypasses the desktop volume.
 - [ ] Preferences > Components: install your own `.fb2k-component` files. Is each listed with what it offers?
 - [ ] DSP Manager: add one while music plays. It is heard within a moment; `…` opens its window, and
       changes there are heard while it is open
-- [ ] After `tools/build-worker.sh`: the window of Graphic Equalizer (foo_dsp_xgeq) opens, and its
-      sliders are heard while it is open
+- [ ] After `tools/build-worker.sh`: the window of Graphic Equalizer (foo_dsp_xgeq) opens, its
+      sliders follow the mouse, and they are heard while it is open
 - [ ] Cancel in Preferences brings the old sound back; OK keeps it after a restart
 - [ ] Quitting while a component's window is open
 - [ ] Files that only a component plays (.dsf, .miniusf) appear in the library
