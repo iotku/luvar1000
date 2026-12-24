@@ -1,8 +1,19 @@
 # luvar1000
 
-A native Linux music player, in early development. So far there is an audio engine with a
-command-line player, a library with playlists and searches, a bridge that runs Windows audio components in a separate Wine
-process, and the beginnings of a graphical interface.
+A native Linux music player for people who miss foobar2000: the same things in the same places,
+bit-perfect output, and your existing Windows DSP and decoder components.
+
+![The main window: library tree, playlist and spectrum](docs/images/main-window.png)
+
+- Gapless playback through ALSA, PipeWire or JACK, untouched all the way to the DAC when nothing alters the sound
+- Windows DSPs and decoders, 32-bit and 64-bit, in a separate Wine process that can crash without stopping the music
+- Library, playlists, searches, title formatting, converter and file operations
+- Layouts you can rearrange, light or dark, with playlists grouped by album if you like
+
+![Dark colours, albums grouped with their covers, and a larger spectrum](docs/images/albums-dark.png)
+
+It is in early development. Importing layouts and scripted panels is planned, but not there yet.
+The music and covers in the pictures are made up.
 
 This project is independent. It is not affiliated with, endorsed by, or derived from
 foobar2000 or its author. That name is used here only to state compatibility.
