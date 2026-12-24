@@ -34,6 +34,7 @@ There is no network permission: shares are mounted outside.
 
 ## Releases
 
-CI builds the Flatpak for every push and keeps it with the run. To publish one, set the version in
+CI builds the Flatpak for version tags only, or when the workflow is started by hand, which keeps
+the file with the run. To publish one, set the version in
 `CMakeLists.txt` and its date in `packaging/app.metainfo.xml.in`, then push a tag such as `v0.0.1`.
 Once everything has passed, CI makes a release with the file and `packaging/release-notes.md`.
