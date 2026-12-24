@@ -1,0 +1,58 @@
+# Windows side of the component bridge. Build it with tools/build-worker.sh, or with
+# worker/build.ps1 on Windows. The .vcxproj files are the reference: keep both in step.
+cmake_minimum_required(VERSION 3.25)
+project(worker LANGUAGES CXX)
+
+if(NOT MSVC)
+  message(FATAL_ERROR "Components use the MSVC C++ ABI, so this needs cl or clang-cl")
+endif()
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
+if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+  set(BITS 64)
+else()
+  set(BITS 32)
+endif()
+
+set(SDK "${CMAKE_CURRENT_SOURCE_DIR}/sdk")
+
+# The vendored SDK, with the options of its own project files.
+function(sdk_options target)
+  target_include_directories(${target} SYSTEM PUBLIC "${SDK}/foobar2000" "${SDK}")
+  target_compile_definitions(${target} PRIVATE NDEBUG UNICODE _UNICODE)
+  target_compile_options(${target} PRIVATE /GR- /GS- /Gy /fp:fast /W0)
+endfunction()
+
+file(GLOB PFC_SOURCES CONFIGURE_DEPENDS "${SDK}/pfc/*.cpp")
+list(REMOVE_ITEM PFC_SOURCES "${SDK}/pfc/nix-objects.cpp")
+add_library(pfc STATIC ${PFC_SOURCES})
+sdk_options(pfc)
+
+file(GLOB SDK_SOURCES CONFIGURE_DEPENDS "${SDK}/foobar2000/SDK/*.cpp")
+add_library(sdk STATIC ${SDK_SOURCES})
+sdk_options(sdk)
+
+add_library(component_client STATIC "${SDK}/foobar2000/foobar2000_component_client/component_client.cpp")
+sdk_options(component_client)
+
+# Components import helpers from a DLL with exactly this name.
+file(GLOB SHARED_SOURCES CONFIGURE_DEPENDS "${SDK}/foobar2000/shared/*.cpp")
+list(REMOVE_ITEM SHARED_SOURCES "${SDK}/foobar2000/shared/shared-nix.cpp")
+add_library(shared SHARED ${SHARED_SOURCES})
+sdk_options(shared)
+target_compile_definitions(shared PRIVATE _CRT_SECURE_NO_WARNINGS SHARED_EXPORTS _WINDLL)
+target_link_libraries(shared PRIVATE pfc comctl32 imagehlp uxtheme dbghelp)
+
+add_library(component_common INTERFACE)
+target_compile_definitions(component_common INTERFACE NDEBUG NOMINMAX UNICODE _UNICODE)
+target_compile_options(component_common INTERFACE /W3 /utf-8 /fp:precise)
+target_link_libraries(component_common INTERFACE component_client sdk pfc shared)
+
+add_executable(luvar-worker main.cpp)
+set_target_properties(luvar-worker PROPERTIES OUTPUT_NAME luvar-worker${BITS})
+target_link_libraries(luvar-worker PRIVATE component_common)
+
+add_library(foo_dsp_fixture SHARED fixture/fixture.cpp)
+target_link_libraries(foo_dsp_fixture PRIVATE component_common)

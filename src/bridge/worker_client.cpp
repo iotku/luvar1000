@@ -36,6 +36,8 @@ std::vector<std::string> childEnvironment(const std::string& prefix) {
     }
     if (!prefix.empty()) env.push_back("WINEPREFIX=" + prefix);
     if (!std::getenv("WINEDEBUG")) env.push_back("WINEDEBUG=-all");
+    // A new prefix would otherwise wait on a dialog offering to install Mono or Gecko.
+    if (!std::getenv("WINEDLLOVERRIDES")) env.push_back("WINEDLLOVERRIDES=mscoree=;mshtml=");
     return env;
 }
 

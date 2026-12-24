@@ -49,3 +49,24 @@ jobs:
           docker run --rm -v "$PWD:/src:ro" wine-env sh -c '
             cmake -S /src -B /tmp/b -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build /tmp/b &&
             timeout 300 xvfb-run -a /tmp/b/wine-test /src/worker/build/${{ matrix.platform }} /src/worker/build/${{ matrix.other }}'
+
+  # The setup documented for Linux developers, start to finish: Nix shell, clang-cl
+  # cross-build, then the Wine tests on its output.
+  nix:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/luvar-xwin
+          key: xwin-${{ hashFiles('tools/build-worker.sh') }}
+      - run: nix flake check --all-systems --no-build
+      - run: nix develop --command tools/build-worker.sh --accept-license
+      - run: |
+          nix develop --command bash -c '
+            cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release &&
+            cmake --build build &&
+            ctest --test-dir build --output-on-failure -j4'
+      - run: nix develop --command timeout 300 xvfb-run -a build/wine-test worker/build/x64 worker/build/Win32
+      - run: nix develop --command timeout 300 xvfb-run -a build/wine-test worker/build/Win32 worker/build/x64

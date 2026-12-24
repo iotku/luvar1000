@@ -70,20 +70,36 @@ double peakDb(const std::vector<double>& s) {
 [[noreturn]] void usage() {
     std::cerr << "usage:\n"
         "  bridge-cli --worker CMD... -- list DLL\n"
-        "  bridge-cli --worker CMD... -- run IN.wav OUT.wav DLL[#N][,DLL[#N]...]\n"
-        "  bridge-cli --worker CMD... -- configure DLL[#N]\n"
-        "#N picks the Nth DSP in a component (default 0). WINEPREFIX is respected.\n";
+        "  bridge-cli --worker CMD... -- run IN.wav[,IN2.wav...] OUT.wav STAGE[,STAGE...]\n"
+        "  bridge-cli --worker CMD... -- configure STAGE OUT.preset\n"
+        "STAGE is DLL[#N][@FILE.preset]; #N picks the Nth DSP in a component (default 0).\n"
+        "Several inputs play as consecutive tracks. WINEPREFIX is respected.\n";
     std::exit(2);
 }
 
-Stage resolve(WorkerClient& c, const std::string& spec) {
+std::vector<std::string> split(const std::string& s) {
+    std::vector<std::string> parts;
+    for (size_t p = 0; p <= s.size();) {
+        size_t e = std::min(s.find(',', p), s.size());
+        parts.push_back(s.substr(p, e - p));
+        p = e + 1;
+    }
+    return parts;
+}
+
+Stage resolve(WorkerClient& c, std::string spec) {
+    std::string presetFile;
+    if (auto at = spec.rfind('@'); at != std::string::npos) { presetFile = spec.substr(at + 1); spec.resize(at); }
     auto hash = spec.rfind('#');
     std::string path = toWinePath(std::string(realpath(spec.substr(0, hash).c_str(), nullptr) ?: spec.substr(0, hash).c_str()));
     size_t index = hash == std::string::npos ? 0 : std::stoul(spec.substr(hash + 1));
     auto dsps = c.listDsps(path);
     if (index >= dsps.size()) throw std::runtime_error(spec + ": component has " + std::to_string(dsps.size()) + " DSPs");
     std::cout << "stage: " << dsps[index].name << "\n";
-    return {path, dsps[index].defaultPreset};
+    if (presetFile.empty()) return {path, dsps[index].defaultPreset};
+    std::ifstream f(presetFile, std::ios::binary);
+    if (!f) throw std::runtime_error("cannot open " + presetFile);
+    return {path, Bytes((std::istreambuf_iterator<char>(f)), {})};
 }
 
 } // namespace
@@ -103,21 +119,22 @@ int main(int argc, char** argv) try {
 
     if (a[0] == "list" && a.size() == 2) {
         for (auto& d : c.listDsps(toWinePath(a[1]))) std::cout << d.guid << "  " << d.name << (d.hasConfig ? "  [configurable]" : "") << "\n";
-    } else if (a[0] == "configure" && a.size() == 2) {
+    } else if (a[0] == "configure" && a.size() == 3) {
         c.setChain({resolve(c, a[1])});
-        std::cout << "preset: " << c.configure(0).size() << " bytes\n";
+        Bytes preset = c.configure(0);
+        std::ofstream f(a[2], std::ios::binary);
+        f.write(reinterpret_cast<const char*>(preset.data()), std::streamsize(preset.size()));
+        if (!f) throw std::runtime_error("cannot write " + a[2]);
+        std::cout << "preset: " << preset.size() << " bytes\n";
     } else if (a[0] == "run" && a.size() == 4) {
-        Wav in = readWav(a[1]);
+        std::vector<Wav> tracks;
+        for (auto& path : split(a[1])) tracks.push_back(readWav(path));
         std::vector<Stage> stages;
-        for (size_t p = 0; p <= a[3].size();) {
-            size_t e = std::min(a[3].find(',', p), a[3].size());
-            stages.push_back(resolve(c, a[3].substr(p, e - p)));
-            p = e + 1;
-        }
+        for (auto& spec : split(a[3])) stages.push_back(resolve(c, spec));
         c.setChain(stages);
         Chunk out;
         std::vector<double> ms;
-        double latency = 0;
+        double latency = 0, length = 0;
         auto take = [&](const ProcessResult& r) {
             latency = std::max(latency, r.latency);
             for (auto& k : r.chunks) {
@@ -128,20 +145,25 @@ int main(int argc, char** argv) try {
         };
         constexpr size_t kFrames = 4096;
         auto start = Clock::now();
-        for (size_t f = 0; f < in.audio.frames(); f += kFrames) {
-            size_t n = std::min(kFrames, in.audio.frames() - f) * in.audio.channels;
-            Chunk k{in.audio.rate, in.audio.channels, in.audio.channelMask, {}};
-            auto from = in.audio.samples.begin() + std::ptrdiff_t(f * in.audio.channels);
-            k.samples.assign(from, from + std::ptrdiff_t(n));
-            auto t = Clock::now();
-            take(c.process({k}));
-            ms.push_back(seconds(Clock::now() - t) * 1e3);
+        for (size_t n = 0; n < tracks.size(); ++n) {
+            const Wav& in = tracks[n];
+            length += double(in.audio.frames()) / in.audio.rate;
+            for (size_t f = 0; f < in.audio.frames(); f += kFrames) {
+                size_t count = std::min(kFrames, in.audio.frames() - f) * in.audio.channels;
+                Chunk k{in.audio.rate, in.audio.channels, in.audio.channelMask, {}};
+                auto from = in.audio.samples.begin() + std::ptrdiff_t(f * in.audio.channels);
+                k.samples.assign(from, from + std::ptrdiff_t(count));
+                auto t = Clock::now();
+                take(c.process({k}));
+                ms.push_back(seconds(Clock::now() - t) * 1e3);
+            }
+            std::cout << "in:  " << in.audio.rate << " Hz, " << in.audio.channels << " ch, " << double(in.audio.frames()) / in.audio.rate << " s, peak " << peakDb(in.audio.samples) << " dBFS\n";
+            if (n + 1 < tracks.size()) take(c.process({}, kEndOfTrack));
         }
         take(c.process({}, kEndOfTrack | kFlush));
-        double elapsed = seconds(Clock::now() - start), length = double(in.audio.frames()) / in.audio.rate;
+        double elapsed = seconds(Clock::now() - start);
         std::sort(ms.begin(), ms.end());
-        std::cout << "in:  " << in.audio.rate << " Hz, " << in.audio.channels << " ch, " << length << " s, peak " << peakDb(in.audio.samples) << " dBFS\n"
-                  << "out: " << out.rate << " Hz, " << out.channels << " ch, " << (out.rate ? double(out.frames()) / out.rate : 0) << " s, peak " << peakDb(out.samples) << " dBFS\n"
+        std::cout << "out: " << out.rate << " Hz, " << out.channels << " ch, " << (out.rate ? double(out.frames()) / out.rate : 0) << " s, peak " << peakDb(out.samples) << " dBFS\n"
                   << "speed: " << length / elapsed << "x real time; block p50 " << (ms.empty() ? 0 : ms[ms.size() / 2]) << " ms, max " << (ms.empty() ? 0 : ms.back()) << " ms; DSP latency " << latency << " s\n";
         if (out.rate) writeWav(a[2], out);
     } else usage();

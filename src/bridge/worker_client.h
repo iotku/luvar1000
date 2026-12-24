@@ -32,7 +32,7 @@ struct WorkerOptions {
     std::vector<std::string> command; // e.g. {"wine", "/path/luvar-worker64.exe"}
     std::string workingDir;
     std::string winePrefix;           // empty: inherit the environment
-    std::chrono::milliseconds startTimeout{60000}; // first run creates the Wine prefix
+    std::chrono::milliseconds startTimeout{180000}; // first run creates the Wine prefix; stopping it midway breaks 32-bit
     std::chrono::milliseconds callTimeout{10000};
 };
 

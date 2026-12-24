@@ -2,46 +2,62 @@
 
 ## Status against the pass criteria, 2026-12-23
 
+"CI" is GitHub's x86-64 Ubuntu 24.04 runner, using Debian 13 with Wine 10.0 in a container.
+"Mac" is the same container under Rosetta emulation, so its timings are only a rough guide.
+"VM" is Ubuntu 26.04 on x86-64 with 2 virtual cores, using Wine 11.0 from `nix develop` and
+the worker built by `tools/build-worker.sh` (clang-cl). CI's worker is built by Visual Studio.
+
 | Check | Status |
 |---|---|
-| Reference gain DSP bit-exact | **Passed** with the prebuilt v1 worker; our worker not built yet |
-| Real DSPs, 3 of 5 | Not tested: needs component files |
-| Resampler rate and duration | Client passes against a fake worker; not tested under Wine |
-| 4-DSP chain at 10x real time | Not tested on real hardware |
-| Dialog while audio continues | Client passes against a fake worker; not tested under Wine |
-| Crash and recovery | Crash detection passed under Wine; bypass and restart pass against a fake worker |
-| 32-bit component | Not tested |
+| Gain DSP bit-exact | **Passed**, 64-bit and 32-bit (CI) |
+| Real DSPs, at least 3 of 5 | **Passed for the 3 supplied**, 64-bit (Mac, VM) and 32-bit (VM): Dehum, Declick, Crossmix. Presets survive a new process for Dehum and Declick; not checked for Crossmix |
+| Resampler rate and duration | **Passed** with the half-rate fixture (CI). No real resampler tried |
+| 4-DSP chain at 10x real time | **Passed** with light fixture DSPs: 142x 64-bit, 133x 32-bit (CI); 35x and 38x (VM) |
+| Dialog while audio continues | **Passed** with the fixture (CI). All three real dialogs open and draw correctly (Mac) |
+| Crash and recovery | **Passed**: bypassed, then replaced in under 0.1 s (CI), 2-4 s (VM) |
+| 32-bit component | **Passed** with the fixture (CI, VM) and the 3 real components (VM) |
 | Decoder spike | Not started |
 
-## What was measured
+## Real components (64-bit, 44.1 kHz stereo, default settings)
 
-Prebuilt `foobar-dsp-host` v0.1.0 (x64, protocol v1) with its reference component, in
-Debian 13 with Wine 10.0, amd64 emulated by Rosetta on an arm64 Mac:
+| Component | Evidence that it works | Speed: Mac 64 / VM 64 / VM 32 | Audio held back |
+|---|---|---|---|
+| Dehum 1.1.3 | 50 Hz hum fell from -20.0 to -70.5 dB; 1 kHz tone unchanged | 36x / 87x / 82x | 0 s |
+| Declick 1.1.4 | Mean click step fell from 0.699 to 0.015; tones unchanged | 18x / 16x / 13x | up to 7.2 s |
+| Crossmix | A 20 s fade-out and a 40 s fade-in came out as 50.55 s instead of 60 s | 127x / 106x / 146x | up to 40 s |
+| All three chained | Hum and clicks both removed | 16x / 14x / 13x | up to 12 s in a 12 s file |
 
-- Two gain stages gave exactly x0.25 on 4096 frames of float noise.
-- 192 kHz stereo, two stages: 132x real time. Per 4096-frame block: median 0.12 ms,
-  p99 0.83 ms, max 0.99 ms. Emulated, so only a rough guide.
-- Killing the worker closed the pipe, and the parent saw it (time not measured).
-- The first start took 22.7 s, including creating a new Wine prefix. The player must create the prefix ahead
-  of time and show progress, not do it when playback starts.
+32-bit and 64-bit gave the same measurements. The VM runs used one track, so Crossmix only had
+to pass audio through there; its mixing was tested on the Mac, 64-bit only.
 
-Our client, against `tests/fake_worker.cpp`: all six tests pass in release and
-with address and undefined-behaviour sanitizers on emulated amd64, and with the thread
-sanitizer on native arm64 (repeated five times).
+Declick's slowest single block took up to 202 ms, against 93 ms of audio in the block.
 
-## Facts that shaped the design
+Crossmix mixes only the parts of a track end or start below its threshold (-35 dBFS), and only
+if the next track fills its 30 s buffer. Shorter or loud-ended tracks pass through unmixed.
 
-- 64-bit components process `double` samples and 32-bit ones `float`, so the wire format is
-  f64. Protocol v1 sends f32, which would lose bits from 32-bit integer sources.
-- Protocol v1 replies omit the output sample rate and layout, and its config dialog
-  blocks audio. Version 2 fixes both.
-- 32-bit Wine does not start correctly under Rosetta, so x86 components can only be tested
-  on real x86-64 hardware or CI.
+The component files are not in this repository and must not be added to it.
+
+## Consequences for the player
+
+- DSPs can hold tens of seconds of audio. The playback position must subtract the reported
+  latency, seeking must reset the chain, and a crash loses whatever was held.
+- One block can take longer than it lasts, so the buffer after the DSP chain must hold well
+  over 200 ms. Never run the chain close to the output callback.
+- Creating a Wine prefix takes 4-5 s on CI, 16-23 s on the Mac and up to 37 s on the VM. Do it during setup with
+  progress shown, not when playback starts.
+- Stopping Wine while it creates a prefix leaves 32-bit support broken until the prefix is
+  deleted. The start timeout is 3 minutes for that reason.
+- Starting the worker takes about 13 s on the VM even with an existing prefix, when no other Wine
+  process is running. The cause is not known. Keep one worker running between tracks.
+- A new prefix opens a hidden "install Mono" dialog and waits forever, so the client disables
+  Mono and Gecko unless `WINEDLLOVERRIDES` is set.
+- The worker needs a display to create its window. It exits with an explanation if Wine's
+  session was started without one.
+- 64-bit components use `double` samples and 32-bit ones `float`, so the wire format is f64.
+- 32-bit Wine does not start correctly under Rosetta. Test x86 components on real x86-64.
 
 ## Known gaps
 
-- `worker/` and `tests/wine_test.cpp`'s run against it are **unproven**: the worker needs MSVC
-  and has never been compiled.
-- Components get no track information, so DSPs that read tags of the playing track
-  will not work yet.
+- Components get no track information, so DSPs that read tags will not work yet.
 - Component settings stored outside presets are lost when the worker exits.
+- No automated test covers the end-of-track flag; only the manual Crossmix run does.
