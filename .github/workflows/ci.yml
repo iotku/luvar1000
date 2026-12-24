@@ -1,5 +1,9 @@
 name: CI
-on: [push, pull_request]
+on:
+  push:
+    branches: ['**']
+    tags: ['v*'] # publishes a release, see the last job
+  pull_request:
 permissions:
   contents: read
 jobs:
@@ -71,3 +75,48 @@ jobs:
             ctest --test-dir build --output-on-failure -j4'
       - run: nix develop --command timeout 300 xvfb-run -a build/wine-test worker/build/x64 worker/build/Win32
       - run: nix develop --command timeout 300 xvfb-run -a build/wine-test worker/build/Win32 worker/build/x64
+
+  flatpak:
+    needs: worker
+    runs-on: ubuntu-24.04
+    env:
+      ID: io.github.iotku.luvar1000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: worker, path: worker/build }
+      - run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils appstream-compose dbus-user-session xvfb xauth
+          # Ubuntu 24.04 otherwise keeps programs from making a sandbox
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: tools/build-flatpak.sh --disable-rofiles-fuse # runs all tests in the sandbox, too
+      - name: Install the file and try it
+        run: |
+          flatpak install --user -y --noninteractive "build-flatpak/$ID.flatpak"
+          flatpak run --user --command=sh "$ID" -c 'wine --version && ls /app/lib/luvar1000/worker/x64/luvar-worker64.exe /app/lib/luvar1000/worker/Win32/luvar-worker32.exe'
+          # Has to stay open until it is stopped
+          code=0; dbus-run-session -- timeout 15 xvfb-run -a flatpak run --user "$ID" || code=$?; test $code = 124
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flatpak
+          path: build-flatpak/*.flatpak
+          compression-level: 0 # compressed already
+          if-no-files-found: error
+
+  # For a tag such as v0.0.1, once everything else has passed.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [worker, native, wine, nix, flatpak]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: grep -qF "project(player VERSION ${GITHUB_REF_NAME#v} " CMakeLists.txt || { echo "The tag is not the version in CMakeLists.txt" >&2; exit 1; }
+      - uses: actions/download-artifact@v4
+        with: { name: flatpak, path: out }
+      - run: |
+          (cd out && sha256sum -- *.flatpak > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" out/* --verify-tag --title "luvar1000 ${GITHUB_REF_NAME#v}" --notes-file packaging/release-notes.md

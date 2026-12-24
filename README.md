@@ -20,13 +20,22 @@ foobar2000 or its author. That name is used here only to state compatibility.
 
 ## Installing
 
-As a Flatpak, with Wine and everything else included. Nothing is published yet, so
-[build the file](#building-the-flatpak) or get it from someone who has, then:
+On x86-64 Linux with [Flatpak](https://flatpak.org/setup/), which many distributions already have:
 
-    flatpak install ./io.github.iotku.luvar1000.flatpak
+    curl -LO https://github.com/iotku/luvar1000/releases/latest/download/io.github.iotku.luvar1000.flatpak
+    flatpak install --user ./io.github.iotku.luvar1000.flatpak
 
-Then start it from the menu. Flatpak itself has to be there, as it is on many distributions
-([others](https://flatpak.org/setup/)). Add components under File > Preferences > Components.
+Then start it from the menu, or with `flatpak run io.github.iotku.luvar1000`. If it is not in the menu
+yet, log out and in once.
+
+- Wine and everything else is included. The first installation also gets the KDE runtime from
+  Flathub, about 1 GB, unless another program has brought it.
+- Add Windows components under File > Preferences > Components.
+- To update, run the same two commands again. Settings, playlists and components stay.
+- To remove it: `flatpak uninstall --delete-data io.github.iotku.luvar1000` also deletes those.
+
+All versions are under [Releases](https://github.com/iotku/luvar1000/releases). `docs/flatpak.md`
+says what the sandbox allows and why.
 
 ## Source
 
