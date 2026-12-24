@@ -26,6 +26,14 @@ and `worker/build/Win32`. Its first run downloads the Microsoft C++ runtime and 
 Those files must not be committed or redistributed. On Windows, `worker/build.ps1` does the
 same job with Visual Studio.
 
+To start clean:
+
+    cmake --fresh -S . -B build -G Ninja      # reset CMake, e.g. after "Does not match the generator"
+    cmake --build build --clean-first         # recompile the native side
+    tools/build-worker.sh --clean             # recompile the worker
+    rm -rf ~/.local/share/luvar1000/wine      # recreate the Wine prefix; loses component settings in it
+    rm -rf ~/.cache/luvar-xwin                # download the Microsoft SDK again
+
 Test the result under Wine:
 
     xvfb-run -a build/wine-test worker/build/x64 worker/build/Win32
@@ -36,7 +44,6 @@ Try a component:
     build/bridge-cli --worker wine worker/build/x64/luvar-worker64.exe -- run in.wav out.wav component.dll
 
 Components run in their own Wine prefix, `~/.local/share/luvar1000/wine`. Your `~/.wine`,
-`WINEPREFIX` and `WINEARCH` are not used. Set `LUVAR_WINEPREFIX` to use another place, and
-delete the prefix to start afresh.
+`WINEPREFIX` and `WINEARCH` are not used. Set `LUVAR_WINEPREFIX` to use another place.
 
 Licensed under MIT. See `THIRD-PARTY-NOTICES.md` for the worker's dependencies.
