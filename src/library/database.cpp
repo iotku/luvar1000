@@ -2,7 +2,7 @@
 
 namespace lv::library {
 
-sqlite3* openDatabase(const std::string& path, int version, const char* tables) {
+sqlite3* openDatabase(const std::string& path, int version, const char* tables, const std::vector<const char*>& upgrades) {
     if (path != ":memory:") {
         std::error_code error;
         std::filesystem::create_directories(std::filesystem::path(path).parent_path(), error);
@@ -17,10 +17,9 @@ sqlite3* openDatabase(const std::string& path, int version, const char* tables) 
         int64_t found = 0;
         { Statement s(db, "PRAGMA user_version"); if (s.step()) found = s.integer(0); }
         if (found > version) throw Error(path + " was made by a newer version");
-        if (found == 0) {
-            execute(db, tables);
-            execute(db, ("PRAGMA user_version = " + std::to_string(version)).c_str());
-        }
+        if (found == 0) execute(db, tables);
+        for (size_t n = size_t(found); found && n < size_t(version); ++n) execute(db, upgrades.at(n - 1));
+        if (found != version) execute(db, ("PRAGMA user_version = " + std::to_string(version)).c_str());
         t.commit();
         return db;
     } catch (...) {

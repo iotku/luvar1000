@@ -1,5 +1,8 @@
 // Manages and searches the music library from the command line.
+#include "core/text.h"
 #include "library/library.h"
+#include "library/tag_file.h"
+#include "library/watcher.h"
 
 #include <csignal>
 #include <cstdio>
@@ -18,8 +21,11 @@ int usage(int code) {
                "  remove FOLDER...           take folders out, then scan; files are never touched\n"
                "  folders                    list the folders\n"
                "  scan                       look for new, changed and deleted files\n"
+               "  watch                      scan, then scan again whenever something changes, until Ctrl+C\n"
                "  search [-f FORMAT] QUERY   list matching tracks, such as: artist HAS bach SORT BY %date%\n"
-               "  play QUERY                 print matching files for luvar-play, one per line\n", code ? stderr : stdout);
+               "  play QUERY                 print matching files for luvar-play, one per line\n"
+               "  tags FILE...               show the tags in files\n"
+               "  tag NAME=VALUE... FILE...  change them; repeat a name for several values, NAME= removes it\n", code ? stderr : stdout);
     return code;
 }
 
@@ -43,6 +49,34 @@ int main(int argc, char** argv) try {
     const std::string command = a[0];
     a.erase(a.begin());
     if (command == "-h" || command == "--help") return usage(0);
+    if (command == "tags") {
+        if (a.empty()) return usage(2);
+        for (auto& f : a) {
+            const auto tags = library::readTags(f);
+            if (!tags) throw library::Error("cannot read tags of " + f);
+            if (a.size() > 1) std::printf("%s\n", f.c_str());
+            for (auto& [name, value] : *tags) std::printf("%s=%s\n", name.c_str(), value.c_str());
+        }
+        return 0;
+    }
+    if (command == "tag") {
+        library::TagChanges changes;
+        size_t i = 0;
+        for (; i < a.size() && a[i] != "--"; ++i) {
+            const size_t equals = a[i].find('=');
+            if (equals == a[i].npos || equals == 0) break;
+            auto& values = changes[core::lower(a[i].substr(0, equals))];
+            if (equals + 1 < a[i].size()) values.push_back(a[i].substr(equals + 1));
+        }
+        if (i < a.size() && a[i] == "--") ++i;
+        if (changes.empty() || i == a.size()) return usage(2);
+        int failed = 0;
+        for (; i < a.size(); ++i) {
+            try { library::writeTags(a[i], changes); }
+            catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); failed = 1; }
+        }
+        return failed;
+    }
     std::signal(SIGINT, [](int) { g_stop = true; });
     library::Library l(database.empty() ? library::Library::defaultPath() : database);
     if (command == "add" || command == "remove") {
@@ -53,6 +87,16 @@ int main(int argc, char** argv) try {
         for (auto& f : l.folders()) std::puts(f.c_str());
     } else if (command == "scan") {
         scan(l);
+    } else if (command == "watch") {
+        std::atomic<bool> changed{false};
+        library::Watcher watcher(l.folders(), [&] { changed = true; }); // before the scan, so nothing falls between
+        if (!watcher.complete()) std::fputs("too many folders to watch them all; raise fs.inotify.max_user_watches\n", stderr);
+        std::setvbuf(stdout, nullptr, _IOLBF, 0);
+        scan(l);
+        while (!g_stop) {
+            if (changed.exchange(false)) scan(l);
+            else usleep(200000);
+        }
     } else if (command == "search" || command == "play") {
         if (command == "play") format = "%path%";
         if (a.size() > 1 && a[0] == "-f") { format = a[1]; a.erase(a.begin(), a.begin() + 2); }
@@ -63,7 +107,8 @@ int main(int argc, char** argv) try {
         const auto found = core::Query(query).select(*tracks, int64_t(time(nullptr)));
         std::string last;
         for (const size_t i : found) {
-            const std::string line = print((*tracks)[i]);
+            const core::Track& t = (*tracks)[i];
+            const std::string line = command == "play" && !t.sheet.empty() ? t.sheet : print(t);
             if (command == "play" && line == last) continue; // tracks of one cue sheet
             std::puts(line.c_str());
             last = line;

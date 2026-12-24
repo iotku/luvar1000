@@ -1,6 +1,9 @@
 #include "check.h"
 #include "library/library.h"
 #include "library/playlist_store.h"
+#include "library/watcher.h"
+
+#include <sqlite3.h>
 
 #include <cstring>
 #include <fstream>
@@ -99,11 +102,76 @@ int main() {
     CHECK_THROWS(Library(root + "/junk.db"), Error);
     CHECK(isAudioFile("x.FLAC") && !isAudioFile("flac") && !isAudioFile("a.txt"));
 
+    { // a sheet's tracks name the audio file, and go when the sheet does
+        put(root + "/s/disc.cue", "One|Two");
+        put(root + "/s/disc.flac", "Whole");
+        Library s(":memory:");
+        s.addFolder(root + "/s");
+        const Reader reader = [&](const std::string& path) {
+            auto out = fake(path);
+            if (path.back() == 'e') for (auto& t : out) { t.sheet = path; t.path = root + "/s/disc.flac"; t.size = 77; t.modified = 88; }
+            return out;
+        };
+        CHECK(s.scan(reader).added == 2 && s.tracks()->size() == 3);
+        const core::Track t = s.tracks()->at(1);
+        CHECK(t.path == root + "/s/disc.flac" && t.sheet == root + "/s/disc.cue" && t.size == 77 && t.modified == 88 && s.tracks()->at(2).sheet.empty());
+        CHECK(s.scan(reader).unchanged == 2);
+        fs::remove(root + "/s/disc.cue");
+        CHECK(s.scan(reader).removed == 1 && s.tracks()->size() == 1);
+    }
+    { // a database of the first version
+        const std::string old = root + "/old.db";
+        sqlite3* raw = nullptr;
+        CHECK(sqlite3_open(old.c_str(), &raw) == SQLITE_OK);
+        CHECK(sqlite3_exec(raw, "CREATE TABLE folders (path BLOB PRIMARY KEY) WITHOUT ROWID;"
+                                "CREATE TABLE tracks (path BLOB, number INTEGER, subsong INTEGER, start REAL, finish REAL, length REAL,"
+                                " size INTEGER, modified INTEGER, added INTEGER, tags BLOB, info BLOB, PRIMARY KEY (path, number)) WITHOUT ROWID;"
+                                "INSERT INTO tracks VALUES (CAST('/a.flac' AS BLOB), 0, 0, 0, 0, 5, 6, 7, 8, x'', x''); PRAGMA user_version = 1", nullptr, nullptr, nullptr) == SQLITE_OK);
+        sqlite3_close(raw);
+        for (int i = 0; i < 2; ++i) CHECK(Library(old).tracks()->at(0).added == 8);
+        CHECK(sqlite3_open(old.c_str(), &raw) == SQLITE_OK && sqlite3_exec(raw, "PRAGMA user_version = 99", nullptr, nullptr, nullptr) == SQLITE_OK);
+        sqlite3_close(raw);
+        CHECK_THROWS(Library{old}, Error);
+    }
+    { // watching
+        const std::string w = root + "/watched";
+        fs::create_directories(w + "/sub");
+        std::atomic<int> changes{0};
+        Watcher watcher({w, root + "/later"}, [&] { ++changes; }, 60);
+        CHECK(watcher.complete());
+        const auto noticed = [&](bool wanted) {
+            for (int i = 0; i < (wanted ? 300 : 30) && !changes; ++i) usleep(10000);
+            usleep(100000); // one report for one burst
+            const int n = changes.exchange(0);
+            if (n > 2) return false;
+            return wanted == (n > 0);
+        };
+        put(w + "/a.flac", "A");
+        CHECK(noticed(true));
+        put(w + "/notes.txt", "x");
+        put(w + "/.hidden.flac", "x");
+        put(root + "/neighbour/x.flac", "x");
+        CHECK(noticed(false));
+        put(w + "/sub/new/deep/b.flac", "B");
+        CHECK(noticed(true));
+        put(w + "/sub/new/deep/c.flac", "C");
+        CHECK(noticed(true));
+        fs::rename(w + "/sub/new", w + "/sub/moved");
+        CHECK(noticed(true));
+        put(w + "/sub/moved/deep/d.flac", "D");
+        CHECK(noticed(true));
+        fs::remove(w + "/a.flac");
+        CHECK(noticed(true));
+        fs::create_directories(root + "/later");
+        CHECK(noticed(true));
+        put(root + "/later/e.flac", "E");
+        CHECK(noticed(true));
+    }
     { // playlists come back as they were
         const std::string file = root + "/data/playlists.db";
         core::Playlists p(1);
         core::Track x;
-        x.path = "/x.flac"; x.subsong = 2; x.start = 1.25; x.end = 9; x.length = 7.75; x.size = 5; x.modified = 6; x.added = 7;
+        x.path = "/x.flac"; x.sheet = "/x.cue"; x.subsong = 2; x.start = 1.25; x.end = 9; x.length = 7.75; x.size = 5; x.modified = 6; x.added = 7;
         x.tags = {{"title", "\xFF"}, {"title", "b"}};
         x.info = {{"codec", "X"}};
         const auto a = p.create("A"), b = p.create("B"), c = p.create("C");
@@ -124,7 +192,7 @@ int main() {
         CHECK(got.size() == 2 && got[0].name == "C" && got[0].query == "ALL" && got[0].keepSorted && got[1].name == "A" && got[1].items.size() == 2);
         CHECK(got[1].items[0].id == p.find(a)->items[0].id);
         const core::Track& y = *got[1].items[1].track;
-        CHECK(y.path == x.path && y.subsong == 2 && y.start == 1.25 && y.end == 9 && y.length == 7.75 && y.size == 5 && y.modified == 6 && y.added == 7 && y.tags == x.tags && y.info == x.info);
+        CHECK(y.path == x.path && y.sheet == x.sheet && y.subsong == 2 && y.start == 1.25 && y.end == 9 && y.length == 7.75 && y.size == 5 && y.modified == 6 && y.added == 7 && y.tags == x.tags && y.info == x.info);
         core::Playlists q(1);
         q.load(got);
         CHECK(q.create("new") > got[1].items[1].id); // no id is given twice

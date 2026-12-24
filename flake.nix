@@ -24,6 +24,7 @@
               pkgs.alsa-lib
               pkgs.soxr
               pkgs.sqlite
+              pkgs.taglib
               pkgs.pipewire
               pkgs.libjack2
               pkgs.dbus

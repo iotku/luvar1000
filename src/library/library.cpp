@@ -9,6 +9,7 @@
 #include <ctime>
 #include <map>
 #include <set>
+#include <utility>
 #include <sys/stat.h>
 #include <thread>
 
@@ -18,7 +19,7 @@ namespace {
 namespace fs = std::filesystem;
 using core::Track;
 
-constexpr int kVersion = 1;
+constexpr int kVersion = 2;
 
 bool inside(const std::string& path, const std::string& folder) {
     return path.size() > folder.size() && path.compare(0, folder.size(), folder) == 0 && (folder.back() == '/' || path[folder.size()] == '/');
@@ -63,7 +64,7 @@ bool walk(const std::string& folder, std::map<std::string, Stamp>& files, std::v
 
 bool isAudioFile(const std::string& path) {
     static const std::set<std::string> known = {"flac", "mp3", "ogg", "oga", "opus", "m4a", "mp4", "m4b", "aac", "wav", "w64", "rf64", "aif", "aiff", "aifc", "caf", "wv",
-                                                "ape", "tta", "tak", "mpc", "mp+", "mpp", "wma", "asf", "dsf", "dff", "ac3", "dts", "mka", "au", "snd", "spx", "shn", "mp2"};
+                                                "ape", "tta", "tak", "mpc", "mp+", "mpp", "wma", "asf", "dsf", "dff", "ac3", "dts", "mka", "cue", "au", "snd", "spx", "shn", "mp2"};
     const size_t dot = path.rfind('.');
     return dot != path.npos && known.count(core::lower(path.substr(dot + 1)));
 }
@@ -79,7 +80,11 @@ Library::Library(const std::string& path)
     : db_(openDatabase(path, kVersion,
                        "CREATE TABLE folders (path BLOB PRIMARY KEY) WITHOUT ROWID;"
                        "CREATE TABLE tracks (path BLOB, number INTEGER, subsong INTEGER, start REAL, finish REAL, length REAL,"
-                       " size INTEGER, modified INTEGER, added INTEGER, tags BLOB, info BLOB, PRIMARY KEY (path, number)) WITHOUT ROWID;")) {
+                       " size INTEGER, modified INTEGER, added INTEGER, tags BLOB, info BLOB, audio BLOB, audio_size INTEGER, audio_modified INTEGER, PRIMARY KEY (path, number)) WITHOUT ROWID;",
+                       // path is the file a scan finds; audio is set if that is a .cue file. Version 1 ran
+                       // several values of a tag together, so its files are read again.
+                       {"ALTER TABLE tracks ADD COLUMN audio BLOB; ALTER TABLE tracks ADD COLUMN audio_size INTEGER;"
+                        "ALTER TABLE tracks ADD COLUMN audio_modified INTEGER; UPDATE tracks SET modified = 0"})) {
     try { load(); }
     catch (...) { sqlite3_close(db_); throw; }
 }
@@ -87,7 +92,7 @@ Library::~Library() { sqlite3_close(db_); }
 
 void Library::load() {
     auto all = std::make_shared<std::vector<Track>>();
-    Statement s(db_, "SELECT path, subsong, start, finish, length, size, modified, added, tags, info FROM tracks ORDER BY path, number");
+    Statement s(db_, "SELECT path, subsong, start, finish, length, size, modified, added, tags, info, audio, audio_size, audio_modified FROM tracks ORDER BY path, number");
     while (s.step()) {
         Track t;
         t.path = s.text(0);
@@ -100,6 +105,11 @@ void Library::load() {
         t.added = s.integer(7);
         t.tags = unpack(s.text(8));
         t.info = unpack(s.text(9));
+        if (std::string audio = s.text(10); !audio.empty()) {
+            t.sheet = std::exchange(t.path, std::move(audio));
+            t.size = s.integer(11);
+            t.modified = s.integer(12);
+        }
         all->push_back(std::move(t));
     }
     tracks_ = std::move(all);
@@ -145,7 +155,11 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
 
     struct Known { Stamp stamp; int64_t added; };
     std::map<std::string, Known> known;
-    for (auto& t : *tracks()) known.emplace(t.path, Known{{t.modified, t.size}, t.added});
+    {
+        std::lock_guard lock(mutex_);
+        Statement s(db_, "SELECT path, modified, size, added FROM tracks WHERE number = 0");
+        while (s.step()) known.emplace(s.text(0), Known{{s.integer(1), s.integer(2)}, s.integer(3)});
+    }
     std::vector<std::string> gone;
     for (auto& [path, k] : known) {
         if (found.count(path)) continue;
@@ -191,7 +205,7 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
         if (stopped()) break;
         std::lock_guard lock(mutex_);
         Transaction t(db_);
-        Statement insert(db_, "INSERT INTO tracks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+        Statement insert(db_, "INSERT INTO tracks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
         for (; at < end; ++at) {
             const auto& [path, stamp] = work[at];
             Read& r = reads[at];
@@ -206,7 +220,8 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
             const int64_t added = k == known.end() ? now : k->second.added;
             for (size_t i = 0; i < r.tracks.size(); ++i) {
                 const Track& x = r.tracks[i];
-                insert.run(path, int64_t(i), int64_t(x.subsong), x.start, x.end, x.length, stamp.size, stamp.modified, added, pack(x.tags), pack(x.info));
+                insert.run(path, int64_t(i), int64_t(x.subsong), x.start, x.end, x.length, stamp.size, stamp.modified, added, pack(x.tags), pack(x.info),
+                           x.sheet.empty() ? std::string() : x.path, x.size, x.modified);
             }
             r = {};
         }

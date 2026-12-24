@@ -68,7 +68,8 @@ inline Fields unpack(const std::string& s) {
     return out;
 }
 
-// Opens or creates a database, with the tables of this version. Throws Error for a newer one.
-sqlite3* openDatabase(const std::string& path, int version, const char* tables);
+// Opens or creates a database, with the tables of this version. upgrades[n] turns version n + 1 into
+// n + 2. Throws Error for a newer one.
+sqlite3* openDatabase(const std::string& path, int version, const char* tables, const std::vector<const char*>& upgrades = {});
 
 } // namespace lv::library

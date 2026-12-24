@@ -27,7 +27,7 @@ jobs:
         options: ["", "-DSANITIZE=ON", "-DSANITIZE_THREAD=ON"]
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libavformat-dev libavcodec-dev libavutil-dev libasound2-dev libdbus-1-dev libsoxr-dev libsqlite3-dev libpipewire-0.3-dev libjack-jackd2-dev
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libavformat-dev libavcodec-dev libavutil-dev libasound2-dev libdbus-1-dev libsoxr-dev libsqlite3-dev libtag1-dev ffmpeg libpipewire-0.3-dev libjack-jackd2-dev
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo ${{ matrix.options }}
       - run: cmake --build build -j
       - run: ctest --test-dir build --output-on-failure -j4

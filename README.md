@@ -19,7 +19,7 @@ foobar2000 or its author. That name is used here only to state compatibility.
 
 `nix develop` provides everything: compilers, xwin, and on x86-64 also Wine and a virtual
 display. Without Nix, install CMake, Ninja, pkg-config, a C++20 compiler, and the
-development files of FFmpeg, alsa-lib, soxr, SQLite and libdbus.
+development files of FFmpeg, alsa-lib, soxr, SQLite, TagLib and libdbus.
 Those of PipeWire and JACK are optional. The worker also needs clang-cl, lld, LLVM and xwin.
 
     nix develop
@@ -51,6 +51,7 @@ Play something:
     build/luvar-play --replaygain album *.flac
     build/luvar-library add ~/Music                      # then: scan, search, folders, remove
     build/luvar-library search 'artist HAS bach SORT BY %date%'
+    build/luvar-library tag artist='New name' song.flac    # and: tags song.flac
     build/luvar-library play 'genre IS jazz' | xargs -o -d '\n' build/luvar-play
 
 `--dsd` sends DSD as DoP. Use it only with a DAC that supports DoP; others play it as noise.

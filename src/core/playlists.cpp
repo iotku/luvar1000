@@ -30,7 +30,7 @@ bool tidy(std::vector<size_t>& which, size_t size) {
     return which.empty() || which.back() < size;
 }
 
-std::string identity(const Track& t) { return t.path + '\0' + std::to_string(t.subsong) + '\0' + std::to_string(t.start); }
+std::string identity(const Track& t) { return t.path + '\0' + t.sheet + '\0' + std::to_string(t.subsong) + '\0' + std::to_string(t.start); }
 
 } // namespace
 

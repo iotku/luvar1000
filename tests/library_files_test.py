@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Edits tags in real files of every format FFmpeg can make, and scans .cue files.
+
+usage: library_files_test.py path/to/luvar-library
+"""
+import os, pathlib, stat, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+TOOL = os.path.abspath(sys.argv[1])
+failures = []
+
+def run(*args, ok=True, **kw):
+    r = subprocess.run(args, capture_output=True, text=True, **kw)
+    if ok and r.returncode:
+        raise RuntimeError(f"{r.stderr.strip()} from {args}")
+    return r
+
+def ffmpeg(*args):
+    return run("ffmpeg", "-v", "error", "-nostdin", "-y", *map(str, args)).stdout
+
+def check(name, condition, detail=""):
+    if not condition:
+        failures.append(name)
+        print(f"FAILED {name} {detail}")
+
+def tags(path):
+    out = {}
+    for line in run(TOOL, "tags", str(path)).stdout.splitlines():
+        name, _, value = line.partition("=")
+        out.setdefault(name, []).append(value)
+    return out
+
+def audio(path):
+    return ffmpeg("-i", path, "-map", "0:a", "-c", "copy", "-f", "md5", "-")
+
+def pictures(path):
+    return run("ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=codec_name", "-of", "csv=p=0", str(path)).stdout.split()
+
+CODEC = {"ogg": ["-c:a", "libvorbis"], "opus": ["-c:a", "libopus", "-ar", "48000"], "m4a": ["-c:a", "aac"], "aiff": ["-write_id3v2", "1"]}
+WITH_PICTURE = {"flac", "mp3", "m4a"}
+
+def format_test(d, ext):
+    path = d / f"{ext}.{ext}"
+    picture = ["-i", d / "cover.png", "-map", "0:a", "-map", "1:v", "-c:v", "copy", "-disposition:v", "attached_pic"] if ext in WITH_PICTURE else []
+    ffmpeg("-f", "lavfi", "-i", "aevalsrc=0.1*sin(2764*t):d=1:s=48000", *picture, *CODEC.get(ext, []),
+           "-metadata", "title=Old", "-metadata", "artist=Someone", "-metadata", "comment=Keep me", "-metadata", "genre=Pop", path)
+    if ext == "tta":  # FFmpeg gives it APE tags, which must not end up hidden behind others
+        content = path.read_bytes()
+        r = run(TOOL, "tag", "title=x", str(path), ok=False)
+        check("tta: APE tags are left alone", r.returncode == 1 and "APE" in r.stderr and path.read_bytes() == content, r)
+        ffmpeg("-i", path, "-map_metadata", "-1", "-fflags", "+bitexact", "-c", "copy", d / "plain.tta")
+        path = d / "plain.tta"
+    before, had = audio(path), pictures(path)
+    check(f"{ext}: has a picture to keep", bool(had) == (ext in WITH_PICTURE), had)
+    os.chmod(path, 0o640)
+    run(TOOL, "tag", "title=Jóga 中", "artist=One", "artist=Two", "album artist=Band", "tracknumber=3", "totaltracks=12", "genre=",
+        "my own field=yes", "replaygain_track_gain=-3.21 dB", str(path))
+    got = tags(path)
+    want = {"title": ["Jóga 中"], "artist": ["One", "Two"], "album artist": ["Band"], "tracknumber": ["3"], "totaltracks": ["12"],
+            "comment": ["Keep me"], "my own field": ["yes"], "replaygain_track_gain": ["-3.21 dB"]}
+    if ext == "tta":
+        del want["comment"]
+    if ext == "wma":
+        want["artist"] = ["One; Two"]
+    for name, values in want.items():
+        check(f"{ext}: {name}", got.get(name) == values, f"gave {got.get(name)}")
+    check(f"{ext}: genre removed", "genre" not in got)
+    run(TOOL, "tag", "tracknumber=4", "my own field=", str(path))
+    got = tags(path)
+    check(f"{ext}: total kept", (got.get("tracknumber"), got.get("totaltracks")) == (["4"], ["12"]), got)
+    run(TOOL, "tag", "totaltracks=", str(path))
+    got = tags(path)
+    check(f"{ext}: own field removed", "my own field" not in got and got.get("replaygain_track_gain") == ["-3.21 dB"], got)
+    check(f"{ext}: total removed", (got.get("tracknumber"), got.get("totaltracks")) == (["4"], None), got)
+    check(f"{ext}: same audio", audio(path) == before)
+    check(f"{ext}: same pictures", pictures(path) == had, pictures(path))
+    check(f"{ext}: same permissions", stat.S_IMODE(path.stat().st_mode) == 0o640)
+
+def safety_test(d):
+    folder = d / "safety"
+    folder.mkdir()
+    a = folder / "a.flac"
+    ffmpeg("-f", "lavfi", "-i", "sine=d=0.2", a)
+    (folder / "link.flac").symlink_to("a.flac")
+    run(TOOL, "tag", "title=Through", str(folder / "link.flac"))
+    check("link stays a link", (folder / "link.flac").is_symlink() and tags(a)["title"] == ["Through"])
+    os.link(a, folder / "hard.flac")
+    run(TOOL, "tag", "title=Both", str(a))
+    check("hard links stay together", tags(folder / "hard.flac")["title"] == ["Both"])
+    (folder / "hard.flac").unlink()
+    text = folder / "text.txt"
+    text.write_text("words")
+    r = run(TOOL, "tag", "title=x", str(text), str(a), ok=False)
+    check("a bad file is refused, the next one done", r.returncode == 1 and "text.txt" in r.stderr and text.read_text() == "words" and tags(a)["title"] == ["x"])
+    if os.geteuid():
+        content = a.read_bytes()
+        folder.chmod(0o500)
+        r = run(TOOL, "tag", "title=y", str(a), ok=False)
+        folder.chmod(0o700)
+        check("a protected folder is refused", r.returncode == 1 and a.read_bytes() == content, r.stderr)
+    check("nothing left behind", sorted(p.name for p in folder.iterdir()) == ["a.flac", "link.flac", "text.txt"], list(folder.iterdir()))
+
+def cue_test(d):
+    music = d / "cue"
+    music.mkdir()
+    ffmpeg("-f", "lavfi", "-i", "sine=d=6", "-metadata", "genre=Mixed", music / "disc.flac")
+    (music / "disc.cue").write_text('PERFORMER "DJ"\nTITLE "Disc"\nFILE "disc.wav" WAVE\n  TRACK 01 AUDIO\n    TITLE "A"\n    INDEX 01 00:00:00\n'
+                                    '  TRACK 02 AUDIO\n    TITLE "B"\n    INDEX 01 00:02:00\n  TRACK 03 AUDIO\n    TITLE "Past the end"\n    INDEX 01 01:00:00\n')
+    (music / "lost.cue").write_text('FILE "gone.wav" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n')
+    db = ["--database", str(d / "cue.db")]
+    r = run(TOOL, *db, "add", str(music))
+    check("a sheet without its audio is skipped", "lost.cue" in r.stderr and "2 added" in r.stdout, r)
+    out = run(TOOL, *db, "search", "-f", "%title% %album% %genre% %length% %filename_ext%", "album IS disc").stdout.splitlines()
+    check("sheet tracks", out == ["A Disc Mixed 0:02 disc.flac", "B Disc Mixed 0:04 disc.flac"], out)
+    check("a sheet plays as a sheet", run(TOOL, *db, "play", "album IS disc").stdout.splitlines() == [str(music / "disc.cue")])
+
+with tempfile.TemporaryDirectory() as t:
+    d = pathlib.Path(t).resolve()
+    ffmpeg("-f", "lavfi", "-i", "color=red:s=16x16", "-frames:v", "1", d / "cover.png")
+    with ThreadPoolExecutor(4) as pool:
+        jobs = [pool.submit(format_test, d, e) for e in ("flac", "mp3", "ogg", "opus", "m4a", "wav", "aiff", "wv", "tta", "wma")]
+        jobs += [pool.submit(safety_test, d), pool.submit(cue_test, d)]
+        for j in jobs:
+            try:
+                j.result()
+            except Exception as e:
+                failures.append(str(e))
+                print("FAILED", e)
+print("failed" if failures else "all good")
+sys.exit(bool(failures))

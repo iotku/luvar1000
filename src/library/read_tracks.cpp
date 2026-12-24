@@ -1,20 +1,23 @@
 #include "audio/cue.h"
 #include "library.h"
+#include "tag_file.h"
 
 #include <cmath>
 #include <sys/stat.h>
 
 namespace lv::library {
+namespace {
 
-std::vector<core::Track> readTracks(const std::string& path) {
+// The whole file as one track. A cue sheet in its tags goes to sheet.
+core::Track wholeFile(const std::string& path, std::string* sheet) {
     const auto source = audio::openNative({path});
     const audio::TrackInfo& i = source->info();
-    core::Track whole;
-    whole.path = path;
-    whole.length = i.length;
+    core::Track t;
+    t.path = path;
+    t.length = i.length;
     struct stat s{};
-    if (stat(path.c_str(), &s) == 0) { whole.size = int64_t(s.st_size); whole.modified = int64_t(s.st_mtime); }
-    const auto info = [&](const char* name, const std::string& value) { if (!value.empty() && value != "0") whole.info.emplace_back(name, value); };
+    if (stat(path.c_str(), &s) == 0) { t.size = int64_t(s.st_size); t.modified = int64_t(s.st_mtime); }
+    const auto info = [&](const char* name, const std::string& value) { if (!value.empty() && value != "0") t.info.emplace_back(name, value); };
     std::string codec = i.codec;
     for (char& c : codec) c = char(toupper(uint8_t(c)));
     if (codec.rfind("PCM_", 0) == 0) codec = "PCM";
@@ -24,27 +27,54 @@ std::vector<core::Track> readTracks(const std::string& path) {
     info("channels", std::to_string(i.format.channels));
     info("bitspersample", std::to_string(i.format.bits));
     info("encoding", i.format.bits || codec == "PCM" || codec == "DSD" ? "lossless" : "lossy");
-    if (i.length > 0 && whole.size > 0) info("bitrate", std::to_string(std::llround(double(whole.size) * 8 / i.length / 1000)));
+    if (i.length > 0 && t.size > 0) info("bitrate", std::to_string(std::llround(double(t.size) * 8 / i.length / 1000)));
 
-    std::string sheet;
-    for (auto& [name, value] : i.tags) if (name == "cuesheet") sheet = value;
-    whole.tags = i.tags;
-    std::erase_if(whole.tags, [](auto& t) { return t.first == "cuesheet"; });
+    // TagLib keeps several values of a field apart; FFmpeg knows more formats.
+    if (auto tags = readTags(path); tags && !tags->empty()) t.tags = std::move(*tags);
+    else t.tags = i.tags;
+    std::erase_if(t.tags, [&](auto& tag) {
+        if (tag.first != "cuesheet") return false;
+        if (sheet) *sheet = tag.second;
+        return true;
+    });
+    return t;
+}
+
+// False if the part lies outside the file.
+bool cut(core::Track& t, const audio::Track& part) {
+    t.start = part.start;
+    t.end = part.end;
+    if (t.length > 0) t.length = (part.end > 0 ? std::min(part.end, t.length) : t.length) - part.start;
+    else if (part.end > 0) t.length = part.end - part.start;
+    if (t.length <= 0) return false;
+    // What the file says of itself as one track does not hold for its parts.
+    std::erase_if(t.tags, [&](auto& tag) {
+        for (const char* n : {"title", "tracknumber", "replaygain_track_gain", "replaygain_track_peak"}) if (tag.first == n) return true;
+        for (auto& ours : part.tags) if (ours.first == tag.first) return true;
+        return false;
+    });
+    t.tags.insert(t.tags.end(), part.tags.begin(), part.tags.end());
+    return true;
+}
+
+} // namespace
+
+std::vector<core::Track> readTracks(const std::string& path) {
     std::vector<core::Track> out;
-    for (auto& part : audio::parseCue(sheet, path, true)) {
-        core::Track t = whole;
-        t.start = part.start;
-        t.end = part.end;
-        t.length = (part.end > 0 ? part.end : whole.length) - part.start;
-        if (t.length <= 0) continue;
-        std::erase_if(t.tags, [&](auto& tag) {
-            for (const char* n : {"title", "tracknumber"}) if (tag.first == n) return true;
-            for (auto& ours : part.tags) if (ours.first == tag.first) return true;
-            return false;
-        });
-        t.tags.insert(t.tags.end(), part.tags.begin(), part.tags.end());
-        out.push_back(std::move(t));
+    if (path.size() > 4 && core::compareNatural(path.substr(path.size() - 4), ".cue") == 0) {
+        std::map<std::string, core::Track> files;
+        for (auto& part : audio::cueTracks(path)) {
+            auto file = files.find(part.path);
+            if (file == files.end()) file = files.emplace(part.path, wholeFile(part.path, nullptr)).first;
+            core::Track t = file->second;
+            t.sheet = path;
+            if (cut(t, part)) out.push_back(std::move(t));
+        }
+        return out;
     }
+    std::string sheet;
+    core::Track whole = wholeFile(path, &sheet);
+    for (auto& part : audio::parseCue(sheet, path, true)) if (core::Track t = whole; cut(t, part)) out.push_back(std::move(t));
     if (out.empty()) out.push_back(std::move(whole));
     return out;
 }

@@ -13,7 +13,8 @@ namespace lv::library {
 
 struct Error : std::runtime_error { using std::runtime_error::runtime_error; };
 
-// The tracks in a file: several for one with a cue sheet. Throws if it cannot be played.
+// The tracks in a file: several for one with a cue sheet, or for a .cue file, whose tracks name the
+// audio file as their path. Throws if it cannot be played.
 using Reader = std::function<std::vector<core::Track>(const std::string& path)>;
 std::vector<core::Track> readTracks(const std::string& path); // tags and length, through FFmpeg
 

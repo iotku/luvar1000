@@ -13,4 +13,22 @@ it was. Searches run in memory on a snapshot that a scan does not disturb.
 - A file with a cue sheet in its tags gives one entry per track.
 - A file that cannot be read is reported at every scan.
 
-Not done yet: separate `.cue` files, files that need a decoder component, and watching folders for changes.
+- A `.cue` file gives one entry per track, which plays from the audio file it names. That audio file is
+  listed too. A sheet whose audio is missing is reported.
+
+`luvar-library watch` keeps the library up to date while it runs. It scans about two seconds after the
+last change. Network drives often do not report changes made by other computers; scan those by hand.
+
+Not done yet: files that need a decoder component.
+
+## Tags
+
+`luvar-library tags FILE` shows them, `luvar-library tag NAME=VALUE... FILE...` changes them. Fields
+that are not named, and pictures, stay as they are.
+
+- The change is made to a copy, which then replaces the file, so an interrupted edit cannot damage it.
+  This needs room for one more copy of the file. A file with several hard links is changed directly.
+- `tracknumber` and `totaltracks` are separate fields even where the file stores `3/12`.
+- Tested with FLAC, MP3, Ogg Vorbis, Opus, M4A, WAV, AIFF, WavPack, TTA and WMA.
+- WMA holds a single title, artist, copyright and comment, so several values are joined with `; `.
+- TTA files with APE tags are refused, because TagLib cannot see those tags.

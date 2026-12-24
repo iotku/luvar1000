@@ -49,3 +49,12 @@ bypasses the desktop volume.
 - [ ] A second `scan` right after is quick and says everything is unchanged.
 - [ ] `search` finds what you expect, including names with accents or in other scripts.
 - [ ] With music on a removable or network drive: a scan while it is disconnected keeps its tracks.
+- [ ] An album with a separate `.cue` file shows its tracks with the right titles and lengths.
+- [ ] `build/luvar-library watch`: copying an album in, renaming a folder and deleting a file each show
+      up a few seconds later, on the drive your music is really on.
+
+## Tags (try on copies of your files first)
+
+- [ ] Change a title and add a second artist with `build/luvar-library tag`, on files from your own
+      collection. Other players, and foobar2000 if you have it at hand, show the new tags, the cover
+      and everything else as before.

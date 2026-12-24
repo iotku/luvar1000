@@ -8,10 +8,11 @@ using core::Playlist;
 using core::Track;
 
 PlaylistStore::PlaylistStore(const std::string& path)
-    : db_(openDatabase(path, 1,
+    : db_(openDatabase(path, 2,
                        "CREATE TABLE playlists (id INTEGER PRIMARY KEY, place INTEGER, name BLOB, query BLOB, sorted INTEGER);"
                        "CREATE TABLE items (playlist INTEGER, place INTEGER, id INTEGER, path BLOB, subsong INTEGER, start REAL, finish REAL, length REAL,"
-                       " size INTEGER, modified INTEGER, added INTEGER, tags BLOB, info BLOB, PRIMARY KEY (playlist, place)) WITHOUT ROWID;")) {}
+                       " size INTEGER, modified INTEGER, added INTEGER, tags BLOB, info BLOB, sheet BLOB, PRIMARY KEY (playlist, place)) WITHOUT ROWID;",
+                       {"ALTER TABLE items ADD COLUMN sheet BLOB"})) {}
 PlaylistStore::~PlaylistStore() { sqlite3_close(db_); }
 
 std::string PlaylistStore::defaultPath() {
@@ -23,7 +24,7 @@ std::vector<Playlist> PlaylistStore::load() {
     std::vector<Playlist> out;
     saved_.clear();
     Statement lists(db_, "SELECT id, name, query, sorted FROM playlists ORDER BY place");
-    Statement items(db_, "SELECT id, path, subsong, start, finish, length, size, modified, added, tags, info FROM items WHERE playlist = ? ORDER BY place");
+    Statement items(db_, "SELECT id, path, subsong, start, finish, length, size, modified, added, tags, info, sheet FROM items WHERE playlist = ? ORDER BY place");
     while (lists.step()) {
         Playlist p;
         p.id = uint64_t(lists.integer(0));
@@ -44,6 +45,7 @@ std::vector<Playlist> PlaylistStore::load() {
             t.added = items.integer(8);
             t.tags = unpack(items.text(9));
             t.info = unpack(items.text(10));
+            t.sheet = items.text(11);
             p.items.push_back({uint64_t(items.integer(0)), std::make_shared<const Track>(std::move(t))});
         }
         items.reset();
@@ -61,7 +63,7 @@ void PlaylistStore::save(const std::vector<Playlist>& lists) {
     for (auto& [id, revision] : saved_)
         if (!now.count(id)) { forget.run(int64_t(id)); clear.run(int64_t(id)); }
     Statement list(db_, "INSERT OR REPLACE INTO playlists VALUES (?, ?, ?, ?, ?)");
-    Statement item(db_, "INSERT INTO items VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    Statement item(db_, "INSERT INTO items VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     int64_t place = 0;
     for (auto& p : lists) {
         const int64_t id = int64_t(p.id);
@@ -72,7 +74,7 @@ void PlaylistStore::save(const std::vector<Playlist>& lists) {
         int64_t at = 0;
         for (const Item& i : p.items) {
             const Track& x = *i.track;
-            item.run(id, at++, int64_t(i.id), x.path, int64_t(x.subsong), x.start, x.end, x.length, x.size, x.modified, x.added, pack(x.tags), pack(x.info));
+            item.run(id, at++, int64_t(i.id), x.path, int64_t(x.subsong), x.start, x.end, x.length, x.size, x.modified, x.added, pack(x.tags), pack(x.info), x.sheet);
         }
     }
     t.commit();
