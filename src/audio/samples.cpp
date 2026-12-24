@@ -1,0 +1,38 @@
+#include "output.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace lv::audio {
+
+double Quantiser::uniform() { // xorshift; 0..1
+    random_ ^= random_ << 13;
+    random_ ^= random_ >> 7;
+    random_ ^= random_ << 17;
+    return double(random_ >> 11) * 0x1p-53;
+}
+
+void Quantiser::convert(const Block& in, uint32_t bits, std::vector<int32_t>& out) {
+    const double scale = std::ldexp(1.0, int(bits) - 1), top = scale - 1;
+    const bool dither = !in.format.dop && bits <= 24 && (in.format.bits == 0 || in.format.bits > bits);
+    out.resize(in.samples.size());
+    for (size_t i = 0; i < out.size(); ++i) {
+        double v = in.samples[i] * scale;
+        if (dither) v += uniform() - uniform(); // triangular, 2 LSB wide
+        v = std::isnan(v) ? 0 : std::clamp(std::nearbyint(v), -scale, top);
+        out[i] = int32_t(uint32_t(int32_t(v)) << (32 - bits));
+    }
+}
+
+Block silence(const Format& format, size_t frames, const Block& after) {
+    Block b{format, std::vector<double>(frames * format.channels)};
+    if (!format.dop) return b;
+    bool high = true; // next marker is 0xFA
+    if (after.frames()) high = int32_t(after.samples.back() * 8388608.0) >= 0;
+    for (size_t i = 0; i < frames; ++i, high = !high)
+        for (uint32_t c = 0; c < format.channels; ++c)
+            b.samples[i * format.channels + c] = double(int32_t(high ? 0xFFFA6969 : 0x00056969)) / 8388608.0;
+    return b;
+}
+
+} // namespace lv::audio

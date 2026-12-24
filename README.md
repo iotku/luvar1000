@@ -1,20 +1,22 @@
 # luvar1000
 
-A native Linux music player, in early development. So far only the component bridge
-exists: it runs Windows audio components in a separate Wine process and streams audio
-through them.
+A native Linux music player, in early development. So far there is an audio engine with a
+command-line player, and a bridge that runs Windows audio components in a separate Wine
+process. There is no graphical interface yet.
 
 This project is independent. It is not affiliated with, endorsed by, or derived from
 foobar2000 or its author. That name is used here only to state compatibility.
 
 - `src/bridge/` native client and crash recovery
+- `src/audio/` decoding, gapless playback and output, described in `docs/audio.md`
 - `worker/` the Windows side, a separate CMake project
 - `docs/bridge-protocol.md` wire format, `docs/bridge-findings.md` test results
 
 ## Building on Linux
 
 `nix develop` provides everything: compilers, xwin, and on x86-64 also Wine and a virtual
-display. Without Nix, install CMake, Ninja, a C++20 compiler, clang-cl, lld, LLVM and xwin.
+display. Without Nix, install CMake, Ninja, pkg-config, a C++20 compiler, and the
+development files of FFmpeg and alsa-lib. The worker also needs clang-cl, lld, LLVM and xwin.
 
     nix develop
     cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build
@@ -33,6 +35,15 @@ To start clean:
     tools/build-worker.sh --clean             # recompile the worker
     rm -rf ~/.local/share/luvar1000/wine      # recreate the Wine prefix; loses component settings in it
     rm -rf ~/.cache/luvar-xwin                # download the Microsoft SDK again
+
+Play something:
+
+    build/luvar-play song.flac another.flac              # through the sound server
+    build/luvar-play --list-devices
+    build/luvar-play -d hw:CARD=DAC,DEV=0 song.flac      # straight to the device, bit-perfect
+    build/luvar-play -d hw:CARD=DAC,DEV=0 --worker "wine worker/build/x64/luvar-worker64.exe" --decoder component.dll --dsd song.dsf
+
+`--dsd` sends DSD as DoP. Use it only with a DAC that supports DoP; others play it as noise.
 
 Test the result under Wine:
 

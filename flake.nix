@@ -19,6 +19,9 @@
             packages = [
               pkgs.cmake
               pkgs.ninja
+              pkgs.pkg-config
+              pkgs.ffmpeg
+              pkgs.alsa-lib
               pkgs.python3
               pkgs.xwin
               llvmPackages.lld
@@ -29,6 +32,12 @@
               pkgs.xvfb-run
               pkgs.xdotool
             ];
+
+            # Lets ALSA's "default" device reach the sound server.
+            ALSA_PLUGIN_DIR = "${pkgs.symlinkJoin {
+              name = "alsa-plugins-joined";
+              paths = [ pkgs.pipewire pkgs.alsa-plugins ];
+            }}/lib/alsa-lib";
 
             # Not in packages: the unwrapped clang must not shadow the native compiler.
             CLANG_CL = "${llvmPackages.clang-unwrapped}/bin/clang-cl";

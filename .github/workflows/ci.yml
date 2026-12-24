@@ -27,6 +27,7 @@ jobs:
         options: ["", "-DSANITIZE=ON", "-DSANITIZE_THREAD=ON"]
     steps:
       - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libavformat-dev libavcodec-dev libavutil-dev libasound2-dev
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo ${{ matrix.options }}
       - run: cmake --build build -j
       - run: ctest --test-dir build --output-on-failure -j4
@@ -47,7 +48,7 @@ jobs:
       - run: docker build --target ${{ matrix.target }} -t wine-env -f docker/wine.Dockerfile docker
       - run: |
           docker run --rm -v "$PWD:/src:ro" wine-env sh -c '
-            cmake -S /src -B /tmp/b -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build /tmp/b &&
+            cmake -S /src -B /tmp/b -G Ninja -DCMAKE_BUILD_TYPE=Release -DAUDIO=OFF && cmake --build /tmp/b &&
             timeout 300 xvfb-run -a /tmp/b/wine-test /src/worker/build/${{ matrix.platform }} /src/worker/build/${{ matrix.other }}'
 
   # The setup documented for Linux developers, start to finish: Nix shell, clang-cl

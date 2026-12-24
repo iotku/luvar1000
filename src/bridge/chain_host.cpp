@@ -41,6 +41,16 @@ ProcessResult ChainHost::process(const std::vector<Chunk>& in, uint32_t flags) {
     return {0, in};
 }
 
+void ChainHost::reset() {
+    auto w = current();
+    if (!w) return;
+    try {
+        w->reset();
+    } catch (const WorkerGone& e) {
+        lost(w, e.what());
+    }
+}
+
 Bytes ChainHost::configure(uint32_t stage) {
     auto w = current();
     if (!w) throw WorkerGone("the component worker is restarting");

@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Plays files through ALSA's loopback card and checks that every bit arrives.
+
+    sudo modprobe snd-aloop
+    tests/loopback_test.py build/luvar-play [WORKER_COMMAND DECODER_DLL FILE.dsf RAW]
+
+Needs ffmpeg, arecord and access to the sound devices. The sound server must not be using the
+loopback card: wait a few seconds after it last played there. The optional arguments test DSD as DoP:
+RAW holds the expected stereo DSD bytes, interleaved, most significant bit first.
+"""
+import fcntl, os, pty, random, struct, subprocess, sys, tempfile, termios, time
+
+PLAY, CAPTURE = "hw:CARD=Loopback,DEV=0", "hw:CARD=Loopback,DEV=1"
+player = os.path.abspath(sys.argv[1])
+failed = False
+
+
+def noise(seconds, rate, bits, seed):
+    r = random.Random(seed)
+    raw = r.randbytes(int(seconds * rate) * 8)
+    if bits == 32:
+        return raw
+    keep = (0xFFFFFFFF << (32 - bits)) & 0xFFFFFFFF
+    v = memoryview(raw).cast("I")
+    return struct.pack(f"<{len(v)}I", *(x & keep for x in v))
+
+
+def encode(path, s32, rate, bits):
+    fmt = {16: ["-sample_fmt", "s16"], 24: ["-sample_fmt", "s32", "-bits_per_raw_sample", "24"]}[bits]
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "s32le", "-ar", str(rate), "-ac", "2", "-i", "-", *fmt, path], input=s32, check=True)
+
+
+def capture(rate, args, keys=()):
+    """Returns the captured audio and what the player printed. keys: (seconds, key) pairs."""
+    out = tempfile.TemporaryFile()
+    recorder = subprocess.Popen(["arecord", "-q", "-D", CAPTURE, "-f", "S32_LE", "-r", str(rate), "-c", "2", "-t", "raw"], stdout=out)
+    time.sleep(0.3)
+    master, slave = pty.openpty()
+    # The player only reads keys from a terminal it is in the foreground of.
+    p = subprocess.Popen([player, "-d", PLAY, *args], stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         preexec_fn=lambda: (os.setsid(), fcntl.ioctl(0, termios.TIOCSCTTY, 0)))
+    begin = time.time()
+    for at, key in keys:
+        time.sleep(max(0, begin + at - time.time()))
+        os.write(master, key)
+    text = p.communicate(timeout=120)[0].decode()
+    time.sleep(0.5)
+    recorder.terminate()
+    recorder.wait()
+    os.close(master)
+    os.close(slave)
+    out.seek(0)
+    return out.read(), text
+
+
+def difference(source, got, rate):
+    """Says where the capture first departs from the source, and where it picks up again."""
+    start = got.find(source[:800])
+    if start < 0:
+        return "source not found in the capture"
+    n = 0
+    while n < len(source) and got[start + n:start + n + 8] == source[n:n + 8]:
+        n += 8
+    if n == len(source):
+        return ""
+    text = f"exact for {n / 8 / rate:.4f} s of {len(source) / 8 / rate:.4f}"
+    if start + n >= len(got):
+        return text + ", then the capture ends"
+    zeros = 0
+    while got[start + n + zeros:start + n + zeros + 8] == bytes(8):
+        zeros += 8
+    text += f", then {zeros // 8} silent frames" if zeros else ""
+    for skip in range(0, len(source) - n - 800, 8 * 64):
+        at = got.find(source[n + skip:n + skip + 800], start + n)
+        if at >= 0:
+            return text + f"; source frame {(n + skip) // 8} is at captured frame {(at - start) // 8}"
+    return text + "; the rest never appears"
+
+
+def report(name, ok, detail=""):
+    global failed
+    failed |= not ok
+    print("ok  " if ok else "FAIL", name, detail, flush=True)
+
+
+with tempfile.TemporaryDirectory() as d:
+    for rate, bits in ((44100, 16), (96000, 24), (192000, 24)):
+        source, file = noise(2, rate, bits, rate), f"{d}/{rate}.flac"
+        encode(file, source, rate, bits)
+        got, text = capture(rate, [file])
+        report(f"{bits}-bit {rate} Hz FLAC is bit-exact", source in got and ", bit-perfect" in text, difference(source, got, rate))
+
+    source = noise(3, 44100, 16, 7)
+    cut, files = 44100 * 8 + 1234 * 8, [f"{d}/a.flac", f"{d}/b.flac"]
+    encode(files[0], source[:cut], 44100, 16)
+    encode(files[1], source[cut:], 44100, 16)
+    got, text = capture(44100, files)
+    report("two tracks join without a gap", source in got, difference(source, got, 44100))
+
+    got, text = capture(44100, [files[0], "--start", "0.5"])
+    report("starting at 0.5 s is exact to the sample", source[22050 * 8:cut] in got and source[22049 * 8:cut] not in got, difference(source[22050 * 8:cut], got, 44100))
+
+    long = noise(4, 44100, 16, 8)
+    encode(f"{d}/long.flac", long, 44100, 16)
+    got, text = capture(44100, [f"{d}/long.flac"], [(1.5, b" "), (2.5, b" ")])
+    # The loopback card may repeat or blank its buffer while paused, so check both sides of the pause.
+    start = got.find(long[:800])
+    same = 0
+    while start >= 0 and same < len(long) and got[start + same:start + same + 8] == long[same:same + 8]:
+        same += 8
+    after = got.find(long[same:], start + same)
+    report("pause and resume lose nothing", 0 < same < len(long) and after - start - same > 40000 * 8, f"(paused at {same / 8 / 44100:.2f} s for {(after - start - same) / 8 / 44100:.2f} s)")
+
+    got, text = capture(44100, [files[0], "--gain", "-6"])
+    report("a volume change is reported", source[:800] not in got and "not bit-perfect: volume" in text)
+
+    if len(sys.argv) > 5:
+        worker, decoder, dsf, raw = sys.argv[2:6]
+        got, text = capture(176400, ["--worker", worker, "--decoder", decoder, "--dsd", dsf])
+        raw = open(raw, "rb").read()
+        frames = b"".join(struct.pack("<8B", 0, raw[i + 2], raw[i], m, 0, raw[i + 3], raw[i + 1], m)
+                          for i, m in zip(range(0, len(raw), 4), (0x05, 0xFA) * (len(raw) // 8 + 1)))
+        ok = frames in got
+        if not ok:  # the decoder may start on the other marker
+            frames = b"".join(struct.pack("<8B", 0, raw[i + 2], raw[i], m, 0, raw[i + 3], raw[i + 1], m)
+                              for i, m in zip(range(0, len(raw), 4), (0xFA, 0x05) * (len(raw) // 8 + 1)))
+            ok = frames in got
+        report("DSD64 as DoP is bit-exact", ok and ", bit-perfect" in text, difference(frames, got, 176400))
+
+sys.exit(failed)

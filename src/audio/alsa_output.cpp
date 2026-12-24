@@ -1,0 +1,221 @@
+#include "output.h"
+
+#include <alsa/asoundlib.h>
+
+#include <algorithm>
+#include <cstring>
+#include <thread>
+
+namespace lv::audio {
+namespace {
+
+struct Encoding { snd_pcm_format_t format; uint32_t bits, bytes; const char* name; };
+// Most precise first. All are little endian.
+constexpr Encoding kEncodings[] = {
+    {SND_PCM_FORMAT_S32_LE, 32, 4, "32-bit"}, {SND_PCM_FORMAT_S24_LE, 24, 4, "24-bit"},
+    {SND_PCM_FORMAT_S24_3LE, 24, 3, "24-bit packed"}, {SND_PCM_FORMAT_S16_LE, 16, 2, "16-bit"}};
+
+struct Speaker { uint32_t bit; unsigned alsa; };
+constexpr Speaker kSpeakers[] = {
+    {0x1, SND_CHMAP_FL}, {0x2, SND_CHMAP_FR}, {0x4, SND_CHMAP_FC}, {0x8, SND_CHMAP_LFE}, {0x10, SND_CHMAP_RL}, {0x20, SND_CHMAP_RR},
+    {0x40, SND_CHMAP_FLC}, {0x80, SND_CHMAP_FRC}, {0x100, SND_CHMAP_RC}, {0x200, SND_CHMAP_SL}, {0x400, SND_CHMAP_SR}};
+
+class AlsaOutput : public Output {
+    const std::string device_;
+    snd_pcm_t* pcm_ = nullptr;
+    Format format_;
+    const Encoding* encoding_ = nullptr;
+    snd_pcm_uframes_t period_ = 0;
+    std::vector<uint32_t> order_; // device channel -> our channel; empty if the same
+    bool canPause_ = false;
+    unsigned underruns_ = 0;
+    Quantiser quantiser_;
+    std::vector<int32_t> integers_;
+    std::vector<uint8_t> bytes_;
+    Block last_; // final frame written, to continue DoP markers
+
+    void check(long code, const std::string& what) const {
+        if (code < 0) throw Error(device_ + ": " + what + ": " + snd_strerror(int(code)));
+    }
+    bool direct() const { return device_.rfind("hw:", 0) == 0; }
+
+    void close() {
+        if (pcm_) snd_pcm_close(pcm_);
+        pcm_ = nullptr;
+    }
+
+    void openDevice() {
+        // The sound server lets go of an idle device after a few seconds.
+        for (int tries = 0;; ++tries) {
+            const int code = snd_pcm_open(&pcm_, device_.c_str(), SND_PCM_STREAM_PLAYBACK, 0);
+            if (code >= 0) return;
+            pcm_ = nullptr;
+            if (code != -EBUSY) check(code, "cannot open");
+            if (tries == 20) throw Error(device_ + ": in use by another program, probably the sound server");
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        }
+    }
+
+    void findChannelOrder() {
+        order_.clear();
+        if (format_.channels <= 2) return;
+        std::unique_ptr<snd_pcm_chmap_t, decltype(&free)> map(snd_pcm_get_chmap(pcm_), free);
+        if (!map || map->channels != format_.channels) return;
+        std::vector<uint32_t> order;
+        for (unsigned i = 0; i < map->channels; ++i) {
+            uint32_t ours = 0;
+            bool found = false;
+            for (auto& s : kSpeakers) {
+                if (!(format_.mask & s.bit)) continue;
+                unsigned alsa = s.alsa;
+                // "side" and "rear" name the same pair in 5.1.
+                if (format_.channels <= 6) {
+                    if (alsa == SND_CHMAP_SL && map->pos[i] == SND_CHMAP_RL) alsa = SND_CHMAP_RL;
+                    if (alsa == SND_CHMAP_SR && map->pos[i] == SND_CHMAP_RR) alsa = SND_CHMAP_RR;
+                }
+                if (alsa == map->pos[i]) { found = true; break; }
+                ++ours;
+            }
+            if (!found) return;
+            order.push_back(ours);
+        }
+        order_ = std::move(order);
+    }
+
+    void send(const Block& block) {
+        const uint32_t channels = format_.channels, width = encoding_->bytes;
+        quantiser_.convert(block, encoding_->bits, integers_);
+        bytes_.resize(integers_.size() * width);
+        for (size_t i = 0; i < integers_.size(); ++i) {
+            const size_t from = order_.empty() ? i : i / channels * channels + order_[i % channels];
+            int32_t v = integers_[from];
+            if (encoding_->format == SND_PCM_FORMAT_S24_LE) v >>= 8;
+            else if (width < 4) v >>= 8 * (4 - width);
+            memcpy(&bytes_[i * width], &v, width);
+        }
+        const uint8_t* p = bytes_.data();
+        for (size_t left = block.frames(); left;) {
+            const snd_pcm_sframes_t n = snd_pcm_writei(pcm_, p, left);
+            if (n < 0) {
+                if (n == -EPIPE) ++underruns_;
+                check(snd_pcm_recover(pcm_, int(n), 1), "playback failed");
+                continue;
+            }
+            p += size_t(n) * width * channels;
+            left -= size_t(n);
+        }
+    }
+
+public:
+    explicit AlsaOutput(std::string device) : device_(std::move(device)) {}
+    ~AlsaOutput() override { close(); }
+
+    void open(const Format& f) override {
+        close();
+        openDevice();
+        format_ = f;
+        encoding_ = nullptr;
+        last_ = {};
+
+        snd_pcm_hw_params_t* hw;
+        snd_pcm_hw_params_alloca(&hw);
+        check(snd_pcm_hw_params_any(pcm_, hw), "no usable settings");
+        if (direct()) check(snd_pcm_hw_params_set_rate_resample(pcm_, hw, 0), "cannot turn off resampling");
+        check(snd_pcm_hw_params_set_access(pcm_, hw, SND_PCM_ACCESS_RW_INTERLEAVED), "no interleaved access");
+        const std::string what = std::to_string(f.rate) + " Hz, " + std::to_string(f.channels) + " channels";
+        check(snd_pcm_hw_params_set_channels(pcm_, hw, f.channels), "does not support " + what);
+        check(snd_pcm_hw_params_set_rate(pcm_, hw, f.rate, 0), "does not support " + what);
+        for (auto& e : kEncodings) {
+            if (f.dop && e.bits < 24) continue;
+            if (snd_pcm_hw_params_set_format(pcm_, hw, e.format) >= 0) { encoding_ = &e; break; }
+        }
+        if (!encoding_) throw Error(device_ + ": no suitable sample format" + (f.dop ? " for DSD" : ""));
+        unsigned buffer = 400000, period = 50000; // microseconds
+        check(snd_pcm_hw_params_set_buffer_time_near(pcm_, hw, &buffer, nullptr), "cannot set the buffer size");
+        check(snd_pcm_hw_params_set_period_time_near(pcm_, hw, &period, nullptr), "cannot set the period size");
+        check(snd_pcm_hw_params(pcm_, hw), "does not support " + what);
+        snd_pcm_uframes_t size = 0;
+        check(snd_pcm_get_params(pcm_, &size, &period_), "cannot read the settings");
+        canPause_ = snd_pcm_hw_params_can_pause(hw) == 1;
+
+        snd_pcm_sw_params_t* sw;
+        snd_pcm_sw_params_alloca(&sw);
+        check(snd_pcm_sw_params_current(pcm_, sw), "cannot read the settings");
+        check(snd_pcm_sw_params_set_start_threshold(pcm_, sw, size / period_ * period_), "cannot set the start threshold");
+        check(snd_pcm_sw_params(pcm_, sw), "cannot apply the settings");
+        findChannelOrder();
+    }
+
+    void write(const Block& block) override {
+        send(block);
+        last_.format = block.format;
+        last_.samples.assign(block.samples.end() - long(format_.channels), block.samples.end());
+    }
+
+    void drain() override {
+        if (!pcm_) return;
+        // Not snd_pcm_drain: some drivers damage the last samples (snd-aloop blanks 1 ms of them).
+        // Follow them with silence instead, and stop once only silence is left.
+        if (last_.frames()) {
+            const size_t tail = 2 * period_;
+            send(silence(format_, tail, last_));
+            if (snd_pcm_state(pcm_) == SND_PCM_STATE_PREPARED) snd_pcm_start(pcm_);
+            snd_pcm_sframes_t left = 0;
+            while (snd_pcm_state(pcm_) == SND_PCM_STATE_RUNNING && snd_pcm_delay(pcm_, &left) >= 0 && left > snd_pcm_sframes_t(tail))
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            if (!direct()) snd_pcm_drain(pcm_); // a sound server reports the delay less precisely
+        }
+        drop();
+    }
+    void drop() override {
+        if (!pcm_) return;
+        snd_pcm_drop(pcm_);
+        snd_pcm_prepare(pcm_);
+        last_ = {};
+    }
+    bool pause(bool on) override {
+        if (!pcm_ || !canPause_) return false;
+        const auto state = snd_pcm_state(pcm_);
+        if (state != (on ? SND_PCM_STATE_RUNNING : SND_PCM_STATE_PAUSED)) return false;
+        return snd_pcm_pause(pcm_, on) >= 0;
+    }
+    double delay() override {
+        snd_pcm_sframes_t frames = 0;
+        if (!pcm_ || snd_pcm_delay(pcm_, &frames) < 0 || frames < 0) return 0;
+        return double(frames) / format_.rate;
+    }
+    bool exact(const Format& f) const override { return direct() && encoding_ && f.bits && f.bits <= encoding_->bits; }
+    std::string description() const override {
+        if (!encoding_) return device_;
+        return device_ + ", " + std::to_string(format_.rate) + " Hz, " + encoding_->name + ", " + std::to_string(format_.channels) + " channels";
+    }
+    unsigned underruns() const override { return underruns_; }
+};
+
+} // namespace
+
+std::unique_ptr<Output> openAlsa(const std::string& device) { return std::make_unique<AlsaOutput>(device); }
+
+std::vector<AlsaDevice> listAlsaDevices() {
+    std::vector<AlsaDevice> out;
+    for (int card = -1; snd_card_next(&card) >= 0 && card >= 0;) {
+        snd_ctl_t* control = nullptr;
+        if (snd_ctl_open(&control, ("hw:" + std::to_string(card)).c_str(), 0) < 0) continue;
+        snd_ctl_card_info_t* info;
+        snd_ctl_card_info_alloca(&info);
+        snd_ctl_card_info(control, info);
+        for (int device = -1; snd_ctl_pcm_next_device(control, &device) >= 0 && device >= 0;) {
+            snd_pcm_info_t* pcm;
+            snd_pcm_info_alloca(&pcm);
+            snd_pcm_info_set_device(pcm, unsigned(device));
+            snd_pcm_info_set_stream(pcm, SND_PCM_STREAM_PLAYBACK);
+            if (snd_ctl_pcm_info(control, pcm) < 0) continue;
+            out.push_back({"hw:CARD=" + std::string(snd_ctl_card_info_get_id(info)) + ",DEV=" + std::to_string(device),
+                           std::string(snd_ctl_card_info_get_name(info)) + ": " + snd_pcm_info_get_name(pcm)});
+        }
+        snd_ctl_close(control);
+    }
+    return out;
+}
+
+} // namespace lv::audio

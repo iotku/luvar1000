@@ -1,0 +1,174 @@
+// Plays files from the command line.
+#include "audio/player.h"
+
+#include <climits>
+#include <cmath>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <poll.h>
+#include <termios.h>
+#include <unistd.h>
+
+using namespace lv;
+using namespace lv::audio;
+
+namespace {
+
+volatile std::sig_atomic_t g_stop = 0;
+
+[[noreturn]] void usage(int code) {
+    std::fputs("usage: luvar-play [options] FILE...\n"
+               "  -d, --device NAME     ALSA device (default \"default\"); a hw: name gives bit-perfect output\n"
+               "  -l, --list-devices    show the hw: devices\n"
+               "      --start SECONDS   start position in the first file\n"
+               "      --track N         play track N (from 1) of files that hold several\n"
+               "      --gain DB         change the volume; 0 leaves samples untouched\n"
+               "      --worker COMMAND  Windows component worker, such as \"wine luvar-worker64.exe\"\n"
+               "      --decoder DLL     decoder component; may be repeated\n"
+               "      --dsp DLL[#N]     DSP component; may be repeated\n"
+               "      --dsd             keep DSD as DoP, for a DAC that supports it\n"
+               "Keys: space pause, left/right seek 10 s, n next, p previous, q quit\n", code ? stderr : stdout);
+    std::exit(code);
+}
+
+std::string absolute(const std::string& path) {
+    char full[PATH_MAX];
+    return realpath(path.c_str(), full) ? full : path;
+}
+
+std::string clock(double s) {
+    char text[32];
+    const int t = int(s);
+    std::snprintf(text, sizeof text, "%d:%02d", t / 60, t % 60);
+    return text;
+}
+
+std::string tag(const TrackInfo& i, const char* name) {
+    for (auto& [k, v] : i.tags) if (k == name) return v;
+    return "";
+}
+
+// Single key presses while the terminal is ours; restores it on exit.
+class Keys {
+    termios old_{};
+    bool on_ = false;
+
+public:
+    Keys() {
+        // A background job is stopped if it touches the terminal settings.
+        if (!isatty(0) || tcgetpgrp(0) != getpgrp() || tcgetattr(0, &old_)) return;
+        termios raw = old_;
+        raw.c_lflag &= ~tcflag_t(ICANON | ECHO);
+        on_ = tcsetattr(0, TCSANOW, &raw) == 0;
+    }
+    ~Keys() { if (on_) tcsetattr(0, TCSANOW, &old_); }
+    int next(int milliseconds) { // 0 if none; arrows are 'L' and 'R'
+        if (!on_) { usleep(useconds_t(milliseconds) * 1000); return 0; }
+        pollfd p{0, POLLIN, 0};
+        char c[8] = {};
+        if (poll(&p, 1, milliseconds) <= 0 || ::read(0, c, sizeof c) <= 0) return 0;
+        if (c[0] == 27) return c[2] == 'C' ? 'R' : c[2] == 'D' ? 'L' : 0;
+        return c[0];
+    }
+};
+
+} // namespace
+
+int main(int argc, char** argv) try {
+    std::string device = "default", worker;
+    std::vector<std::string> decoders, dsps;
+    std::vector<Track> queue;
+    double start = 0, gain = 0;
+    long subsong = 0;
+    bool dsd = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        auto value = [&]() -> std::string { if (++i >= argc) usage(2); return argv[i]; };
+        if (a == "-h" || a == "--help") usage(0);
+        else if (a == "-l" || a == "--list-devices") {
+            for (auto& d : listAlsaDevices()) std::printf("%-32s %s\n", d.name.c_str(), d.description.c_str());
+            return 0;
+        }
+        else if (a == "-d" || a == "--device") device = value();
+        else if (a == "--start") start = std::atof(value().c_str());
+        else if (a == "--track") subsong = std::max(0L, std::atol(value().c_str()) - 1);
+        else if (a == "--gain") gain = std::atof(value().c_str());
+        else if (a == "--worker") worker = value();
+        else if (a == "--decoder") decoders.push_back(absolute(value()));
+        else if (a == "--dsp") dsps.push_back(value());
+        else if (a == "--dsd") dsd = true;
+        else if (a.size() > 1 && a[0] == '-') usage(2);
+        else queue.push_back({absolute(a), 0});
+    }
+    if (queue.empty()) usage(2);
+    for (auto& t : queue) t.subsong = uint32_t(subsong);
+    if ((!decoders.empty() || !dsps.empty()) && worker.empty()) throw Error("--decoder and --dsp need --worker");
+
+    bridge::WorkerOptions options;
+    for (size_t at = 0; at < worker.size();) {
+        const size_t end = std::min(worker.find(' ', at), worker.size());
+        if (end > at) options.command.push_back(worker.substr(at, end - at));
+        at = end + 1;
+    }
+    // Decoders and DSPs get a process each, so a crash in one does not stop the other.
+    ComponentDecoders components(options, decoders);
+    std::shared_ptr<bridge::ChainHost> chain;
+    if (!dsps.empty()) {
+        std::puts("starting the DSP worker...");
+        std::vector<bridge::Stage> stages;
+        bridge::WorkerClient probe(options);
+        for (auto& spec : dsps) {
+            const size_t hash = spec.rfind('#');
+            const size_t n = hash == std::string::npos ? 0 : size_t(std::atol(spec.c_str() + hash + 1));
+            const std::string path = bridge::toWinePath(absolute(spec.substr(0, hash)));
+            auto list = probe.listDsps(path);
+            if (n >= list.size()) throw Error(spec + ": no such DSP");
+            stages.push_back({path, list[n].defaultPreset});
+        }
+        chain = std::make_shared<bridge::ChainHost>(options, stages);
+    }
+
+    Player player([&](const Track& t) { return components.handles(t.path) ? components.open(t, dsd) : openNative(t); },
+                  openAlsa(device), chain);
+    player.setGain(gain);
+    for (int s : {SIGINT, SIGTERM}) std::signal(s, [](int) { g_stop = 1; });
+
+    Keys keys;
+    player.play(queue, 0, start);
+    size_t shown = SIZE_MAX, errors = 0;
+    std::string output;
+    const bool terminal = isatty(1);
+    for (;;) {
+        const int key = keys.next(200);
+        auto s = player.status();
+        if (g_stop || key == 'q') { player.stop(); break; }
+        if (key == ' ') player.pause(s.state == Player::State::Playing);
+        if (key == 'L' || key == 'R') player.seek(s.position + (key == 'R' ? 10 : -10));
+        if (key == 'n') player.skipTo(s.track + 1);
+        if (key == 'p') player.skipTo(s.position > 3 || !s.track ? s.track : s.track - 1);
+
+        const char* clear = terminal ? "\r\033[K" : "";
+        for (; errors < s.errors.size(); ++errors) std::fprintf(stderr, "%serror: %s\n", clear, s.errors[errors].c_str());
+        if (s.state == Player::State::Stopped) break;
+        if (s.info.format.rate && s.track != shown) {
+            shown = s.track;
+            const std::string title = tag(s.info, "title"), artist = tag(s.info, "artist");
+            const std::string& path = queue[s.track].path;
+            std::printf("%s[%zu/%zu] %s%s%s  (%s)\n", clear, s.track + 1, queue.size(), artist.c_str(), artist.empty() ? "" : " - ",
+                        title.empty() ? path.substr(path.rfind('/') + 1).c_str() : title.c_str(), s.info.codec.c_str());
+        }
+        const std::string now = s.output.empty() ? "" : s.output + (s.bitPerfect ? ", bit-perfect" : ", not bit-perfect: " + s.why);
+        if (now != output) { output = now; std::printf("%s  %s\n", clear, now.c_str()); }
+        if (terminal) std::printf("%s  %s / %s%s%s", clear, clock(s.position).c_str(), clock(s.info.length).c_str(),
+                                  s.state == Player::State::Paused ? "  paused" : "",
+                                  s.underruns ? ("  dropouts: " + std::to_string(s.underruns)).c_str() : "");
+        std::fflush(stdout);
+    }
+    if (terminal) std::puts("");
+    return errors ? 1 : 0;
+} catch (const std::exception& e) {
+    std::fprintf(stderr, "error: %s\n", e.what());
+    return 1;
+}

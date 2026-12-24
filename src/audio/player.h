@@ -1,0 +1,81 @@
+// Plays a queue of tracks without gaps.
+//
+//   decode thread   source -> DSP chain -> buffer; may be slow (Wine, disk)
+//   output thread   buffer -> device; never decodes
+#pragma once
+#include "bridge/chain_host.h"
+#include "output.h"
+
+#include <deque>
+#include <optional>
+
+namespace lv::audio {
+
+class Player {
+public:
+    using Open = std::function<std::unique_ptr<Source>(const Track&)>;
+    enum class State { Stopped, Playing, Paused };
+
+    struct Status {
+        State state = State::Stopped;
+        size_t track = 0;    // the one being heard
+        double position = 0; // seconds, as heard
+        TrackInfo info;
+        std::string output;  // device and format
+        bool bitPerfect = false;
+        std::string why;     // why not, if so
+        double buffered = 0; // seconds
+        unsigned underruns = 0;
+        std::vector<std::string> errors; // tracks that failed, in order
+    };
+
+    // chain may be null. All calls are thread-safe and return without waiting for audio.
+    Player(Open open, std::unique_ptr<Output> output, std::shared_ptr<bridge::ChainHost> chain = nullptr);
+    ~Player();
+
+    void play(std::vector<Track> queue, size_t first = 0, double start = 0);
+    void stop();
+    void pause(bool on);
+    void seek(double seconds);  // within the track being heard
+    void skipTo(size_t track);  // past the end stops
+    void setGain(double decibels); // 0 leaves samples untouched; never applied to DoP
+    Status status() const;
+    void wait(); // until stopped
+
+private:
+    struct Item { Block block; size_t track; double position; }; // position at the block's start
+    struct Heard { size_t track; double end, length; };          // written to the device, newest last
+    struct Jump { size_t track; double position; };
+
+    void decodeLoop();
+    void outputLoop();
+    void jump(size_t track, double position); // with mutex_ held
+    void push(std::unique_lock<std::mutex>& lock, uint64_t epoch, Block block, size_t track, double end);
+    void updatePosition();
+    void fail(const std::string& message);
+
+    static constexpr double kBuffer = 2.0; // seconds decoded ahead
+    static constexpr size_t kSlice = 2048; // frames per device write, so commands act quickly
+
+    const Open open_;
+    const std::unique_ptr<Output> output_; // output thread only
+    const std::shared_ptr<bridge::ChainHost> chain_;
+
+    mutable std::mutex mutex_; // guards everything below
+    std::condition_variable changed_;
+    std::vector<Track> queue_;
+    std::map<size_t, TrackInfo> infos_;
+    std::deque<Item> buffer_;
+    double buffered_ = 0;
+    std::deque<Heard> heard_;
+    std::optional<Jump> jump_;
+    uint64_t epoch_ = 0;     // changes with every jump; older audio is discarded
+    bool flush_ = false;     // the device holds audio from an older epoch
+    bool decoded_ = true;    // nothing more will be buffered in this epoch
+    bool quit_ = false;
+    double gain_ = 1;
+    Status status_;
+    std::thread decoder_, writer_;
+};
+
+} // namespace lv::audio

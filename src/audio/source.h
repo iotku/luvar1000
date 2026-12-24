@@ -1,0 +1,76 @@
+// Where audio comes from: files decoded natively, or through a Windows component.
+#pragma once
+#include "bridge/worker_client.h"
+
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace lv::audio {
+
+struct Error : std::runtime_error { using std::runtime_error::runtime_error; };
+
+struct Format {
+    uint32_t rate = 0, channels = 0;
+    uint32_t mask = 0; // WAVEFORMATEXTENSIBLE speaker bits; samples are in that order
+    uint32_t bits = 0; // integer precision of the samples; 0 means floating point
+    bool dop = false;  // DSD packed as DoP: 24-bit, and any change to a sample destroys it
+    bool operator==(const Format&) const = default;
+    // Whether a device can go from one to the other without being reopened.
+    bool sameStream(const Format& o) const { return rate == o.rate && channels == o.channels && mask == o.mask && dop == o.dop; }
+};
+
+// Samples are doubles in -1..1, which hold integers of up to 32 bits exactly.
+struct Block {
+    Format format;
+    std::vector<double> samples; // interleaved
+    size_t frames() const { return format.channels ? samples.size() / format.channels : 0; }
+    double seconds() const { return format.rate ? double(frames()) / format.rate : 0; }
+};
+
+struct TrackInfo {
+    Format format; // of the first block; bits may be refined once decoding starts
+    double length = 0; // seconds; 0 if unknown
+    bool canSeek = false;
+    std::string codec;
+    std::vector<std::pair<std::string, std::string>> tags; // lower-case names
+};
+
+class Source {
+public:
+    virtual ~Source() = default;
+    virtual const TrackInfo& info() const = 0;
+    virtual bool read(Block& out) = 0;       // false at the end; blocks are never empty
+    virtual void seek(double seconds) = 0;   // native files: exact to the sample; works after the end too
+};
+
+struct Track {
+    std::string path;
+    uint32_t subsong = 0;
+};
+
+uint32_t defaultMask(uint32_t channels);
+
+std::unique_ptr<Source> openNative(const Track& track); // FFmpeg
+
+// Decoder components, tried in order for the file types they claim. Thread-safe.
+class ComponentDecoders {
+public:
+    ComponentDecoders(bridge::WorkerOptions options, std::vector<std::string> paths);
+    bool handles(const std::string& path);
+    std::unique_ptr<Source> open(const Track& track, bool dsd); // dsd: keep DSD as DoP
+
+private:
+    struct Component { std::string path; std::vector<std::string> extensions; };
+    std::shared_ptr<bridge::WorkerClient> worker(); // starts a new one if the last died
+    const Component* find(const std::string& path);
+
+    const bridge::WorkerOptions options_;
+    const std::vector<std::string> paths_;
+    std::mutex mutex_;
+    std::shared_ptr<bridge::WorkerClient> worker_;
+    std::vector<Component> components_;
+};
+
+} // namespace lv::audio

@@ -16,6 +16,7 @@ public:
 
     // Call from the audio-ahead thread, never from a real-time callback.
     ProcessResult process(const std::vector<Chunk>& in, uint32_t flags = 0);
+    void reset(); // forgets audio the chain is holding; same thread as process
 
     Bytes configure(uint32_t stage); // blocks; run it off the audio thread
     std::vector<Stage> stages() const;

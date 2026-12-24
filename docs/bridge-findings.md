@@ -96,6 +96,7 @@ Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above 
 - 64-bit components use `double` samples and 32-bit ones `float`, so the wire format is f64.
 - 32-bit Wine does not start correctly under Rosetta. Test x86 components on real x86-64.
 
+
 ## Known gaps
 
 - Stream titles and other information that changes during playback are not passed on, nor are

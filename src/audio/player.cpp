@@ -1,0 +1,288 @@
+#include "player.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace lv::audio {
+
+Player::Player(Open open, std::unique_ptr<Output> output, std::shared_ptr<bridge::ChainHost> chain)
+    : open_(std::move(open)), output_(std::move(output)), chain_(std::move(chain)) {
+    decoder_ = std::thread([this] { decodeLoop(); });
+    writer_ = std::thread([this] { outputLoop(); });
+}
+
+Player::~Player() {
+    { std::lock_guard lock(mutex_); quit_ = true; }
+    changed_.notify_all();
+    decoder_.join();
+    writer_.join();
+}
+
+void Player::jump(size_t track, double position) {
+    ++epoch_;
+    buffer_.clear();
+    buffered_ = 0;
+    heard_.clear();
+    flush_ = true;
+    if (track >= queue_.size()) {
+        jump_.reset();
+        decoded_ = true;
+        status_.state = State::Stopped;
+        status_.position = 0;
+    } else {
+        jump_ = Jump{track, std::max(0.0, position)};
+        decoded_ = false;
+        status_.track = track;
+        status_.position = jump_->position;
+    }
+    changed_.notify_all();
+}
+
+void Player::play(std::vector<Track> queue, size_t first, double start) {
+    std::lock_guard lock(mutex_);
+    queue_ = std::move(queue);
+    infos_.clear();
+    status_.errors.clear();
+    status_.state = State::Playing;
+    jump(first, start);
+}
+void Player::stop() { std::lock_guard lock(mutex_); jump(queue_.size(), 0); }
+void Player::skipTo(size_t track) { std::lock_guard lock(mutex_); if (status_.state != State::Stopped) jump(track, 0); }
+void Player::seek(double seconds) { std::lock_guard lock(mutex_); if (status_.state != State::Stopped) jump(status_.track, seconds); }
+void Player::pause(bool on) {
+    std::lock_guard lock(mutex_);
+    if (status_.state == State::Stopped) return;
+    status_.state = on ? State::Paused : State::Playing;
+    changed_.notify_all();
+}
+void Player::setGain(double decibels) { std::lock_guard lock(mutex_); gain_ = decibels == 0 ? 1 : std::pow(10, decibels / 20); }
+
+Player::Status Player::status() const {
+    std::lock_guard lock(mutex_);
+    Status s = status_;
+    s.buffered = buffered_;
+    if (auto i = infos_.find(s.track); i != infos_.end()) s.info = i->second;
+    return s;
+}
+
+void Player::wait() {
+    std::unique_lock lock(mutex_);
+    changed_.wait(lock, [this] { return quit_ || status_.state == State::Stopped; });
+}
+
+void Player::fail(const std::string& message) { std::lock_guard lock(mutex_); status_.errors.push_back(message); }
+
+void Player::push(std::unique_lock<std::mutex>& lock, uint64_t epoch, Block block, size_t track, double end) {
+    changed_.wait(lock, [&] { return quit_ || epoch != epoch_ || buffered_ < kBuffer; });
+    if (quit_ || epoch != epoch_) return;
+    const double length = block.seconds();
+    buffered_ += length;
+    buffer_.push_back({std::move(block), track, end - length});
+    changed_.notify_all();
+}
+
+void Player::decodeLoop() {
+    std::unique_lock lock(mutex_);
+    while (!quit_) {
+        changed_.wait(lock, [this] { return quit_ || jump_; });
+        if (quit_) return;
+        Jump at = *jump_;
+        jump_.reset();
+        const uint64_t epoch = epoch_;
+        const auto current = [&] { return !quit_ && epoch == epoch_; };
+
+        // Audio for the device, and how far into the track it reaches.
+        const auto deliver = [&](Block b, size_t track, double end) {
+            if (!b.frames()) return;
+            lock.lock();
+            push(lock, epoch, std::move(b), track, end);
+            lock.unlock();
+        };
+        const auto processed = [&](std::vector<bridge::Chunk> in, uint32_t flags, size_t track, double position) {
+            auto r = chain_->process(in, flags);
+            double end = position - r.latency; // before zero: still the previous track's audio
+            double later = 0;
+            for (auto& c : r.chunks) later += c.rate ? double(c.frames()) / c.rate : 0;
+            for (auto& c : r.chunks) {
+                Block b{{c.rate, c.channels, c.channelMask, 0, false}, std::move(c.samples)};
+                later -= b.seconds();
+                deliver(std::move(b), track, end - later);
+            }
+        };
+
+        lock.unlock();
+        if (chain_) chain_->reset();
+        lock.lock();
+        size_t lastTrack = at.track;
+        double lastEnd = 0;
+        for (size_t track = at.track; current() && track < queue_.size(); ++track) {
+            const Track which = queue_[track];
+            lock.unlock();
+            try {
+                auto source = open_(which);
+                double position = 0;
+                if (track == at.track && at.position > 0 && source->info().canSeek) {
+                    position = source->info().length > 0 ? std::min(at.position, source->info().length) : at.position;
+                    source->seek(position);
+                }
+                { std::lock_guard l(mutex_); if (epoch == epoch_) infos_[track] = source->info(); }
+                Block b;
+                for (;;) {
+                    { std::lock_guard l(mutex_); if (!current()) break; }
+                    if (!source->read(b)) break;
+                    position += b.seconds();
+                    if (chain_ && !b.format.dop) processed({{b.format.rate, b.format.channels, b.format.mask, std::move(b.samples)}}, 0, track, position);
+                    else deliver(std::move(b), track, position);
+                    b = {};
+                }
+                lastTrack = track;
+                lastEnd = position;
+                if (chain_ && !source->info().format.dop) processed({}, bridge::kEndOfTrack, track, position);
+            } catch (const std::exception& e) {
+                fail(which.path + ": " + e.what());
+            }
+            lock.lock();
+        }
+        if (chain_ && current()) {
+            lock.unlock();
+            processed({}, bridge::kFlush, lastTrack, lastEnd);
+            lock.lock();
+        }
+        if (current()) {
+            decoded_ = true;
+            changed_.notify_all();
+        }
+    }
+}
+
+void Player::updatePosition() {
+    double late = output_->delay();
+    std::lock_guard lock(mutex_);
+    if (flush_ || heard_.empty()) return;
+    size_t i = heard_.size() - 1;
+    while (i > 0 && late > heard_[i].length) late -= heard_[i--].length;
+    double position = heard_[i].end - late;
+    size_t track = heard_[i].track;
+    if (position < 0 && track > 0) { // held back by the DSP chain since the track before
+        const auto previous = infos_.find(track - 1);
+        if (previous != infos_.end() && previous->second.length > 0) { --track; position += previous->second.length; }
+    }
+    status_.track = track;
+    status_.position = std::max(0.0, position);
+    status_.underruns = output_->underruns();
+    heard_.erase(heard_.begin(), heard_.begin() + long(i));
+}
+
+void Player::outputLoop() {
+    Format format; // what the device is open for; rate 0 if it is not
+    bool paused = false;
+    bool holding = false; // the device has audio it was given
+    std::unique_lock lock(mutex_);
+    while (!quit_) {
+        if (flush_) {
+            flush_ = false;
+            lock.unlock();
+            output_->drop();
+            paused = holding = false;
+            lock.lock();
+            continue;
+        }
+        if (status_.state == State::Paused) {
+            if (!paused) {
+                lock.unlock();
+                updatePosition();
+                const bool held = !holding || output_->pause(true);
+                lock.lock();
+                paused = true;
+                // Without help from the device, forget what it holds and decode it again later.
+                if (!held && status_.state == State::Paused && !flush_) jump(status_.track, status_.position);
+                continue;
+            }
+            changed_.wait(lock, [this] { return quit_ || flush_ || status_.state != State::Paused; });
+            continue;
+        }
+        if (paused) {
+            paused = false;
+            lock.unlock();
+            output_->pause(false);
+            lock.lock();
+            continue;
+        }
+        if (buffer_.empty()) {
+            if (decoded_ && status_.state == State::Playing) {
+                const uint64_t epoch = epoch_;
+                lock.unlock();
+                output_->drain();
+                holding = false;
+                lock.lock();
+                if (epoch == epoch_) {
+                    status_.state = State::Stopped;
+                    status_.position = 0;
+                    changed_.notify_all();
+                }
+                continue;
+            }
+            changed_.wait(lock, [this] { return quit_ || flush_ || !buffer_.empty() || (decoded_ && status_.state == State::Playing) || status_.state == State::Paused; });
+            continue;
+        }
+
+        Item item = std::move(buffer_.front());
+        buffer_.pop_front();
+        // Hand over a small piece at a time, so that a jump does not wait for a long block.
+        if (item.block.frames() > kSlice) {
+            Item rest{{item.block.format, {}}, item.track, item.position + double(kSlice) / item.block.format.rate};
+            const auto cut = item.block.samples.begin() + long(kSlice * item.block.format.channels);
+            rest.block.samples.assign(cut, item.block.samples.end());
+            item.block.samples.erase(cut, item.block.samples.end());
+            buffer_.push_front(std::move(rest));
+        }
+        const double length = item.block.seconds(), gain = gain_;
+        buffered_ = buffer_.empty() ? 0 : std::max(0.0, buffered_ - length);
+        const uint64_t epoch = epoch_;
+        lock.unlock();
+        changed_.notify_all();
+
+        std::string problem;
+        const bool scaled = gain != 1 && !item.block.format.dop;
+        try {
+            if (!format.rate || !format.sameStream(item.block.format)) {
+                if (format.rate) output_->drain();
+                format = {};
+                output_->open(item.block.format);
+                format = item.block.format;
+            }
+            if (scaled) {
+                for (double& s : item.block.samples) s *= gain;
+                item.block.format.bits = 0;
+            }
+            output_->write(item.block);
+            holding = true;
+        } catch (const std::exception& e) {
+            problem = e.what();
+            format = {};
+        }
+
+        const bool open = format.rate != 0;
+        const bool exact = open && output_->exact(item.block.format);
+        const std::string description = open ? output_->description() : "";
+        lock.lock();
+        if (!problem.empty()) status_.errors.push_back(problem);
+        if (epoch != epoch_) continue;
+        if (!open) { // skip this track; the next may have a format the device takes
+            jump(item.track + 1, 0);
+            continue;
+        }
+        heard_.push_back({item.track, item.position + length, length});
+        status_.output = description;
+        status_.bitPerfect = exact;
+        status_.why = exact ? "" : scaled ? "volume or ReplayGain is applied" : chain_ && !item.block.format.dop ? "DSPs are active"
+                    : !item.block.format.bits ? "the decoder outputs floating point" : "the output may convert it";
+        lock.unlock();
+        updatePosition();
+        lock.lock();
+    }
+    lock.unlock();
+    output_->drop();
+}
+
+} // namespace lv::audio
