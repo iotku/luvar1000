@@ -42,6 +42,9 @@ Source (FFmpeg or component) -> DSP chain -> 2 s buffer -> Output (ALSA, PipeWir
   limited to 128 at 48 kHz would otherwise go down to 64 at 44.1 kHz, as it scales the limit and rounds
   down to a power of two. The size holds for the whole server while something plays. *Preferences >
   Output* or `--buffer` sets another, or leaves it to PipeWire.
+- An output that does not work (no JACK server, a device in use or unplugged) pauses playback at the
+  track and tells why, as no other track would fare better. Playing on tries again. A track the output
+  cannot take, such as DSD through JACK, is skipped.
 - JACK sets the rate, so other rates are resampled. Ports connect to the first physical outputs.
 - Neither takes DoP: choose a `hw:` device for that.
 - Without `-d`, PipeWire is used if it runs, and ALSA's `default` otherwise.

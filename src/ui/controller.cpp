@@ -568,9 +568,10 @@ core::TrackRef Controller::viewed() const {
 
 audio::Player* Controller::player() {
     if (!player_) {
-        try {
-            player_ = std::make_unique<audio::Player>([this](const audio::Track& t) { return openTrack(t); }, audio::openOutput(std8(settings_->value("device").toString()), settings_->value("pipewire_buffer", 0).toInt()), chain_);
-        } catch (const std::exception& e) { report("Cannot open the output: " + qt(e.what())); return nullptr; }
+        std::unique_ptr<audio::Output> output;
+        try { output = audio::openOutput(std8(settings_->value("device").toString()), settings_->value("pipewire_buffer", 0).toInt()); }
+        catch (const std::exception& e) { output = audio::brokenOutput(e.what()); }
+        player_ = std::make_unique<audio::Player>([this](const audio::Track& t) { return openTrack(t); }, std::move(output), chain_);
         errors_ = 0;
         player_->setGain(volume_);
         applyReplayGain();
@@ -607,7 +608,7 @@ void Controller::start(const TrackRef& track, double position) {
         return;
     }
     audio::Player* p = player();
-    if (!p) return ended();
+    failureTold_ = false;
     p->play({forPlayer(*track)}, 0, position, true);
     errors_ = 0;
     queued_ = 0;
@@ -645,6 +646,11 @@ void Controller::tick() {
     const State before = status_.state;
     status_ = player_->status();
     for (; errors_ < status_.errors.size(); ++errors_) { report(qt(status_.errors[errors_])); ++failures_; }
+    if (!status_.outputError.empty() && !std::exchange(failureTold_, true)) {
+        const QString why = qt(status_.outputError);
+        report("The audio output failed: " + why);
+        emit outputFailed(why);
+    }
     if (status_.position > 0.5) failures_ = 0;
     if (failures_ >= 20) { report("Stopped, as nothing could be played"); return ended(); }
     if (status_.state == State::Stopped) {
@@ -683,6 +689,7 @@ void Controller::play() {
 }
 void Controller::playOrPause() {
     if (!playing_) return play();
+    if (!status_.outputError.empty()) return restartOutput(); // which may work by now
     player_->pause(status_.state == State::Playing);
     status_ = player_->status();
     emit stateChanged();

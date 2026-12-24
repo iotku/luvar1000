@@ -185,6 +185,12 @@ int main(int argc, char** argv) try {
 
         const char* clear = terminal ? "\r\033[K" : "";
         for (; errors < s.errors.size(); ++errors) std::fprintf(stderr, "%serror: %s\n", clear, s.errors[errors].c_str());
+        if (!s.outputError.empty()) {
+            std::fprintf(stderr, "%serror: %s\n", clear, s.outputError.c_str());
+            player.stop();
+            ++errors;
+            break;
+        }
         if (s.state == Player::State::Stopped) break;
         if (s.info.format.rate && s.track != shown) {
             shown = s.track;

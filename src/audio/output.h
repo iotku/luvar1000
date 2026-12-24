@@ -6,11 +6,14 @@
 
 namespace lv::audio {
 
+// The output works, but not for this format. Any other Error from an output means that nothing can be played.
+struct CannotPlay : Error { using Error::Error; };
+
 class Output {
 public:
     virtual ~Output() = default;
     // Closes what was open before. Returns the format to write: another rate if the device lacks
-    // this one, but never for DoP. Throws Error if the device cannot play it.
+    // this one, but never for DoP. Throws CannotPlay if the device lacks what this needs.
     virtual Format open(const Format& format) = 0;
     virtual std::string rateReason() const { return "the device does not support the file's rate"; } // for another rate
     // Blocks until the device has taken everything.
@@ -32,6 +35,7 @@ public:
 // Empty means the system's default, through PipeWire if it runs and ALSA otherwise.
 // pipewireBuffer: samples per cycle that PipeWire is told to use, 0 for a safe choice, or -1 to leave it alone.
 std::unique_ptr<Output> openOutput(const std::string& device, int pipewireBuffer = 0);
+std::unique_ptr<Output> brokenOutput(const std::string& why); // fails with that when something is played
 struct Device { std::string name, description; };
 std::vector<Device> listDevices();
 

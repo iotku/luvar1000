@@ -55,7 +55,7 @@ public:
     Format open(const Format& wanted) override {
         Format f = wanted;
         if (only_) f.rate = only_;
-        if (f.rate == refused_) throw Error("rate refused");
+        if (f.rate == refused_) throw CannotPlay("rate refused");
         std::lock_guard l(r_->mutex);
         r_->opened.push_back(f);
         rate_ = f.rate;
@@ -235,6 +235,46 @@ static void errors() {
     p.wait();
     p.play({});
     p.wait();
+}
+
+// An output that works only while *on says so.
+class Unreliable : public Recorder {
+    std::shared_ptr<std::atomic<bool>> on_;
+
+public:
+    Unreliable(std::shared_ptr<Record> r, std::shared_ptr<std::atomic<bool>> on) : Recorder(std::move(r), 1), on_(std::move(on)) {}
+    Format open(const Format& f) override { if (!*on_) throw Error("no server"); return Recorder::open(f); }
+    void write(const Block& b) override { if (!*on_) throw Error("server gone"); Recorder::write(b); }
+};
+
+static void brokenOutputs() {
+    const Samples a = noise(44100 * 2 * 2, 16, 1), b = noise(5000 * 2, 16, 2);
+    auto r = std::make_shared<Record>();
+    auto on = std::make_shared<std::atomic<bool>>(false);
+    Player p(openNative, std::make_unique<Unreliable>(r, on));
+    // Paused at the track instead of trying the others
+    p.play({{wav("o1.wav", a, 44100, 2, 16), 0}, {wav("o2.wav", b, 44100, 2, 16), 0}}, 0, 0.5);
+    eventually([&] { return !p.status().outputError.empty(); });
+    std::this_thread::sleep_for(200ms);
+    auto s = p.status();
+    CHECK(s.outputError == "no server" && s.errors.empty() && s.state == Player::State::Paused && s.track == 0 && std::fabs(s.position - 0.5) < 0.001);
+    // Trying again in vain tells it again
+    p.pause(false);
+    eventually([&] { return !p.status().outputError.empty(); });
+    CHECK(p.status().state == Player::State::Paused && p.status().track == 0);
+    // Goes on once it works, and stays where it was when it fails while playing
+    *on = true;
+    p.pause(false);
+    eventually([&] { return p.status().position > 0.8; });
+    *on = false;
+    eventually([&] { return !p.status().outputError.empty(); });
+    s = p.status();
+    CHECK(s.outputError == "server gone" && s.state == Player::State::Paused && s.track == 0 && s.position > 0.7 && s.position < 1.5);
+    *on = true;
+    p.pause(false);
+    p.wait();
+    CHECK(p.status().outputError.empty() && p.status().errors.empty());
+    { std::lock_guard l(r->mutex); CHECK(r->samples.size() > b.size() && std::equal(b.begin(), b.end(), r->samples.end() - long(b.size()))); }
 }
 
 static void gain() {
@@ -429,6 +469,7 @@ int main(int argc, char** argv) {
     else if (t == "controls") controls();
     else if (t == "formats") formats();
     else if (t == "errors") errors();
+    else if (t == "broken-outputs") brokenOutputs();
     else if (t == "gain") gain();
     else if (t == "replaygain") replaygain();
     else if (t == "cue") cue();

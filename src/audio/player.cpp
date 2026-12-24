@@ -48,6 +48,7 @@ void Player::play(std::vector<Track> queue, size_t first, double start, bool mor
     more_ = more;
     infos_.clear();
     status_.errors.clear();
+    status_.outputError.clear();
     status_.state = State::Playing;
     jump(first, start);
 }
@@ -67,6 +68,7 @@ void Player::pause(bool on) {
     std::lock_guard lock(mutex_);
     if (status_.state == State::Stopped) return;
     status_.state = on ? State::Paused : State::Playing;
+    if (!on) status_.outputError.clear();
     changed_.notify_all();
 }
 void Player::setGain(double decibels) { std::lock_guard lock(mutex_); gain_ = decibels == 0 ? 1 : std::pow(10, decibels / 20); outputScales_ = output_->setGain(gain_); }
@@ -315,13 +317,16 @@ void Player::outputLoop() {
         if (!item.block.format.dop) plain.assign(item.block.samples.begin(), item.block.samples.end());
 
         std::string problem;
+        bool dead = false, opening = false; // the output failed, not only for this track
         const bool scaled = gain != 1 && !item.block.format.dop;
         try {
             if (!format.rate || !format.sameStream(item.block.format)) {
                 if (format.rate) drain();
                 format = {};
                 resampler_.reset();
+                opening = true;
                 const Format device = output_->open(item.block.format);
+                opening = false;
                 if (device.rate != item.block.format.rate) resampler_ = std::make_unique<Resampler>(item.block.format, device.rate);
                 format = item.block.format;
             }
@@ -334,6 +339,7 @@ void Player::outputLoop() {
             holding = true;
         } catch (const std::exception& e) {
             problem = e.what();
+            dead = !dynamic_cast<const CannotPlay*>(&e);
             format = {};
             resampler_.reset();
         }
@@ -343,8 +349,15 @@ void Player::outputLoop() {
         const std::string resampled = resampler_ ? "resampled, as " + output_->rateReason() : "";
         const std::string description = open ? output_->description() : "";
         lock.lock();
-        if (!problem.empty()) status_.errors.push_back(problem);
+        if (!problem.empty() && !dead) status_.errors.push_back(problem);
         if (epoch != epoch_) continue;
+        if (dead) { // no track would fare better
+            status_.outputError = problem;
+            status_.state = State::Paused;
+            if (opening || heard_.empty()) jump(item.track, item.position);
+            else jump(status_.track, status_.position);
+            continue;
+        }
         if (!open) { // skip this track; the next may have a format the device takes
             jump(item.track + 1, 0);
             continue;

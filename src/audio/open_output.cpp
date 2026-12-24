@@ -43,7 +43,24 @@ public:
     bool exact(const Format& f) const override { return f.bits != 0; }
     std::string description() const override { return "silence, " + rateName(format_.rate); }
 };
+// One that could not even be made.
+class BrokenOutput : public Output {
+    const std::string why_;
+
+public:
+    explicit BrokenOutput(std::string why) : why_(std::move(why)) {}
+    Format open(const Format&) override { throw Error(why_); }
+    void write(const Block&) override {}
+    void drain() override {}
+    void drop() override {}
+    bool pause(bool) override { return true; }
+    double delay() override { return 0; }
+    bool exact(const Format&) const override { return false; }
+    std::string description() const override { return "nothing"; }
+};
 } // namespace
+
+std::unique_ptr<Output> brokenOutput(const std::string& why) { return std::make_unique<BrokenOutput>(why); }
 
 std::unique_ptr<Output> openOutput(const std::string& device, int buffer) {
     if (device.empty()) return pipewireRuns() ? openPipewire("", buffer) : openAlsa("default");

@@ -170,7 +170,7 @@ public:
     }
 
     Format open(const Format& f) override {
-        if (f.dop) throw Error("DSD needs direct access to the device: choose a hw: one");
+        if (f.dop) throw CannotPlay("DSD needs direct access to the device: choose a hw: one");
         graphRate_ = connect(f);
         if (graphRate_ == f.rate) return f;
         // Something keeps the server at another rate. Our resampler is better than the server's.

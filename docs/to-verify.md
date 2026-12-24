@@ -25,6 +25,8 @@ bypasses the desktop volume.
 - [ ] Desktop sound and recording come back after the player exits.
 - [ ] While a program records through ALSA directly (not the sound server) at 48 kHz, a 44.1 kHz file
       plays resampled and the status names that program.
+- [ ] With JACK chosen and no server running, or the interface unplugged while playing: a message appears,
+      the track stays paused, and "Try again" goes on once the output is back.
 - [ ] No clicks at the start, the end, pause, seek, or between tracks of different rates.
 - [ ] `dropouts` stays absent for a whole album while the computer is busy.
 - [ ] With a DAC that supports DoP: `--dsd` makes it show DSD, without noise at track changes.

@@ -113,7 +113,7 @@ class AlsaOutput : public Output {
         for (uint32_t r : {low, high, 44100u, 48000u, 88200u, 96000u, 176400u, 192000u, 352800u, 384000u})
             if (snd_pcm_hw_params_test_rate(pcm_, hw, r, 0) >= 0) supported.push_back(r);
         const uint32_t rate = closestRate(f.rate, supported);
-        if (f.dop || !rate) throw Error(device_ + ": cannot play at " + rateName(f.rate) + ": " + rateReason_);
+        if (f.dop || !rate) throw CannotPlay(device_ + ": cannot play at " + rateName(f.rate) + ": " + rateReason_);
         check(snd_pcm_hw_params_set_rate(pcm_, hw, rate, 0), "cannot set the rate");
         return rate;
     }
@@ -124,7 +124,7 @@ class AlsaOutput : public Output {
         unsigned least = 0;
         snd_pcm_hw_params_get_channels_min(hw, &least);
         if (least <= wanted || snd_pcm_hw_params_set_channels(pcm_, hw, least) < 0)
-            throw Error(device_ + ": does not support " + std::to_string(wanted) + " channels");
+            throw CannotPlay(device_ + ": does not support " + std::to_string(wanted) + " channels");
         channels_ = least;
     }
 
@@ -242,7 +242,7 @@ private:
             if (f.dop && e.bits < 24) continue;
             if (snd_pcm_hw_params_set_format(pcm_, hw, e.format) >= 0) { encoding_ = &e; break; }
         }
-        if (!encoding_) throw Error(device_ + ": no suitable sample format" + (f.dop ? " for DSD" : ""));
+        if (!encoding_) throw CannotPlay(device_ + ": no suitable sample format" + (f.dop ? " for DSD" : ""));
         // Microseconds. Through a server the volume cannot reach what is queued, so that is less.
         unsigned buffer = direct() ? 400000 : 200000, period = direct() ? 50000 : 25000;
         check(snd_pcm_hw_params_set_buffer_time_near(pcm_, hw, &buffer, nullptr), "cannot set the buffer size");

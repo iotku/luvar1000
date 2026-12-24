@@ -3,10 +3,12 @@
 #include "controller.h"
 
 #include <QMainWindow>
+#include <QPointer>
 
 class QComboBox;
 class QLabel;
 class QMenuBar;
+class QMessageBox;
 class QSlider;
 
 namespace lv::ui {
@@ -39,6 +41,7 @@ private:
     void showTitle();
     void showPosition();
     void showPreferences(const QString& page = {});
+    void showOutputFailure(const QString& why);
     void showConsole();
     void sortBy(const std::string& format);
     void removeWhere(const std::function<bool(const core::Track&)>& which);
@@ -46,6 +49,7 @@ private:
     Controller* c_;
     LayoutView* layout_;
     TrackView* hidden_;
+    QPointer<QMessageBox> failure_; // of the output
     QMenuBar* menus_;
     QSlider *seek_, *volume_;
     QComboBox* order_;

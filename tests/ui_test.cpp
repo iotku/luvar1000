@@ -28,6 +28,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenuBar>
+#include <QMessageBox>
 #include <QSlider>
 #include <QStatusBar>
 #include <QTabBar>
@@ -188,6 +189,50 @@ static void unread() {
     auto c = open();
     CHECK(count(*c) == 3 && c->unread() == 1);
     CHECK(until([&] { return !c->unread(); }) && c->lists().find(c->active())->items[1].track->length == 5);
+}
+
+static void outputFailure() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    c->addFiles({wav("a.wav", 30), wav("b.wav", 30), wav("c.wav", 30)}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 3; }));
+    const auto box = [&]() -> QMessageBox* {
+        for (auto* b : w.findChildren<QMessageBox*>("output_failed")) if (b->isVisible()) return b;
+        return nullptr;
+    };
+    const auto press = [&](const QString& name) {
+        for (auto* b : box()->buttons()) if (b->text().remove('&') == name) return b->click();
+        CHECK(!"no such button");
+    };
+    int told = 0;
+    QObject::connect(c.get(), &Controller::outputFailed, [&] { ++told; });
+    c->settings().setValue("device", "hw:CARD=missing,DEV=0");
+    c->playItem(c->active(), 1);
+    CHECK(until([&] { return box(); }));
+    until([] { return false; }, 500);
+    CHECK(told == 1 && c->state() == State::Paused && c->lists().playing().index == 1 && c->messages().size() == 1);
+    CHECK(box()->informativeText().contains("missing"));
+    // In vain
+    press("Try again");
+    CHECK(until([&] { return told == 2 && box(); }) && c->state() == State::Paused && c->lists().playing().index == 1);
+    // It works again, and goes on with the same track
+    c->settings().setValue("device", "null");
+    press("Try again");
+    CHECK(until([&] { return c->state() == State::Playing && c->status().position > 0.1; }) && !box() && c->lists().playing().index == 1);
+    // Choosing another output does the same, and stopping puts the message away
+    c->settings().setValue("device", "hw:CARD=missing,DEV=0");
+    c->restartOutput();
+    CHECK(until([&] { return told == 3 && box(); }));
+    c->settings().setValue("device", "null");
+    c->restartOutput();
+    CHECK(until([&] { return c->state() == State::Playing && !box(); }) && c->lists().playing().index == 1);
+    c->settings().setValue("device", "hw:CARD=missing,DEV=0");
+    c->playItem(c->active(), 2);
+    c->restartOutput();
+    CHECK(until([&] { return told == 4 && box(); }));
+    c->stop();
+    CHECK(until([&] { return !box(); }) && c->state() == State::Stopped);
 }
 
 static void playback() {
@@ -825,6 +870,7 @@ int main(int argc, char** argv) {
     else if (t == "menus") menus(argv[2]);
     else if (t == "playlists") playlists();
     else if (t == "playback") playback();
+    else if (t == "output_failure") outputFailure();
     else if (t == "library") media();
     else if (t == "layout") layout();
     else if (t == "panels") panels();

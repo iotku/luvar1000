@@ -51,7 +51,7 @@ public:
     ~JackOutput() override { close(); }
 
     Format open(const Format& f) override {
-        if (f.dop) throw Error("DSD needs direct access to the device: choose a hw: one");
+        if (f.dop) throw CannotPlay("DSD needs direct access to the device: choose a hw: one");
         close();
         client_ = jack_client_open(APP_NAME, JackNoStartServer, nullptr);
         if (!client_) throw Error("no JACK server is running");

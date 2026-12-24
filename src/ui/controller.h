@@ -116,6 +116,7 @@ signals:
     void positionChanged();
     void optionsChanged();   // order, volume, stop after current
     void message(const QString& text);
+    void outputFailed(const QString& why); // paused; play() and playOrPause() try again
 
 private:
     void tick();
@@ -168,7 +169,7 @@ private:
     size_t queued_ = 0;   // the player's track that lists_ is at
     size_t errors_ = 0, failures_ = 0; // seen of this player; in a row
     double volume_ = 0;
-    bool playing_ = false, stopAfter_ = false;
+    bool playing_ = false, stopAfter_ = false, failureTold_ = false;
 
     std::shared_ptr<library::Watcher> watcher_;
     bool watch_ = true;         // to be started with the next scan

@@ -17,6 +17,7 @@
 #include <QLabel>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPlainTextEdit>
@@ -143,6 +144,8 @@ MainWindow::MainWindow(Controller* controller)
     connect(c_, &Controller::stateChanged, this, &MainWindow::showPosition);
     connect(c_, &Controller::positionChanged, this, &MainWindow::showPosition);
     connect(c_, &Controller::optionsChanged, this, &MainWindow::showOptions);
+    connect(c_, &Controller::outputFailed, this, &MainWindow::showOutputFailure);
+    connect(c_, &Controller::stateChanged, this, [this] { if (failure_ && c_->state() != Controller::State::Paused) failure_->close(); }); // tried again, or stopped
     connect(c_, &Controller::message, this, [this](const QString& text) { statusBar()->showMessage(text, 6000); });
     connect(c_, &Controller::scanProgress, this, [this](qulonglong done, qulonglong total) {
         if (done && !total) statusBar()->showMessage(QString("Media library: looking for files, %1 so far").arg(done), 5000);
@@ -409,6 +412,19 @@ void MainWindow::showPosition() {
     status_->setText(playing ? qt(statusFormat_(*c_->track(), c_->extra())) : "Playback stopped.");
     output_->setText(playing && !s.output.empty() ? qt(s.output + (s.bitPerfect ? " | bit-perfect" : "")) : "");
     output_->setToolTip(playing && !s.bitPerfect ? "Not bit-perfect: " + qt(s.why) : QString());
+}
+
+void MainWindow::showOutputFailure(const QString& why) {
+    if (failure_) failure_->deleteLater();
+    failure_ = new QMessageBox(QMessageBox::Warning, "Output", "The audio output does not work, so playback is paused.", QMessageBox::Close, this);
+    failure_->setObjectName("output_failed");
+    failure_->setAttribute(Qt::WA_DeleteOnClose);
+    failure_->setWindowModality(Qt::NonModal);
+    failure_->setTextFormat(Qt::PlainText);
+    failure_->setInformativeText(why);
+    connect(failure_->addButton("Try again", QMessageBox::AcceptRole), &QPushButton::clicked, c_, [this] { if (c_->state() == Controller::State::Paused) c_->playOrPause(); });
+    connect(failure_->addButton("Output settings...", QMessageBox::ActionRole), &QPushButton::clicked, this, [this] { showPreferences("Output"); });
+    failure_->show();
 }
 
 void MainWindow::showPreferences(const QString& page) {

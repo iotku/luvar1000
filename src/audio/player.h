@@ -28,6 +28,7 @@ public:
         double buffered = 0; // seconds
         unsigned underruns = 0;
         std::vector<std::string> errors; // tracks that failed, in order
+        std::string outputError; // why the output does not work. Paused then, where it failed; pause(false) tries again
         size_t decoding = 0;  // the track being decoded, at or after the one being heard
         bool waiting = false; // that one is decoded, and setNext() has yet to say what follows
     };
