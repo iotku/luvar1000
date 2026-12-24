@@ -22,6 +22,16 @@ Settings are in `~/.config/luvar1000/luvar1000.ini`; the library and playlists a
 `%isplaying%`, `%ispaused%`, `%playback_time%`, `%playback_time_remaining%`, both with `_seconds`,
 `%list_index%`, `%list_total%`, `%playlist_name%`, `%queue_index%`, `%queue_indexes%`
 
+## Network shares
+
+File dialogs are the desktop's own (through xdg-desktop-portal), so they list the same places as its
+file manager. `QT_QPA_PLATFORMTHEME`, if set, decides instead. Files dropped from a file manager as
+`smb://` or `sftp://` are played from where they are mounted: by the system (`mount.cifs`), by GNOME
+(needs `gvfs-fuse`) or by KDE (needs `kio-fuse`). GNOME's mounts last until logging out, and the
+player does not make them: tracks from there fail until the share is opened again. For a music
+library, mount the share permanently (`/etc/fstab`). Changes made on a share by other computers are
+found by *Library > Rescan folders*, not at once.
+
 ## Playlist styles
 
 The plain list is the default. Quick setup, or a right-click on the column headers, offers:
@@ -29,6 +39,7 @@ The plain list is the default. Quick setup, or a right-click on the column heade
 - **Group by album**: a header above each run of tracks from one album. The pattern can be changed
   under *Preferences > Display > Playlist headers*. Clicking a header selects its tracks.
 - **Album cover**: a column with the cover beside each album. It is as large as the column is wide.
+  Albums without one take no extra room.
   In the column settings its pattern is `%album_cover%`.
 
 Both only show the playlist's order and never change it, so an album whose tracks are apart appears
@@ -80,9 +91,10 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
 
 A right-click on tracks offers both; the album list only converting.
 
-- *Convert > ...* chooses format, destination, names, ReplayGain and whether the active DSPs apply,
+- *Convert > Choose format and folder...* chooses format, destination, names, ReplayGain and whether the active DSPs apply,
   and can save that under a name. Saved ones, and the last used, are then in the menu.
-- *File operations* copies, moves or renames by tags. The preview shows every file first. Nothing is
+- *File operations* copies, moves or renames by tags. For copying and moving, *Only the files* puts them
+  straight into the folder under their own names. The preview shows every file first. Nothing is
   overwritten. Playlists and the library follow files that move.
 
 Name patterns are described in [converter.md](converter.md). Closing the progress window cancels.

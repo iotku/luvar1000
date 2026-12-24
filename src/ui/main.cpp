@@ -1,5 +1,6 @@
 #include "dialogs.h"
 #include "main_window.h"
+#include "places.h"
 
 #include <QApplication>
 #include <QDir>
@@ -9,6 +10,7 @@
 using namespace lv;
 
 int main(int argc, char** argv) {
+    ui::useDesktopFileDialog();
     QApplication app(argc, argv);
     QApplication::setApplicationName(APP_NAME);
     try {
@@ -20,7 +22,7 @@ int main(int argc, char** argv) {
         if (!controller.settings().contains("layout")) window.showQuickSetup(); // the first start
         if (!controller.library().folders().empty()) controller.rescan();
         QStringList files;
-        for (auto& a : QApplication::arguments().mid(1)) files.append(QFileInfo(a).absoluteFilePath());
+        for (auto& a : QApplication::arguments().mid(1)) files.append(a.contains("://") ? a : QFileInfo(a).absoluteFilePath());
         if (!files.isEmpty()) controller.addFiles(files, controller.active(), SIZE_MAX);
         return QApplication::exec();
     } catch (const std::exception& e) {

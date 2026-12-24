@@ -275,13 +275,13 @@ void addConvertActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget
     const QJsonObject presets = readObject(c, "converter/presets");
     for (auto& name : presets.keys()) menu->addAction(QString(name).replace("&", "&&"), c, [=, o = presets[name].toObject()] { convertTracks(c, tracks, o, parent); });
     if (!menu->isEmpty()) menu->addSeparator();
-    menu->addAction("...", c, [=] { (new ConverterDialog(c, tracks, parent))->QDialog::show(); });
+    menu->addAction("Choose format and folder...", c, [=] { (new ConverterDialog(c, tracks, parent))->QDialog::show(); });
 }
 
 // File operations
 
 FileOperationsDialog::FileOperationsDialog(Controller* controller, Tracks tracks, Kind kind, QWidget* parent)
-    : QDialog(parent), c_(controller), tracks_(std::move(tracks)), kind_(kind), folder_(new QLineEdit), pattern_(new QLineEdit), others_(new QCheckBox("Also take the other files of each folder, such as covers")),
+    : QDialog(parent), c_(controller), tracks_(std::move(tracks)), kind_(kind), folder_(new QLineEdit), pattern_(new QLineEdit), flat_(new QCheckBox("Only the files, without making folders or changing names")), others_(new QCheckBox("Also take the other files of each folder, such as covers")),
       portable_(new QCheckBox("Only characters that Windows allows")), list_(new QTreeWidget), note_(new QLabel) {
     static constexpr const char* names[] = {"Copy", "Move", "Rename"};
     const QString name = names[int(kind)], key = "file_operations/" + name.toLower();
@@ -295,6 +295,8 @@ FileOperationsDialog::FileOperationsDialog(Controller* controller, Tracks tracks
     if (folder_->text().isEmpty() && kind != Kind::Rename) if (const auto f = c_->library().folders(); !f.empty()) folder_->setText(qt(f[0]));
     pattern_->setObjectName("pattern");
     pattern_->setText(s.value(key + "/pattern", kind == Kind::Rename ? kName : kPattern).toString());
+    flat_->setObjectName("flat");
+    flat_->setChecked(s.value(key + "/flat", false).toBool());
     others_->setChecked(s.value(key + "/others", kind == Kind::Move).toBool());
     portable_->setChecked(s.value(key + "/portable", false).toBool());
     list_->setObjectName("preview");
@@ -303,9 +305,17 @@ FileOperationsDialog::FileOperationsDialog(Controller* controller, Tracks tracks
     list_->setUniformRowHeights(true);
     list_->setHeaderLabels({"Operation", "Source", "Destination"});
     auto* form = new QFormLayout;
-    if (kind != Kind::Rename) form->addRow("Destination folder", folderRow(folder_, this));
-    form->addRow("File name pattern", pattern_);
-    if (kind != Kind::Rename) form->addRow("", others_);
+    if (kind == Kind::Rename) {
+        form->addRow("File name pattern", pattern_);
+        for (QWidget* w : std::initializer_list<QWidget*>{folder_, flat_, others_}) { w->setParent(this); w->hide(); }
+    } else {
+        form->addRow("Destination folder", folderRow(folder_, this));
+        form->addRow("", flat_);
+        form->addRow("File name pattern", pattern_);
+        form->addRow("", others_);
+        pattern_->setDisabled(flat_->isChecked());
+        connect(flat_, &QCheckBox::toggled, pattern_, &QWidget::setDisabled);
+    }
     form->addRow("", portable_);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     run_ = buttons->addButton("Run", QDialogButtonBox::AcceptRole);
@@ -320,12 +330,13 @@ FileOperationsDialog::FileOperationsDialog(Controller* controller, Tracks tracks
     wait->setInterval(250);
     connect(wait, &QTimer::timeout, this, &FileOperationsDialog::preview);
     for (auto* e : {folder_, pattern_}) connect(e, &QLineEdit::textChanged, this, [this, wait] { run_->setEnabled(false); wait->start(); }); // what runs is what was shown
-    for (auto* b : {others_, portable_}) connect(b, &QCheckBox::toggled, this, &FileOperationsDialog::preview);
+    for (auto* b : {flat_, others_, portable_}) connect(b, &QCheckBox::toggled, this, &FileOperationsDialog::preview);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(buttons, &QDialogButtonBox::accepted, this, [this, key] {
         QSettings& now = c_->settings();
         now.setValue(key + "/folder", folder_->text());
         now.setValue(key + "/pattern", pattern_->text());
+        now.setValue(key + "/flat", flat_->isChecked());
         now.setValue(key + "/others", others_->isChecked());
         now.setValue(key + "/portable", portable_->isChecked());
         if (start()) accept();
@@ -338,7 +349,7 @@ void FileOperationsDialog::preview() {
     plan_.clear();
     list_->clear();
     const auto library = c_->library().tracks();
-    const core::TitleFormat pattern(std8(pattern_->text()));
+    const core::TitleFormat pattern(kind_ != Kind::Rename && flat_->isChecked() ? "%filename%" : std8(pattern_->text()));
     const std::string folder = std8(folder_->text().trimmed());
     try {
         if (kind_ == Kind::Rename) { // each stays in its folder

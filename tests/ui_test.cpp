@@ -6,10 +6,12 @@
 #include "ui/main_window.h"
 #include "ui/panels.h"
 #include "ui/file_dialogs.h"
+#include "ui/places.h"
 #include "ui/playlist_view.h"
 #include "ui/shortcuts.h"
 #include "ui/spectrum.h"
 
+#include <QCheckBox>
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QElapsedTimer>
@@ -320,8 +322,41 @@ static void groups() {
         return v->viewport()->grab().toImage().pixelColor(v->viewport()->mapFrom(v->viewport(), r.topLeft() + QPoint(60, 60)));
     };
     CHECK(until([&] { return pixel() == QColor(Qt::red); }));
+    // but none beside an album without a cover, once that is known
+    CHECK(until([&] { return m->groups()[1].rows == 3; }) && m->groups()[0].rows > 3 && m->rowCount() == m->groups()[0].rows + 3 && m->row(4) == m->rowCount() - 1);
+    setPlaylistStyle(c.get(), covers, kAlbumHeader);
+    CHECK(m->rowCount() == m->groups()[0].rows + 5 && m->header(m->groups()[1].row - 1));
+    // Until a picture turns up
+    CHECK(red.save(qt(path("two/cover.png"))));
+    emit c->libraryChanged();
+    v->viewport()->update();
+    CHECK(until([&] { return m->groups()[1].rows == m->groups()[0].rows; }));
+
+    // Single tracks without covers take one row each, and closing the gaps does not move the view
+    std::vector<core::TrackRef> singles;
+    CHECK(QDir(g_dir->path()).mkpath("none"));
+    for (int i = 0; i < 300; ++i) {
+        core::Track t;
+        t.path = path("none/") + std::to_string(i) + ".flac";
+        t.tags = {{"artist", "A"}, {"album", std::to_string(i)}, {"title", "s" + std::to_string(i)}};
+        singles.push_back(std::make_shared<core::Track>(t));
+    }
+    const uint64_t list = c->lists().create("Singles");
+    c->lists().insert(list, 0, singles);
+    c->edited();
+    c->setActive(list);
+    CHECK(until([&] { return m->items().size() == 300; }));
+    v->scrollTo(m->index(m->row(150) - 1, 0), QAbstractItemView::PositionAtTop);
+    const auto top = [&] { return m->itemFrom(v->indexAt({0, 0}).row()); };
+    CHECK(top() == 150);
+    CHECK(until([&] { return m->groups()[150].rows == 1 && m->groups()[155].rows == 1; }) && top() == 150);
+    m->setCover(path("none/0.flac"), false);
+    for (auto& g : m->groups()) CHECK(m->row(g.first) == g.row && m->item(g.row) == g.first && (g.row + g.rows == m->rowCount() || m->header(g.row + g.rows)));
+    CHECK(m->groups()[299].row + m->groups()[299].rows == m->rowCount());
+    v->scrollToTop();
+    CHECK(until([&] { return m->groups()[10].rows == 1; }) && top() == 0);
     setPlaylistStyle(c.get(), columns, "");
-    CHECK(!m->grouped() && m->rowCount() == 5);
+    CHECK(!m->grouped() && m->rowCount() == 300);
 }
 
 static void visualisation() {
@@ -366,7 +401,8 @@ static void componentPages() {
         CHECK(c->offers().empty());
         c->installComponents({f.fileName(), qt(path("missing.zip"))});
         CHECK(c->examining());
-        CHECK(until([&] { return !c->examining(); }) && c->offers().size() == 1 && c->messages().size() == 1 && c->messages()[0].contains("missing.zip"));
+        CHECK(Controller::fileTypes().contains("*.flac ") && !Controller::fileTypes().contains("*.fake"));
+        CHECK(until([&] { return !c->examining(); }) && c->offers().size() == 1 && Controller::fileTypes().contains("*.fake ") && c->messages().size() == 1 && c->messages()[0].contains("missing.zip"));
         auto* list = p.findChild<QTreeWidget*>("components");
         CHECK(list->topLevelItemCount() == 1 && list->topLevelItem(0)->text(0) == "foo_fake" && list->topLevelItem(0)->text(1).startsWith("DSP: Fake"));
 
@@ -456,6 +492,14 @@ static void files() {
     CHECK(tracks()[0]->path == path("moved/x/one.wav") && tracks()[1]->path == path("two.wav"));
     CHECK(QFile::exists(qt(path("moved/x/one.wav"))) && !QFile::exists(qt(path("one.wav"))));
 
+    // Copying only the files, whatever the pattern says
+    FileOperationsDialog f(c.get(), tracks(), FileOperationsDialog::Kind::Copy, &w);
+    f.setAttribute(Qt::WA_DeleteOnClose, false);
+    f.findChild<QLineEdit*>("folder")->setText(qt(path("flat")));
+    f.findChild<QCheckBox*>("flat")->setChecked(true);
+    CHECK(!f.findChild<QLineEdit*>("pattern")->isEnabled());
+    CHECK(finish(f.start()).isEmpty() && QFile::exists(qt(path("flat/one.wav"))) && QFile::exists(qt(path("flat/two.wav"))));
+
     FileOperationsDialog r(c.get(), tracks(), FileOperationsDialog::Kind::Rename, &w);
     r.setAttribute(Qt::WA_DeleteOnClose, false);
     r.findChild<QLineEdit*>("pattern")->setText("%filename%/x");
@@ -464,6 +508,34 @@ static void files() {
     r.findChild<QLineEdit*>("pattern")->setText("%filename% again");
     r.preview();
     CHECK(finish(r.start()).isEmpty() && tracks()[0]->path == path("moved/x/one again.wav") && tracks()[1]->path == path("two again.wav"));
+}
+
+static void places() {
+    CHECK(QDir(g_dir->path()).mkpath("gvfs/smb-share:server=nas,share=my%20music,user=me/Al bum") && QDir(g_dir->path()).mkpath("gvfs/sftp:host=box,user=me"));
+    const QString gvfs = qt(path("gvfs"));
+    const QByteArray mounts = "/dev/sda1 / ext4 rw 0 0\n//Server/Data /mnt/my\\040data cifs rw 0 0\n//server/deep/in/side /mnt/deep smb3 rw 0 0\n";
+    const auto at = [&](const char* url) { return mountedPath(QUrl(url), gvfs, mounts); };
+    CHECK(at("smb://NAS/My%20Music/Al%20bum/1%23.usf") == gvfs + "/smb-share:server=nas,share=my%20music,user=me/Al bum/1#.usf");
+    CHECK(at("smb://me@nas/my%20music") == gvfs + "/smb-share:server=nas,share=my%20music,user=me");
+    CHECK(at("sftp://box/home/a.flac") == gvfs + "/sftp:host=box,user=me/home/a.flac");
+    CHECK(at("smb://server/data/a%20b.flac") == "/mnt/my data/a b.flac");
+    CHECK(at("smb://server/deep/in/side/a.flac") == "/mnt/deep/a.flac" && at("smb://server/deep/in/sideways/a.flac").isEmpty());
+    CHECK(at("smb://other/data/a.flac").isEmpty() && at("smb://nas/").isEmpty() && at("http://nas/a.flac").isEmpty());
+
+    // Dropped from a file manager, which gives addresses
+    CHECK(QDir(g_dir->path()).mkpath("run/gvfs/smb-share:server=nas,share=music"));
+    CHECK(QFile::copy(wav("net.wav", 1), qt(path("run/gvfs/smb-share:server=nas,share=music/net 1.wav"))));
+    qputenv("XDG_RUNTIME_DIR", QByteArray::fromStdString(path("run")));
+    qunsetenv("DBUS_SESSION_BUS_ADDRESS"); // nobody is asked in tests
+    auto c = open();
+    TrackModel m(c.get(), nullptr);
+    m.setItems({}, c->active());
+    QMimeData drop;
+    drop.setUrls({QUrl("smb://nas/music/net%201.wav"), QUrl("smb://nas/other/x.wav")});
+    m.dropMimeData(&drop, Qt::CopyAction, 0, 0, {});
+    CHECK(until([&] { return count(*c) == 1 && !c->messages().isEmpty(); }));
+    CHECK(c->lists().find(c->active())->items[0].track->path == path("run/gvfs/smb-share:server=nas,share=music/net 1.wav"));
+    CHECK(c->messages()[0].contains("smb://nas/other/x.wav"));
 }
 
 // Quitting while files are being moved: what was moved is known afterwards.
@@ -675,6 +747,7 @@ int main(int argc, char** argv) {
     else if (t == "components") componentPages();
     else if (t == "files") { files(); quitWhileMoving(); }
     else if (t == "shortcuts") shortcuts();
+    else if (t == "places") places();
     else if (t == "visualisation") visualisation();
     else if (t == "picture") { // of a filled window: ui-test picture OUT FILE...
         auto c = open();

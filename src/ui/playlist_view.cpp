@@ -121,9 +121,24 @@ void TrackModel::arrange() {
     for (size_t from = 0, to; from < items_.size(); from = to) {
         for (to = from + 1; to < items_.size() && keys_[to] == keys_[from];) ++to;
         if (!pattern_.isEmpty()) rows_.push_back(-1 - int(groups_.size()));
-        groups_.push_back({qt(*names[keys_[from]]), int(rows_.size()), std::max(int(to - from), coverRows_), from, to - from});
+        groups_.push_back({qt(*names[keys_[from]]), int(rows_.size()), padded(from, to - from), from, to - from});
         for (size_t i = from; i < to; ++i) { rowOf_[i] = int(rows_.size()); rows_.push_back(int(i)); }
-        for (int i = int(to - from); i < coverRows_; ++i) rows_.push_back(kEmpty);
+        for (int i = int(to - from); i < groups_.back().rows; ++i) rows_.push_back(kEmpty);
+    }
+}
+void TrackModel::setCover(const std::string& path, bool has) {
+    if (has ? !bare_.erase(path) : !bare_.insert(path).second) return;
+    for (size_t g = 0; g < groups_.size(); ++g) {
+        if (items_[groups_[g].first].track->path != path) continue;
+        const int rows = padded(groups_[g].first, groups_[g].count), change = rows - groups_[g].rows;
+        if (!change) continue;
+        const int at = groups_[g].row + std::min(rows, groups_[g].rows);
+        if (change > 0) { beginInsertRows({}, at, at + change - 1); rows_.insert(rows_.begin() + at, size_t(change), kEmpty); }
+        else { beginRemoveRows({}, at, at - change - 1); rows_.erase(rows_.begin() + at, rows_.begin() + at - change); }
+        groups_[g].rows = rows;
+        for (size_t later = g + 1; later < groups_.size(); ++later) groups_[later].row += change;
+        for (size_t i = groups_[g].first + groups_[g].count; i < rowOf_.size(); ++i) rowOf_[i] += change;
+        if (change > 0) endInsertRows(); else endRemoveRows();
     }
 }
 size_t TrackModel::item(int row) const {
@@ -213,7 +228,7 @@ bool TrackModel::dropMimeData(const QMimeData* m, Qt::DropAction action, int row
         return false; // the view must not remove the rows itself
     }
     QStringList paths;
-    for (auto& u : m->urls()) if (u.isLocalFile()) paths.append(u.toLocalFile());
+    for (auto& u : m->urls()) paths.append(u.isLocalFile() ? u.toLocalFile() : u.toString(QUrl::FullyEncoded)); // network shares, too
     c_->addFiles(paths, list_, at);
     return false;
 }
@@ -262,7 +277,7 @@ TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent) : Q
     resized_.setInterval(150);
     connect(&resized_, &QTimer::timeout, this, &TrackView::showStyle);
     connect(c_, &Controller::libraryChanged, &covers_, &Covers::clear); // files may have changed
-    connect(&covers_, &Covers::ready, viewport(), qOverload<>(&QWidget::update));
+    connect(&covers_, &Covers::ready, this, &TrackView::coverKnown);
     connect(header(), &QHeaderView::sectionClicked, this, [this](int i) {
         if (!playlist_ || i == model_->coverColumn()) return;
         // Sorts the playlist itself; a second click turns it round.
@@ -389,6 +404,19 @@ void TrackView::drawRow(QPainter* p, const QStyleOptionViewItem& o, const QModel
     p->drawText(r.adjusted(4, 0, 0, 0), Qt::AlignLeft | Qt::AlignVCenter, text);
     const int from = r.x() + m.horizontalAdvance(text) + 14;
     if (from < r.right() - 8) p->drawLine(from, r.center().y(), r.right() - 4, r.center().y());
+}
+void TrackView::coverKnown(const QString& path, bool has) {
+    // Rows that come or go must not move what is being looked at
+    const QPersistentModelIndex top = indexAt({0, 0});
+    const QPersistentModelIndex next = top.isValid() ? model_->index(model_->row(std::min(model_->itemFrom(top.row()), model_->items().size() - 1)), 0) : QModelIndex();
+    const bool looking = top.isValid();
+    const int rows = model_->rowCount();
+    model_->setCover(std8(path), has);
+    if (looking && model_->rowCount() != rows) {
+        const int r = next.row();
+        scrollTo(top.isValid() ? QModelIndex(top) : model_->index(r - (r > 0 && model_->header(r - 1)), 0), PositionAtTop); // it was one of the empty rows
+    }
+    viewport()->update();
 }
 void TrackView::paintEvent(QPaintEvent* e) {
     QTreeView::paintEvent(e);

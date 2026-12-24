@@ -48,7 +48,7 @@ void Covers::next() {
         QMetaObject::invokeMethod(this, [this, w, image] {
             loading_.clear();
             cache_.insert(w.key, new QPixmap(QPixmap::fromImage(image)), 1 + int(image.sizeInBytes() / 1024));
-            emit ready();
+            emit ready(qt(w.track->path), !image.isNull());
             next();
         });
     });

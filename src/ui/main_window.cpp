@@ -199,11 +199,10 @@ void MainWindow::makeMenus() {
         return a;
     };
     const auto active = [this] { return c_->active(); };
-    const QString audio = "Audio and playlists (*.flac *.mp3 *.ogg *.opus *.m4a *.mp4 *.wav *.wv *.ape *.tta *.mpc *.wma *.aif *.aiff *.dsf *.dff *.cue *.m3u *.m3u8 *.pls);;All files (*)";
 
     QMenu* file = menus_->addMenu("&File");
-    add(file, "&Open...", "Ctrl+O", [this, audio] {
-        const QStringList paths = QFileDialog::getOpenFileNames(this, "Open", {}, audio);
+    add(file, "&Open...", "Ctrl+O", [this] {
+        const QStringList paths = QFileDialog::getOpenFileNames(this, "Open", {}, Controller::fileTypes());
         if (paths.isEmpty()) return;
         // Replaces the active playlist, as the playlist can be undone.
         const auto* p = c_->lists().find(c_->active());
@@ -214,7 +213,7 @@ void MainWindow::makeMenus() {
         c_->addFiles(paths, c_->active(), 0);
     });
     file->addSeparator();
-    add(file, "Add files...", "", [this, audio] { c_->addFiles(QFileDialog::getOpenFileNames(this, "Add files", {}, audio), c_->active(), SIZE_MAX); });
+    add(file, "Add files...", "", [this] { c_->addFiles(QFileDialog::getOpenFileNames(this, "Add files", {}, Controller::fileTypes()), c_->active(), SIZE_MAX); });
     add(file, "Add folder...", "", [this] {
         const QString folder = QFileDialog::getExistingDirectory(this, "Add folder");
         if (!folder.isEmpty()) c_->addFiles({folder}, c_->active(), SIZE_MAX);

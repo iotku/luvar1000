@@ -69,11 +69,20 @@ void setMoreAudioFiles(std::vector<std::string> extensions) {
     std::unique_lock lock(g_moreMutex);
     g_more = {extensions.begin(), extensions.end()};
 }
-bool isNativeAudioFile(const std::string& path) {
+static const std::set<std::string>& nativeExtensions() {
     static const std::set<std::string> known = {"flac", "mp3", "ogg", "oga", "opus", "m4a", "mp4", "m4b", "aac", "wav", "w64", "rf64", "aif", "aiff", "aifc", "caf", "wv",
                                                 "ape", "tta", "tak", "mpc", "mp+", "mpp", "wma", "asf", "dsf", "dff", "ac3", "dts", "mka", "cue", "au", "snd", "spx", "shn", "mp2"};
+    return known;
+}
+std::vector<std::string> audioExtensions() {
+    auto all = nativeExtensions();
+    std::shared_lock lock(g_moreMutex);
+    all.insert(g_more.begin(), g_more.end());
+    return {all.begin(), all.end()};
+}
+bool isNativeAudioFile(const std::string& path) {
     const size_t dot = path.rfind('.');
-    return dot != path.npos && known.count(core::lower(path.substr(dot + 1)));
+    return dot != path.npos && nativeExtensions().count(core::lower(path.substr(dot + 1)));
 }
 bool isAudioFile(const std::string& path) {
     if (isNativeAudioFile(path)) return true;

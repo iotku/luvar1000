@@ -11,6 +11,8 @@ bypasses the desktop volume.
 - [x] 16-bit 44.1 kHz FLAC through `hw:` on a USB interface (2026-12-24)
 - [x] Gapless playback in the graphical interface (2026-12-24)
 - [x] DSF to WAV with a DSD component, and .miniusf with a USF component (2026-12-24)
+- [x] In the interface: installing a USF decoder and playing with it, a DSP, converting, copying files,
+      and a keyboard shortcut that stays after a restart (2026-12-24)
 
 ## Direct output (`-d hw:CARD=X,DEV=0`)
 
@@ -81,12 +83,19 @@ bypasses the desktop volume.
 - [ ] Artwork shows for files with embedded pictures and for folders with cover.jpg
 - [ ] Right-click the playlist's column headers: "Group by album" and "Album cover" on your own albums.
       Are the headers right, and do covers appear quickly while scrolling?
+      Tracks without a cover should leave no gap
 - [ ] The spectrum moves in time with the music, through PipeWire and with `hw:`
 - [ ] Preferences > Output lists your devices with their full names
 - [ ] The toolbar's parts are in one row, menus included, and can be dragged around
 - [ ] Dragging tracks, dropping files from your file manager, dragging from the album list
 - [ ] After quitting and starting again, playlists and window size are as before
 - [ ] Editing tags in Properties (on a copy)
+
+## Network shares
+
+- [ ] The file dialogs are the desktop's own and show the NAS
+- [ ] Files and folders dragged from the NAS in the file manager are added, play, and seek
+- [ ] With a decoder component installed, the file dialog shows its files without "All files"
 
 ## Components in the interface (needs Wine and `tools/build-worker.sh`)
 
@@ -95,7 +104,7 @@ bypasses the desktop volume.
       changes there are heard while it is open
 - [ ] Cancel in Preferences brings the old sound back; OK keeps it after a restart
 - [ ] Quitting while a component's window is open
-- [ ] Files that only a component plays (.dsf, .miniusf) can be opened, and appear in the library
+- [ ] Files that only a component plays (.dsf, .miniusf) appear in the library
 - [ ] With a DAC that supports DoP: the option under Preferences > Output
 
 ## Converting, moving and keys in the interface (on copies first)
@@ -103,5 +112,5 @@ bypasses the desktop volume.
 - [ ] Right-click > Convert on an album; then again with "Apply the active DSPs"
 - [ ] Right-click > File operations > Rename and Move: the preview is what you expect, and the files
       still play from their playlists afterwards
-- [ ] Preferences > Keyboard Shortcuts: a key of your own, also after a restart
+- [ ] Copying with "Only the files" on
 - [ ] What feels out of place compared with the original: menus, keys, columns

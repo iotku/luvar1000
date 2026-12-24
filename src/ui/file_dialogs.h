@@ -88,7 +88,7 @@ private:
     const Tracks tracks_;
     const Kind kind_;
     QLineEdit *folder_, *pattern_;
-    QCheckBox *others_, *portable_;
+    QCheckBox *flat_, *others_, *portable_; // flat: straight into the folder, under their own names
     QTreeWidget* list_;
     QLabel* note_;
     QPushButton* run_;

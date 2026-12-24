@@ -23,7 +23,7 @@ public:
     const QPixmap* get(const core::TrackRef& track, int size); // null for now; empty if it has none
 
 signals:
-    void ready();
+    void ready(const QString& path, bool found); // of the track
 
 private:
     struct Wanted { QString key; core::TrackRef track; int size; };

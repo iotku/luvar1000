@@ -3,6 +3,8 @@
 #include "controller.h"
 #include "covers.h"
 
+#include <set>
+#include <string>
 #include <QAbstractTableModel>
 #include <QMimeData>
 #include <QTreeView>
@@ -33,6 +35,8 @@ public:
     void setItems(std::vector<core::Item> items, uint64_t list); // list 0: not a playlist, so read-only
     void setColumns(std::vector<Column> columns);
     void setGrouping(const QString& pattern, int coverRows); // empty: none; coverRows: that a cover takes up, or 0
+    // Whether the group that starts with this track has a cover. Until told, room is kept for one.
+    void setCover(const std::string& path, bool has);
     struct Group { QString title; int row, rows; size_t first, count; }; // rows without the header; first: of its tracks
     const std::vector<Group>& groups() const { return groups_; }
     const Group* header(int row) const;      // null if this is no header
@@ -67,6 +71,8 @@ private:
     QString pattern_;
     core::TitleFormat groupFormat_;
     int coverRows_ = 0;
+    std::set<std::string> bare_; // first tracks of groups without a cover
+    int padded(size_t first, size_t count) const { return bare_.count(items_[first].track->path) ? int(count) : std::max(int(count), coverRows_); }
     std::vector<Group> groups_;
     std::vector<int> rows_;   // item, or -1 - group for a header, or kEmpty
     std::vector<int> rowOf_;  // of each item
@@ -107,6 +113,7 @@ private:
     void reload();
     void reload(bool style); // style: columns and grouping too, as set
     void showStyle();
+    void coverKnown(const QString& path, bool has);
     int coverSize() const;
     void headerMenu(const QPoint& at);
     void activate(const QModelIndex& index);

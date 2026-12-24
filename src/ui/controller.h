@@ -44,6 +44,7 @@ public:
     void watchFolders(); // after they changed
     void writeTags(const std::vector<core::Track>& tracks, const std::map<std::string, std::vector<std::string>>& changes);
 
+    static QString fileTypes(); // for file dialogs, with those that components play
     void filesMoved(const std::map<std::string, std::string>& paths); // by old path; looks for new files too
 
     // Components. What they offer is found out in the background, and remembered.

@@ -1,4 +1,5 @@
 #include "controller.h"
+#include "places.h"
 #include "audio/cue.h"
 #include "library/tag_file.h"
 
@@ -88,6 +89,12 @@ void Controller::edited() {
     save_.start();
 }
 
+QString Controller::fileTypes() {
+    QStringList all;
+    for (auto& e : library::audioExtensions()) all.append("*." + qt(e));
+    return "Audio and playlists (" + all.join(' ') + " *.m3u *.m3u8 *.pls);;All files (*)";
+}
+
 void Controller::addFiles(const QStringList& paths, uint64_t list, size_t at) {
     if (paths.isEmpty()) return;
     const uint64_t revision = lists_.find(list) ? lists_.find(list)->revision : 0;
@@ -122,7 +129,12 @@ void Controller::addFiles(const QStringList& paths, uint64_t list, size_t at) {
                 }
             } catch (const std::exception& e) { problems.append(qt(e.what())); }
         };
-        for (auto& f : files) add(f, true);
+        for (auto& f : files) {
+            const QUrl address = f.find("://") != f.npos ? QUrl(qt(f)) : QUrl();
+            const std::string path = address.isValid() ? std8(localPath(address)) : f;
+            if (path.empty()) problems.append("Not reachable as a file: " + address.toDisplayString() + ". Network shares have to be mounted, which file managers do if gvfs-fuse (GNOME) or kio-fuse (KDE) is installed.");
+            else add(path, true);
+        }
         QMetaObject::invokeMethod(this, [this, tracks, problems, list, at, revision] {
             for (auto& p : problems) report(p);
             const core::Playlist* p = lists_.find(list);
