@@ -29,7 +29,7 @@ Then start it from the menu, or with `flatpak run io.github.iotku.luvar1000`. If
 yet, log out and in once.
 
 - Wine and everything else is included. The first installation also gets the KDE runtime from
-  Flathub, about 1 GB, unless another program has brought it.
+  Flathub, about 2 GB on disk, unless another program has brought it.
 - Add Windows components under File > Preferences > Components.
 - To update, run the same two commands again. Settings, playlists and components stay.
 - To remove it: `flatpak uninstall --delete-data io.github.iotku.luvar1000` also deletes those.
