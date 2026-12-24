@@ -103,7 +103,7 @@ int main(int argc, char** argv) {
                 for (double v : {-6.5, double(NAN), 0.5, double(NAN)}) w.f64(v);
                 w.u32(1); w.str("codec"); w.str("Fake");
                 w.u32(2); w.str("artist"); w.str("A"); w.str("artist"); w.str("B" + std::to_string(subsong));
-                readsLeft = 2;
+                readsLeft = file.find("long.fake") != file.npos ? 200 : 2; // long enough to look at while it plays
                 send(Msg::InputOpened, h.id, w.data);
                 break;
             }

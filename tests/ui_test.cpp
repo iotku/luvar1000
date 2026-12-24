@@ -442,7 +442,7 @@ static void componentPages() {
         CHECK(list->topLevelItemCount() == 1 && list->topLevelItem(0)->text(0) == "foo_fake" && list->topLevelItem(0)->text(1).startsWith("DSP: Fake"));
 
         // Its files are music now, here with three tracks each
-        QFile song(qt(path("song.fake")));
+        QFile song(qt(path("long.fake")));
         CHECK(song.open(QIODevice::WriteOnly));
         song.close();
         c->addFiles({song.fileName(), wav("tone.wav", 60)}, c->active(), 0);
@@ -787,6 +787,7 @@ int main(int argc, char** argv) {
     else if (t == "visualisation") visualisation();
     else if (t == "picture") { // of a filled window: ui-test picture OUT FILE...
         auto c = open();
+        if (qEnvironmentVariableIsSet("LUVAR_DEVICE")) c->settings().setValue("device", qEnvironmentVariable("LUVAR_DEVICE")); // to show more than silence
         MainWindow w(c.get());
         w.show();
         QStringList files;
