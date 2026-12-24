@@ -25,7 +25,9 @@ struct Gain : Base {
     bool on_chunk(audio_chunk* c, abort_callback&) override {
         audio_sample* d = c->get_data();
         for (size_t i = 0, n = c->get_sample_count() * c->get_channels(); i < n; ++i) d[i] *= audio_sample(0.5);
-        puts("components may print to stdout"); // must not corrupt the protocol
+        // Must not corrupt the protocol. Once is enough to prove it.
+        static bool printed = false;
+        if (!printed) { printed = true; puts("components may print to stdout"); fflush(stdout); }
         return true;
     }
 };
