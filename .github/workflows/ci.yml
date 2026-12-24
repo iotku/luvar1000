@@ -86,7 +86,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: worker, path: worker/build }
       - run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils appstream-compose dbus-user-session xvfb xauth
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils appstream-compose librsvg2-common dbus-user-session xvfb xauth
           # Ubuntu 24.04 otherwise keeps programs from making a sandbox
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: tools/build-flatpak.sh --disable-rofiles-fuse # runs all tests in the sandbox, too
