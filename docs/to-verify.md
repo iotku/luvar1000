@@ -41,3 +41,11 @@ bypasses the desktop volume.
 - [ ] `--replaygain album` evens out loudness between albums.
 - [ ] A real `.cue` album: titles are right, and tracks join without a gap.
 - [ ] A 352.8 or 384 kHz file, if the interface lacks that rate, plays resampled.
+
+## Library
+
+- [ ] `build/luvar-library add` on your real music folder. Note the time, and any `skipped` files that
+      other players can play.
+- [ ] A second `scan` right after is quick and says everything is unchanged.
+- [ ] `search` finds what you expect, including names with accents or in other scripts.
+- [ ] With music on a removable or network drive: a scan while it is disconnected keeps its tracks.

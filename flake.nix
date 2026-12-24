@@ -23,6 +23,7 @@
               pkgs.ffmpeg
               pkgs.alsa-lib
               pkgs.soxr
+              pkgs.sqlite
               pkgs.pipewire
               pkgs.libjack2
               pkgs.dbus

@@ -9,6 +9,7 @@ foobar2000 or its author. That name is used here only to state compatibility.
 
 - `src/bridge/` native client and crash recovery
 - `src/core/` title formatting and searches, described in `docs/titleformat.md` and `docs/query.md`
+- `src/library/` the music library, described in `docs/library.md`
 - `src/audio/` decoding, gapless playback and output, described in `docs/audio.md`
 - `worker/` the Windows side, a separate CMake project
 - `docs/bridge-protocol.md` wire format, `docs/bridge-findings.md` test results
@@ -17,7 +18,7 @@ foobar2000 or its author. That name is used here only to state compatibility.
 
 `nix develop` provides everything: compilers, xwin, and on x86-64 also Wine and a virtual
 display. Without Nix, install CMake, Ninja, pkg-config, a C++20 compiler, and the
-development files of FFmpeg, alsa-lib, soxr and libdbus.
+development files of FFmpeg, alsa-lib, soxr, SQLite and libdbus.
 Those of PipeWire and JACK are optional. The worker also needs clang-cl, lld, LLVM and xwin.
 
     nix develop
@@ -47,6 +48,9 @@ Play something:
     build/luvar-play -d hw:CARD=DAC,DEV=0 --worker "wine worker/build/x64/luvar-worker64.exe" --decoder component.dll --dsd song.dsf
     build/luvar-play album.cue                           # --track N for one of its tracks
     build/luvar-play --replaygain album *.flac
+    build/luvar-library add ~/Music                      # then: scan, search, folders, remove
+    build/luvar-library search 'artist HAS bach SORT BY %date%'
+    build/luvar-library play 'genre IS jazz' | xargs -o -d '\n' build/luvar-play
 
 `--dsd` sends DSD as DoP. Use it only with a DAC that supports DoP; others play it as noise.
 
