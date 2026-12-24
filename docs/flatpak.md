@@ -1,0 +1,33 @@
+# The Flatpak
+
+`packaging/flatpak/` has the manifest, and `tools/build-flatpak.sh` builds it. The KDE runtime brings
+Qt, FFmpeg and most libraries. Wine is Flathub's `org.winehq.Wine`, as the base app, so that it
+becomes part of the player. The worker is not compiled there: it comes from `worker/build`.
+
+## Versions
+
+- Runtime and base app have to share the same freedesktop base: KDE 6.11 and `wow64-25.08` do.
+- The `wow64` Wine runs 32-bit components without 32-bit Linux libraries, which Flatpak would
+  otherwise need two more extensions for.
+- KDE 6.12 as published on 2026-12-24 contained no Qt, so it could not be used. With a repaired one,
+  the base is `stable-26.08`.
+
+## What the sandbox allows
+
+| Permission | Why |
+|---|---|
+| `x11`, also under Wayland | windows of components |
+| `pulseaudio` | sound, and the sound cards for ALSA |
+| `xdg-run/pipewire-0` | PipeWire and JACK |
+| own `ReserveDevice1.*` | asking PipeWire to let go of a card |
+| `host` files | music on any disk or mounted share; copying, moving and converting |
+| `xdg-run/gvfs`, `org.gtk.vfs`, `KIOFuse` | network shares opened in the file manager |
+| `multiarch` | the system calls that 32-bit components need |
+
+There is no network permission: shares are mounted outside.
+
+## Differences
+
+- Settings, library, components and the Wine prefix are in `~/.var/app/io.github.iotku.luvar1000/`,
+  apart from those of a version built from source.
+- JACK means PipeWire's JACK. A separate JACK server cannot be reached.

@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.25)
 
 # The only place the product name is defined.
 set(APP_NAME "luvar1000" CACHE STRING "Product name shown to users")
+set(APP_DEVELOPER "io.github.iotku")
+set(APP_ID "${APP_DEVELOPER}.${APP_NAME}") # names the menu entry, icon and Flatpak
 
 project(player VERSION 0.0.1 LANGUAGES CXX)
 get_property(multi GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
@@ -96,6 +98,21 @@ if(AUDIO)
     add_executable(player-ui src/ui/main.cpp)
     set_target_properties(player-ui PROPERTIES OUTPUT_NAME "${APP_NAME}")
     target_link_libraries(player-ui PRIVATE ui)
+    target_compile_definitions(player-ui PRIVATE APP_ID="${APP_ID}")
+
+    include(GNUInstallDirs)
+    install(TARGETS player-ui)
+    foreach(platform x64 Win32) # where tools/build-worker.sh puts them; the test component stays out
+      install(DIRECTORY worker/build/${platform} DESTINATION lib/${APP_NAME}/worker OPTIONAL
+              FILES_MATCHING PATTERN "luvar-worker*.exe" PATTERN "shared.dll")
+    endforeach()
+    configure_file(packaging/app.desktop.in ${APP_ID}.desktop @ONLY)
+    configure_file(packaging/app.metainfo.xml.in ${APP_ID}.metainfo.xml @ONLY)
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/${APP_ID}.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/${APP_ID}.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
+    install(FILES packaging/icon.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps RENAME ${APP_ID}.svg)
+    install(FILES LICENSE THIRD-PARTY-NOTICES.md worker/LICENSE.foobar-dsp-host worker/sdk/sdk-license.txt worker/sdk/pfc/pfc-license.txt
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/${APP_ID})
   endif()
 endif()
 

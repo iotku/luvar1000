@@ -13,6 +13,7 @@ int main(int argc, char** argv) {
     ui::useDesktopFileDialog();
     QApplication app(argc, argv);
     QApplication::setApplicationName(APP_NAME);
+    QApplication::setDesktopFileName(APP_ID); // its icon and menu entry
     try {
         ui::Controller controller(library::Library::defaultPath(), library::PlaylistStore::defaultPath(),
                                   new QSettings(QSettings::IniFormat, QSettings::UserScope, APP_NAME, APP_NAME));

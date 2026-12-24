@@ -26,7 +26,7 @@ constexpr Speaker kSpeakers[] = {
     {0x1, SND_CHMAP_FL}, {0x2, SND_CHMAP_FR}, {0x4, SND_CHMAP_FC}, {0x8, SND_CHMAP_LFE}, {0x10, SND_CHMAP_RL}, {0x20, SND_CHMAP_RR},
     {0x40, SND_CHMAP_FLC}, {0x80, SND_CHMAP_FRC}, {0x100, SND_CHMAP_RC}, {0x200, SND_CHMAP_SL}, {0x400, SND_CHMAP_SR}};
 
-// Which other program has a stream of this card open, as "name (pid)"; empty if none.
+// Which other program has a stream of this card open, as "name (pid)" if known; empty if none.
 std::string cardUser(int card) {
     std::error_code ignored;
     for (auto& pcm : std::filesystem::directory_iterator("/proc/asound/card" + std::to_string(card), ignored)) {
@@ -42,7 +42,7 @@ std::string cardUser(int card) {
                 for (std::string l; std::getline(info, l);) if (l.rfind("Tgid:", 0) == 0) group = l.substr(l.find_first_of("0123456789"));
                 if (group == std::to_string(getpid())) continue; // our own stream
                 std::getline(std::ifstream("/proc/" + group + "/comm") >> std::ws, name);
-                return (name.empty() ? "a program" : name) + " (" + group + ")";
+                return name.empty() ? "another program" : name + " (" + group + ")"; // a sandbox hides the others
             }
         }
     }

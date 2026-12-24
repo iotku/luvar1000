@@ -12,3 +12,12 @@ The SDK copy comes from `foobar-dsp-host` commit `bb4456b66b3673a7cdeb18cd1a3a57
 which carries one change: `shared/filedialogs_vista.cpp` no longer needs ATL. We made one
 more: `pfc/audio_math.cpp` marks its AVX and SSE4.1 functions so that clang accepts them.
 Only the folders the worker needs are included.
+
+## In the Flatpak
+
+The Flatpak also contains these, unmodified, as separate files:
+
+| What | From | License |
+|---|---|---|
+| Wine | Flathub's `org.winehq.Wine`, whose sources are in its `org.winehq.Wine.Sources` extension | LGPL 2.1 or later |
+| soxr 0.1.3 | https://downloads.sourceforge.net/project/soxr/ | LGPL 2.1 or later |

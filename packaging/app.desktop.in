@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=@APP_NAME@
+GenericName=Music Player
+Comment=Play and organise music
+Exec=@APP_NAME@ %U
+Icon=@APP_ID@
+Terminal=false
+Categories=AudioVideo;Audio;Player;Qt;
+Keywords=music;audio;flac;playlist;equalizer;
+MimeType=inode/directory;audio/flac;audio/x-flac;audio/mpeg;audio/mp4;audio/x-m4a;audio/aac;audio/ogg;audio/x-vorbis+ogg;audio/x-opus+ogg;audio/opus;audio/x-wav;audio/wav;audio/x-aiff;audio/x-ape;audio/x-wavpack;audio/x-musepack;audio/x-dsf;audio/x-dff;audio/x-ms-wma;audio/x-mpegurl;application/x-cue;

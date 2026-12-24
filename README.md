@@ -18,6 +18,18 @@ The music and covers in the pictures are made up.
 This project is independent. It is not affiliated with, endorsed by, or derived from
 foobar2000 or its author. That name is used here only to state compatibility.
 
+## Installing
+
+As a Flatpak, with Wine and everything else included. Nothing is published yet, so
+[build the file](#building-the-flatpak) or get it from someone who has, then:
+
+    flatpak install ./io.github.iotku.luvar1000.flatpak
+
+Then start it from the menu. Flatpak itself has to be there, as it is on many distributions
+([others](https://flatpak.org/setup/)). Add components under File > Preferences > Components.
+
+## Source
+
 - `src/ui/` the graphical interface, described in `docs/interface.md`
 - `src/bridge/` native client and crash recovery
 - `src/core/` title formatting, searches and playlists, described in `docs/titleformat.md`,
@@ -45,6 +57,14 @@ and `worker/build/Win32`. Its first run downloads the Microsoft C++ runtime and 
 (needs about 3 GB while unpacking, 1.1 GB afterwards) and asks you to accept Microsoft's license.
 Those files must not be committed or redistributed. On Windows, `worker/build.ps1` does the
 same job with Visual Studio.
+
+### Building the Flatpak
+
+    nix develop --command tools/build-worker.sh   # or without Nix, see above
+    tools/build-flatpak.sh                        # needs flatpak and flatpak-builder
+
+This makes `build-flatpak/io.github.iotku.luvar1000.flatpak`. Add `--install` to install it too.
+See `docs/flatpak.md` for what the sandbox allows and why.
 
 To start clean:
 

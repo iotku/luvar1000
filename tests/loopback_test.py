@@ -150,7 +150,7 @@ with tempfile.TemporaryDirectory() as d:
     report("mono plays on both sides, bit-exact", both in got and ", bit-perfect" in text, difference(both, got, 44100))
 
     got, text = capture(48000, [files[1]])
-    report("a rate held by another program is resampled to, and it is named", any(got) and "resampled, as arecord (" in text)
+    report("a rate held by another program is resampled to, and it is named", any(got) and ("resampled, as arecord (" in text or "resampled, as another program" in text))
 
     sheet = ('FILE "long.wav" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nTITLE "Second"\nINDEX 01 00:01:30\n')
     open(f"{d}/album.cue", "w").write(sheet)

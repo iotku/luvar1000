@@ -16,6 +16,9 @@ bypasses the desktop volume.
 
 ## Direct output (`-d hw:CARD=X,DEV=0`)
 
+- [ ] The Flatpak: installs from the file, starts from the menu with its icon, opens music from the
+      file manager and from a network share, and runs components (the first one takes longer)
+- [ ] The Flatpak plays bit-perfectly on the real device, and PipeWire lets go of it
 - [ ] The status says `32-bit container (24 used)` on a 24-bit interface.
 - [ ] A 96 or 192 kHz file plays and is called bit-perfect. If the interface shows its rate, it follows.
 - [ ] A mono file plays on both sides.

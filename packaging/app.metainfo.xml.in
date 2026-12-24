@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>@APP_ID@</id>
+  <name>@APP_NAME@</name>
+  <summary>Play and organise music</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="@APP_DEVELOPER@"><name>The @APP_NAME@ developers</name></developer>
+  <description>
+    <p>A music player with a library, playlists, a converter and a layout you can rearrange. Playback is gapless, and bit-perfect when nothing alters the sound.</p>
+    <p>It also runs DSPs and decoders made for foobar2000 on Windows. This project is independent, and not affiliated with or endorsed by foobar2000 or its author.</p>
+  </description>
+  <launchable type="desktop-id">@APP_ID@.desktop</launchable>
+  <url type="homepage">https://github.com/iotku/luvar1000</url>
+  <provides><binary>@APP_NAME@</binary></provides>
+  <content_rating type="oars-1.1"/>
+  <releases><release version="@PROJECT_VERSION@" date="2026-12-24"/></releases>
+</component>
