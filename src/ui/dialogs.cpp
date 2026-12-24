@@ -1,6 +1,8 @@
 #include "dialogs.h"
+#include "layout.h"
 #include "playlist_view.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -14,6 +16,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QStackedWidget>
+#include <QStyle>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTreeWidget>
@@ -38,6 +41,35 @@ QString joined(const core::Track& t, const std::string& name) {
 }
 } // namespace
 
+std::vector<Property> metadata(const std::vector<core::TrackRef>& tracks) {
+    std::vector<std::string> names(std::begin(kCommon), std::end(kCommon));
+    std::set<std::string> known(names.begin(), names.end());
+    for (auto& t : tracks) for (auto& [name, value] : t->tags) if (known.insert(name).second) names.push_back(name);
+    std::vector<Property> out;
+    for (auto& name : names) {
+        const QString value = joined(*tracks[0], name);
+        const bool mixed = std::any_of(tracks.begin(), tracks.end(), [&](auto& t) { return joined(*t, name) != value; });
+        out.push_back({qt(name), mixed ? kMixed : value, mixed});
+    }
+    return out;
+}
+
+std::vector<Property> details(const std::vector<core::TrackRef>& tracks) {
+    std::vector<Property> out;
+    double length = 0;
+    int64_t size = 0;
+    for (auto& t : tracks) { length += t->length; size += std::max<int64_t>(0, t->size); }
+    if (tracks.size() > 1) return {{"Tracks", QString::number(tracks.size())}, {"Duration", qt(core::formatTime(length))}, {"Size", QString::number(size) + " bytes"}};
+    const core::Track& t = *tracks[0];
+    for (auto& [name, format] : std::initializer_list<std::pair<const char*, const char*>>{{"File name", "%filename_ext%"}, {"Folder", "$directory_path(%path%)"}, {"Path", "%path%"},
+                                {"Subsong", "%subsong%"}, {"Size", "%filesize_natural% (%filesize% bytes)"}, {"Modified", "%last_modified%"}, {"Added", "%added%"}})
+        out.push_back({name, qt(core::TitleFormat(format)(t))});
+    if (!t.sheet.empty()) out.push_back({"Cue sheet", qt(t.sheet)});
+    out.push_back({"Duration", qt(core::formatTime(t.length, true))});
+    for (auto& [name, value] : t.info) out.push_back({qt(name), qt(value)});
+    return out;
+}
+
 PropertiesDialog::PropertiesDialog(Controller* controller, std::vector<core::TrackRef> tracks, QWidget* parent)
     : QDialog(parent), c_(controller), tracks_(std::move(tracks)), table_(new QTableWidget(0, 2)) {
     setAttribute(Qt::WA_DeleteOnClose);
@@ -50,13 +82,7 @@ PropertiesDialog::PropertiesDialog(Controller* controller, std::vector<core::Tra
     table_->setColumnWidth(0, 160);
     table_->verticalHeader()->hide();
 
-    std::vector<std::string> names(std::begin(kCommon), std::end(kCommon));
-    for (auto& t : tracks_) for (auto& [name, value] : t->tags) if (std::find(names.begin(), names.end(), name) == names.end()) names.push_back(name);
-    for (auto& name : names) {
-        const QString value = joined(*tracks_[0], name);
-        const bool mixed = std::any_of(tracks_.begin(), tracks_.end(), [&](auto& t) { return joined(*t, name) != value; });
-        addRow(qt(name), mixed ? kMixed : value, mixed);
-    }
+    for (auto& p : ui::metadata(tracks_)) addRow(p.name, p.value, p.mixed);
 
     auto* details = new QTableWidget(0, 2);
     details->setHorizontalHeaderLabels({"Name", "Value"});
@@ -64,27 +90,11 @@ PropertiesDialog::PropertiesDialog(Controller* controller, std::vector<core::Tra
     details->setColumnWidth(0, 160);
     details->verticalHeader()->hide();
     details->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    const auto detail = [&](const QString& name, const QString& value) {
+    for (auto& p : ui::details(tracks_)) {
         const int r = details->rowCount();
         details->insertRow(r);
-        details->setItem(r, 0, new QTableWidgetItem(name));
-        details->setItem(r, 1, new QTableWidgetItem(value));
-    };
-    double length = 0;
-    int64_t size = 0;
-    for (auto& t : tracks_) { length += t->length; size += std::max<int64_t>(0, t->size); }
-    if (tracks_.size() == 1) {
-        const core::Track& t = *tracks_[0];
-        for (auto& [name, format] : std::initializer_list<std::pair<const char*, const char*>>{{"File name", "%filename_ext%"}, {"Folder", "$directory_path(%path%)"}, {"Path", "%path%"},
-                                    {"Subsong", "%subsong%"}, {"Size", "%filesize_natural% (%filesize% bytes)"}, {"Modified", "%last_modified%"}, {"Added", "%added%"}})
-            detail(name, qt(core::TitleFormat(format)(t)));
-        if (!t.sheet.empty()) detail("Cue sheet", qt(t.sheet));
-        detail("Duration", qt(core::formatTime(t.length, true)));
-        for (auto& [name, value] : t.info) detail(qt(name), qt(value));
-    } else {
-        detail("Tracks", QString::number(tracks_.size()));
-        detail("Duration", qt(core::formatTime(length)));
-        detail("Size", QString::number(size) + " bytes");
+        details->setItem(r, 0, new QTableWidgetItem(p.name));
+        details->setItem(r, 1, new QTableWidgetItem(p.value));
     }
 
     auto* metadata = new QWidget;
@@ -205,6 +215,66 @@ void SearchDialog::search() {
         note_->setText(query_->text().isEmpty() ? "" : QString("%1 tracks").arg(items.size()));
     } catch (const core::QueryError& e) { note_->setText(qt(e.what())); }
     results_->model()->setItems(std::move(items), 0);
+}
+
+// Quick setup
+
+void applyColours(const QString& name) {
+    static const QString style = QApplication::style()->objectName();
+    static const QPalette system = QApplication::palette();
+    if (name != "dark" && name != "light") {
+        if (QApplication::style()->objectName() != style) QApplication::setStyle(style);
+        return QApplication::setPalette(system);
+    }
+    QApplication::setStyle("fusion"); // other styles may ignore the palette
+    const bool dark = name == "dark";
+    const auto pick = [dark](const char* d, const char* l) { return QColor(dark ? d : l); };
+    QPalette p;
+    for (auto& [role, colour] : std::initializer_list<std::pair<QPalette::ColorRole, QColor>>{
+             {QPalette::Window, pick("#202020", "#f0f0f0")}, {QPalette::WindowText, pick("#e0e0e0", "#000000")}, {QPalette::Base, pick("#181818", "#ffffff")},
+             {QPalette::AlternateBase, pick("#1f1f1f", "#f6f6f6")}, {QPalette::Text, pick("#e0e0e0", "#000000")}, {QPalette::Button, pick("#2c2c2c", "#ececec")},
+             {QPalette::ButtonText, pick("#e0e0e0", "#000000")}, {QPalette::ToolTipBase, pick("#2c2c2c", "#ffffe1")}, {QPalette::ToolTipText, pick("#e0e0e0", "#000000")},
+             {QPalette::Highlight, pick("#3a5f8a", "#3080c8")}, {QPalette::HighlightedText, QColor("#ffffff")}, {QPalette::Link, pick("#7ab0e8", "#1a5fb4")},
+             {QPalette::PlaceholderText, pick("#8a8a8a", "#707070")}, {QPalette::Light, pick("#3a3a3a", "#ffffff")}, {QPalette::Midlight, pick("#333333", "#f8f8f8")},
+             {QPalette::Mid, pick("#1a1a1a", "#b8b8b8")}, {QPalette::Dark, pick("#121212", "#a0a0a0")}, {QPalette::Shadow, pick("#000000", "#707070")}})
+        p.setColor(role, colour);
+    for (const auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText}) p.setColor(QPalette::Disabled, role, pick("#7a7a7a", "#8a8a8a"));
+    QApplication::setPalette(p);
+}
+
+QuickSetup::QuickSetup(Controller* c, LayoutView* view, QWidget* parent) : QDialog(parent) {
+    setAttribute(Qt::WA_DeleteOnClose);
+    setObjectName("quick_setup");
+    setWindowTitle("Quick setup");
+    auto *layouts = new QListWidget, *colours = new QListWidget;
+    layouts->setObjectName("layouts");
+    colours->setObjectName("colours");
+    for (auto& p : presets()) layouts->addItem(p.name);
+    const QStringList names{"", "light", "dark"};
+    colours->addItems({"System", "Light", "Dark"});
+    const QString before = c->settings().value("colours").toString();
+    colours->setCurrentRow(std::max(0, int(names.indexOf(before))));
+    auto* row = new QHBoxLayout;
+    for (auto& [title, list] : std::initializer_list<std::pair<const char*, QListWidget*>>{{"Main layout", layouts}, {"Colours", colours}}) {
+        auto* column = new QVBoxLayout;
+        column->addWidget(new QLabel(title));
+        column->addWidget(list);
+        row->addLayout(column, list == layouts ? 2 : 1);
+    }
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    auto* all = new QVBoxLayout(this);
+    all->addLayout(row);
+    all->addWidget(buttons);
+    resize(520, 280);
+    const QJsonObject old = view->layout();
+    connect(layouts, &QListWidget::currentRowChanged, view, [view](int i) { if (i >= 0) view->setLayout(presets()[size_t(i)].layout); });
+    connect(colours, &QListWidget::currentRowChanged, this, [names](int i) { applyColours(names.value(i)); });
+    connect(buttons, &QDialogButtonBox::accepted, this, [this, c, colours, names] { c->settings().setValue("colours", names.value(colours->currentRow())); accept(); });
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(this, &QDialog::rejected, view, [view, old, before, layouts] {
+        if (layouts->currentRow() >= 0) view->setLayout(old);
+        applyColours(before);
+    });
 }
 
 // Preferences

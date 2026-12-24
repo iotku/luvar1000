@@ -1,5 +1,6 @@
 #include "audio/cue.h"
 #include "audio/player.h"
+#include "audio/ring_output.h"
 #include "check.h"
 
 #include <cmath>
@@ -390,6 +391,32 @@ static void next() { // tracks given one at a time still join
     CHECK(r->samples == all && r->opened.size() == 1 && r->drains == 1);
 }
 
+static void volume() { // reaches what is already queued for a sound server
+    struct Server : RingOutput {
+        Server() { allocate({1000, 2, 3, 0, false}); }
+        Format open(const Format& f) override { return f; }
+        bool exact(const Format&) const override { return false; }
+        std::string description() const override { return ""; }
+        double deviceDelay() override { return 0; }
+        std::string failure() override { return ""; }
+        std::vector<float> fetch(size_t n) { std::vector<float> v; take(n, [&](size_t, const float* f) { v.insert(v.end(), f, f + 2); }); return v; }
+    } o;
+    // Writing waits when the queue is full, and so starts playback
+    std::thread writer([&] { o.write({{1000, 2, 3, 0, false}, std::vector<double>(600 * 2, 0.5)}); });
+    std::vector<float> got;
+    eventually([&] { got = o.fetch(10); return !got.empty(); });
+    CHECK(got == std::vector<float>(20, 0.5f));
+    CHECK(o.setGain(0.5));
+    got = o.fetch(10);
+    CHECK(got.size() == 20 && got[0] > 0.47f && got[0] == got[1] && got[18] == 0.25f && std::is_sorted(got.rbegin(), got.rend()));
+    CHECK(o.fetch(10) == std::vector<float>(20, 0.25f));
+    o.setGain(1);
+    o.fetch(10);
+    CHECK(o.fetch(10) == std::vector<float>(20, 0.5f));
+    while (o.delay() > 0.2) { o.fetch(50); std::this_thread::sleep_for(5ms); }
+    writer.join();
+}
+
 int main(int argc, char** argv) {
     CHECK(argc == 2);
     char dir[] = "/tmp/luvar-audio-XXXXXX";
@@ -408,6 +435,7 @@ int main(int argc, char** argv) {
     else if (t == "resampling") resampling();
     else if (t == "usb") usb();
     else if (t == "next") next();
+    else if (t == "volume") volume();
     else return 2;
     std::filesystem::remove_all(g_dir);
 }

@@ -12,7 +12,12 @@ class QTreeWidget;
 
 namespace lv::ui {
 
+class LayoutView;
 class TrackView;
+
+struct Property { QString name, value; bool mixed = false; };
+std::vector<Property> metadata(const std::vector<core::TrackRef>& tracks); // the common fields, also if empty, then the others
+std::vector<Property> details(const std::vector<core::TrackRef>& tracks);  // files and audio
 
 // Shows and edits the tags of one or more files.
 class PropertiesDialog : public QDialog {
@@ -45,6 +50,15 @@ private:
     TrackView* results_;
     std::vector<size_t> rows_; // of the results, in the playlist
 };
+
+// Whole layouts and colours to choose from, seen at once in the window behind.
+class QuickSetup : public QDialog {
+    Q_OBJECT
+
+public:
+    QuickSetup(Controller* controller, LayoutView* layout, QWidget* parent);
+};
+void applyColours(const QString& name); // "dark", "light" or empty for the system's
 
 class PreferencesDialog : public QDialog {
     Q_OBJECT

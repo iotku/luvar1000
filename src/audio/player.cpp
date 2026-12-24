@@ -68,7 +68,7 @@ void Player::pause(bool on) {
     status_.state = on ? State::Paused : State::Playing;
     changed_.notify_all();
 }
-void Player::setGain(double decibels) { std::lock_guard lock(mutex_); gain_ = decibels == 0 ? 1 : std::pow(10, decibels / 20); }
+void Player::setGain(double decibels) { std::lock_guard lock(mutex_); gain_ = decibels == 0 ? 1 : std::pow(10, decibels / 20); outputScales_ = output_->setGain(gain_); }
 void Player::setReplayGain(const ReplayGainMode& mode) {
     std::lock_guard lock(mutex_);
     replayGain_ = mode;
@@ -277,6 +277,7 @@ void Player::outputLoop() {
         }
         const double length = item.block.seconds(), gain = gain_;
         buffered_ = buffer_.empty() ? 0 : std::max(0.0, buffered_ - length);
+        const bool outputScales = outputScales_;
         const uint64_t epoch = epoch_;
         lock.unlock();
         changed_.notify_all();
@@ -292,7 +293,7 @@ void Player::outputLoop() {
                 if (device.rate != item.block.format.rate) resampler_ = std::make_unique<Resampler>(item.block.format, device.rate);
                 format = item.block.format;
             }
-            if (scaled) {
+            if (scaled && !outputScales) {
                 for (double& s : item.block.samples) s *= gain;
                 item.block.format.bits = 0;
             }
@@ -306,7 +307,7 @@ void Player::outputLoop() {
         }
 
         const bool open = format.rate != 0;
-        const bool exact = open && !resampler_ && output_->exact(item.block.format);
+        const bool exact = open && !resampler_ && !scaled && output_->exact(item.block.format);
         const std::string resampled = resampler_ ? "resampled, as " + output_->rateReason() : "";
         const std::string description = open ? output_->description() : "";
         lock.lock();

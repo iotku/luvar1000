@@ -34,7 +34,7 @@ volatile std::sig_atomic_t g_stop = 0;
                "      --decoder DLL     decoder component; may be repeated\n"
                "      --dsp DLL[#N]     DSP component; may be repeated\n"
                "      --dsd             keep DSD as DoP, for a DAC that supports it\n"
-               "Keys: space pause, left/right seek 10 s, n next, p previous, q quit\n", code ? stderr : stdout);
+               "Keys: space pause, left/right seek 10 s, +/- volume, n next, p previous, q quit\n", code ? stderr : stdout);
     std::exit(code);
 }
 
@@ -176,6 +176,7 @@ int main(int argc, char** argv) try {
         if (g_stop || key == 'q') { player.stop(); break; }
         if (key == ' ') player.pause(s.state == Player::State::Playing);
         if (key == 'L' || key == 'R') player.seek(s.position + (key == 'R' ? 10 : -10));
+        if (key == '+' || key == '-') player.setGain(gain = std::min(0.0, gain + (key == '+' ? 3 : -3)));
         if (key == 'n') player.skipTo(s.track + 1);
         if (key == 'p') player.skipTo(s.position > 3 || !s.track ? s.track : s.track - 1);
 

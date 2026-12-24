@@ -66,7 +66,7 @@ private:
     static constexpr size_t kSlice = 2048; // frames per device write, so commands act quickly
 
     const Open open_;
-    const std::unique_ptr<Output> output_; // output thread only
+    const std::unique_ptr<Output> output_; // output thread only, but for setGain()
     const std::shared_ptr<bridge::ChainHost> chain_;
     std::unique_ptr<Resampler> resampler_; // output thread only; null if the device takes the rate
 
@@ -84,6 +84,7 @@ private:
     bool quit_ = false;
     bool more_ = false;
     double gain_ = 1;
+    bool outputScales_ = false; // the output applies gain_
     ReplayGainMode replayGain_;
     Status status_;
     std::thread decoder_, writer_;

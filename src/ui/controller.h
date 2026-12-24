@@ -48,6 +48,9 @@ public:
     core::TrackRef track() const { return track_; } // being played, or null
     double volume() const { return volume_; }       // decibels; 0 is unchanged, -100 is silence
     bool stopAfter() const { return stopAfter_; }
+    // The tracks selected last, in whichever panel
+    const std::vector<core::TrackRef>& selection() const { return selection_; }
+    void setSelection(std::vector<core::TrackRef> tracks) { if (tracks.empty() && selection_.empty()) return; selection_ = std::move(tracks); emit selectionChanged(); }
     void setCursor(size_t index) { cursor_ = index; } // where Play starts in the active playlist
     core::TitleFormat::Extra extra(uint64_t list = 0, size_t index = SIZE_MAX); // fields such as %playback_time%
     void restartOutput(); // after the device changed
@@ -74,6 +77,7 @@ signals:
     void libraryChanged();
     void scanProgress(qulonglong done, qulonglong total); // 0, 0: finished
     void trackChanged();
+    void selectionChanged();
     void stateChanged();
     void positionChanged();
     void optionsChanged();   // order, volume, stop after current
@@ -98,6 +102,7 @@ private:
     std::unique_ptr<audio::Player> player_;
     audio::Player::Status status_;
     core::TrackRef track_;
+    std::vector<core::TrackRef> selection_;
     core::Playlists::Choice choice_;
     size_t queued_ = 0;   // the player's track that lists_ is at
     size_t errors_ = 0, failures_ = 0; // seen of this player; in a row

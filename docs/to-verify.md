@@ -9,6 +9,7 @@ bypasses the desktop volume.
 ## Confirmed
 
 - [x] 16-bit 44.1 kHz FLAC through `hw:` on a USB interface (2026-12-24)
+- [x] Gapless playback in the graphical interface (2026-12-24)
 - [x] DSF to WAV with a DSD component, and .miniusf with a USF component (2026-12-24)
 
 ## Direct output (`-d hw:CARD=X,DEV=0`)
@@ -74,8 +75,10 @@ bypasses the desktop volume.
 - [ ] Preferences > Media Library: add your music folder; the album list fills
 - [ ] Playing through the default output, then with `hw:CARD=U192k,DEV=0` under Preferences > Output;
       the status bar says "bit-perfect" at full volume
-- [ ] Albums without gaps between tracks join without a click
-- [ ] Seeking, pausing, and changing the volume while playing
+- [ ] The volume follows the slider while dragging it, without crackling, through PipeWire and with `hw:`
+- [ ] Seeking and pausing while playing
+- [ ] View > Layout: Quick setup, then layout editing mode; right-click to replace, add and remove things
+- [ ] Artwork shows for files with embedded pictures and for folders with cover.jpg
 - [ ] Dragging tracks, dropping files from your file manager, dragging from the album list
 - [ ] After quitting and starting again, playlists and window size are as before
 - [ ] Editing tags in Properties (on a copy)

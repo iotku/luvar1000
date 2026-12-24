@@ -15,6 +15,9 @@ public:
     virtual std::string rateReason() const { return "the device does not support the file's rate"; } // for another rate
     // Blocks until the device has taken everything.
     virtual void write(const Block& block) = 0;
+    // Scales everything but DoP, including what is already queued as far as possible, so that a volume
+    // slider is heard at once. From any thread. False if the caller has to do it before write().
+    virtual bool setGain(double) { return false; }
     virtual void drain() = 0; // plays what was written, then stops
     virtual void drop() = 0;  // stops at once and forgets what was written
     virtual bool pause(bool on) = 0; // false if the device cannot

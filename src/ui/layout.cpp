@@ -1,0 +1,431 @@
+#include "layout.h"
+#include "album_list.h"
+#include "panels.h"
+#include "playlist_view.h"
+
+#include <QApplication>
+#include <QContextMenuEvent>
+#include <QInputDialog>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QMenu>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QSplitter>
+#include <QTabBar>
+#include <QTabWidget>
+#include <QVBoxLayout>
+
+#include <numeric>
+#include <stdexcept>
+
+namespace lv::ui {
+
+namespace {
+
+constexpr int kDeepest = 24, kUndo = 100;
+
+struct Type {
+    const char *id, *name;
+    enum Kind { Panel, Container, Single } kind; // Single: holds exactly one other
+};
+constexpr Type kTypes[] = {
+    {"horizontal", "Splitter (left/right)", Type::Container},
+    {"vertical", "Splitter (top/bottom)", Type::Container},
+    {"tabs", "Tabs", Type::Container},
+    {"playlist_tabs", "Playlist tabs", Type::Single},
+    {"playlist", "Playlist view", Type::Panel},
+    {"playlist_manager", "Playlist manager", Type::Panel},
+    {"album_list", "Album list", Type::Panel},
+    {"artwork", "Artwork", Type::Panel},
+    {"properties", "Selection properties", Type::Panel},
+    {"empty", "Empty", Type::Panel}};
+
+const Type* typeOf(const QString& id) {
+    for (auto& t : kTypes) if (id == t.id) return &t;
+    return nullptr;
+}
+QString nameOf(const QJsonObject& node) {
+    const QString id = node["type"].toString();
+    const Type* t = typeOf(id);
+    return t ? t->name : "Unknown element: " + id.left(60);
+}
+bool holds(const QJsonObject& node) { const Type* t = typeOf(node["type"].toString()); return t && t->kind != Type::Panel; }
+
+QJsonObject make(const QString& type, const QJsonArray& children = {}, const QJsonArray& sizes = {}) {
+    QJsonObject o{{"type", type}};
+    if (!children.isEmpty()) o["children"] = children;
+    if (!sizes.isEmpty()) o["sizes"] = sizes;
+    return o;
+}
+QJsonObject fresh(const QString& type, const QJsonObject& inside = {}) {
+    const Type* t = typeOf(type);
+    if (!t || t->kind == Type::Panel) return make(type);
+    const QJsonObject first = inside.isEmpty() ? make("empty") : inside;
+    if (t->kind == Type::Single) return make(type, {first});
+    return make(type, {first, make("empty")});
+}
+
+// Only what build() can deal with. Elements of an unknown type keep their settings.
+QJsonObject checked(QJsonObject node, int depth = 0) {
+    if (depth > kDeepest || !node["type"].isString()) return make("empty");
+    if (!holds(node)) return node;
+    QJsonArray children;
+    for (auto c : node["children"].toArray()) children.append(checked(c.toObject(), depth + 1));
+    if (typeOf(node["type"].toString())->kind == Type::Single) while (children.size() > 1) children.removeLast();
+    if (children.isEmpty()) children.append(make("empty"));
+    node["children"] = children;
+    for (auto* key : {"sizes", "titles"}) if (node.contains(key) && node[key].toArray().size() != children.size()) node.remove(key);
+    return node;
+}
+
+bool hasPlaylist(const QJsonObject& node) {
+    if (node["type"] == "playlist") return true;
+    for (auto c : node["children"].toArray()) if (hasPlaylist(c.toObject())) return true;
+    return false;
+}
+
+class Outline : public QWidget {
+public:
+    explicit Outline(QWidget* parent) : QWidget(parent) { setAttribute(Qt::WA_TransparentForMouseEvents); hide(); }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setPen(QPen(palette().color(QPalette::Highlight), 3));
+        p.drawRect(rect().adjusted(1, 1, -2, -2));
+    }
+};
+
+class Placeholder : public QWidget {
+    const LayoutView* view_;
+    const QString text_;
+
+public:
+    Placeholder(const LayoutView* view, QString text) : view_(view), text_(std::move(text)) { setMinimumSize(20, 20); }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setPen(palette().color(QPalette::Disabled, QPalette::Text));
+        const QString text = !text_.isEmpty() ? text_ : view_->editing() ? "Right-click to add an element" : "";
+        p.drawText(rect().adjusted(4, 4, -4, -4), Qt::AlignCenter | Qt::TextWordWrap, text);
+    }
+};
+
+} // namespace
+
+const std::vector<Preset>& presets() {
+    static const std::vector<Preset> all = [] {
+        const QJsonObject playlist = make("playlist_tabs", {make("playlist")}), albums = make("album_list"), art = make("artwork"), info = make("properties");
+        return std::vector<Preset>{
+            {"Album list + playlist tabs", make("horizontal", {albums, playlist}, {280, 820})},
+            {"Album list + artwork + playlist tabs", make("horizontal", {make("vertical", {albums, art}, {420, 260}), playlist}, {280, 820})},
+            {"Album list + properties + playlist tabs", make("horizontal", {make("vertical", {albums, info}, {400, 280}), playlist}, {300, 800})},
+            {"Playlist manager + artwork + playlist", make("horizontal", {make("vertical", {make("playlist_manager"), art}, {420, 260}), make("playlist")}, {260, 840})},
+            {"Everything", make("horizontal", {albums, playlist, make("vertical", {art, info}, {280, 400})}, {240, 600, 260})},
+            {"Playlist tabs only", playlist},
+        };
+    }();
+    return all;
+}
+
+QByteArray writeLayout(const QJsonObject& root) { return QJsonDocument(QJsonObject{{"version", 1}, {"layout", root}}).toJson(); }
+QJsonObject readLayout(const QByteArray& text) {
+    const QJsonObject o = QJsonDocument::fromJson(text).object();
+    if (!o["layout"].isObject()) throw std::runtime_error("this is not a layout file");
+    if (o["version"].toInt() != 1) throw std::runtime_error("this layout is from a newer version of the program");
+    return checked(o["layout"].toObject());
+}
+
+LayoutView::LayoutView(Controller* controller, QWidget* parent) : QWidget(parent), c_(controller), outline_(new Outline(this)) {
+    auto* l = new QVBoxLayout(this);
+    l->setContentsMargins(0, 0, 0, 0);
+    setLayout(presets()[0].layout);
+}
+LayoutView::~LayoutView() {
+    qApp->removeEventFilter(this);
+    for (auto& w : old_) delete w;
+}
+
+void LayoutView::setLayout(const QJsonObject& root) {
+    if (content_) {
+        undo_.push_back(layout());
+        if (undo_.size() > kUndo) undo_.erase(undo_.begin());
+    }
+    root_ = checked(root);
+    rebuild();
+}
+bool LayoutView::undo() {
+    if (undo_.empty()) return false;
+    root_ = undo_.back();
+    undo_.pop_back();
+    rebuild();
+    return true;
+}
+
+void LayoutView::rebuild() {
+    outline(nullptr);
+    if (content_) { content_->hide(); content_->setParent(nullptr); content_->deleteLater(); std::erase(old_, nullptr); old_.push_back(content_); }
+    widgets_.clear();
+    content_ = build(root_, {});
+    static_cast<QVBoxLayout*>(QWidget::layout())->addWidget(content_);
+    emit rebuilt();
+}
+
+QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
+    const QString type = node["type"].toString();
+    const QJsonArray children = node["children"].toArray();
+    const auto child = [&](int i) { Path p = path; p.push_back(i); return build(children[i].toObject(), p); };
+    QWidget* w;
+    if (type == "horizontal" || type == "vertical") {
+        auto* s = new QSplitter(type == "horizontal" ? Qt::Horizontal : Qt::Vertical);
+        s->setChildrenCollapsible(false);
+        const bool any = hasPlaylist(node);
+        QList<int> sizes;
+        for (int i = 0; i < children.size(); ++i) {
+            s->addWidget(child(i));
+            s->setStretchFactor(i, !any || hasPlaylist(children[i].toObject())); // the playlist takes what a larger window offers
+            sizes.append(node.contains("sizes") ? std::max(1, node["sizes"].toArray().at(i).toInt()) : 1000);
+        }
+        s->setSizes(sizes);
+        w = s;
+    } else if (type == "tabs") {
+        auto* t = new QTabWidget;
+        t->setDocumentMode(true);
+        for (int i = 0; i < children.size(); ++i) {
+            const QString title = node["titles"].toArray().at(i).toString();
+            t->addTab(child(i), QString(title.isEmpty() ? nameOf(children[i].toObject()) : title).replace('&', "&&"));
+        }
+        t->setCurrentIndex(node["current"].toInt());
+        w = t;
+    } else if (type == "playlist_tabs") {
+        w = new QWidget;
+        auto* l = new QVBoxLayout(w);
+        l->setContentsMargins(0, 0, 0, 0);
+        l->setSpacing(0);
+        l->addWidget(new PlaylistTabs(c_));
+        l->addWidget(child(0), 1);
+    } else if (type == "playlist") w = new TrackView(c_, true);
+    else if (type == "playlist_manager") w = new PlaylistManager(c_);
+    else if (type == "album_list") w = new AlbumList(c_);
+    else if (type == "artwork") w = new ArtworkPanel(c_, node["follow_cursor"].toBool());
+    else if (type == "properties") w = new PropertiesPanel(c_, node["follow_playback"].toBool());
+    else w = new Placeholder(this, type == "empty" ? "" : nameOf(node));
+    widgets_[path] = w;
+    return w;
+}
+
+QJsonObject LayoutView::layout() const { return capture(root_, {}); }
+
+QJsonObject LayoutView::capture(const QJsonObject& node, const Path& path) const {
+    QJsonObject out = node;
+    QWidget* w = widgets_.at(path);
+    if (auto* s = qobject_cast<QSplitter*>(w)) {
+        const QList<int> sizes = s->sizes();
+        if (std::accumulate(sizes.begin(), sizes.end(), 0) > 0) { // laid out
+            QJsonArray a;
+            for (const int n : sizes) a.append(n);
+            out["sizes"] = a;
+        }
+    } else if (auto* t = qobject_cast<QTabWidget*>(w)) out["current"] = t->currentIndex();
+    else if (auto* a = qobject_cast<ArtworkPanel*>(w)) out["follow_cursor"] = a->followsCursor();
+    else if (auto* p = qobject_cast<PropertiesPanel*>(w)) out["follow_playback"] = p->followsPlayback();
+    if (holds(node)) {
+        QJsonArray children;
+        const QJsonArray before = node["children"].toArray();
+        for (int i = 0; i < before.size(); ++i) { Path p = path; p.push_back(i); children.append(capture(before[i].toObject(), p)); }
+        out["children"] = children;
+    }
+    return out;
+}
+
+// Editing
+
+namespace {
+QJsonObject changed(QJsonObject node, const LayoutView::Path& at, size_t depth, const std::function<QJsonObject(QJsonObject)>& how) {
+    if (depth == at.size()) return how(node);
+    QJsonArray children = node["children"].toArray();
+    if (at[depth] < 0 || at[depth] >= children.size()) return node;
+    children[at[depth]] = changed(children[at[depth]].toObject(), at, depth + 1, how);
+    node["children"] = children;
+    return node;
+}
+} // namespace
+
+void LayoutView::change(const Path& at, const std::function<QJsonObject(QJsonObject)>& how) {
+    const QJsonObject now = layout(), then = changed(now, at, 0, how);
+    if (then != now) setLayout(then);
+}
+QJsonObject LayoutView::element(const Path& at) const {
+    QJsonObject node = layout();
+    for (const int i : at) node = node["children"].toArray().at(i).toObject();
+    return node;
+}
+void LayoutView::replace(const Path& at, const QString& type) {
+    change(at, [&](const QJsonObject& old) {
+        const Type *was = typeOf(old["type"].toString()), *is = typeOf(type);
+        if (was && is && was->kind == Type::Container && is->kind == Type::Container) { // the same contents, arranged differently
+            QJsonObject o = old;
+            o["type"] = type;
+            o.remove("sizes");
+            return o;
+        }
+        return fresh(type, old["type"] == "empty" ? QJsonObject{} : old);
+    });
+}
+void LayoutView::paste(const Path& at, const QJsonObject& element) { if (!element.isEmpty()) change(at, [&](const QJsonObject&) { return element; }); }
+void LayoutView::add(const Path& container, const QString& type) {
+    change(container, [&](QJsonObject o) {
+        const Type* t = typeOf(o["type"].toString());
+        if (!t || t->kind != Type::Container) return o;
+        QJsonArray children = o["children"].toArray(), sizes = o["sizes"].toArray(), titles = o["titles"].toArray();
+        children.append(fresh(type));
+        if (!sizes.isEmpty()) {
+            int total = 0;
+            for (auto s : sizes) total += s.toInt();
+            sizes.append(std::max<int>(1, total / int(sizes.size())));
+            o["sizes"] = sizes;
+        }
+        if (!titles.isEmpty()) { titles.append(""); o["titles"] = titles; }
+        o["children"] = children;
+        return o;
+    });
+}
+void LayoutView::remove(const Path& at) {
+    if (at.empty()) return change(at, [](const QJsonObject&) { return make("empty"); });
+    const Path parent(at.begin(), at.end() - 1);
+    change(parent, [&](QJsonObject o) {
+        const int i = at.back();
+        QJsonArray children = o["children"].toArray();
+        if (i < 0 || i >= children.size()) return o;
+        if (children.size() == 1) { children[0] = make("empty"); o["children"] = children; o.remove("titles"); return o; }
+        children.removeAt(i);
+        // Nothing is left to split
+        if (children.size() == 1 && (o["type"] == "horizontal" || o["type"] == "vertical")) return children[0].toObject();
+        o["children"] = children;
+        for (auto* key : {"sizes", "titles"}) if (QJsonArray a = o[key].toArray(); i < a.size()) { a.removeAt(i); o[key] = a; }
+        return o;
+    });
+}
+void LayoutView::move(const Path& at, int by) {
+    if (at.empty()) return;
+    change(Path(at.begin(), at.end() - 1), [&](QJsonObject o) {
+        const int i = at.back(), to = i + by;
+        if (to < 0 || to >= o["children"].toArray().size()) return o;
+        for (auto* key : {"children", "sizes", "titles"}) {
+            QJsonArray a = o[key].toArray();
+            if (a.isEmpty()) continue;
+            const QJsonValue x = a[i], y = a[to];
+            a[i] = y;
+            a[to] = x;
+            o[key] = a;
+        }
+        if (o["current"] == i) o["current"] = to;
+        return o;
+    });
+}
+void LayoutView::renameTab(const Path& at, const QString& title) {
+    if (at.empty()) return;
+    change(Path(at.begin(), at.end() - 1), [&](QJsonObject o) {
+        QJsonArray titles = o["titles"].toArray();
+        while (titles.size() < o["children"].toArray().size()) titles.append("");
+        titles[at.back()] = title;
+        o["titles"] = titles;
+        return o;
+    });
+}
+
+// Editing with the mouse
+
+void LayoutView::setEditing(bool on) {
+    if (on == editing_) return;
+    editing_ = on;
+    if (on) qApp->installEventFilter(this);
+    else qApp->removeEventFilter(this);
+    outline(nullptr);
+    update();
+    for (auto& [path, w] : widgets_) w->update();
+}
+
+LayoutView::Path LayoutView::at(QWidget* widget) const {
+    for (QWidget* w = widget; w && w != this; w = w->parentWidget())
+        for (auto& [path, element] : widgets_) if (element == w) return path;
+    return {};
+}
+
+void LayoutView::outline(QWidget* element) {
+    if (!element) return outline_->hide();
+    outline_->setGeometry(QRect(element->mapTo(this, QPoint(0, 0)), element->size()));
+    outline_->raise();
+    outline_->show();
+}
+
+void LayoutView::fillMenu(QMenu* menu, const Path& at) {
+    const QJsonObject node = element(at);
+    const Type* type = typeOf(node["type"].toString());
+    menu->addAction(nameOf(node))->setEnabled(false);
+    menu->addSeparator();
+    const auto types = [&](const QString& name, auto action) {
+        QMenu* m = menu->addMenu(name);
+        for (auto& t : kTypes) m->addAction(t.name, this, [action, id = QString(t.id)] { action(id); });
+    };
+    types("Replace UI element", [this, at](const QString& id) { replace(at, id); });
+    if (type && type->kind == Type::Container) types("Add UI element", [this, at](const QString& id) { add(at, id); });
+    menu->addAction("Cut", this, [this, at] { copied_ = element(at); remove(at); });
+    menu->addAction("Copy", this, [this, at] { copied_ = element(at); });
+    menu->addAction("Paste", this, [this, at] { paste(at, copied_); })->setEnabled(!copied_.isEmpty());
+    menu->addAction("Remove", this, [this, at] { remove(at); });
+    if (at.empty()) return;
+    const Path parent(at.begin(), at.end() - 1);
+    const QJsonObject around = element(parent);
+    if (const int count = int(around["children"].toArray().size()); count > 1) {
+        const bool down = around["type"] == "vertical";
+        menu->addAction(down ? "Move up" : "Move left", this, [this, at] { move(at, -1); })->setEnabled(at.back() > 0);
+        menu->addAction(down ? "Move down" : "Move right", this, [this, at] { move(at, 1); })->setEnabled(at.back() + 1 < count);
+    }
+    if (around["type"] == "tabs")
+        menu->addAction("Rename tab...", this, [this, at, old = around["titles"].toArray().at(at.back()).toString()] {
+            bool ok = false;
+            const QString title = QInputDialog::getText(this, "Rename tab", "Name", QLineEdit::Normal, old, &ok);
+            if (ok) renameTab(at, title);
+        });
+    menu->addSeparator();
+    fillMenu(menu->addMenu("Parent"), parent);
+}
+
+bool LayoutView::eventFilter(QObject* object, QEvent* e) {
+    auto* w = qobject_cast<QWidget*>(object);
+    if (!w || !isAncestorOf(w)) return false;
+    // Splitters and tabs still work, so that every part can be reached and sized.
+    const bool handle = qobject_cast<QSplitterHandle*>(w) || (qobject_cast<QTabBar*>(w) && qobject_cast<QTabWidget*>(w->parentWidget()));
+    switch (e->type()) {
+    case QEvent::ContextMenu: {
+        auto* c = static_cast<QContextMenuEvent*>(e);
+        const QPoint where = c->globalPos();
+        // On a tab, its page is meant
+        Path path = at(w);
+        if (auto* bar = qobject_cast<QTabBar*>(w); bar && handle) if (const int tab = bar->tabAt(c->pos()); tab >= 0) path.push_back(tab);
+        QTimer::singleShot(0, this, [this, path, where] { // the menu may replace the widget that has this event
+            if (!widgets_.count(path)) return;
+            QMenu menu;
+            fillMenu(&menu, path);
+            outline(widgets_.at(path));
+            menu.exec(where);
+            outline(nullptr);
+        });
+        return true;
+    }
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonRelease:
+    case QEvent::MouseButtonDblClick:
+        return !handle || static_cast<QMouseEvent*>(e)->button() == Qt::RightButton;
+    case QEvent::Wheel:
+    case QEvent::DragEnter:
+    case QEvent::KeyPress:
+        return !handle;
+    default: return false;
+    }
+}
+
+} // namespace lv::ui

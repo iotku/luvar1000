@@ -4,8 +4,8 @@
 # looked at yet: names and places are from general knowledge and scattered public documentation,
 # so all of this is UNCONFIRMED. Ctrl+F, N, O, P and S are named in a third-party guide.
 #
-# Known to be missing: opening audio CDs and network addresses, the playlist manager, layout editing,
-# visualisations, "Playback follows cursor", always on top, and the undo of library changes.
+# Known to be missing: opening audio CDs and network addresses, visualisations,
+# "Playback follows cursor", always on top, and the undo of library changes.
 File:
   - Open... [Ctrl+O]
   - Add files...
@@ -27,7 +27,7 @@ Edit:
   - Remove dead items
 View:
   - Console
-  - Show album list
+  - Layout
 Playback:
   - Stop
   - Pause
@@ -39,6 +39,7 @@ Playback:
   - Stop after current
   - Cursor follows playback
 Library:
+  - Album list
   - Search
   - Rescan folders
   - Configure

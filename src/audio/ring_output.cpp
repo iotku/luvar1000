@@ -11,6 +11,8 @@ void RingOutput::allocate(const Format& f) {
     format_ = f;
     capacity_ = f.rate * 2 / 5;
     ring_.assign(capacity_ * f.channels, 0);
+    scaled_.assign(f.channels, 0);
+    applied_ = gain_;
     written_ = read_ = skipTo_ = 0;
     running_ = draining_ = failed_ = false;
     active_ = true;

@@ -1,4 +1,4 @@
-// The main window: menus, toolbar, album list, playlist tabs and status bar.
+// The main window: menus, toolbar, status bar, and a layout of panels between them.
 #pragma once
 #include "controller.h"
 
@@ -7,12 +7,10 @@
 class QComboBox;
 class QLabel;
 class QSlider;
-class QSplitter;
-class QTabBar;
 
 namespace lv::ui {
 
-class AlbumList;
+class LayoutView;
 class TrackView;
 
 class MainWindow : public QMainWindow {
@@ -20,39 +18,37 @@ class MainWindow : public QMainWindow {
 
 public:
     explicit MainWindow(Controller* controller);
-    TrackView* playlist() const { return view_; }
-    AlbumList* albums() const { return albums_; }
+    TrackView* playlist() const; // the playlist view that menus act on; a hidden one if the layout has none
+    LayoutView* layout() const { return layout_; }
+    void showQuickSetup();
 
 protected:
     void closeEvent(QCloseEvent* e) override;
+    void changeEvent(QEvent* e) override;
 
 private:
     void makeMenus();
     void makeToolbar();
+    void drawIcons();
     void showOptions();  // order, volume and so on, as they are
-    void showLists();
+    void showAlbumList();
+    void importLayout();
+    void exportLayout();
     void showTitle();
     void showPosition();
     void showPreferences(const QString& page = {});
     void showConsole();
-    void tabMenu(const QPoint& at);
-    void rename(uint64_t list);
-    void removeList(uint64_t list);
-    void savePlaylist();
     void sortBy(const std::string& format);
     void removeWhere(const std::function<bool(const core::Track&)>& which);
-    uint64_t tabList(int tab) const;
 
     Controller* c_;
-    AlbumList* albums_;
-    TrackView* view_;
-    QTabBar* tabs_;
-    QSplitter* splitter_;
+    LayoutView* layout_;
+    TrackView* hidden_;
     QSlider *seek_, *volume_;
     QComboBox* order_;
     QLabel *status_, *output_;
-    std::vector<QAction*> orders_;
-    QAction *stopAfter_, *follow_, *undo_, *redo_;
+    std::vector<QAction*> orders_, buttons_;
+    QAction *stopAfter_, *follow_, *undo_, *redo_, *editLayout_;
     core::TitleFormat titleFormat_, statusFormat_;
     void loadFormats();
 };

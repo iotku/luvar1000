@@ -74,6 +74,7 @@ private:
     Controller* c_;
     TrackModel* model_;
     const bool playlist_;
+    QTimer selected_;
 };
 
 } // namespace lv::ui

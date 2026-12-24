@@ -16,6 +16,7 @@ public:
     void drop() final;
     bool pause(bool on) final;
     double delay() final;
+    bool setGain(double factor) final { gain_ = float(factor); return true; }
     unsigned underruns() const final { return underruns_; }
 
 protected:
@@ -29,7 +30,15 @@ protected:
         size_t count = 0;
         if (running_.load(std::memory_order_acquire)) {
             count = size_t(std::min<uint64_t>(frames, written_.load(std::memory_order_acquire) - from));
-            for (size_t i = 0; i < count; ++i) put(i, &ring_[size_t((from + i) % capacity_) * format_.channels]);
+            const float target = gain_.load(std::memory_order_relaxed), first = applied_;
+            for (size_t i = 0; i < count; ++i) {
+                const float* frame = &ring_[size_t((from + i) % capacity_) * format_.channels];
+                if (first == 1 && target == 1) { put(i, frame); continue; }
+                const float g = first + (target - first) * float(i + 1) / float(count); // no steps, which would crackle
+                for (uint32_t c = 0; c < format_.channels; ++c) scaled_[c] = frame[c] * g;
+                put(i, scaled_.data());
+            }
+            if (count) applied_ = target;
             if (count < frames && !draining_.load(std::memory_order_relaxed)) ++underruns_;
         }
         read_.store(from + count, std::memory_order_release);
@@ -49,6 +58,9 @@ private:
     void await(size_t most); // until no more than that many frames are waiting
 
     std::vector<float> ring_;
+    std::vector<float> scaled_; // one frame
+    std::atomic<float> gain_{1};
+    float applied_ = 1; // callback only
     size_t capacity_ = 0; // frames
     std::atomic<uint64_t> written_{0}, read_{0}, skipTo_{0}; // frames since the start
     std::atomic<bool> running_{false}, draining_{false};

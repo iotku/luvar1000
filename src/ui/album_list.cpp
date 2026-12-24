@@ -83,6 +83,7 @@ AlbumList::AlbumList(Controller* controller, QWidget* parent) : QWidget(parent),
     connect(tree_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) {
         if (item->childIndicatorPolicy() != QTreeWidgetItem::ShowIndicator) addToCurrent(); // folders open and close
     });
+    connect(tree_, &QTreeWidget::itemSelectionChanged, this, [this] { if (auto t = selectedTracks(); !t.empty()) c_->setSelection(std::move(t)); });
     rebuild();
 }
 

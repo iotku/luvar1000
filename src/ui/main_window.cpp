@@ -1,6 +1,8 @@
 #include "main_window.h"
 #include "album_list.h"
 #include "dialogs.h"
+#include "layout.h"
+#include "panels.h"
 #include "playlist_view.h"
 
 #include <QActionGroup>
@@ -12,13 +14,14 @@
 #include <QLabel>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPlainTextEdit>
+#include <QSaveFile>
 #include <QSlider>
-#include <QSplitter>
 #include <QStatusBar>
 #include <QStyle>
 #include <QStyleOptionSlider>
-#include <QTabBar>
 #include <QToolBar>
 #include <QToolButton>
 #include <QToolTip>
@@ -53,47 +56,59 @@ protected:
     }
 };
 
+// Drawn here so that they fit any palette, and are there without an icon theme.
+enum class Symbol { Stop, Play, Pause, Previous, Next, Random };
+QIcon icon(Symbol symbol, const QColor& colour) {
+    QPixmap picture(64, 64);
+    picture.fill(Qt::transparent);
+    QPainter p(&picture);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.scale(4, 4); // drawn on 16 by 16
+    p.setPen(Qt::NoPen);
+    p.setBrush(colour);
+    const auto triangle = [&](double x, double y, double w, double h) { p.drawPolygon(QPolygonF({{x, y}, {x + w, y + h / 2}, {x, y + h}})); };
+    if (symbol == Symbol::Previous) { p.translate(16, 0); p.scale(-1, 1); }
+    switch (symbol) {
+    case Symbol::Stop: p.drawRect(QRectF(3.5, 3.5, 9, 9)); break;
+    case Symbol::Play: triangle(4, 2.5, 9.5, 11); break;
+    case Symbol::Pause: p.drawRect(QRectF(3.5, 3, 3.2, 10)); p.drawRect(QRectF(9.3, 3, 3.2, 10)); break;
+    case Symbol::Previous:
+    case Symbol::Next: triangle(3, 3, 8, 10); p.drawRect(QRectF(11, 3, 2, 10)); break;
+    case Symbol::Random: {
+        QPainterPath lines;
+        for (const bool up : {false, true}) {
+            const auto y = [up](double v) { return up ? 16 - v : v; };
+            lines.moveTo(1.5, y(4.5));
+            lines.cubicTo(6.5, y(4.5), 7, y(11.5), 11.5, y(11.5));
+            triangle(11, y(11.5) - 2.5, 4, 5);
+        }
+        p.strokePath(lines, QPen(colour, 1.6));
+    }
+    }
+    p.end();
+    return QIcon(picture);
+}
+
 // Loudness halves roughly every 10 dB, so the top of the range gets most of the slider.
 double toDecibels(int v) { return v <= 0 ? -100 : std::round(std::max(-99.0, 50 * std::log10(v / 1000.0)) * 100) / 100; }
 int fromDecibels(double db) { return db <= -100 ? 0 : int(std::lround(1000 * std::pow(10, db / 50))); }
 } // namespace
 
 MainWindow::MainWindow(Controller* controller)
-    : c_(controller), albums_(new AlbumList(controller)), view_(new TrackView(controller, true)), tabs_(new QTabBar), splitter_(new QSplitter),
+    : c_(controller), layout_(new LayoutView(controller)), hidden_(new TrackView(controller, true, this)),
       seek_(new Slider(Qt::Horizontal)), volume_(new Slider(Qt::Horizontal)), order_(new QComboBox), status_(new QLabel), output_(new QLabel) {
     setWindowTitle(APP_NAME);
     resize(1100, 680);
     makeMenus();
     makeToolbar();
-    tabs_->setObjectName("tabs");
-    tabs_->setMovable(true);
-    tabs_->setExpanding(false);
-    tabs_->setDocumentMode(true);
-    tabs_->setUsesScrollButtons(true);
-    tabs_->setContextMenuPolicy(Qt::CustomContextMenu);
-    auto* right = new QWidget;
-    auto* column = new QVBoxLayout(right);
-    column->setContentsMargins(0, 0, 0, 0);
-    column->setSpacing(0);
-    column->addWidget(tabs_);
-    column->addWidget(view_, 1);
-    splitter_->addWidget(albums_);
-    splitter_->addWidget(right);
-    splitter_->setStretchFactor(1, 1);
-    splitter_->setSizes({280, 820});
-    splitter_->setChildrenCollapsible(false);
-    setCentralWidget(splitter_);
+    hidden_->setObjectName("hidden");
+    hidden_->hide();
+    setCentralWidget(layout_);
     statusBar()->addWidget(status_, 1);
     statusBar()->addPermanentWidget(output_);
     status_->setTextFormat(Qt::PlainText);
     output_->setTextFormat(Qt::PlainText);
 
-    connect(tabs_, &QTabBar::currentChanged, this, [this](int i) { if (i >= 0) c_->setActive(tabList(i)); });
-    connect(tabs_, &QTabBar::tabMoved, this, [this](int, int to) { c_->lists().move(tabList(to), size_t(to)); c_->edited(); });
-    connect(tabs_, &QTabBar::tabBarDoubleClicked, this, [this](int i) { if (i >= 0) rename(tabList(i)); });
-    connect(tabs_, &QWidget::customContextMenuRequested, this, &MainWindow::tabMenu);
-    connect(c_, &Controller::listsChanged, this, &MainWindow::showLists);
-    connect(c_, &Controller::activeChanged, this, &MainWindow::showLists);
     connect(c_, &Controller::trackChanged, this, &MainWindow::showTitle);
     connect(c_, &Controller::stateChanged, this, &MainWindow::showPosition);
     connect(c_, &Controller::positionChanged, this, &MainWindow::showPosition);
@@ -105,25 +120,35 @@ MainWindow::MainWindow(Controller* controller)
     });
     restoreGeometry(c_->settings().value("window/geometry").toByteArray());
     restoreState(c_->settings().value("window/toolbars").toByteArray());
-    splitter_->restoreState(c_->settings().value("window/splitter").toByteArray());
-    albums_->setVisible(c_->settings().value("window/album_list", true).toBool());
+    if (const QByteArray saved = c_->settings().value("layout").toByteArray(); !saved.isEmpty()) {
+        try { layout_->setLayout(readLayout(saved)); }
+        catch (const std::exception&) {} // the default
+        layout_->forget();
+    }
+    drawIcons();
     loadFormats();
     showOptions();
-    showLists();
     showTitle();
     showPosition();
-    view_->setFocus();
+    playlist()->setFocus();
 }
 
 void MainWindow::closeEvent(QCloseEvent* e) {
     auto& s = c_->settings();
     s.setValue("window/geometry", saveGeometry());
     s.setValue("window/toolbars", saveState());
-    s.setValue("window/splitter", splitter_->saveState());
-    s.setValue("window/album_list", !albums_->isHidden());
+    s.setValue("layout", writeLayout(layout_->layout()));
     c_->stop();
     c_->save();
     QMainWindow::closeEvent(e);
+}
+
+void MainWindow::drawIcons() {
+    for (size_t i = 0; i < buttons_.size(); ++i) buttons_[i]->setIcon(icon(Symbol(i), palette().color(QPalette::ButtonText)));
+}
+void MainWindow::changeEvent(QEvent* e) {
+    if (e->type() == QEvent::PaletteChange) drawIcons();
+    QMainWindow::changeEvent(e);
 }
 
 void MainWindow::loadFormats() {
@@ -175,7 +200,7 @@ void MainWindow::makeMenus() {
             c_->addFiles({p}, list, 0);
         }
     });
-    add(file, "&Save playlist...", "Ctrl+S", &MainWindow::savePlaylist);
+    add(file, "&Save playlist...", "Ctrl+S", [this] { savePlaylist(c_, c_->active(), this); });
     file->addSeparator();
     add(file, "&Preferences", "Ctrl+P", [this] { showPreferences(); });
     file->addSeparator();
@@ -186,9 +211,9 @@ void MainWindow::makeMenus() {
     redo_ = add(edit, "&Redo", "Ctrl+Y", [this, active] { if (c_->lists().redo(active())) c_->edited(); });
     edit->addSeparator();
     add(edit, "&Clear", "", [this] { removeWhere([](auto&) { return true; }); });
-    add(edit, "Select &all", "Ctrl+A", [this] { view_->selectAll(); });
+    add(edit, "Select &all", "Ctrl+A", [this] { playlist()->selectAll(); });
     QMenu* selection = edit->addMenu("&Selection");
-    connect(selection, &QMenu::aboutToShow, this, [this, selection] { selection->clear(); view_->addTrackActions(selection); });
+    connect(selection, &QMenu::aboutToShow, this, [this, selection] { selection->clear(); playlist()->addTrackActions(selection); });
     QMenu* sort = edit->addMenu("S&ort");
     add(sort, "Sort by...", "", [this] {
         const QString format = QInputDialog::getText(this, "Sort by", "Pattern", QLineEdit::Normal, "%album artist%|%date%|%album%|%discnumber%|%tracknumber%");
@@ -211,9 +236,18 @@ void MainWindow::makeMenus() {
 
     QMenu* view = menuBar()->addMenu("&View");
     add(view, "&Console", "", &MainWindow::showConsole);
-    QAction* albums = add(view, "Show album list", "", [this] { albums_->setVisible(albums_->isHidden()); });
-    albums->setCheckable(true);
-    connect(view, &QMenu::aboutToShow, this, [this, albums] { albums->setChecked(!albums_->isHidden()); });
+    QMenu* layout = view->addMenu("&Layout");
+    editLayout_ = add(layout, "Enable layout editing mode", "", [this] {
+        layout_->setEditing(editLayout_->isChecked());
+        statusBar()->showMessage(layout_->editing() ? "Right-click anything to change the layout" : "", 8000);
+    });
+    editLayout_->setCheckable(true);
+    QAction* undoLayout = add(layout, "Undo layout change", "", [this] { layout_->undo(); });
+    connect(layout, &QMenu::aboutToShow, this, [this, undoLayout] { undoLayout->setEnabled(layout_->canUndo()); });
+    layout->addSeparator();
+    add(layout, "Quick setup...", "", &MainWindow::showQuickSetup);
+    add(layout, "Import layout...", "", &MainWindow::importLayout);
+    add(layout, "Export layout...", "", &MainWindow::exportLayout);
 
     QMenu* playback = menuBar()->addMenu("&Playback");
     add(playback, "&Stop", "", [this] { c_->stop(); });
@@ -238,6 +272,7 @@ void MainWindow::makeMenus() {
     connect(playback, &QMenu::aboutToShow, this, &MainWindow::showOptions);
 
     QMenu* library = menuBar()->addMenu("&Library");
+    add(library, "&Album list", "", &MainWindow::showAlbumList);
     add(library, "&Search", "", [this] { (new SearchDialog(c_, false, this))->show(); });
     add(library, "&Rescan folders", "", [this] { c_->rescan(); });
     add(library, "&Configure", "", [this] { showPreferences("Media Library"); });
@@ -258,23 +293,23 @@ void MainWindow::makeMenus() {
 
 void MainWindow::makeToolbar() {
     auto* buttons = new QToolBar("Playback buttons"), *orders = new QToolBar("Playback order"), *seek = new QToolBar("Seekbar"), *volume = new QToolBar("Volume");
-    const auto button = [&](const char* name, const char* theme, QStyle::StandardPixmap icon, auto action) {
-        QAction* a = buttons->addAction(QIcon::fromTheme(theme, style()->standardIcon(icon)), name);
-        a->setObjectName(QString("button_") + name);
+    const auto button = [&](const char* name, auto action) {
+        QAction* a = buttons->addAction(name);
+        buttons_.push_back(a);
         connect(a, &QAction::triggered, this, action);
     };
-    button("Stop", "media-playback-stop", QStyle::SP_MediaStop, [this] { c_->stop(); });
-    button("Play", "media-playback-start", QStyle::SP_MediaPlay, [this] { c_->play(); });
-    button("Pause", "media-playback-pause", QStyle::SP_MediaPause, [this] { if (c_->state() != Controller::State::Stopped) c_->playOrPause(); });
-    button("Previous", "media-skip-backward", QStyle::SP_MediaSkipBackward, [this] { c_->previous(); });
-    button("Next", "media-skip-forward", QStyle::SP_MediaSkipForward, [this] { c_->next(); });
-    button("Random", "media-playlist-shuffle", QStyle::SP_BrowserReload, [this] { c_->playRandom(); });
+    button("Stop", [this] { c_->stop(); });
+    button("Play", [this] { c_->play(); });
+    button("Pause", [this] { if (c_->state() != Controller::State::Stopped) c_->playOrPause(); });
+    button("Previous", [this] { c_->previous(); });
+    button("Next", [this] { c_->next(); });
+    button("Random", [this] { c_->playRandom(); });
 
     for (auto* name : kOrders) order_->addItem(name);
     order_->setObjectName("order");
     order_->setFocusPolicy(Qt::ClickFocus);
     orders->addWidget(order_);
-    connect(order_, &QComboBox::activated, this, [this](int i) { c_->setOrder(i); view_->setFocus(); });
+    connect(order_, &QComboBox::activated, this, [this](int i) { c_->setOrder(i); playlist()->setFocus(); });
 
     seek_->setObjectName("seek");
     seek_->setFocusPolicy(Qt::NoFocus);
@@ -310,24 +345,6 @@ void MainWindow::showOptions() {
     volume_->setToolTip(c_->volume() <= -100 ? "Volume: mute" : QString("Volume: %1 dB").arg(c_->volume(), 0, 'f', 2));
 }
 
-uint64_t MainWindow::tabList(int tab) const { return tabs_->tabData(tab).toULongLong(); }
-
-void MainWindow::showLists() {
-    const QSignalBlocker quiet(tabs_);
-    const auto& lists = c_->lists().all();
-    bool same = tabs_->count() == int(lists.size());
-    for (int i = 0; same && i < tabs_->count(); ++i) same = tabList(i) == lists[size_t(i)].id;
-    if (!same) { // while one is being dragged they stay the same
-        while (tabs_->count()) tabs_->removeTab(0);
-        for (auto& p : lists) tabs_->setTabData(tabs_->addTab(""), qulonglong(p.id));
-    }
-    for (int i = 0; i < tabs_->count(); ++i) {
-        const QString name = qt(lists[size_t(i)].name).replace('&', "&&");
-        if (tabs_->tabText(i) != name) tabs_->setTabText(i, name);
-        if (lists[size_t(i)].id == c_->active()) tabs_->setCurrentIndex(i);
-    }
-}
-
 void MainWindow::showTitle() {
     setWindowTitle(c_->track() ? qt(titleFormat_(*c_->track(), c_->extra())) + "  [" APP_NAME "]" : QString(APP_NAME));
     showPosition();
@@ -349,7 +366,7 @@ void MainWindow::showPreferences(const QString& page) {
     auto* d = new PreferencesDialog(c_, this);
     if (!page.isEmpty()) d->showPage(page);
     connect(d, &PreferencesDialog::displayChanged, this, [this] {
-        view_->model()->setColumns(loadColumns(c_->settings()));
+        for (auto* v : findChildren<TrackView*>()) if (v->model()->list()) v->model()->setColumns(loadColumns(c_->settings()));
         loadFormats();
         showOptions();
         showTitle();
@@ -369,52 +386,44 @@ void MainWindow::showConsole() {
     d->show();
 }
 
-void MainWindow::tabMenu(const QPoint& at) {
-    const int tab = tabs_->tabAt(at);
-    const uint64_t list = tab < 0 ? 0 : tabList(tab);
-    QMenu menu(this);
-    if (list) {
-        menu.addAction("Rename playlist", this, [this, list] { rename(list); });
-        menu.addAction("Remove playlist", this, [this, list] { removeList(list); });
+TrackView* MainWindow::playlist() const {
+    TrackView* first = nullptr;
+    for (auto* v : layout_->findChildren<TrackView*>("playlist")) {
+        if (v->hasFocus()) return v;
+        if (!first) first = v;
     }
-    menu.addAction("Add new playlist", this, [this] { const uint64_t n = c_->lists().create("New playlist"); c_->edited(); c_->setActive(n); });
-    menu.addAction("Restore removed playlist", this, [this] { if (const uint64_t n = c_->lists().restore()) { c_->edited(); c_->setActive(n); } });
-    if (list) menu.addAction("Save playlist...", this, [this, list] { c_->setActive(list); savePlaylist(); });
-    menu.exec(tabs_->mapToGlobal(at));
+    return first ? first : hidden_;
 }
 
-void MainWindow::rename(uint64_t list) {
-    const auto* p = c_->lists().find(list);
-    if (!p) return;
-    const QString name = QInputDialog::getText(this, "Rename playlist", "Name", QLineEdit::Normal, qt(p->name));
-    if (name.isEmpty() || !c_->lists().find(list)) return;
-    c_->lists().rename(list, std8(name));
-    c_->edited();
+void MainWindow::showAlbumList() {
+    auto* d = new QDialog(this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->setWindowTitle("Album List");
+    d->resize(380, 560);
+    (new QVBoxLayout(d))->addWidget(new AlbumList(c_));
+    d->show();
 }
 
-void MainWindow::removeList(uint64_t list) {
-    // The neighbour becomes active rather than the first.
-    const auto& all = c_->lists().all();
-    for (size_t i = 0; i < all.size(); ++i)
-        if (all[i].id == list && list == c_->active() && all.size() > 1) { c_->setActive(all[i + 1 < all.size() ? i + 1 : i - 1].id); break; }
-    c_->lists().remove(list);
-    c_->edited();
-}
+void MainWindow::showQuickSetup() { (new QuickSetup(c_, layout_, this))->show(); }
 
-void MainWindow::savePlaylist() {
-    const auto* p = c_->lists().find(c_->active());
-    QString path = QFileDialog::getSaveFileName(this, "Save playlist", qt(p->name) + ".m3u8", "Playlist (*.m3u8)");
+void MainWindow::importLayout() {
+    const QString path = QFileDialog::getOpenFileName(this, "Import layout", {}, "Layouts (*.json)");
     if (path.isEmpty()) return;
-    if (QFileInfo(path).suffix().isEmpty()) {
-        path += ".m3u8";
-        if (QFileInfo::exists(path) && QMessageBox::question(this, "Save playlist", path + " exists. Replace it?") != QMessageBox::Yes) return;
-    }
-    try { core::writePlaylistFile(std8(path), p->items); }
-    catch (const std::exception& e) { QMessageBox::warning(this, "Save playlist", qt(e.what())); }
+    QFile f(path);
+    try {
+        if (!f.open(QIODevice::ReadOnly)) throw std::runtime_error(std8(f.errorString()));
+        layout_->setLayout(readLayout(f.readAll()));
+    } catch (const std::exception& e) { QMessageBox::warning(this, "Import layout", qt(e.what())); }
+}
+void MainWindow::exportLayout() {
+    const QString path = QFileDialog::getSaveFileName(this, "Export layout", "layout.json", "Layouts (*.json)");
+    if (path.isEmpty()) return;
+    QSaveFile f(path); // replaces an old one only when complete
+    if (!f.open(QIODevice::WriteOnly) || f.write(writeLayout(layout_->layout())) < 0 || !f.commit()) QMessageBox::warning(this, "Export layout", f.errorString());
 }
 
 void MainWindow::sortBy(const std::string& format) {
-    auto which = view_->selection(); // two or more: only these
+    auto which = playlist()->selection(); // two or more: only these
     if (which.size() < 2) which.clear();
     if (c_->lists().sort(c_->active(), core::TitleFormat(format), false, which)) c_->edited();
 }

@@ -1,3 +1,4 @@
+#include "dialogs.h"
 #include "main_window.h"
 
 #include <QApplication>
@@ -13,8 +14,10 @@ int main(int argc, char** argv) {
     try {
         ui::Controller controller(library::Library::defaultPath(), library::PlaylistStore::defaultPath(),
                                   new QSettings(QSettings::IniFormat, QSettings::UserScope, APP_NAME, APP_NAME));
+        ui::applyColours(controller.settings().value("colours").toString());
         ui::MainWindow window(&controller);
         window.show();
+        if (!controller.settings().contains("layout")) window.showQuickSetup(); // the first start
         if (!controller.library().folders().empty()) controller.rescan();
         QStringList files;
         for (auto& a : QApplication::arguments().mid(1)) files.append(QFileInfo(a).absoluteFilePath());

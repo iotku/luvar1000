@@ -2,12 +2,20 @@
 #include "check.h"
 #include "ui/album_list.h"
 #include "ui/dialogs.h"
+#include "ui/layout.h"
 #include "ui/main_window.h"
+#include "ui/panels.h"
 #include "ui/playlist_view.h"
 
 #include <QApplication>
+#include <QContextMenuEvent>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QJsonArray>
+#include <QListWidget>
+#include <QMenu>
+#include <QPainter>
+#include <QSplitter>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenuBar>
@@ -30,6 +38,7 @@ template <class F> static bool until(F done, int milliseconds = 10000) {
     QElapsedTimer t;
     for (t.start(); t.elapsed() < milliseconds; QThread::msleep(2)) {
         QApplication::processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); // as a running program does
         if (done()) return true;
     }
     return false;
@@ -58,6 +67,8 @@ static QAction* action(MainWindow& w, const QString& menu, const QString& name) 
         if (m->text().remove('&') == menu) for (auto* a : m->menu()->actions()) if (a->text().remove('&') == name) return a;
     return nullptr;
 }
+
+static AlbumList* albums(MainWindow& w) { return w.layout()->findChild<AlbumList*>(); }
 
 static void menus(const char* file) {
     auto c = open();
@@ -165,14 +176,16 @@ static void playback() {
     c->seek(29.6);
     CHECK(until([&] { return c->state() == State::Stopped; }) && title() == "-");
 
-    // Changes while a track plays decide what follows it
-    c->playItem(c->active(), 0);
+    // Changes while a track plays decide what follows it, up to when that is decoded: 2 s before the end
+    c->addFiles({wav("d.wav", 3)}, c->active(), 3);
+    CHECK(until([&] { return count(*c) == 4; }));
+    c->playItem(c->active(), 3);
     CHECK(c->lists().enqueue(c->active(), 2));
     c->edited();
-    CHECK(until([&] { return title() != "a"; }) && title() == "c" && c->lists().queue().empty());
-    c->playItem(c->active(), 0);
+    CHECK(until([&] { return title() != "d"; }) && title() == "c" && c->lists().queue().empty());
+    c->playItem(c->active(), 3);
     c->setStopAfter(true);
-    CHECK(until([&] { return title() != "a"; }) && title() == "-" && c->state() == State::Stopped && !c->stopAfter());
+    CHECK(until([&] { return title() != "d"; }) && title() == "-" && c->state() == State::Stopped && !c->stopAfter());
     c->setOrder(2); // repeat track
     heard.clear();
     c->playItem(c->active(), 0);
@@ -203,12 +216,12 @@ static void media() {
     c->library().addFolder(path("music"));
     c->watchFolders();
     c->rescan();
-    QTreeWidget* tree = w.albums()->tree();
+    QTreeWidget* tree = albums(w)->tree();
     CHECK(until([&] { return tree->topLevelItemCount() == 1; }) && tree->topLevelItem(0)->text(0) == "music (2)");
     tree->topLevelItem(0)->setExpanded(true);
     CHECK(tree->topLevelItem(0)->childCount() == 2);
     tree->topLevelItem(0)->setSelected(true);
-    w.albums()->sendToCurrent();
+    albums(w)->sendToCurrent();
     CHECK(count(*c) == 2);
 
     // A new file is noticed, and the tree stays open
@@ -234,6 +247,156 @@ static void media() {
     CHECK(p.findChild<QTableWidget*>("columns")->rowCount() == 5);
 }
 
+static QString shape(const QJsonObject& o) { // such as horizontal(album_list,playlist)
+    QStringList inside;
+    for (auto c : o["children"].toArray()) inside.append(shape(c.toObject()));
+    return o["type"].toString() + (inside.isEmpty() ? "" : "(" + inside.join(',') + ")");
+}
+
+static void layout() {
+    QByteArray saved;
+    {
+        auto c = open();
+        MainWindow w(c.get());
+        w.show();
+        LayoutView* l = w.layout();
+        const auto now = [&] { return shape(l->layout()); };
+        CHECK(now() == "horizontal(album_list,playlist_tabs(playlist))" && !l->canUndo());
+        l->replace({0}, "vertical"); // the album list goes into it
+        CHECK(now() == "horizontal(vertical(album_list,empty),playlist_tabs(playlist))");
+        l->replace({0, 1}, "artwork");
+        l->add({0}, "properties");
+        CHECK(now() == "horizontal(vertical(album_list,artwork,properties),playlist_tabs(playlist))");
+        l->move({0, 2}, -1);
+        l->move({0, 0}, -1); // nowhere to go
+        CHECK(now() == "horizontal(vertical(album_list,properties,artwork),playlist_tabs(playlist))");
+        l->replace({0}, "tabs"); // other container, same contents
+        l->renameTab({0, 1}, "About & more");
+        CHECK(now() == "horizontal(tabs(album_list,properties,artwork),playlist_tabs(playlist))");
+        CHECK(l->findChild<QTabWidget*>()->tabText(1) == "About && more" && l->findChild<QTabWidget*>()->tabText(0) == "Album list");
+        l->remove({0, 0});
+        l->remove({0, 1});
+        CHECK(now() == "horizontal(tabs(properties),playlist_tabs(playlist))" && l->findChild<QTabWidget*>()->tabText(0) == "About && more");
+        l->remove({0}); // a splitter with one part left goes away
+        CHECK(now() == "playlist_tabs(playlist)");
+        CHECK(l->undo() && now() == "horizontal(tabs(properties),playlist_tabs(playlist))");
+        l->remove({});
+        CHECK(now() == "empty");
+
+        // The menus work without a playlist view too
+        c->addFiles({wav("a.wav", 1)}, c->active(), 0);
+        CHECK(until([&] { return count(*c) == 1; }) && w.playlist()->model()->rowCount() == 1);
+        action(w, "Edit", "Select all")->trigger();
+        CHECK(w.playlist()->selection().size() == 1);
+
+        // Editing mode: clicks go to the layout and not to the panels
+        l->setLayout(presets()[0].layout);
+        QApplication::processEvents();
+        QWidget* list = w.playlist()->viewport();
+        const auto click = [&] {
+            const QPointF at(20, 5);
+            QMouseEvent press(QEvent::MouseButtonPress, at, list->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent release(QEvent::MouseButtonRelease, at, list->mapToGlobal(at), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(list, &press);
+            QApplication::sendEvent(list, &release);
+            return w.playlist()->selection().size();
+        };
+        l->setEditing(true);
+        w.playlist()->clearSelection();
+        CHECK(click() == 0);
+        QMenu menu;
+        CHECK(l->at(list) == (LayoutView::Path{1, 0}));
+        l->fillMenu(&menu, l->at(list));
+        CHECK(menu.actions()[0]->text() == "Playlist view");
+        // One opened with the mouse, choosing "Remove" from it
+        QTimer::singleShot(300, [] {
+            auto* open = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            CHECK(open);
+            for (auto* a : open->actions()) if (a->text() == "Remove") { a->trigger(); open->close(); return; }
+            CHECK(false);
+        });
+        QContextMenuEvent right(QContextMenuEvent::Mouse, {20, 5}, list->mapToGlobal(QPoint(20, 5)));
+        QApplication::sendEvent(list, &right);
+        CHECK(until([&] { return now() == "horizontal(album_list,playlist_tabs(empty))"; }));
+        l->undo();
+        l->setEditing(false);
+        QApplication::processEvents();
+        list = w.playlist()->viewport();
+        CHECK(click() == 1);
+
+        // Quick setup: cancelling brings everything back
+        auto* q = new QuickSetup(c.get(), l, &w);
+        q->show();
+        const QString before = now();
+        for (int i = 0; i < int(presets().size()); ++i) {
+            q->findChild<QListWidget*>("layouts")->setCurrentRow(i);
+            QApplication::processEvents();
+            CHECK(now() == shape(presets()[size_t(i)].layout));
+        }
+        q->findChild<QListWidget*>("colours")->setCurrentRow(2);
+        CHECK(QApplication::palette().color(QPalette::Base) == QColor("#181818"));
+        q->reject();
+        CHECK(now() == before && QApplication::palette().color(QPalette::Base) != QColor("#181818"));
+
+        l->findChild<QSplitter*>()->setSizes({400, 700});
+        QApplication::processEvents();
+        saved = writeLayout(l->layout());
+        w.close();
+    }
+    auto c = open(); // after a restart
+    MainWindow w(c.get());
+    w.show();
+    QApplication::processEvents();
+    CHECK(shape(w.layout()->layout()) == "horizontal(album_list,playlist_tabs(playlist))" && !w.layout()->canUndo());
+    CHECK(std::abs(w.layout()->findChild<QSplitter*>()->sizes()[0] - readLayout(saved)["sizes"].toArray().at(0).toInt()) < 5);
+
+    // Damaged and foreign files
+    for (auto* bad : {"", "[]", "{", "{\"version\":1}", "{\"version\":2,\"layout\":{}}"}) CHECK_THROWS(readLayout(bad), std::runtime_error);
+    const auto shapeOf = [](const char* text) { return shape(readLayout(QByteArray("{\"version\":1,\"layout\":") + text + "}")); };
+    CHECK(shapeOf("{}") == "empty" && shapeOf("{\"type\":\"tabs\"}") == "tabs(empty)" && shapeOf("{\"type\":\"horizontal\",\"children\":[1,{\"type\":\"playlist\"}],\"sizes\":[5]}") == "horizontal(empty,playlist)");
+    QJsonObject deep{{"type", "playlist"}};
+    for (int i = 0; i < 500; ++i) deep = QJsonObject{{"type", "tabs"}, {"children", QJsonArray{deep}}};
+    w.layout()->setLayout(deep);
+    CHECK(shape(w.layout()->layout()).endsWith("empty" + QString(25, ')')));
+    const QJsonObject foreign{{"type", "spectrum"}, {"bands", 80}};
+    w.layout()->setLayout(foreign);
+    CHECK(w.layout()->layout() == foreign); // kept for a version that knows it
+}
+
+static void panels() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    w.layout()->setLayout(presets()[4].layout); // everything
+    CHECK(QDir(g_dir->path()).mkpath("art"));
+    const QString a = wav("a.wav", 30), b = wav("art/b.wav", 1);
+    QImage red(40, 30, QImage::Format_RGB32);
+    red.fill(Qt::red);
+    CHECK(red.save(qt(path("art/Cover.PNG"))));
+    c->addFiles({a, b}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 2; }));
+    auto* art = w.layout()->findChild<ArtworkPanel*>();
+    auto* info = w.layout()->findChild<PropertiesPanel*>();
+    const auto value = [&](const QString& name) { for (int i = 0; i < info->rowCount(); ++i) if (info->item(i, 0)->text() == name) return info->item(i, 1)->text(); return QString(); };
+    w.playlist()->setCurrentIndex(w.playlist()->model()->index(1, 0));
+    CHECK(until([&] { return art->image().size() == QSize(40, 30) && value("File name") == "b.wav"; }));
+    w.playlist()->selectAll();
+    CHECK(until([&] { return value("Tracks") == "2"; }));
+    c->playItem(c->active(), 0); // has no picture, and playing goes before the selection
+    CHECK(until([&] { return art->image().isNull(); }));
+    c->stop();
+
+    w.layout()->setLayout(presets()[3].layout); // with the playlist manager
+    auto* lists = w.layout()->findChild<PlaylistManager*>();
+    const uint64_t other = c->lists().create("Other");
+    c->edited();
+    CHECK(lists->count() == 2 && lists->item(0)->text() == "Default (2)" && lists->item(1)->text() == "Other (0)");
+    lists->setCurrentRow(1);
+    CHECK(c->active() == other && w.playlist()->model()->rowCount() == 0);
+    CHECK(lists->model()->moveRow({}, 1, {}, 0));
+    CHECK(until([&] { return c->lists().all()[0].id == other; }) && lists->item(0)->text() == "Other (0)" && c->active() == other);
+}
+
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     CHECK(argc >= 3);
@@ -244,6 +407,8 @@ int main(int argc, char** argv) {
     else if (t == "playlists") playlists();
     else if (t == "playback") playback();
     else if (t == "library") media();
+    else if (t == "layout") layout();
+    else if (t == "panels") panels();
     else if (t == "picture") { // of a filled window: ui-test picture OUT FILE...
         auto c = open();
         MainWindow w(c.get());
@@ -255,8 +420,18 @@ int main(int argc, char** argv) {
         c->rescan();
         CHECK(until([&] { return count(*c) > 0 && !c->library().tracks()->empty() && !c->scanning(); }));
         c->playItem(c->active(), 1);
+        w.layout()->setLayout(presets()[4].layout);
         until([] { return false; }, 1500);
         CHECK(w.grab().save(QString(argv[2]) + "/window.png"));
+        applyColours("dark");
+        w.layout()->setLayout(presets()[3].layout);
+        until([] { return false; }, 500);
+        CHECK(w.grab().save(QString(argv[2]) + "/dark.png"));
+        applyColours("");
+        QuickSetup q(c.get(), w.layout(), &w);
+        q.setAttribute(Qt::WA_DeleteOnClose, false);
+        q.show();
+        CHECK(q.grab().save(QString(argv[2]) + "/setup.png"));
         PropertiesDialog d(c.get(), {c->track()}, &w);
         d.setAttribute(Qt::WA_DeleteOnClose, false);
         d.show();
@@ -291,8 +466,8 @@ int main(int argc, char** argv) {
         lap("scan");
         emit c->libraryChanged();
         lap("album list");
-        w.albums()->tree()->selectAll();
-        w.albums()->sendToCurrent();
+        albums(w)->tree()->selectAll();
+        albums(w)->sendToCurrent();
         lap("send everything to the playlist");
         QApplication::processEvents();
         lap("draw");

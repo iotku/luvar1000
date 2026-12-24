@@ -182,6 +182,11 @@ TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent) : Q
         last = i;
         if (c_->lists().sort(model_->list(), core::TitleFormat(std8(model_->columns()[size_t(i)].format)), descending)) c_->edited();
     });
+    // Panels that show the selection need not follow every step of a fast change.
+    selected_.setSingleShot(true);
+    selected_.setInterval(50);
+    connect(selectionModel(), &QItemSelectionModel::selectionChanged, &selected_, qOverload<>(&QTimer::start));
+    connect(&selected_, &QTimer::timeout, this, [this] { if (auto t = selectedTracks(); !t.empty() || hasFocus()) c_->setSelection(std::move(t)); });
     connect(this, &QTreeView::doubleClicked, this, &TrackView::activate);
     connect(c_, &Controller::trackChanged, model_, &TrackModel::refresh);
     connect(c_, &Controller::stateChanged, model_, &TrackModel::refresh);
@@ -216,6 +221,7 @@ void TrackView::reload() {
         if (from >= 0 && (!chosen || r + 1 == model_->rowCount())) { again.select(model_->index(from, 0), model_->index(chosen ? r : r - 1, model_->columnCount() - 1)); from = -1; }
         if (id == current) selectionModel()->setCurrentIndex(model_->index(r, 0), QItemSelectionModel::NoUpdate);
     }
+    selected_.start(); // the tracks may be new, or gone
     selectionModel()->select(again, QItemSelectionModel::Select);
     if (first < model_->rowCount()) scrollTo(model_->index(first, 0), PositionAtTop);
 }

@@ -7,7 +7,7 @@
 Needs ffmpeg, arecord and access to the sound devices. The optional arguments test DSD as DoP:
 RAW holds the expected stereo DSD bytes, interleaved, most significant bit first.
 """
-import fcntl, os, pty, random, struct, subprocess, sys, tempfile, termios, time
+import array, fcntl, math, os, pty, random, struct, subprocess, sys, tempfile, termios, time
 
 # The card has 8 separate cables. Name one, as the sound server may briefly hold the first at either
 # end after a test, and then the player and the recorder would be given different ones.
@@ -36,12 +36,13 @@ def capture(rate, args, keys=()):
     """Returns the captured audio and what the player printed. keys: (seconds, key) pairs."""
     out, log = tempfile.TemporaryFile(), tempfile.TemporaryFile()
     recorder = subprocess.Popen(["arecord", "-D", CAPTURE, "-f", "S32_LE", "-r", str(rate), "-c", "2", "-t", "raw"], stdout=out, stderr=log)
+    capture.recording = time.time()
     time.sleep(0.3)
     master, slave = pty.openpty()
     # The player only reads keys from a terminal it is in the foreground of.
     p = subprocess.Popen([player, "-d", PLAY, *args], stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          preexec_fn=lambda: (os.setsid(), fcntl.ioctl(0, termios.TIOCSCTTY, 0)))
-    begin = time.time()
+    begin = capture.begin = time.time()
     for at, key in keys:
         time.sleep(max(0, begin + at - time.time()))
         os.write(master, key)
@@ -83,6 +84,22 @@ def difference(source, got, rate):
     return text + "; the rest never appears"
 
 
+def volume_change():
+    """Seconds from pressing a key to hearing the volume change, and whether nothing was lost by it."""
+    source = array.array("i", (int(0.8 * 2**31 * math.sin(i / 20)) & ~0xFFFF for i in range(44100 * 3) for _ in (0, 1)))
+    encode(f"{d}/sine.flac", source.tobytes(), 44100, 16)
+    pressed = 2.0
+    got, text = capture(44100, [f"{d}/sine.flac"], [(pressed, b"-")])
+    start = got.find(source.tobytes()[8:808]) // 8 - 1
+    out = array.array("i", got[:len(got) // 8 * 8])
+    gain, same = 10 ** (-3 / 20), 0
+    while out[2 * (start + same)] == source[2 * same]:
+        same += 1
+    rest = range(same + 2000, 44100 * 3 - 10)
+    aligned = all(abs(out[2 * (start + i)] - source[2 * i] * gain) < 4 * 65536 for i in rest)
+    return (start + same) / 44100 - (capture.begin - capture.recording + pressed), aligned and start > 0
+
+
 def report(name, ok, detail=""):
     global failed
     failed |= not ok
@@ -121,6 +138,9 @@ with tempfile.TemporaryDirectory() as d:
 
     got, text = capture(44100, [files[0], "--gain", "-6"])
     report("a volume change is reported", source[:800] not in got and "not bit-perfect: volume" in text)
+
+    late, aligned = volume_change()
+    report("a volume change is heard at once, and loses nothing", aligned and late < 0.2, f"(after {late * 1000:.0f} ms)")
 
     # The recorder already holds the card at 2 channels, and in the next test at another rate.
     mono = noise(1, 44100, 16, 9)[:44100 * 4]

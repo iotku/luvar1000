@@ -1,0 +1,76 @@
+// What fills the main window: panels in splitters and tabs, which the user can rearrange.
+//
+// A layout is JSON, one object per element: {"type": "horizontal", "children": [...], "sizes": [...]}.
+// See docs/interface.md.
+#pragma once
+#include "controller.h"
+
+#include <QJsonObject>
+#include <QPointer>
+#include <QWidget>
+
+#include <map>
+
+class QMenu;
+
+namespace lv::ui {
+
+struct Preset { QString name; QJsonObject layout; };
+const std::vector<Preset>& presets(); // the first is the default
+
+class LayoutView : public QWidget {
+    Q_OBJECT
+
+public:
+    using Path = std::vector<int>; // an element: its place in the outermost one, then in that, and so on
+
+    explicit LayoutView(Controller* controller, QWidget* parent = nullptr);
+    ~LayoutView() override;
+    QJsonObject layout() const;             // as it is now, with the sizes
+    void setLayout(const QJsonObject& root); // anything unusable in it becomes an empty or labelled place
+    bool editing() const { return editing_; }
+    void setEditing(bool on);
+
+    // Edits. All can be undone.
+    void replace(const Path& at, const QString& type); // a container takes in what was there
+    void paste(const Path& at, const QJsonObject& element);
+    void add(const Path& container, const QString& type);
+    void remove(const Path& at);
+    void move(const Path& at, int by);
+    void renameTab(const Path& at, const QString& title);
+    bool undo();
+    void forget() { undo_.clear(); } // starts anew
+    bool canUndo() const { return !undo_.empty(); }
+
+    QJsonObject element(const Path& at) const;
+    Path at(QWidget* widget) const; // the innermost element around it
+    void fillMenu(QMenu* menu, const Path& at);
+
+signals:
+    void rebuilt(); // all panels are new
+
+protected:
+    bool eventFilter(QObject* object, QEvent* event) override;
+
+private:
+    QWidget* build(const QJsonObject& node, const Path& path);
+    QJsonObject capture(const QJsonObject& node, const Path& path) const;
+    void change(const Path& at, const std::function<QJsonObject(QJsonObject)>& how);
+    void rebuild();
+    void outline(QWidget* element);
+
+    Controller* c_;
+    QJsonObject root_;
+    std::map<Path, QWidget*> widgets_;
+    std::vector<QJsonObject> undo_;
+    QJsonObject copied_;
+    QWidget* content_ = nullptr;
+    std::vector<QPointer<QWidget>> old_; // replaced, but perhaps still handling an event
+    QWidget* outline_ = nullptr;
+    bool editing_ = false;
+};
+
+QByteArray writeLayout(const QJsonObject& root);
+QJsonObject readLayout(const QByteArray& text); // throws std::runtime_error
+
+} // namespace lv::ui

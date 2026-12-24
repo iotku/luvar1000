@@ -5,6 +5,7 @@
 #include <alsa/asoundlib.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -66,6 +67,12 @@ class AlsaOutput : public Output {
     Quantiser quantiser_;
     std::vector<int32_t> integers_;
     std::vector<uint8_t> bytes_;
+    std::atomic<double> gain_{1};     // wanted
+    double level_ = 1, target_ = 1;   // applied, and where it is heading
+    size_t ramp_ = 0;                 // frames until it is there
+    std::vector<double> history_;     // what the device may still hold, unscaled, to do it again
+    uint32_t historyBits_ = 0;
+    size_t size_ = 0;                 // of the device's buffer, in frames
     Block last_; // final frame written, to continue DoP markers
 
     void check(long code, const std::string& what) const {
@@ -209,12 +216,19 @@ public:
     }
 
 private:
+    void forget() { // nothing is queued, so the volume can change at once
+        history_.clear();
+        historyBits_ = 1;
+        level_ = target_ = gain_;
+        ramp_ = 0;
+    }
     void configure(const Format& f, bool wait) {
         close();
         openDevice();
         format_ = f;
         encoding_ = nullptr;
         last_ = {};
+        forget();
 
         snd_pcm_hw_params_t* hw;
         snd_pcm_hw_params_alloca(&hw);
@@ -229,7 +243,8 @@ private:
             if (snd_pcm_hw_params_set_format(pcm_, hw, e.format) >= 0) { encoding_ = &e; break; }
         }
         if (!encoding_) throw Error(device_ + ": no suitable sample format" + (f.dop ? " for DSD" : ""));
-        unsigned buffer = 400000, period = 50000; // microseconds
+        // Microseconds. Through a server the volume cannot reach what is queued, so that is less.
+        unsigned buffer = direct() ? 400000 : 200000, period = direct() ? 50000 : 25000;
         check(snd_pcm_hw_params_set_buffer_time_near(pcm_, hw, &buffer, nullptr), "cannot set the buffer size");
         check(snd_pcm_hw_params_set_period_time_near(pcm_, hw, &period, nullptr), "cannot set the period size");
         check(snd_pcm_hw_params(pcm_, hw), "refused the settings");
@@ -244,6 +259,7 @@ private:
         }
         snd_pcm_uframes_t size = 0;
         check(snd_pcm_get_params(pcm_, &size, &period_), "cannot read the settings");
+        size_ = size;
         canPause_ = snd_pcm_hw_params_can_pause(hw) == 1;
 
         snd_pcm_sw_params_t* sw;
@@ -254,9 +270,47 @@ private:
         findChannelOrder();
     }
 
-public:
-    void write(const Block& block) override {
+    void sendScaled(Block block) {
+        if (level_ != 1 || ramp_) {
+            for (size_t i = 0; i < block.samples.size(); i += format_.channels) {
+                if (ramp_) level_ = --ramp_ ? level_ + (target_ - level_) / double(ramp_ + 1) : target_;
+                for (uint32_t c = 0; c < format_.channels; ++c) block.samples[i + c] *= level_;
+            }
+            block.format.bits = 0;
+        }
         send(block);
+    }
+
+    // Takes back what is queued, except for the next moment, and sends it again at the new level.
+    void changeLevel(double to) {
+        target_ = to;
+        ramp_ = std::max<size_t>(1, format_.rate / 50);
+        if (!direct()) return; // sound servers may have passed it on already
+        const size_t frames = history_.size() / format_.channels;
+        const auto queued = snd_pcm_rewindable(pcm_);
+        const auto keep = snd_pcm_state(pcm_) == SND_PCM_STATE_RUNNING ? snd_pcm_sframes_t(format_.rate / 25) : 0;
+        if (queued <= keep || !frames) return;
+        const auto back = snd_pcm_rewind(pcm_, std::min(snd_pcm_uframes_t(queued - keep), snd_pcm_uframes_t(frames)));
+        if (back <= 0) return;
+        Block again;
+        again.format = format_;
+        again.format.bits = historyBits_;
+        again.samples.assign(history_.end() - long(size_t(back) * format_.channels), history_.end());
+        sendScaled(std::move(again));
+    }
+
+public:
+    bool setGain(double factor) override { gain_ = factor; return true; }
+
+    void write(const Block& block) override {
+        if (block.format.dop) send(block);
+        else {
+            if (const double wanted = gain_; wanted != target_) changeLevel(wanted);
+            sendScaled(block);
+            history_.insert(history_.end(), block.samples.begin(), block.samples.end());
+            historyBits_ = historyBits_ && block.format.bits ? std::max(historyBits_, block.format.bits) : 0;
+            if (const size_t most = size_ * format_.channels; history_.size() > 2 * most) history_.erase(history_.begin(), history_.end() - long(most));
+        }
         last_.format = block.format;
         last_.samples.assign(block.samples.end() - long(format_.channels), block.samples.end());
     }
@@ -281,6 +335,7 @@ public:
         snd_pcm_drop(pcm_);
         snd_pcm_prepare(pcm_);
         last_ = {};
+        forget();
     }
     bool pause(bool on) override {
         if (!pcm_ || !canPause_) return false;
