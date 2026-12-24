@@ -1,0 +1,387 @@
+#include "file_dialogs.h"
+#include "convert/batch.h"
+
+#include <QCheckBox>
+#include <QCloseEvent>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QHeaderView>
+#include <QInputDialog>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QTreeWidget>
+#include <QVBoxLayout>
+
+namespace lv::ui {
+
+namespace {
+constexpr char kPattern[] = "%album artist%/[%date% - ]%album%/[%discnumber%-]%tracknumber%. %title%", kName[] = "[%tracknumber%. ][%artist% - ]%title%";
+
+QString formatName(const std::string& f) {
+    static const std::map<std::string, const char*> names{{"flac", "FLAC"}, {"alac", "Apple Lossless"}, {"wavpack", "WavPack"}, {"wav", "WAV"}, {"mp3", "MP3"}, {"opus", "Opus"}, {"vorbis", "Ogg Vorbis"}, {"aac", "AAC"}};
+    const auto i = names.find(f);
+    return i == names.end() ? qt(f) : i->second;
+}
+QHBoxLayout* folderRow(QLineEdit* edit, QWidget* parent) {
+    auto* row = new QHBoxLayout;
+    auto* choose = new QPushButton("...");
+    choose->setFixedWidth(32);
+    row->addWidget(edit, 1);
+    row->addWidget(choose);
+    QObject::connect(choose, &QPushButton::clicked, parent, [edit, parent] {
+        if (const QString f = QFileDialog::getExistingDirectory(parent, "Destination", edit->text()); !f.isEmpty()) edit->setText(f);
+    });
+    return row;
+}
+std::vector<core::Track> copies(const Tracks& tracks) {
+    std::vector<core::Track> out;
+    for (auto& t : tracks) out.push_back(*t);
+    return out;
+}
+QJsonObject readObject(Controller* c, const char* key) { return QJsonDocument::fromJson(c->settings().value(key).toByteArray()).object(); }
+void writeObject(Controller* c, const char* key, const QJsonObject& o) { c->settings().setValue(key, QJsonDocument(o).toJson(QJsonDocument::Compact)); }
+} // namespace
+
+// Progress
+
+ProgressDialog::ProgressDialog(const QString& title, QWidget* parent)
+    : QDialog(parent), bar_(new QProgressBar), now_(new QLabel), problems_(new QPlainTextEdit), button_(new QPushButton("Cancel")) {
+    setAttribute(Qt::WA_DeleteOnClose);
+    setWindowTitle(title);
+    resize(560, 120);
+    bar_->setRange(0, 0);
+    now_->setTextFormat(Qt::PlainText);
+    now_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred); // long names do not widen the window
+    problems_->setReadOnly(true);
+    problems_->hide();
+    auto* layout = new QVBoxLayout(this);
+    layout->addWidget(now_);
+    layout->addWidget(bar_);
+    layout->addWidget(problems_, 1);
+    layout->addWidget(button_, 0, Qt::AlignRight);
+    connect(button_, &QPushButton::clicked, this, [this] {
+        if (finished_) { close(); return; }
+        cancel_ = true;
+        button_->setEnabled(false);
+        now_->setText("Stopping...");
+    });
+}
+ProgressDialog::~ProgressDialog() {
+    cancel_ = true;
+    if (thread_.joinable()) thread_.join();
+    if (!finished_ && after_) after_(); // what was done has been done
+}
+void ProgressDialog::run(std::function<void()> work, std::function<void()> finished) {
+    after_ = std::move(finished);
+    thread_ = std::thread([this, work = std::move(work)] {
+        try { work(); }
+        catch (const std::exception& e) { problem(qt(e.what())); }
+        QMetaObject::invokeMethod(this, [this] {
+            finished_ = true;
+            thread_.join();
+            if (after_) std::exchange(after_, {})();
+            button_->setText("Close");
+            button_->setEnabled(true);
+            now_->setText(cancel_ ? "Cancelled" : problems_->toPlainText().isEmpty() ? "Done" : "Done, with problems");
+            bar_->setRange(0, 1);
+            bar_->setValue(1);
+        });
+    });
+}
+void ProgressDialog::step(size_t done, size_t total, const QString& text) {
+    QMetaObject::invokeMethod(this, [this, done, total, text] {
+        bar_->setRange(0, int(total));
+        bar_->setValue(int(done));
+        if (!cancel_) now_->setText(text);
+    });
+}
+void ProgressDialog::problem(const QString& text) {
+    QMetaObject::invokeMethod(this, [this, text] {
+        if (problems_->isHidden()) { problems_->show(); resize(width(), std::max(height(), 280)); }
+        problems_->appendPlainText(text);
+    });
+}
+QString ProgressDialog::problems() const { return problems_->toPlainText(); }
+
+// Converter
+
+ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget* parent)
+    : QDialog(parent), c_(controller), tracks_(std::move(tracks)), presets_(new QListWidget), format_(new QComboBox), bits_(new QComboBox), replayGain_(new QComboBox),
+      bitrate_(new QSpinBox), folder_(new QLineEdit), pattern_(new QLineEdit), portable_(new QCheckBox("Only characters that Windows allows")),
+      dsps_(new QCheckBox("Apply the active DSPs")), overwrite_(new QCheckBox("Replace existing files")), example_(new QLabel), bitsLabel_(new QLabel("Bits per sample")), bitrateLabel_(new QLabel("Bitrate")) {
+    setAttribute(Qt::WA_DeleteOnClose);
+    setObjectName("converter");
+    setWindowTitle("Converter setup");
+    resize(720, 440);
+    for (auto& f : convert::formats()) format_->addItem(formatName(f.name), f.name);
+    format_->setObjectName("format");
+    bits_->addItem("As the source", 0);
+    for (const int b : {16, 24, 32}) bits_->addItem(QString::number(b), b);
+    bitrate_->setRange(0, 512);
+    bitrate_->setSpecialValueText("Best choice of the format");
+    bitrate_->setSuffix(" kbit/s");
+    folder_->setPlaceholderText("beside each file");
+    folder_->setObjectName("folder");
+    pattern_->setPlaceholderText("name of the source");
+    replayGain_->addItems({"None", "Track gain", "Album gain"});
+    example_->setTextFormat(Qt::PlainText);
+    example_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+
+    auto* form = new QFormLayout;
+    form->addRow("Output format", format_);
+    form->addRow(bitsLabel_, bits_);
+    form->addRow(bitrateLabel_, bitrate_);
+    form->addRow("Destination", folderRow(folder_, this));
+    form->addRow("Name pattern", pattern_);
+    form->addRow("", example_);
+    form->addRow("", portable_);
+    form->addRow("", overwrite_);
+    form->addRow("ReplayGain", replayGain_);
+    form->addRow("", dsps_);
+
+    auto *load = new QPushButton("Load"), *save = new QPushButton("Save..."), *remove = new QPushButton("Delete");
+    auto* row = new QHBoxLayout;
+    for (auto* b : {load, save, remove}) { b->setAutoDefault(false); row->addWidget(b); } // Enter converts
+    auto* left = new QVBoxLayout;
+    left->addWidget(new QLabel("Saved presets"));
+    left->addWidget(presets_, 1);
+    left->addLayout(row);
+    auto* columns = new QHBoxLayout;
+    columns->addLayout(left, 1);
+    columns->addLayout(form, 2);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+    auto* go = buttons->addButton("Convert", QDialogButtonBox::AcceptRole);
+    go->setDefault(true);
+    auto* all = new QVBoxLayout(this);
+    all->addLayout(columns, 1);
+    all->addWidget(buttons);
+
+    presets_->addItems(readObject(c_, "converter/presets").keys());
+    const auto open = [this] { if (auto* i = presets_->currentItem()) show(readObject(c_, "converter/presets")[i->text()].toObject()); };
+    connect(load, &QPushButton::clicked, this, open);
+    connect(presets_, &QListWidget::itemDoubleClicked, this, open);
+    connect(save, &QPushButton::clicked, this, &ConverterDialog::savePreset);
+    connect(remove, &QPushButton::clicked, this, [this] {
+        auto* i = presets_->currentItem();
+        if (!i) return;
+        auto o = readObject(c_, "converter/presets");
+        o.remove(i->text());
+        writeObject(c_, "converter/presets", o);
+        delete i;
+    });
+    connect(format_, &QComboBox::currentIndexChanged, this, [this] {
+        const bool lossless = convert::formatInfo(std8(format_->currentData().toString())).lossless;
+        for (auto* w : std::initializer_list<QWidget*>{bits_, bitsLabel_}) w->setVisible(lossless);
+        for (auto* w : std::initializer_list<QWidget*>{bitrate_, bitrateLabel_}) w->setVisible(!lossless);
+        showExample();
+    });
+    connect(portable_, &QCheckBox::toggled, this, &ConverterDialog::showExample);
+    for (auto* e : {folder_, pattern_}) connect(e, &QLineEdit::textChanged, this, &ConverterDialog::showExample);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, this, [this] {
+        const QJsonObject o = current();
+        writeObject(c_, "converter/last", o);
+        if (convertTracks(c_, tracks_, o, parentWidget())) accept();
+    });
+    const QJsonObject last = readObject(c_, "converter/last");
+    show(last.isEmpty() ? QJsonObject{{"format", "flac"}, {"pattern", kPattern}, {"folder", QDir::homePath() + "/Converted"}} : last);
+    emit format_->currentIndexChanged(format_->currentIndex());
+}
+
+QJsonObject ConverterDialog::current() const {
+    return {{"format", format_->currentData().toString()}, {"bits", bits_->currentData().toInt()}, {"bitrate", bitrate_->value()},
+            {"folder", folder_->text().trimmed()}, {"pattern", pattern_->text().trimmed()}, {"portable", portable_->isChecked()},
+            {"replaygain", replayGain_->currentIndex()}, {"dsps", dsps_->isChecked()}, {"overwrite", overwrite_->isChecked()}};
+}
+void ConverterDialog::show(const QJsonObject& o) {
+    format_->setCurrentIndex(std::max(0, format_->findData(o["format"].toString())));
+    bits_->setCurrentIndex(std::max(0, bits_->findData(o["bits"].toInt())));
+    bitrate_->setValue(o["bitrate"].toInt());
+    folder_->setText(o["folder"].toString());
+    pattern_->setText(o["pattern"].toString());
+    portable_->setChecked(o["portable"].toBool());
+    replayGain_->setCurrentIndex(std::clamp(o["replaygain"].toInt(), 0, 2));
+    dsps_->setChecked(o["dsps"].toBool());
+    overwrite_->setChecked(o["overwrite"].toBool());
+}
+void ConverterDialog::showExample() {
+    if (tracks_.empty()) return;
+    try {
+        example_->setText(qt(convert::plan({*tracks_[0]}, std8(folder_->text().trimmed()), std8(pattern_->text().trimmed()), std8(format_->currentData().toString()), portable_->isChecked())[0].out));
+    } catch (const std::exception& e) { example_->setText(qt(e.what())); }
+    example_->setToolTip(example_->text());
+}
+void ConverterDialog::savePreset() {
+    const auto* i = presets_->currentItem();
+    const QString name = QInputDialog::getText(this, "Save preset", "Name", QLineEdit::Normal, i ? i->text() : format_->currentText()).trimmed();
+    if (name.isEmpty()) return;
+    auto o = readObject(c_, "converter/presets");
+    o[name] = current();
+    writeObject(c_, "converter/presets", o);
+    presets_->clear();
+    presets_->addItems(o.keys());
+}
+
+ProgressDialog* convertTracks(Controller* c, const Tracks& tracks, const QJsonObject& o, QWidget* parent) {
+    convert::Settings s;
+    s.encoding.format = std8(o["format"].toString("flac"));
+    std::vector<convert::Job> jobs;
+    try {
+        if (convert::formatInfo(s.encoding.format).lossless) s.encoding.bits = uint32_t(std::max(0, o["bits"].toInt()));
+        else s.encoding.bitrate = o["bitrate"].toInt();
+        jobs = convert::plan(copies(tracks), std8(o["folder"].toString()), std8(o["pattern"].toString()), s.encoding.format, o["portable"].toBool());
+    } catch (const std::exception& e) {
+        QMessageBox::warning(parent, "Converter", qt(e.what()));
+        return nullptr;
+    }
+    if (jobs.empty()) return nullptr;
+    s.replace = o["overwrite"].toBool();
+    s.replayGain.use = audio::ReplayGainMode::Use(std::clamp(o["replaygain"].toInt(), 0, 2));
+    s.replayGain.preamp = c->settings().value("replaygain/preamp", 0).toDouble();
+    s.replayGain.preampWithout = c->settings().value("replaygain/preamp_without", 0).toDouble();
+    s.replayGain.preventClipping = c->settings().value("replaygain/prevent_clipping", true).toBool();
+    std::vector<components::Dsp> dsps;
+    if (o["dsps"].toBool()) dsps = c->dsps();
+    for (auto& d : dsps)
+        if (d.component.path.empty()) { QMessageBox::warning(parent, "Converter", "The DSP " + qt(d.name) + " is not installed."); return nullptr; }
+
+    auto* p = new ProgressDialog(QString("Converting %1 tracks to %2").arg(jobs.size()).arg(formatName(s.encoding.format)), parent);
+    p->run([p, jobs, s, dsps, open = c->opener()] {
+        std::unique_ptr<components::Chain> chain;
+        if (!dsps.empty()) chain = std::make_unique<components::Chain>(dsps, true); // of its own, as playback goes on
+        convert::run(jobs, s, open, chain.get(), 0, [p](const convert::Progress& now) {
+            for (auto& w : now.warnings) p->problem(qt(now.file + ": " + w));
+            if (!now.error.empty()) p->problem(qt(now.error));
+            p->step(now.done, now.total, qt(now.file));
+        }, p->cancelled());
+    });
+    p->show();
+    return p;
+}
+
+void addConvertActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent) {
+    if (const QJsonObject last = readObject(c, "converter/last"); !last.isEmpty())
+        menu->addAction("Quick convert (" + formatName(std8(last["format"].toString())) + ")", c, [=] { convertTracks(c, tracks, last, parent); });
+    const QJsonObject presets = readObject(c, "converter/presets");
+    for (auto& name : presets.keys()) menu->addAction(QString(name).replace("&", "&&"), c, [=, o = presets[name].toObject()] { convertTracks(c, tracks, o, parent); });
+    if (!menu->isEmpty()) menu->addSeparator();
+    menu->addAction("...", c, [=] { (new ConverterDialog(c, tracks, parent))->QDialog::show(); });
+}
+
+// File operations
+
+FileOperationsDialog::FileOperationsDialog(Controller* controller, Tracks tracks, Kind kind, QWidget* parent)
+    : QDialog(parent), c_(controller), tracks_(std::move(tracks)), kind_(kind), folder_(new QLineEdit), pattern_(new QLineEdit), others_(new QCheckBox("Also take the other files of each folder, such as covers")),
+      portable_(new QCheckBox("Only characters that Windows allows")), list_(new QTreeWidget), note_(new QLabel) {
+    static constexpr const char* names[] = {"Copy", "Move", "Rename"};
+    const QString name = names[int(kind)], key = "file_operations/" + name.toLower();
+    setAttribute(Qt::WA_DeleteOnClose);
+    setObjectName("file_operations");
+    setWindowTitle(name + " files");
+    resize(860, 480);
+    QSettings& s = c_->settings();
+    folder_->setObjectName("folder");
+    folder_->setText(s.value(key + "/folder").toString());
+    if (folder_->text().isEmpty() && kind != Kind::Rename) if (const auto f = c_->library().folders(); !f.empty()) folder_->setText(qt(f[0]));
+    pattern_->setObjectName("pattern");
+    pattern_->setText(s.value(key + "/pattern", kind == Kind::Rename ? kName : kPattern).toString());
+    others_->setChecked(s.value(key + "/others", kind == Kind::Move).toBool());
+    portable_->setChecked(s.value(key + "/portable", false).toBool());
+    list_->setObjectName("preview");
+    list_->setRootIsDecorated(false);
+    list_->setAlternatingRowColors(true);
+    list_->setUniformRowHeights(true);
+    list_->setHeaderLabels({"Operation", "Source", "Destination"});
+    auto* form = new QFormLayout;
+    if (kind != Kind::Rename) form->addRow("Destination folder", folderRow(folder_, this));
+    form->addRow("File name pattern", pattern_);
+    if (kind != Kind::Rename) form->addRow("", others_);
+    form->addRow("", portable_);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    run_ = buttons->addButton("Run", QDialogButtonBox::AcceptRole);
+    auto* layout = new QVBoxLayout(this);
+    layout->addLayout(form);
+    layout->addWidget(new QLabel("Preview"));
+    layout->addWidget(list_, 1);
+    layout->addWidget(note_);
+    layout->addWidget(buttons);
+    auto* wait = new QTimer(this);
+    wait->setSingleShot(true);
+    wait->setInterval(250);
+    connect(wait, &QTimer::timeout, this, &FileOperationsDialog::preview);
+    for (auto* e : {folder_, pattern_}) connect(e, &QLineEdit::textChanged, this, [this, wait] { run_->setEnabled(false); wait->start(); }); // what runs is what was shown
+    for (auto* b : {others_, portable_}) connect(b, &QCheckBox::toggled, this, &FileOperationsDialog::preview);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, this, [this, key] {
+        QSettings& now = c_->settings();
+        now.setValue(key + "/folder", folder_->text());
+        now.setValue(key + "/pattern", pattern_->text());
+        now.setValue(key + "/others", others_->isChecked());
+        now.setValue(key + "/portable", portable_->isChecked());
+        if (start()) accept();
+    });
+    preview();
+    for (int i = 0; i < 3; ++i) list_->setColumnWidth(i, i ? 370 : 90);
+}
+
+void FileOperationsDialog::preview() {
+    plan_.clear();
+    list_->clear();
+    const auto library = c_->library().tracks();
+    const core::TitleFormat pattern(std8(pattern_->text()));
+    const std::string folder = std8(folder_->text().trimmed());
+    try {
+        if (kind_ == Kind::Rename) { // each stays in its folder
+            std::map<std::string, std::vector<core::Track>> by;
+            for (auto& t : tracks_) by[t->path.substr(0, t->path.rfind('/'))].push_back(*t);
+            for (auto& [where, tracks] : by) {
+                auto part = library::planMoves(tracks, *library, where, pattern, false, portable_->isChecked());
+                for (auto& m : part) if (m.problem.empty() && m.to.substr(0, m.to.rfind('/')) != where) m.problem = "a new name cannot contain folders";
+                plan_.insert(plan_.end(), part.begin(), part.end());
+            }
+        } else if (folder.empty() || folder[0] != '/') throw std::runtime_error("Choose a destination folder.");
+        else plan_ = library::planMoves(copies(tracks_), *library, folder, pattern, others_->isChecked(), portable_->isChecked());
+    } catch (const std::exception& e) {
+        note_->setText(qt(e.what()));
+        run_->setEnabled(false);
+        return;
+    }
+    static constexpr const char* names[] = {"Copy", "Move", "Rename"};
+    size_t good = 0;
+    QList<QTreeWidgetItem*> rows;
+    for (auto& m : plan_) {
+        good += m.problem.empty();
+        auto* i = new QTreeWidgetItem({m.problem.empty() ? names[int(kind_)] : "Skip", qt(m.from), m.problem.empty() ? qt(m.to) : qt(m.problem)});
+        for (int column : {1, 2}) i->setToolTip(column, i->text(column));
+        rows.append(i);
+    }
+    list_->addTopLevelItems(rows);
+    note_->setText(plan_.empty() ? "Everything is in place already." : QString("%1 files, %2 skipped").arg(good).arg(plan_.size() - good));
+    run_->setEnabled(good > 0);
+}
+
+ProgressDialog* FileOperationsDialog::start() {
+    if (!run_->isEnabled()) return nullptr;
+    auto* p = new ProgressDialog(windowTitle(), parentWidget());
+    const bool copy = kind_ == Kind::Copy;
+    const auto done = std::make_shared<std::map<std::string, std::string>>();
+    p->run([p, copy, done, plan = plan_, keep = c_->library().folders()] {
+        auto r = library::runMoves(plan, copy, keep, [p](size_t n, size_t total) { p->step(n, total, QString("%1 of %2 files").arg(n).arg(total)); }, p->cancelled());
+        for (auto& e : r.errors) p->problem(qt(e));
+        *done = std::move(r.done);
+    }, [c = c_, copy, done] { c->filesMoved(copy ? std::map<std::string, std::string>{} : *done); });
+    p->show();
+    return p;
+}
+
+} // namespace lv::ui

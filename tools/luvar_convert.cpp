@@ -1,15 +1,14 @@
 // Converts files from the command line.
-#include "convert/converter.h"
-#include "core/file_names.h"
+#include "convert/batch.h"
 #include "library/library.h"
 
 #include <algorithm>
+#include <atomic>
 #include <climits>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <set>
-#include <thread>
 #include <unistd.h>
 
 using namespace lv;
@@ -80,7 +79,7 @@ int main(int argc, char** argv) try {
         else files.push_back(absolute(a));
     }
     if (files.empty()) usage(2);
-    const auto& format = convert::formatInfo(settings.encoding.format);
+    convert::formatInfo(settings.encoding.format); // throws if there is no such
     if ((!decoders.empty() || !dsps.empty()) && worker.empty()) throw audio::Error("--decoder and --dsp need --worker");
     bridge::WorkerOptions options;
     for (size_t at = 0; at < worker.size();) {
@@ -92,7 +91,6 @@ int main(int argc, char** argv) try {
     const convert::Open open = [&](const audio::Track& t) { return components.handles(t.path) ? components.open(t, false) : audio::openNative(t); };
     std::unique_ptr<bridge::WorkerClient> dsp; // if it dies, conversion fails rather than go on without it
     if (!dsps.empty()) {
-        jobs = 1;
         dsp = std::make_unique<bridge::WorkerClient>(options);
         std::vector<bridge::Stage> stages;
         for (auto& spec : dsps) {
@@ -106,8 +104,7 @@ int main(int argc, char** argv) try {
         dsp->setChain(stages);
     }
 
-    struct Job { core::Track track; std::string out; };
-    std::vector<Job> work;
+    std::vector<convert::Job> work;
     std::set<std::string> taken;
     int failed = 0;
     for (auto& f : files) {
@@ -120,12 +117,9 @@ int main(int argc, char** argv) try {
                 t.tags = source->info().tags;
                 tracks.push_back(std::move(t));
             } else tracks = library::readTracks(f);
-            const core::TitleFormat names(!pattern.empty() ? pattern : tracks.size() > 1 ? "%tracknumber%. %title%" : "%filename%");
-            const std::string base = folder.empty() ? f.substr(0, f.rfind('/')) : folder;
-            for (auto& t : tracks) {
-                std::string out = std::filesystem::absolute(base + "/" + core::fileName(names, t, portable) + format.extension).lexically_normal();
-                if (!taken.insert(out).second) throw audio::Error("two tracks would be written to " + out);
-                work.push_back({std::move(t), std::move(out)});
+            for (auto& j : convert::plan(tracks, folder, pattern, settings.encoding.format, portable)) {
+                if (!taken.insert(j.out).second) throw audio::Error("two tracks would be written to " + j.out);
+                work.push_back(std::move(j));
             }
         } catch (const std::exception& e) {
             std::fprintf(stderr, "error: %s\n", e.what());
@@ -134,29 +128,13 @@ int main(int argc, char** argv) try {
     }
 
     for (int s : {SIGINT, SIGTERM}) std::signal(s, [](int) { g_stop = true; });
-    if (!jobs) jobs = std::max(1u, std::thread::hardware_concurrency());
-    std::atomic<size_t> next{0};
-    std::mutex mutex;
-    size_t done = 0;
-    std::vector<std::thread> threads;
-    for (size_t i = 0; i < std::min(jobs, work.size()); ++i)
-        threads.emplace_back([&] {
-            for (size_t n; !g_stop && (n = next++) < work.size();) {
-                std::string text, problems;
-                try {
-                    for (auto& w : convert::convert(work[n].track, work[n].out, settings, open, dsp.get(), &g_stop)) problems += "warning: " + work[n].out + ": " + w + "\n";
-                    text = work[n].out;
-                } catch (const std::exception& e) { problems = std::string("error: ") + e.what() + "\n"; }
-                std::lock_guard lock(mutex);
-                ++done;
-                if (!text.empty()) std::printf("[%zu/%zu] %s\n", done, work.size(), text.c_str());
-                else failed = 1;
-                std::fputs(problems.c_str(), stderr);
-                std::fflush(stdout);
-            }
-        });
-    for (auto& t : threads) t.join();
-    return failed || g_stop;
+    const bool good = convert::run(work, settings, open, dsp.get(), jobs, [](const convert::Progress& p) {
+        for (auto& w : p.warnings) std::fprintf(stderr, "warning: %s: %s\n", p.file.c_str(), w.c_str());
+        if (p.error.empty()) std::printf("[%zu/%zu] %s\n", p.done, p.total, p.file.c_str());
+        else std::fprintf(stderr, "error: %s\n", p.error.c_str());
+        std::fflush(stdout);
+    }, &g_stop);
+    return failed || !good;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "error: %s\n", e.what());
     return 1;

@@ -33,7 +33,7 @@ public:
     };
 
     // chain may be null. All calls are thread-safe and return without waiting for audio.
-    Player(Open open, std::unique_ptr<Output> output, std::shared_ptr<bridge::ChainHost> chain = nullptr);
+    Player(Open open, std::unique_ptr<Output> output, std::shared_ptr<bridge::Processor> chain = nullptr);
     ~Player();
 
     // more: at the end of the queue, wait for setNext() instead of ending.
@@ -47,6 +47,7 @@ public:
     void skipTo(size_t track);  // past the end stops
     void setGain(double decibels); // 0 leaves samples untouched; never applied to DoP
     void setReplayGain(const ReplayGainMode& mode); // applied before the DSPs; never to DoP
+    void setChain(std::shared_ptr<bridge::Processor> chain); // null for none; heard at once
     Status status() const;
     // For visualisations: the latest frames that reached the ear, mixed to mono, before the volume.
     // Zeros where there are none.
@@ -70,11 +71,11 @@ private:
 
     const Open open_;
     const std::unique_ptr<Output> output_; // output thread only, but for setGain()
-    const std::shared_ptr<bridge::ChainHost> chain_;
     std::unique_ptr<Resampler> resampler_; // output thread only; null if the device takes the rate
 
     mutable std::mutex mutex_; // guards everything below
     std::condition_variable changed_;
+    std::shared_ptr<bridge::Processor> chain_;
     std::vector<Track> queue_;
     std::map<size_t, TrackInfo> infos_;
     std::deque<Item> buffer_;

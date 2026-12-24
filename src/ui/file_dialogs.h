@@ -1,0 +1,98 @@
+// Converting files, and copying, moving and renaming them by their tags.
+#pragma once
+#include "controller.h"
+
+#include <QDialog>
+#include <QJsonObject>
+
+#include <atomic>
+#include <thread>
+
+class QCheckBox;
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QListWidget;
+class QMenu;
+class QPlainTextEdit;
+class QProgressBar;
+class QPushButton;
+class QSpinBox;
+class QTreeWidget;
+
+namespace lv::ui {
+
+using Tracks = std::vector<core::TrackRef>;
+
+// Shows how work in another thread goes on. Closing it cancels the work.
+class ProgressDialog : public QDialog {
+    Q_OBJECT
+
+public:
+    ProgressDialog(const QString& title, QWidget* parent);
+    ~ProgressDialog() override;
+    // Report from work() with step() and problem(). finished runs in the main thread, also after a cancel.
+    void run(std::function<void()> work, std::function<void()> finished = {});
+    void step(size_t done, size_t total, const QString& text); // from any thread
+    void problem(const QString& text);                         // too
+    const std::atomic<bool>* cancelled() const { return &cancel_; }
+    bool finished() const { return finished_; }
+    QString problems() const;
+
+private:
+    QProgressBar* bar_;
+    QLabel* now_;
+    QPlainTextEdit* problems_;
+    QPushButton* button_;
+    std::atomic<bool> cancel_{false};
+    bool finished_ = false;
+    std::function<void()> after_;
+    std::thread thread_;
+};
+
+// How to convert, as JSON: format, bits, bitrate, folder, pattern, portable, replaygain, dsps, overwrite
+class ConverterDialog : public QDialog {
+    Q_OBJECT
+
+public:
+    ConverterDialog(Controller* controller, Tracks tracks, QWidget* parent);
+    QJsonObject current() const;
+    void show(const QJsonObject& settings);
+
+private:
+    void savePreset();
+    Controller* c_;
+    const Tracks tracks_;
+    QListWidget* presets_;
+    QComboBox *format_, *bits_, *replayGain_;
+    QSpinBox* bitrate_;
+    QLineEdit *folder_, *pattern_;
+    QCheckBox *portable_, *dsps_, *overwrite_;
+    QLabel *example_, *bitsLabel_, *bitrateLabel_;
+    void showExample();
+};
+ProgressDialog* convertTracks(Controller* c, const Tracks& tracks, const QJsonObject& settings, QWidget* parent); // null if there is nothing to do
+void addConvertActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent);
+
+class FileOperationsDialog : public QDialog {
+    Q_OBJECT
+
+public:
+    enum class Kind { Copy, Move, Rename };
+    FileOperationsDialog(Controller* controller, Tracks tracks, Kind kind, QWidget* parent);
+    void preview();
+    ProgressDialog* start(); // does what the preview shows
+
+private:
+    Controller* c_;
+    const Tracks tracks_;
+    const Kind kind_;
+    QLineEdit *folder_, *pattern_;
+    QCheckBox *others_, *portable_;
+    QTreeWidget* list_;
+    QLabel* note_;
+    QPushButton* run_;
+    std::vector<library::FileMove> plan_;
+};
+
+} // namespace lv::ui

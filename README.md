@@ -11,6 +11,7 @@ foobar2000 or its author. That name is used here only to state compatibility.
 - `src/bridge/` native client and crash recovery
 - `src/core/` title formatting, searches and playlists, described in `docs/titleformat.md`,
   `docs/query.md` and `docs/playlists.md`
+- `src/components/` installing and using Windows components
 - `src/library/` the music library, described in `docs/library.md`
 - `src/convert/` the converter, described in `docs/converter.md`
 - `src/audio/` decoding, gapless playback and output, described in `docs/audio.md`
@@ -21,7 +22,7 @@ foobar2000 or its author. That name is used here only to state compatibility.
 
 `nix develop` provides everything: compilers, xwin, and on x86-64 also Wine and a virtual
 display. Without Nix, install CMake, Ninja, pkg-config, a C++20 compiler, and the
-development files of Qt 6.4 or later, FFmpeg, alsa-lib, soxr, SQLite, TagLib and libdbus.
+development files of Qt 6.4 or later, FFmpeg, alsa-lib, soxr, SQLite, TagLib, zlib and libdbus.
 Those of PipeWire and JACK are optional. The worker also needs clang-cl, lld, LLVM and xwin.
 
     nix develop
@@ -72,7 +73,7 @@ Try a component:
     build/bridge-cli --worker wine worker/build/x64/luvar-worker64.exe -- decode component.dll song.ext out.wav
     build/bridge-cli --worker wine worker/build/x64/luvar-worker64.exe -- decode component.dll song.dsf out.wav dsd   # DoP, not converted
 
-Components run in their own Wine prefix, `~/.local/share/luvar1000/wine`. Your `~/.wine`,
+Or install it in the player, under *Preferences > Components*. Components run in their own Wine prefix, `~/.local/share/luvar1000/wine`. Your `~/.wine`,
 `WINEPREFIX` and `WINEARCH` are not used. Set `LUVAR_WINEPREFIX` to use another place.
 
 Licensed under MIT. See `THIRD-PARTY-NOTICES.md` for the worker's dependencies.

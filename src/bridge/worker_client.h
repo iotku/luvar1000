@@ -30,6 +30,14 @@ struct DspInfo {
 struct Stage { std::string path; Bytes preset; };
 struct ProcessResult { double latency = 0; std::vector<Chunk> chunks; };
 
+// What audio can be sent through.
+class Processor {
+public:
+    virtual ~Processor() = default;
+    virtual ProcessResult process(const std::vector<Chunk>& in, uint32_t flags = 0) = 0;
+    virtual void reset() = 0; // forgets audio it is holding
+};
+
 // Our own prefix, so that the user's ~/.wine (which may be 32-bit only) is never touched:
 // $LUVAR_WINEPREFIX, else <APP_NAME>/wine in the user's data directory.
 std::string defaultWinePrefix();
@@ -63,19 +71,19 @@ struct WorkerOptions {
 };
 
 // Thread-safe. Any number of threads may have requests in flight.
-class WorkerClient {
+class WorkerClient : public Processor {
 public:
     using PresetCallback = std::function<void(uint32_t stage, const Bytes& preset)>;
 
     explicit WorkerClient(WorkerOptions options, PresetCallback onPresetChanged = {});
-    ~WorkerClient();
+    ~WorkerClient() override;
     WorkerClient(const WorkerClient&) = delete;
     WorkerClient& operator=(const WorkerClient&) = delete;
 
     std::vector<DspInfo> listDsps(const std::string& path);
     void setChain(const std::vector<Stage>& stages);
-    ProcessResult process(const std::vector<Chunk>& in, uint32_t flags = 0);
-    void reset();
+    ProcessResult process(const std::vector<Chunk>& in, uint32_t flags = 0) override;
+    void reset() override;
     Bytes preset(uint32_t stage);
     void setPreset(uint32_t stage, const Bytes& preset);
     Bytes configure(uint32_t stage); // blocks until the user closes the dialog
@@ -87,6 +95,7 @@ public:
     void seekInput(uint32_t handle, double seconds);
     void closeInput(uint32_t handle);
 
+    void kill() { fail("stopped"); } // ends the process at once; whoever waits for it gets WorkerGone
     bool alive() const;
     const std::string& ident() const { return ident_; }
     uint32_t pointerBits() const { return bits_; }

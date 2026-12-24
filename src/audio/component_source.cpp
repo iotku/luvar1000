@@ -39,6 +39,8 @@ public:
                                     (dsd ? bridge::kDsd : bridge::kPlayback) | bridge::kNoLooping);
         handle_ = o.handle;
         info_.length = o.length;
+        info_.subsongs = std::max(1u, o.subsongs);
+        info_.tech = o.tech;
         info_.canSeek = o.canSeek;
         info_.tags = std::move(o.tags);
         info_.gain.read(info_.tags);

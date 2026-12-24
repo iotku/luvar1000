@@ -5,7 +5,9 @@
 #include "ui/layout.h"
 #include "ui/main_window.h"
 #include "ui/panels.h"
+#include "ui/file_dialogs.h"
 #include "ui/playlist_view.h"
+#include "ui/shortcuts.h"
 #include "ui/spectrum.h"
 
 #include <QApplication>
@@ -346,6 +348,161 @@ static void visualisation() {
     CHECK(c->heard(3, rate) == std::vector<float>(3));
 }
 
+static void componentPages() {
+    std::string dll = "MZ"; // as much of a 64-bit library as is looked at
+    dll.resize(0x3C);
+    dll += std::string("\x40\0\0\0PE\0\0\x64\x86", 10) + std::string(100, 'x');
+    QFile f(qt(path("foo_fake.dll")));
+    CHECK(f.open(QIODevice::WriteOnly) && f.write(dll.data(), qint64(dll.size())) > 0);
+    f.close();
+    const auto level = [](Controller& c) { uint32_t rate; const auto v = c.heard(50, rate); return v[0] == v[49] ? double(std::lround(double(v[0]) * 32768 * 100)) / 100 : -1; };
+    {
+        auto c = open();
+        MainWindow w(c.get());
+        w.show();
+        PreferencesDialog p(c.get(), &w);
+        p.setAttribute(Qt::WA_DeleteOnClose, false);
+        p.show();
+        CHECK(c->offers().empty());
+        c->installComponents({f.fileName(), qt(path("missing.zip"))});
+        CHECK(c->examining());
+        CHECK(until([&] { return !c->examining(); }) && c->offers().size() == 1 && c->messages().size() == 1 && c->messages()[0].contains("missing.zip"));
+        auto* list = p.findChild<QTreeWidget*>("components");
+        CHECK(list->topLevelItemCount() == 1 && list->topLevelItem(0)->text(0) == "foo_fake" && list->topLevelItem(0)->text(1).startsWith("DSP: Fake"));
+
+        // Its files are music now, here with three tracks each
+        QFile song(qt(path("song.fake")));
+        CHECK(song.open(QIODevice::WriteOnly));
+        song.close();
+        c->addFiles({song.fileName(), wav("tone.wav", 60)}, c->active(), 0);
+        CHECK(until([&] { return count(*c) == 4; }));
+        c->playItem(c->active(), 1);
+        CHECK(until([&] { return level(*c) == 0.25 * 32768; }) && c->track()->subsong == 1);
+
+        // Adding a DSP is heard while playing, and cancelling takes it out again
+        c->playItem(c->active(), 3);
+        CHECK(until([&] { return level(*c) == 257; }));
+        auto *active = p.findChild<QTreeWidget*>("active_dsps"), *available = p.findChild<QTreeWidget*>("available_dsps");
+        CHECK(available->topLevelItemCount() == 1 && active->topLevelItemCount() == 0);
+        emit available->itemClicked(available->topLevelItem(0), 1);
+        CHECK(active->topLevelItemCount() == 1 && until([&] { return level(*c) == 128.5 && !c->status().bitPerfect; }));
+        p.reject();
+        CHECK(c->dsps().empty() && until([&] { return level(*c) == 257; }));
+
+        emit available->itemClicked(available->topLevelItem(0), 1);
+        emit available->itemClicked(available->topLevelItem(0), 1);
+        CHECK(until([&] { return level(*c) == 128.5; }));
+        // (the fake worker halves once, whatever it holds)
+        // Its window; the fake one closes after two blocks of audio
+        c->seek(1);
+        emit active->itemClicked(active->topLevelItem(1), 1);
+        CHECK(until([&] { return c->dsps()[1].preset == bridge::Bytes(20, 42); }) && c->dsps()[0].preset != c->dsps()[1].preset);
+        // Cancelling takes back what that window changed, too
+        PreferencesDialog again(c.get(), &w);
+        again.setAttribute(Qt::WA_DeleteOnClose, false);
+        auto changed = c->dsps();
+        const auto kept = changed[1].preset;
+        changed[1].preset = {1};
+        c->setDsps(changed);
+        again.reject();
+        CHECK(c->dsps()[1].preset == kept);
+        c->stop();
+    }
+    auto c = open(); // after a restart, without asking the component again
+    CHECK(!c->examining() && c->offers().size() == 1 && c->dsps().size() == 2 && c->dsps()[1].preset == bridge::Bytes(20, 42));
+    c->playItem(c->active(), 3); // waits for the DSPs
+    CHECK(c->state() == State::Stopped);
+    CHECK(until([&] { return c->state() == State::Playing && level(*c) == 128.5; }));
+    c->removeComponent("foo_fake");
+    CHECK(c->offers().empty() && c->dsps().size() == 2 && c->dsps()[0].component.path.empty()); // back when it is installed again
+    CHECK(until([&] { return level(*c) == 257; }));
+}
+
+static void files() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    c->addFiles({wav("one.wav", 1), wav("two.wav", 1)}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 2; }));
+    const auto tracks = [&] { std::vector<core::TrackRef> t; for (auto& i : c->lists().find(c->active())->items) t.push_back(i.track); return t; };
+
+    ConverterDialog d(c.get(), tracks(), &w);
+    d.setAttribute(Qt::WA_DeleteOnClose, false);
+    CHECK(d.current()["format"] == "flac");
+    QJsonObject o = d.current();
+    o["folder"] = qt(path("converted"));
+    o["pattern"] = "new/%filename%";
+    d.show(o);
+    CHECK(d.current() == o);
+    const auto finish = [&](ProgressDialog* p) { CHECK(p); p->setAttribute(Qt::WA_DeleteOnClose, false); CHECK(until([&] { return p->finished(); })); const QString s = p->problems(); delete p; return s; };
+    CHECK(finish(convertTracks(c.get(), tracks(), o, &w)).isEmpty());
+    CHECK(*library::readTracks(path("converted/new/two.flac"))[0].information("codec") == "FLAC");
+    CHECK(finish(convertTracks(c.get(), tracks(), o, &w)).count("exists") == 2); // nothing is replaced unasked
+
+    c->settings().setValue("file_operations/move/others", false); // the test's own files
+    // Moving: the preview says what happens, and playlists follow
+    FileOperationsDialog m(c.get(), tracks(), FileOperationsDialog::Kind::Move, &w);
+    m.setAttribute(Qt::WA_DeleteOnClose, false);
+    m.findChild<QLineEdit*>("folder")->setText("");
+    m.findChild<QLineEdit*>("pattern")->setText("x/%filename%");
+    m.preview();
+    CHECK(!m.start());
+    CHECK(QDir(g_dir->path()).mkpath("moved/x") && QFile::copy(qt(path("one.wav")), qt(path("moved/x/two.wav"))));
+    m.findChild<QLineEdit*>("folder")->setText(qt(path("moved")));
+    m.preview();
+    auto* rows = m.findChild<QTreeWidget*>("preview");
+    CHECK(rows->topLevelItemCount() == 2 && rows->topLevelItem(0)->text(0) == "Move" && rows->topLevelItem(1)->text(0) == "Skip");
+    CHECK(finish(m.start()).isEmpty());
+    CHECK(tracks()[0]->path == path("moved/x/one.wav") && tracks()[1]->path == path("two.wav"));
+    CHECK(QFile::exists(qt(path("moved/x/one.wav"))) && !QFile::exists(qt(path("one.wav"))));
+
+    FileOperationsDialog r(c.get(), tracks(), FileOperationsDialog::Kind::Rename, &w);
+    r.setAttribute(Qt::WA_DeleteOnClose, false);
+    r.findChild<QLineEdit*>("pattern")->setText("%filename%/x");
+    r.preview();
+    CHECK(!r.start());
+    r.findChild<QLineEdit*>("pattern")->setText("%filename% again");
+    r.preview();
+    CHECK(finish(r.start()).isEmpty() && tracks()[0]->path == path("moved/x/one again.wav") && tracks()[1]->path == path("two again.wav"));
+}
+
+// Quitting while files are being moved: what was moved is known afterwards.
+static void quitWhileMoving() {
+    auto c = open();
+    {
+        MainWindow w(c.get());
+        w.show();
+        c->addFiles({wav("quit.wav", 1)}, c->active(), 0);
+        CHECK(until([&] { return count(*c) == 3; }));
+        FileOperationsDialog m(c.get(), {c->lists().find(c->active())->items[0].track}, FileOperationsDialog::Kind::Rename, &w);
+        m.setAttribute(Qt::WA_DeleteOnClose, false);
+        m.findChild<QLineEdit*>("pattern")->setText("%filename% moved");
+        m.preview();
+        CHECK(m.start());
+    }
+    const std::string now = c->lists().find(c->active())->items[0].track->path;
+    CHECK(QFile::exists(qt(now)));
+}
+
+static void shortcuts() {
+    {
+        auto c = open();
+        MainWindow w(c.get());
+        QAction *console = action(w, "View", "Console"), *load = action(w, "File", "Open...");
+        CHECK(load->shortcut() == QKeySequence("Ctrl+O") && console->shortcut().isEmpty());
+        ShortcutsPage p(c.get(), &w);
+        p.assign("View / Console", QKeySequence("Ctrl+O")); // taken from the other
+        p.assign("Edit / Sort / Reverse", QKeySequence("Ctrl+Shift+R"));
+        CHECK(load->shortcut() == QKeySequence("Ctrl+O"));
+        p.apply();
+        CHECK(console->shortcut() == QKeySequence("Ctrl+O") && load->shortcut().isEmpty());
+    }
+    auto c = open();
+    MainWindow w(c.get());
+    CHECK(action(w, "View", "Console")->shortcut() == QKeySequence("Ctrl+O") && action(w, "File", "Open...")->shortcut().isEmpty());
+    CHECK(action(w, "Edit", "Search")->shortcut() == QKeySequence("Ctrl+F"));
+}
+
 static QString shape(const QJsonObject& o) { // such as horizontal(album_list,playlist)
     QStringList inside;
     for (auto c : o["children"].toArray()) inside.append(shape(c.toObject()));
@@ -504,6 +661,10 @@ int main(int argc, char** argv) {
     QTemporaryDir dir;
     g_dir = &dir;
     const std::string t = argv[1];
+    if (argc == 4 && t == "components") { // the stand-in for Wine and its worker
+        qputenv("LUVAR_WORKER", QByteArray(argv[3]) + " gain");
+        qputenv("LUVAR_WINEPREFIX", QByteArray::fromStdString(path("wine")));
+    }
     if (t == "menus") menus(argv[2]);
     else if (t == "playlists") playlists();
     else if (t == "playback") playback();
@@ -511,6 +672,9 @@ int main(int argc, char** argv) {
     else if (t == "layout") layout();
     else if (t == "panels") panels();
     else if (t == "groups") groups();
+    else if (t == "components") componentPages();
+    else if (t == "files") { files(); quitWhileMoving(); }
+    else if (t == "shortcuts") shortcuts();
     else if (t == "visualisation") visualisation();
     else if (t == "picture") { // of a filled window: ui-test picture OUT FILE...
         auto c = open();
@@ -544,8 +708,79 @@ int main(int argc, char** argv) {
         p.setAttribute(Qt::WA_DeleteOnClose, false);
         p.show();
         CHECK(p.grab().save(QString(argv[2]) + "/preferences.png"));
+        for (auto* name : {"Components", "DSP Manager", "Keyboard Shortcuts"}) {
+            p.showPage(name);
+            CHECK(p.grab().save(QString(argv[2]) + "/" + QString(name).section(' ', 0, 0).toLower() + ".png"));
+        }
+        std::vector<core::TrackRef> all;
+        for (auto& i : c->lists().find(c->active())->items) all.push_back(i.track);
+        ConverterDialog convert(c.get(), all, &w);
+        convert.setAttribute(Qt::WA_DeleteOnClose, false);
+        convert.QDialog::show();
+        CHECK(convert.grab().save(QString(argv[2]) + "/converter.png"));
+        FileOperationsDialog move(c.get(), all, FileOperationsDialog::Kind::Copy, &w);
+        move.setAttribute(Qt::WA_DeleteOnClose, false);
+        move.show();
+        CHECK(move.grab().save(QString(argv[2]) + "/copy.png"));
         p.showPage("Output");
         CHECK(p.grab().save(QString(argv[2]) + "/output.png"));
+    }
+    else if (t == "wine") { // real components: ui-test wine OUT MUSIC COMPONENT...
+        QElapsedTimer clock;
+        const auto lap = [&](const char* what) { std::printf("%s: %lld ms\n", what, clock.restart()); std::fflush(stdout); };
+        const auto slowly = [](auto&& done) { return until(done, 180000); };
+        clock.start();
+        {
+            auto c = open();
+            MainWindow w(c.get());
+            w.show();
+            QStringList files;
+            for (int i = 4; i < argc; ++i) files.append(argv[i]);
+            c->installComponents(files);
+            CHECK(slowly([&] { return !c->examining(); }));
+            lap("installed and examined");
+            for (auto& m : c->messages()) std::printf("message: %s\n", qPrintable(m));
+            std::vector<components::Dsp> dsps;
+            for (auto& o : c->offers()) {
+                std::printf("%s (%s) %s\n", o.component.name.c_str(), o.component.wide ? "64-bit" : "32-bit", o.problem.c_str());
+                for (auto& d : o.dsps) { std::printf("  DSP %s\n", d.name.c_str()); dsps.push_back({o.component, d.guid, d.name, d.hasConfig, d.defaultPreset}); }
+                for (auto& d : o.decoders) std::printf("  decoder %s\n", d.c_str());
+                for (auto& e : o.extensions) std::printf("    .%s\n", e.c_str());
+            }
+            c->addFiles({argv[3]}, c->active(), 0);
+            CHECK(slowly([&] { return count(*c) > 0; }));
+            clock.restart();
+            c->playItem(c->active(), 0);
+            CHECK(slowly([&] { return c->state() == State::Playing && c->status().position > 0.2; }));
+            lap("playing");
+            c->setDsps(dsps);
+            CHECK(slowly([&] { return !c->status().bitPerfect && c->status().position > 0.5; }));
+            lap("with all DSPs");
+            const double from = c->status().position;
+            until([] { return false; }, 3000);
+            std::printf("after 3 s: position %+.2f s, dropouts %u\n", c->status().position - from, c->status().underruns);
+            PreferencesDialog p(c.get(), &w);
+            p.setAttribute(Qt::WA_DeleteOnClose, false);
+            p.show();
+            for (auto* name : {"Components", "DSP Manager"}) { p.showPage(name); CHECK(p.grab().save(QString(argv[2]) + "/wine-" + QString(name).section(' ', 0, 0).toLower() + ".png")); }
+            const auto o = QJsonObject{{"format", "flac"}, {"folder", qt(path("converted"))}, {"dsps", true}};
+            clock.restart();
+            auto* job = convertTracks(c.get(), {c->lists().find(c->active())->items[0].track}, o, &w);
+            job->setAttribute(Qt::WA_DeleteOnClose, false);
+            CHECK(slowly([&] { return job->finished(); }));
+            std::printf("converted: %s\n", qPrintable(job->problems()));
+            lap("conversion with DSPs");
+            c->configureDsp(0);
+            until([] { return false; }, 3000);
+            std::printf("window open, still %s\n", c->state() == State::Playing ? "playing" : "NOT playing");
+            clock.restart();
+        }
+        lap("quit with a component's window open");
+        auto c = open();
+        clock.restart();
+        c->playItem(c->active(), 0);
+        CHECK(slowly([&] { return c->state() == State::Playing && !c->status().bitPerfect; }));
+        lap("playing with all DSPs after a restart");
     }
     else if (t == "speed") { // ui-test speed COUNT
         const int n = QString(argv[2]).toInt();

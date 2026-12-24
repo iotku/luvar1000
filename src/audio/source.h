@@ -37,6 +37,8 @@ struct TrackInfo {
     std::string codec;
     Fields tags{};
     ReplayGain gain{};
+    uint32_t subsongs = 1; // in the file
+    Fields tech{};         // from components: what they say about the audio
 };
 
 class Source {

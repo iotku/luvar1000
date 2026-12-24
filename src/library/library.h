@@ -53,5 +53,7 @@ private:
 };
 
 bool isAudioFile(const std::string& path); // by extension
+bool isNativeAudioFile(const std::string& path); // without components
+void setMoreAudioFiles(std::vector<std::string> extensions); // that decoder components play; in lower case
 
 } // namespace lv::library

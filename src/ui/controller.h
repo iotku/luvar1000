@@ -2,11 +2,14 @@
 // files are read in others.
 #pragma once
 #include "audio/player.h"
+#include "components/components.h"
 #include "core/playlists.h"
+#include "library/file_operations.h"
 #include "library/library.h"
 #include "library/playlist_store.h"
 #include "library/watcher.h"
 
+#include <QJsonArray>
 #include <QObject>
 #include <QSettings>
 #include <QStringList>
@@ -41,6 +44,23 @@ public:
     void watchFolders(); // after they changed
     void writeTags(const std::vector<core::Track>& tracks, const std::map<std::string, std::vector<std::string>>& changes);
 
+    void filesMoved(const std::map<std::string, std::string>& paths); // by old path; looks for new files too
+
+    // Components. What they offer is found out in the background, and remembered.
+    const std::vector<components::Offer>& offers() const { return offers_; }
+    bool examining() const { return examining_ > 0; }
+    void examineComponents();
+    void installComponents(const QStringList& files);
+    void removeComponent(const QString& name);
+    std::function<std::unique_ptr<audio::Source>(const audio::Track&)> opener() const; // for converting; usable from any thread
+
+    // DSPs, in order. One whose component is gone stays, without a path.
+    const std::vector<components::Dsp>& dsps() const { return dsps_; }
+    void setDsps(std::vector<components::Dsp> dsps);
+    void configureDsp(size_t index); // opens its window
+    std::vector<components::Dsp> readDsps(const QJsonArray& saved) const;
+    static QJsonArray writeDsps(const std::vector<components::Dsp>& dsps);
+
     // Playback
     using State = audio::Player::State;
     State state() const { return status_.state; }
@@ -57,6 +77,7 @@ public:
     core::TitleFormat::Extra extra(uint64_t list = 0, size_t index = SIZE_MAX); // fields such as %playback_time%
     void restartOutput(); // after the device changed
     void applyReplayGain();
+    void applyDop();
     const QStringList& messages() const { return messages_; }
 
 public slots:
@@ -80,6 +101,8 @@ signals:
     void scanProgress(qulonglong done, qulonglong total); // 0, 0: finished
     void trackChanged();
     void selectionChanged();
+    void componentsChanged();
+    void dspsChanged();
     void styleChanged(); // how playlists look, or what the viewers follow
     void stateChanged();
     void positionChanged();
@@ -94,6 +117,12 @@ private:
     void report(const QString& text);
     audio::Player* player();
     void later(std::function<void()> work); // in another thread
+    void loadComponents();
+    void useOffers(std::vector<components::Offer> offers);
+    void startChain();
+    std::shared_ptr<components::Decoders> decoders() const { std::lock_guard lock(decodersMutex_); return decoders_; }
+    std::unique_ptr<audio::Source> openTrack(const audio::Track& track); // these two in any thread
+    std::vector<core::Track> readTracks(const std::string& path);
 
     std::unique_ptr<QSettings> settings_;
     library::Library library_;
@@ -101,6 +130,20 @@ private:
     core::Playlists lists_;
     uint64_t active_ = 0;
     size_t cursor_ = 0;
+
+    components::Store componentStore_;
+    std::vector<components::Offer> offers_;
+    QStringList refused_; // kinds of files that a component failed to play
+    int examining_ = 0;
+    mutable std::mutex decodersMutex_;
+    std::shared_ptr<components::Decoders> decoders_;
+    std::atomic<bool> dop_{false};
+    std::vector<components::Dsp> dsps_;
+    std::shared_ptr<components::Chain> chain_; // null while there is none
+    std::vector<size_t> inChain_;              // its DSPs, as indexes of dsps_
+    uint64_t chainVersion_ = 0;
+    bool chainStarting_ = false, configuring_ = false;
+    std::optional<std::pair<core::TrackRef, double>> pending_; // plays once the DSPs are ready
 
     std::unique_ptr<audio::Player> player_;
     audio::Player::Status status_;
@@ -115,7 +158,7 @@ private:
     std::unique_ptr<library::Watcher> watcher_;
     bool scanning_ = false, scanAgain_ = false;
     std::atomic<bool> quit_{false};
-    QThreadPool pool_;
+    QThreadPool pool_, componentPool_; // what waits for Wine has its own
     QTimer tick_, save_;
     QStringList messages_;
 };

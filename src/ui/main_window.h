@@ -19,6 +19,7 @@ class MainWindow : public QMainWindow {
 
 public:
     explicit MainWindow(Controller* controller);
+    ~MainWindow() override;
     TrackView* playlist() const; // the playlist view that menus act on; a hidden one if the layout has none
     LayoutView* layout() const { return layout_; }
     void showQuickSetup();

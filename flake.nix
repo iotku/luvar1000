@@ -25,6 +25,7 @@
               pkgs.soxr
               pkgs.sqlite
               pkgs.taglib
+              pkgs.zlib
               pkgs.pipewire
               pkgs.libjack2
               pkgs.dbus

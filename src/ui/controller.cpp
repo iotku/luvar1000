@@ -4,6 +4,9 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 #include <algorithm>
 #include <cmath>
@@ -20,7 +23,7 @@ using core::TrackRef;
 using core::Value;
 
 Controller::Controller(const std::string& libraryPath, const std::string& playlistsPath, QSettings* settings)
-    : settings_(settings), library_(libraryPath), store_(playlistsPath) {
+    : settings_(settings), library_(libraryPath), store_(playlistsPath), componentStore_((fs::path(libraryPath).parent_path() / "components").string()) {
     lists_.load(store_.load());
     if (lists_.all().empty()) lists_.create("Default");
     active_ = settings_->value("playlist").toULongLong();
@@ -28,6 +31,9 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     lists_.order = core::Order(std::clamp(settings_->value("order", 0).toInt(), 0, 6));
     volume_ = std::clamp(settings_->value("volume", 0).toDouble(), -100.0, 0.0);
     pool_.setMaxThreadCount(2);
+    componentPool_.setMaxThreadCount(4);
+    dop_ = settings_->value("dop", false).toBool();
+    loadComponents();
     connect(&tick_, &QTimer::timeout, this, &Controller::tick);
     save_.setSingleShot(true);
     save_.setInterval(3000);
@@ -40,6 +46,8 @@ Controller::~Controller() {
     quit_ = true;
     watcher_.reset();
     player_.reset();
+    if (configuring_ && chain_) chain_->kill(); // its window would be waited for
+    componentPool_.waitForDone();
     pool_.waitForDone();
     save();
 }
@@ -110,7 +118,7 @@ void Controller::addFiles(const QStringList& paths, uint64_t list, size_t at) {
                 } else if (const auto [from, to] = where.equal_range(path); from != to) {
                     for (auto i = from; i != to; ++i) tracks.push_back({known, &(*known)[i->second]});
                 } else {
-                    for (auto& t : library::readTracks(path)) tracks.push_back(std::make_shared<const Track>(std::move(t)));
+                    for (auto& t : readTracks(path)) tracks.push_back(std::make_shared<const Track>(std::move(t)));
                 }
             } catch (const std::exception& e) { problems.append(qt(e.what())); }
         };
@@ -144,7 +152,7 @@ void Controller::rescan() {
         library::ScanResult r;
         QString problem;
         try {
-            r = library_.scan(library::readTracks, [this](size_t done, size_t total) {
+            r = library_.scan([this](const std::string& path) { return readTracks(path); }, [this](size_t done, size_t total) {
                 if (done % 25 == 0) QMetaObject::invokeMethod(this, [this, done, total] { emit scanProgress(done, total); });
             }, &quit_);
         } catch (const std::exception& e) { problem = qt(e.what()); }
@@ -173,7 +181,7 @@ void Controller::writeTags(const std::vector<Track>& tracks, const std::map<std:
             try {
                 if (!t.sheet.empty() || t.start > 0 || t.end > 0) throw library::Error("tags of cue sheet tracks cannot be edited: " + t.path);
                 library::writeTags(t.path, changes);
-                for (auto& again : library::readTracks(t.path)) { again.added = t.added; fresh.push_back(std::move(again)); }
+                for (auto& again : readTracks(t.path)) { again.added = t.added; fresh.push_back(std::move(again)); }
             } catch (const std::exception& e) { problems.append(qt(e.what())); }
         }
         QMetaObject::invokeMethod(this, [this, fresh, problems] {
@@ -181,6 +189,212 @@ void Controller::writeTags(const std::vector<Track>& tracks, const std::map<std:
             lists_.update(fresh);
             edited();
             if (!library_.folders().empty()) rescan();
+        });
+    });
+}
+
+void Controller::filesMoved(const std::map<std::string, std::string>& paths) {
+    lists_.moved(paths);
+    edited();
+    later([this, paths] {
+        try { if (!paths.empty()) library_.moved(paths); }
+        catch (const std::exception& e) { QMetaObject::invokeMethod(this, [this, text = qt(e.what())] { report(text); }); }
+        QMetaObject::invokeMethod(this, [this] { if (!library_.folders().empty()) rescan(); });
+    });
+}
+
+// Components
+
+static QByteArray base64(const bridge::Bytes& b) { return QByteArray(reinterpret_cast<const char*>(b.data()), qsizetype(b.size())).toBase64(); }
+static bridge::Bytes bytes(const QJsonValue& v) { const QByteArray b = QByteArray::fromBase64(v.toString().toLatin1()); return {b.begin(), b.end()}; }
+static QJsonArray strings(const std::vector<std::string>& v) { QJsonArray a; for (auto& s : v) a.append(qt(s)); return a; }
+static std::vector<std::string> strings(const QJsonValue& v) { std::vector<std::string> out; for (auto s : v.toArray()) out.push_back(std8(s.toString())); return out; }
+static qint64 stamp(const components::Component& c) { return QFileInfo(qt(c.path)).lastModified().toMSecsSinceEpoch(); }
+
+void Controller::loadComponents() {
+    const auto installed = componentStore_.list();
+    std::vector<components::Offer> known;
+    const QJsonArray saved = QJsonDocument::fromJson(settings_->value("components").toByteArray()).array();
+    for (auto& c : installed)
+        for (auto v : saved) {
+            const QJsonObject o = v.toObject();
+            if (o["path"].toString() != qt(c.path) || qint64(o["changed"].toDouble()) != stamp(c)) continue;
+            components::Offer offer;
+            offer.component = c;
+            for (auto d : o["dsps"].toArray()) offer.dsps.push_back({c.path, std8(d.toObject()["guid"].toString()), std8(d.toObject()["name"].toString()), d.toObject()["config"].toBool(), bytes(d.toObject()["preset"])});
+            offer.decoders = strings(o["decoders"]);
+            offer.extensions = strings(o["extensions"]);
+            known.push_back(std::move(offer));
+            break;
+        }
+    const bool complete = known.size() == installed.size();
+    offers_ = std::move(known);
+    dsps_ = readDsps(QJsonDocument::fromJson(settings_->value("dsps").toByteArray()).array());
+    useOffers(std::move(offers_));
+    if (!complete) examineComponents();
+}
+
+void Controller::examineComponents() {
+    ++examining_;
+    emit componentsChanged();
+    componentPool_.start([this] {
+        auto offers = components::examine(componentStore_.list());
+        QMetaObject::invokeMethod(this, [this, offers = std::move(offers)] {
+            if (--examining_) return; // another look is under way, at what is newer
+            QJsonArray all;
+            for (auto& o : offers) {
+                if (!o.problem.empty()) { report("Component " + qt(o.component.name) + ": " + qt(o.problem)); continue; } // tried again next time
+                QJsonArray dsps;
+                for (auto& d : o.dsps) dsps.append(QJsonObject{{"guid", qt(d.guid)}, {"name", qt(d.name)}, {"config", d.hasConfig}, {"preset", QString(base64(d.defaultPreset))}});
+                all.append(QJsonObject{{"path", qt(o.component.path)}, {"changed", double(stamp(o.component))}, {"dsps", dsps}, {"decoders", strings(o.decoders)}, {"extensions", strings(o.extensions)}});
+            }
+            settings_->setValue("components", QJsonDocument(all).toJson(QJsonDocument::Compact));
+            useOffers(offers);
+        });
+    });
+}
+
+void Controller::useOffers(std::vector<components::Offer> offers) {
+    offers_ = std::move(offers);
+    auto fresh = std::make_shared<components::Decoders>(offers_);
+    const auto before = decoders() ? decoders()->extensions() : std::vector<std::string>{};
+    const auto now = fresh->extensions();
+    { std::lock_guard lock(decodersMutex_); std::swap(decoders_, fresh); }
+    if (fresh) componentPool_.start([old = std::move(fresh)]() mutable { old.reset(); }); // may take a while
+    library::setMoreAudioFiles(now);
+    dsps_ = readDsps(writeDsps(dsps_)); // finds the components again
+    startChain();
+    emit componentsChanged();
+    emit dspsChanged();
+    if (now != before && !library_.folders().empty()) QMetaObject::invokeMethod(this, &Controller::rescan, Qt::QueuedConnection);
+}
+
+void Controller::installComponents(const QStringList& files) {
+    if (files.isEmpty()) return;
+    ++examining_;
+    emit componentsChanged();
+    componentPool_.start([this, files] {
+        QStringList problems;
+        for (auto& f : files) try { componentStore_.install(std8(f)); } catch (const std::exception& e) { problems.append(qt(e.what())); }
+        QMetaObject::invokeMethod(this, [this, problems] {
+            for (auto& p : problems) report(p);
+            --examining_;
+            examineComponents();
+        });
+    });
+}
+void Controller::removeComponent(const QString& name) {
+    try { componentStore_.remove(std8(name)); }
+    catch (const std::exception& e) { report(qt(e.what())); }
+    auto left = offers_;
+    std::erase_if(left, [&](auto& o) { return o.component.name == std8(name); });
+    useOffers(std::move(left));
+}
+
+std::unique_ptr<audio::Source> Controller::openTrack(const audio::Track& t) {
+    const auto d = decoders();
+    if (!d->handles(t.path)) return audio::openNative(t);
+    try { return d->open(t, dop_); }
+    catch (const std::exception& e) {
+        const QString why = qt(e.what());
+        std::unique_ptr<audio::Source> native;
+        if (library::isNativeAudioFile(t.path)) try { native = audio::openNative(t); } catch (const std::exception&) {}
+        if (!native) throw;
+        // Once for each kind: some components claim .wv, but only play a few of those
+        QMetaObject::invokeMethod(this, [this, why, name = qt(t.path)] {
+            const QString kind = QFileInfo(name).suffix().toLower();
+            if (refused_.contains(kind)) return;
+            refused_.append(kind);
+            report("Played without its component, which failed (" + why + "): " + name);
+        });
+        return native;
+    }
+}
+std::vector<Track> Controller::readTracks(const std::string& path) {
+    const auto d = decoders();
+    return library::isNativeAudioFile(path) || !d->handles(path) ? library::readTracks(path) : d->read(path);
+}
+std::function<std::unique_ptr<audio::Source>(const audio::Track&)> Controller::opener() const {
+    return [d = decoders()](const audio::Track& t) { return d->handles(t.path) ? d->open(t, false) : audio::openNative(t); };
+}
+void Controller::applyDop() {
+    const bool now = settings_->value("dop", false).toBool();
+    if (dop_.exchange(now) != now) restartOutput();
+}
+
+// DSPs
+
+QJsonArray Controller::writeDsps(const std::vector<components::Dsp>& dsps) {
+    QJsonArray out;
+    for (auto& d : dsps) out.append(QJsonObject{{"component", qt(d.component.name)}, {"guid", qt(d.guid)}, {"name", qt(d.name)}, {"config", d.hasConfig}, {"preset", QString(base64(d.preset))}});
+    return out;
+}
+std::vector<components::Dsp> Controller::readDsps(const QJsonArray& saved) const {
+    std::vector<components::Dsp> out;
+    for (auto v : saved) {
+        const QJsonObject o = v.toObject();
+        components::Dsp d{{std8(o["component"].toString()), "", true}, std8(o["guid"].toString()), std8(o["name"].toString()), o["config"].toBool(), bytes(o["preset"])};
+        for (auto& offer : offers_)
+            if (offer.component.name == d.component.name) for (auto& known : offer.dsps) if (known.guid == d.guid) d.component = offer.component;
+        out.push_back(std::move(d));
+    }
+    return out;
+}
+void Controller::setDsps(std::vector<components::Dsp> dsps) {
+    dsps_ = std::move(dsps);
+    settings_->setValue("dsps", QJsonDocument(writeDsps(dsps_)).toJson(QJsonDocument::Compact));
+    startChain();
+    emit dspsChanged();
+}
+
+void Controller::startChain() {
+    const uint64_t version = ++chainVersion_;
+    std::vector<components::Dsp> usable;
+    std::vector<size_t> where;
+    for (size_t i = 0; i < dsps_.size(); ++i) if (!dsps_[i].component.path.empty()) { usable.push_back(dsps_[i]); where.push_back(i); }
+    if (configuring_ && chain_) chain_->kill(); // its window belongs to what is replaced
+    const auto use = [this, where](std::shared_ptr<components::Chain> chain) {
+        chainStarting_ = false;
+        inChain_ = where;
+        std::swap(chain_, chain);
+        if (player_) player_->setChain(chain_);
+        if (chain) componentPool_.start([old = std::move(chain)]() mutable { old.reset(); }); // waits for its worker
+        if (const auto waiting = std::exchange(pending_, {})) start(waiting->first, waiting->second);
+    };
+    if (usable.empty()) { if (chain_ || chainStarting_) use(nullptr); return; }
+    chainStarting_ = true; // what is active stays so until the new ones are ready
+    componentPool_.start([this, usable, version, use] {
+        std::shared_ptr<components::Chain> chain;
+        QString problem;
+        try { chain = std::make_shared<components::Chain>(usable); }
+        catch (const std::exception& e) { problem = qt(e.what()); }
+        QMetaObject::invokeMethod(this, [this, chain = std::move(chain), problem, version, use]() mutable {
+            if (version != chainVersion_) { componentPool_.start([old = std::move(chain)]() mutable { old.reset(); }); return; }
+            if (!problem.isEmpty()) report("The DSPs are off: " + problem);
+            use(std::move(chain));
+        });
+    });
+}
+
+void Controller::configureDsp(size_t index) {
+    const auto at = std::find(inChain_.begin(), inChain_.end(), index);
+    if (chainStarting_ || !chain_ || at == inChain_.end()) return report("The DSPs are not ready yet");
+    if (configuring_) return report("Another DSP's window is open");
+    configuring_ = true;
+    componentPool_.start([this, chain = chain_, index, n = size_t(at - inChain_.begin())]() mutable {
+        std::optional<bridge::Bytes> preset;
+        QString problem;
+        try { preset = chain->configure(n); }
+        catch (const std::exception& e) { problem = qt(e.what()); }
+        const auto* which = chain.get();
+        chain.reset();
+        QMetaObject::invokeMethod(this, [this, which, index, preset, problem] {
+            configuring_ = false;
+            if (chain_.get() != which) return;
+            if (!preset) return report("Cannot configure the DSP: " + problem);
+            dsps_[index].preset = *preset; // the chain has it already
+            settings_->setValue("dsps", QJsonDocument(writeDsps(dsps_)).toJson(QJsonDocument::Compact));
+            emit dspsChanged();
         });
     });
 }
@@ -196,7 +410,7 @@ core::TrackRef Controller::viewed() const {
 audio::Player* Controller::player() {
     if (!player_) {
         try {
-            player_ = std::make_unique<audio::Player>([](const audio::Track& t) { return audio::openNative(t); }, audio::openOutput(std8(settings_->value("device").toString())));
+            player_ = std::make_unique<audio::Player>([this](const audio::Track& t) { return openTrack(t); }, audio::openOutput(std8(settings_->value("device").toString())), chain_);
         } catch (const std::exception& e) { report("Cannot open the output: " + qt(e.what())); return nullptr; }
         errors_ = 0;
         player_->setGain(volume_);
@@ -227,6 +441,12 @@ static audio::Track forPlayer(const Track& t) { return {t.path, t.subsong, t.sta
 
 void Controller::start(const TrackRef& track, double position) {
     if (!track) return ended();
+    pending_.reset();
+    if (chainStarting_ && !chain_ && !player_) { // rather than play a few seconds without them
+        pending_ = {track, position};
+        report("Starting the DSP components...");
+        return;
+    }
     audio::Player* p = player();
     if (!p) return ended();
     p->play({forPlayer(*track)}, 0, position, true);
@@ -248,6 +468,7 @@ void Controller::chooseNext() {
 }
 
 void Controller::ended() {
+    pending_.reset();
     playing_ = false;
     failures_ = 0;
     tick_.stop();
@@ -307,7 +528,7 @@ void Controller::playOrPause() {
     status_ = player_->status();
     emit stateChanged();
 }
-void Controller::stop() { if (playing_) ended(); }
+void Controller::stop() { if (playing_ || pending_) ended(); }
 void Controller::next() {
     const auto c = lists_.choose(true);
     if (!c.track) return stop();

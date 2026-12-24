@@ -1,0 +1,189 @@
+#include "check.h"
+#include "components/archive.h"
+#include "components/components.h"
+
+#include <zlib.h>
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <thread>
+
+using namespace lv;
+using namespace lv::components;
+namespace fs = std::filesystem;
+
+static fs::path g_dir;
+
+static void number(std::string& s, uint32_t v, int size) { for (int i = 0; i < size; ++i) s += char(v >> (8 * i)); }
+static std::string dll(bool wide) { // as much of one as is looked at
+    std::string s = "MZ";
+    s.resize(0x3C);
+    number(s, 0x40, 4);
+    s += std::string("PE\0\0", 4);
+    number(s, wide ? 0x8664 : 0x14C, 2);
+    return s + std::string(500, 'x');
+}
+struct Entry { std::string name, data; bool packed = true; };
+static std::string zip(const std::vector<Entry>& entries, const std::string& comment = "") {
+    std::string out, list;
+    for (auto& e : entries) {
+        std::string data = e.data;
+        if (e.packed) {
+            data.resize(e.data.size() + 100);
+            z_stream z{};
+            CHECK(deflateInit2(&z, 9, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY) == Z_OK);
+            z.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(e.data.data()));
+            z.avail_in = uInt(e.data.size());
+            z.next_out = reinterpret_cast<Bytef*>(data.data());
+            z.avail_out = uInt(data.size());
+            CHECK(deflate(&z, Z_FINISH) == Z_STREAM_END);
+            data.resize(z.total_out);
+            deflateEnd(&z);
+        }
+        std::string common;
+        number(common, e.packed ? 8 : 0, 2);
+        number(common, 0, 4);
+        number(common, uint32_t(crc32(0, reinterpret_cast<const Bytef*>(e.data.data()), uInt(e.data.size()))), 4);
+        number(common, uint32_t(data.size()), 4);
+        number(common, uint32_t(e.data.size()), 4);
+        number(common, uint32_t(e.name.size()), 2);
+        number(list, 0x02014b50, 4);
+        number(list, 20, 4);
+        number(list, 0, 2);
+        list += common;
+        number(list, 0, 2); number(list, 0, 2); number(list, 0, 2); number(list, 0, 2); number(list, 0, 4);
+        number(list, uint32_t(out.size()), 4);
+        list += e.name;
+        number(out, 0x04034b50, 4);
+        number(out, 20, 2);
+        number(out, 0, 2);
+        out += common;
+        number(out, 0, 2);
+        out += e.name + data;
+    }
+    const size_t at = out.size();
+    out += list;
+    number(out, 0x06054b50, 4);
+    number(out, 0, 4);
+    number(out, uint32_t(entries.size()), 2);
+    number(out, uint32_t(entries.size()), 2);
+    number(out, uint32_t(list.size()), 4);
+    number(out, uint32_t(at), 4);
+    number(out, uint32_t(comment.size()), 2);
+    return out + comment;
+}
+static std::string file(const std::string& name, const std::string& data) {
+    std::ofstream(g_dir / name, std::ios::binary) << data;
+    return (g_dir / name).string();
+}
+static std::string content(const fs::path& p) { std::ifstream f(p, std::ios::binary); return {std::istreambuf_iterator<char>(f), {}}; }
+
+static void archive() {
+    const fs::path to = g_dir / "out";
+    fs::create_directories(to);
+    const std::string text(5000, 'a');
+    const std::string good = zip({{"a.txt", text}, {"x64\\b.bin", "stored", false}, {"empty", ""}, {"folder/", "", false}}, "a comment");
+    unpackZip(file("good.zip", good), to.string());
+    CHECK(content(to / "a.txt") == text && content(to / "x64/b.bin") == "stored" && fs::file_size(to / "empty") == 0);
+
+    for (auto* name : {"../out.txt", "/tmp/out.txt", "a/../../out.txt", "..\\out.txt"})
+        CHECK_THROWS(unpackZip(file("bad.zip", zip({{name, "x"}})), to.string()), std::runtime_error);
+    CHECK(!fs::exists(g_dir / "out.txt"));
+    // Nothing that is cut short (before the comment) or changed crashes it or is taken for whole
+    for (size_t n = 0; n < good.size() - 9; n += 7) CHECK_THROWS(unpackZip(file("bad.zip", good.substr(0, n)), to.string()), std::runtime_error);
+    for (size_t n = 0; n < good.size(); ++n) {
+        std::string bad = good;
+        bad[n] = char(bad[n] ^ 0x5A);
+        try { unpackZip(file("bad.zip", bad), to.string()); } catch (const std::exception&) {}
+    }
+    std::string wrong = good;
+    wrong[60] = char(wrong[60] ^ 1); // in the packed text
+    CHECK_THROWS(unpackZip(file("bad.zip", wrong), to.string()), std::runtime_error);
+}
+
+static void store() {
+    Store s((g_dir / "components").string());
+    CHECK(s.list().empty());
+    const Component c = s.install(file("Some name 1.0.fb2k-component", zip({{"helper.dll", dll(false)}, {"foo_test.dll", dll(false)}, {"x64/foo_test.dll", dll(true)}, {"readme.txt", "1.0"}})));
+    CHECK(c.name == "foo_test" && c.wide && c.path == (g_dir / "components/foo_test/x64/foo_test.dll").string());
+    // A newer version takes its place, with nothing of the old one left
+    const Component narrow = s.install(file("foo_test-2.zip", zip({{"foo_test.dll", dll(false)}})));
+    CHECK(!narrow.wide && s.list().size() == 1 && !fs::exists(g_dir / "components/foo_test/readme.txt"));
+    CHECK(s.install(file("foo_other.dll", dll(true))).name == "foo_other" && s.list().size() == 2 && s.list()[0].name == "foo_other");
+    CHECK_THROWS(s.install(file("foo_none.zip", zip({{"readme.txt", "x"}}))), std::runtime_error);
+    CHECK_THROWS(s.install(file("foo_text.dll", "text")), std::runtime_error);
+    CHECK_THROWS(s.remove("../components"), std::runtime_error);
+    s.remove("foo_test");
+    CHECK(s.list().size() == 1);
+    size_t left = 0;
+    for ([[maybe_unused]] auto& e : fs::directory_iterator(g_dir / "components")) ++left;
+    CHECK(left == 1); // no temporary folders
+}
+
+static void chain() {
+    const Component wide{"foo_wide", "/c/foo_wide.dll", true}, narrow{"foo_narrow", "/c/foo_narrow.dll", false};
+    const auto offers = examine({wide, narrow});
+    CHECK(offers.size() == 2 && offers[1].problem.empty() && offers[1].dsps.size() == 1 && offers[1].dsps[0].name == "Fake Z:\\c\\foo_narrow.dll");
+    CHECK(offers[0].decoders.size() == 1 && offers[0].extensions == std::vector<std::string>{"fake"});
+    const auto dsp = [&](size_t i) { return Dsp{offers[i].component, offers[i].dsps[0].guid, offers[i].dsps[0].name, true, offers[i].dsps[0].defaultPreset}; };
+    const std::vector<bridge::Chunk> in{{44100, 2, 3, std::vector<double>(200, 0.8)}};
+    // Each worker halves the level, whatever it holds: three in a row here, of either kind in turn
+    Chain c({dsp(0), dsp(0), dsp(1), dsp(0)});
+    const auto out = c.process(in);
+    CHECK(out.chunks.size() == 1 && out.chunks[0].samples == std::vector<double>(200, 0.1) && out.latency == 0.375);
+    c.reset();
+
+    // The window of the last one, while audio plays; the fake one closes after two blocks
+    bridge::Bytes preset;
+    std::thread window([&] { preset = c.configure(3); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    c.process(in);
+    c.process(in);
+    window.join();
+    CHECK(preset == bridge::Bytes(20, 42));
+    // One that stays open does not outlive the workers
+    std::thread stuck([&] { CHECK_THROWS(c.configure(0), bridge::WorkerGone); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    c.kill();
+    stuck.join();
+
+    Chain strict({dsp(0)}, true);
+    CHECK(strict.process(in).chunks[0].samples[0] == 0.4);
+    setenv("LUVAR_WORKER", (std::string(getenv("FAKE")) + " crash").c_str(), 1);
+    Chain fails({dsp(0)}, true);
+    fails.process(in);
+    fails.process(in);
+    CHECK_THROWS(fails.process(in), bridge::WorkerGone);
+    setenv("LUVAR_WORKER", (std::string(getenv("FAKE")) + " exit").c_str(), 1);
+    const auto broken = examine({wide, narrow});
+    CHECK(broken.size() == 2 && !broken[0].problem.empty() && !broken[1].problem.empty());
+}
+
+static void decoders() {
+    const auto offers = examine({{"foo_input", "/c/foo_input.dll", true}});
+    Decoders d(offers);
+    CHECK(d.handles("/music/a.FAKE") && !d.handles("/music/a.flac") && !d.handles("/music.fake/a") && d.extensions() == std::vector<std::string>{"fake"});
+    const auto tracks = d.read(file("song.fake", "12345"));
+    CHECK(tracks.size() == 3 && tracks[2].subsong == 2 && tracks[2].length == 2.5 && tracks[0].size == 5);
+    CHECK(tracks[1].values("artist") == (std::vector<std::string>{"A", "B1"}) && *tracks[0].information("codec") == "Fake");
+    CHECK_THROWS(d.open({"/a.flac"}, false), audio::Error);
+    CHECK(Decoders({}).extensions().empty());
+}
+
+int main(int argc, char** argv) {
+    CHECK(argc == 3);
+    setenv("FAKE", argv[2], 1);
+    setenv("LUVAR_WORKER", (std::string(argv[2]) + " gain").c_str(), 1);
+    char dir[] = "/tmp/luvar-components-XXXXXX";
+    CHECK(mkdtemp(dir));
+    g_dir = dir;
+    setenv("LUVAR_WINEPREFIX", (g_dir / "wine").c_str(), 1);
+    const std::string t = argv[1];
+    if (t == "archive") archive();
+    else if (t == "store") store();
+    else if (t == "chain") chain();
+    else if (t == "decoders") decoders();
+    else return 2;
+    fs::remove_all(g_dir);
+}

@@ -1,6 +1,8 @@
 #include "dialogs.h"
+#include "component_pages.h"
 #include "layout.h"
 #include "playlist_view.h"
+#include "shortcuts.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -328,9 +330,17 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
         item->setData(0, Qt::UserRole, stack_->addWidget(page));
         return item;
     };
+    add("Components", new ComponentsPage(c_));
     add("Display", displayPage());
+    auto* keys = new ShortcutsPage(c_, parent ? parent : this);
+    add("Keyboard Shortcuts", keys);
+    apply_.push_back([keys] { keys->apply(); });
     add("Media Library", libraryPage());
     auto* playback = add("Playback", playbackPage());
+    auto* dsp = new DspPage(c_);
+    add("DSP Manager", dsp, playback);
+    apply_.push_back([dsp] { dsp->keep(); });
+    connect(this, &QDialog::rejected, dsp, &DspPage::revert);
     add("Output", outputPage(), playback);
     pages_->expandAll();
     connect(pages_, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* i) { if (i) stack_->setCurrentIndex(i->data(0, Qt::UserRole).toInt()); });
@@ -528,7 +538,12 @@ QWidget* PreferencesDialog::outputPage() {
                             "and ReplayGain is off. Other programs cannot use the device meanwhile.");
     note->setWordWrap(true);
     layout->addWidget(note);
-    apply_.push_back([this, device] {
+    auto* dop = new QCheckBox("Send DSD as DoP. Only for devices that support it, others play noise");
+    dop->setChecked(c_->settings().value("dop", false).toBool());
+    layout->addWidget(dop);
+    apply_.push_back([this, device, dop] {
+        c_->settings().setValue("dop", dop->isChecked());
+        c_->applyDop();
         const QString now = device->currentItem()->data(0, Qt::UserRole).toString();
         if (now == c_->settings().value("device").toString()) return;
         c_->settings().setValue("device", now);

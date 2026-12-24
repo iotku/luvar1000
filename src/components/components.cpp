@@ -1,0 +1,269 @@
+#include "components.h"
+#include "archive.h"
+#include "core/text.h"
+#include "core/query.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace lv::components {
+
+namespace fs = std::filesystem;
+
+namespace {
+
+std::string environment(const char* name) { const char* v = std::getenv(name); return v ? v : ""; }
+
+// 64, 32, or 0 for what is no Windows library for a PC.
+int bitsOf(const fs::path& dll) {
+    std::ifstream f(dll, std::ios::binary);
+    const auto number = [&](std::streamoff at, int size) {
+        uint8_t b[4] = {};
+        f.seekg(at);
+        f.read(reinterpret_cast<char*>(b), size);
+        return f ? uint32_t(b[0]) | uint32_t(b[1]) << 8 | uint32_t(b[2]) << 16 | uint32_t(b[3]) << 24 : 0;
+    };
+    if (number(0, 2) != 0x5A4D) return 0;
+    const auto header = std::streamoff(number(0x3C, 4));
+    if (number(header, 4) != 0x4550) return 0;
+    const uint32_t machine = number(header + 4, 2);
+    return machine == 0x8664 ? 64 : machine == 0x14C ? 32 : 0;
+}
+
+// The component's own library among those that came with it.
+struct Found { std::string name; fs::path wide, narrow; };
+Found search(const fs::path& folder) {
+    std::vector<fs::path> all;
+    std::error_code error;
+    for (const fs::path& where : {folder, folder / "x64"})
+        for (fs::directory_iterator i(where, error), end; !error && i != end; i.increment(error))
+            if (core::lower(i->path().extension().string()) == ".dll") all.push_back(i->path());
+    std::sort(all.begin(), all.end());
+    const auto named = [](const fs::path& p) { return core::lower(p.filename().string()).rfind("foo_", 0) == 0; };
+    if (std::any_of(all.begin(), all.end(), named)) std::erase_if(all, [&](auto& p) { return !named(p); });
+    Found out;
+    for (auto& p : all) {
+        const int bits = bitsOf(p);
+        if (!bits || (!out.name.empty() && core::lower(out.name) != core::lower(p.stem().string()))) continue;
+        if (out.name.empty()) out.name = p.stem().string();
+        fs::path& to = bits == 64 ? out.wide : out.narrow;
+        if (to.empty()) to = p;
+    }
+    return out;
+}
+
+std::string workerFile(bool wide) {
+    const std::string name = wide ? "luvar-worker64.exe" : "luvar-worker32.exe", platform = wide ? "x64" : "Win32";
+    std::error_code error;
+    const fs::path here = fs::read_symlink("/proc/self/exe", error).parent_path();
+    // As set; installed; in the source folder that this was built in
+    std::vector<fs::path> folders{here / "../lib/" APP_NAME "/worker", here / "../worker/build"};
+    if (const std::string set = environment("LUVAR_WORKERS"); !set.empty()) folders.insert(folders.begin(), set);
+    for (auto& f : folders)
+        if (const fs::path p = f / platform / name; fs::exists(p, error)) return fs::canonical(p, error).string();
+    return "";
+}
+
+} // namespace
+
+// Installing
+
+std::string Store::defaultFolder() {
+    const std::string data = environment("XDG_DATA_HOME"), home = environment("HOME");
+    if ((data.empty() || data[0] != '/') && home.empty()) throw std::runtime_error("neither XDG_DATA_HOME nor HOME is set");
+    return (!data.empty() && data[0] == '/' ? data : home + "/.local/share") + "/" APP_NAME "/components";
+}
+
+std::vector<Component> Store::list() const {
+    std::vector<Component> out;
+    std::error_code error;
+    for (fs::directory_iterator i(folder_, error), end; !error && i != end; i.increment(error)) {
+        if (i->path().filename().string()[0] == '.' || !i->is_directory(error)) continue;
+        const Found f = search(i->path());
+        if (f.name.empty()) continue;
+        const bool wide = !f.wide.empty() && (f.narrow.empty() || !environment("LUVAR_WORKER").empty() || !workerFile(true).empty());
+        out.push_back({i->path().filename().string(), (wide ? f.wide : f.narrow).string(), wide});
+    }
+    std::sort(out.begin(), out.end(), [](auto& a, auto& b) { return core::compareNatural(a.name, b.name) < 0; });
+    return out;
+}
+
+Component Store::install(const std::string& file) {
+    fs::create_directories(folder_);
+    std::string temporary = folder_ + "/.new-XXXXXX";
+    if (!mkdtemp(temporary.data())) throw std::runtime_error("cannot write in " + folder_);
+    try {
+        if (core::lower(fs::path(file).extension().string()) == ".dll") fs::copy_file(file, fs::path(temporary) / fs::path(file).filename());
+        else unpackZip(file, temporary);
+        const Found f = search(temporary);
+        if (f.name.empty()) throw std::runtime_error("there is no component in " + file);
+        const fs::path to = fs::path(folder_) / f.name, old = temporary + "-old";
+        std::error_code none;
+        chmod(temporary.c_str(), 0755);
+        fs::rename(to, old, none); // there may be none
+        fs::rename(temporary, to);
+        fs::remove_all(old, none);
+        for (auto& c : list()) if (c.name == f.name) return c;
+        throw std::runtime_error("cannot install " + file);
+    } catch (...) {
+        std::error_code none;
+        fs::remove_all(temporary, none);
+        throw;
+    }
+}
+
+void Store::remove(const std::string& name) {
+    if (name.empty() || name[0] == '.' || name.find('/') != name.npos) throw std::runtime_error("there is no component " + name);
+    fs::remove_all(fs::path(folder_) / name);
+}
+
+// Workers
+
+bridge::WorkerOptions workerOptions(bool wide) {
+    bridge::WorkerOptions o;
+    if (const std::string set = environment("LUVAR_WORKER"); !set.empty()) {
+        for (size_t at = 0; at < set.size();) {
+            const size_t end = std::min(set.find(' ', at), set.size());
+            if (end > at) o.command.push_back(set.substr(at, end - at));
+            at = end + 1;
+        }
+        return o;
+    }
+    const std::string worker = workerFile(wide);
+    if (worker.empty()) throw std::runtime_error(std::string("the ") + (wide ? "64" : "32") + "-bit component worker is not installed; tools/build-worker.sh makes it");
+    o.command = {"wine", worker};
+    return o;
+}
+
+std::vector<Offer> examine(const std::vector<Component>& which) {
+    std::vector<Offer> out;
+    std::unique_ptr<bridge::WorkerClient> workers[2];
+    std::string problems[2]; // why there is no such worker, so that it is not tried again and again
+    for (auto& c : which) {
+        Offer o;
+        o.component = c;
+        auto& worker = workers[c.wide];
+        auto& problem = problems[c.wide];
+        try {
+            if (!worker && problem.empty()) {
+                try { worker = std::make_unique<bridge::WorkerClient>(workerOptions(c.wide)); }
+                catch (const std::exception& e) { problem = e.what(); }
+            }
+            if (!worker) throw std::runtime_error(problem);
+            const std::string path = bridge::toWinePath(c.path);
+            o.dsps = worker->listDsps(path);
+            const auto inputs = worker->listInputs(path);
+            for (auto& i : inputs.inputs) o.decoders.push_back(i.name);
+            for (auto& mask : inputs.masks)
+                for (size_t at = 0; at < mask.size();) {
+                    const size_t end = std::min(mask.find(';', at), mask.size());
+                    const std::string one = core::lower(mask.substr(at, end - at));
+                    const size_t dot = one.rfind('.');
+                    if (dot != one.npos && dot + 1 < one.size() && one.find_first_of("*?/", dot) == one.npos) o.extensions.push_back(one.substr(dot + 1));
+                    at = end + 1;
+                }
+        } catch (const std::exception& e) {
+            o.problem = e.what();
+            if (worker && !worker->alive()) worker.reset(); // the next one gets another
+        }
+        out.push_back(std::move(o));
+    }
+    return out;
+}
+
+// DSPs
+
+Chain::Chain(const std::vector<Dsp>& dsps, bool strict) {
+    for (size_t from = 0, to; from < dsps.size(); from = to) {
+        const bool wide = dsps[from].component.wide;
+        std::vector<bridge::Stage> stages;
+        for (to = from; to < dsps.size() && dsps[to].component.wide == wide; ++to) stages.push_back({bridge::toWinePath(dsps[to].component.path), dsps[to].preset});
+        if (strict) {
+            auto worker = std::make_unique<bridge::WorkerClient>(workerOptions(wide));
+            worker->setChain(stages);
+            parts_.push_back(std::move(worker));
+            continue;
+        }
+        auto host = std::make_unique<bridge::ChainHost>(workerOptions(wide), stages);
+        for (size_t i = 0; i < stages.size(); ++i) where_.push_back({host.get(), uint32_t(i)});
+        hosts_.push_back(host.get());
+        parts_.push_back(std::move(host));
+    }
+}
+bridge::ProcessResult Chain::process(const std::vector<bridge::Chunk>& in, uint32_t flags) {
+    bridge::ProcessResult r{0, in};
+    for (auto& p : parts_) {
+        auto next = p->process(r.chunks, flags);
+        next.latency += r.latency;
+        r = std::move(next);
+    }
+    return r;
+}
+void Chain::reset() { for (auto& p : parts_) p->reset(); }
+bridge::Bytes Chain::configure(size_t dsp) { return where_.at(dsp).first->configure(where_.at(dsp).second); }
+void Chain::kill() { for (auto* h : hosts_) h->kill(); }
+std::string Chain::lastError() const {
+    for (auto* h : hosts_) if (h->state() != bridge::ChainHost::State::Running) return h->lastError();
+    return "";
+}
+
+// Decoders
+
+Decoders::Decoders(const std::vector<Offer>& offers) {
+    for (const bool wide : {true, false}) {
+        std::vector<std::string> paths;
+        for (auto& o : offers) if (o.component.wide == wide && !o.extensions.empty()) paths.push_back(o.component.path);
+        if (paths.empty()) continue;
+        try {
+            auto& to = wide ? wide_ : narrow_;
+            to = std::make_unique<audio::ComponentDecoders>(workerOptions(wide), paths);
+            for (auto& o : offers) if (o.component.wide == wide) for (auto& e : o.extensions) by_.emplace(e, to.get());
+        } catch (const std::exception&) {} // no worker any more
+    }
+}
+Decoders::~Decoders() = default;
+
+static std::string extensionOf(const std::string& path) {
+    const std::string e = fs::path(path).extension().string();
+    return e.empty() ? "" : core::lower(e.substr(1));
+}
+bool Decoders::handles(const std::string& path) const { return !by_.empty() && by_.count(extensionOf(path)); }
+std::vector<std::string> Decoders::extensions() const {
+    std::vector<std::string> out;
+    for (auto& [e, d] : by_) out.push_back(e);
+    return out;
+}
+std::unique_ptr<audio::Source> Decoders::open(const audio::Track& track, bool dsd) {
+    const auto found = by_.find(extensionOf(track.path));
+    if (found == by_.end()) throw audio::Error("no component plays " + track.path);
+    return found->second->open(track, dsd);
+}
+
+std::vector<core::Track> Decoders::read(const std::string& path) {
+    std::vector<core::Track> out;
+    struct stat s{};
+    const bool there = stat(path.c_str(), &s) == 0;
+    for (uint32_t i = 0, count = 1; i < count; ++i) {
+        const auto source = open({path, i}, false);
+        const audio::TrackInfo& info = source->info();
+        count = std::min(info.subsongs, 10000u);
+        core::Track t;
+        t.path = path;
+        t.subsong = i;
+        t.length = info.length;
+        if (there) { t.size = int64_t(s.st_size); t.modified = int64_t(s.st_mtime); }
+        for (auto& [name, value] : info.tech)
+            for (const char* known : {"codec", "codec_profile", "bitrate", "samplerate", "channels", "bitspersample", "encoding"})
+                if (core::lower(name) == known && !value.empty()) t.info.emplace_back(known, value);
+        for (auto& [name, value] : info.tags) t.tags.emplace_back(core::lower(name), value);
+        out.push_back(std::move(t));
+    }
+    return out;
+}
+
+} // namespace lv::components

@@ -3,7 +3,9 @@
 #include "dialogs.h"
 #include "layout.h"
 #include "panels.h"
+#include "file_dialogs.h"
 #include "playlist_view.h"
+#include "shortcuts.h"
 #include "spectrum.h"
 
 #include <QActionGroup>
@@ -116,6 +118,9 @@ double toDecibels(int v) { return v <= 0 ? -100 : std::round(std::max(-99.0, 50 
 int fromDecibels(double db) { return db <= -100 ? 0 : int(std::lround(1000 * std::pow(10, db / 50))); }
 } // namespace
 
+// Work in progress reports to what is still whole here
+MainWindow::~MainWindow() { qDeleteAll(findChildren<ProgressDialog*>()); }
+
 MainWindow::MainWindow(Controller* controller)
     : c_(controller), layout_(new LayoutView(controller)), hidden_(new TrackView(controller, true, this)),
       menus_(new QMenuBar), seek_(new Slider(false)), volume_(new Slider(true)), order_(new QComboBox), status_(new QLabel), output_(new QLabel) {
@@ -123,6 +128,9 @@ MainWindow::MainWindow(Controller* controller)
     resize(1100, 680);
     makeMenus();
     makeToolbar();
+    nameCommands(menus_);
+    for (auto& i : commands(this)) addAction(i.action); // so that keys also work while the menus are hidden
+    loadShortcuts(this, c_);
     hidden_->setObjectName("hidden");
     hidden_->hide();
     setCentralWidget(layout_);

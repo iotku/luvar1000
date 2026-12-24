@@ -9,6 +9,7 @@
 #include <ctime>
 #include <map>
 #include <set>
+#include <shared_mutex>
 #include <utility>
 #include <sys/stat.h>
 #include <thread>
@@ -62,11 +63,24 @@ bool walk(const std::string& folder, std::map<std::string, Stamp>& files, std::v
 
 } // namespace
 
-bool isAudioFile(const std::string& path) {
+static std::shared_mutex g_moreMutex;
+static std::set<std::string> g_more;
+void setMoreAudioFiles(std::vector<std::string> extensions) {
+    std::unique_lock lock(g_moreMutex);
+    g_more = {extensions.begin(), extensions.end()};
+}
+bool isNativeAudioFile(const std::string& path) {
     static const std::set<std::string> known = {"flac", "mp3", "ogg", "oga", "opus", "m4a", "mp4", "m4b", "aac", "wav", "w64", "rf64", "aif", "aiff", "aifc", "caf", "wv",
                                                 "ape", "tta", "tak", "mpc", "mp+", "mpp", "wma", "asf", "dsf", "dff", "ac3", "dts", "mka", "cue", "au", "snd", "spx", "shn", "mp2"};
     const size_t dot = path.rfind('.');
     return dot != path.npos && known.count(core::lower(path.substr(dot + 1)));
+}
+bool isAudioFile(const std::string& path) {
+    if (isNativeAudioFile(path)) return true;
+    const size_t dot = path.rfind('.');
+    if (dot == path.npos) return false;
+    std::shared_lock lock(g_moreMutex);
+    return g_more.count(core::lower(path.substr(dot + 1)));
 }
 
 std::string Library::defaultPath() {

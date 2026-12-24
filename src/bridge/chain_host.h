@@ -7,18 +7,19 @@
 
 namespace lv::bridge {
 
-class ChainHost {
+class ChainHost : public Processor {
 public:
     enum class State { Running, Restarting, GaveUp };
 
     ChainHost(WorkerOptions options, std::vector<Stage> stages);
-    ~ChainHost();
+    ~ChainHost() override;
 
     // Call from the audio-ahead thread, never from a real-time callback.
-    ProcessResult process(const std::vector<Chunk>& in, uint32_t flags = 0);
-    void reset(); // forgets audio the chain is holding; same thread as process
+    ProcessResult process(const std::vector<Chunk>& in, uint32_t flags = 0) override;
+    void reset() override; // forgets audio the chain is holding; same thread as process
 
     Bytes configure(uint32_t stage); // blocks; run it off the audio thread
+    void kill() { if (auto w = current()) w->kill(); } // see WorkerClient
     std::vector<Stage> stages() const;
     State state() const { return state_; }
     std::string lastError() const;

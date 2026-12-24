@@ -1,5 +1,6 @@
 #include "album_list.h"
 #include "dialogs.h"
+#include "file_dialogs.h"
 #include "playlist_view.h"
 
 #include <QComboBox>
@@ -48,6 +49,8 @@ protected:
         menu.addAction("Send to current playlist", owner_, &AlbumList::sendToCurrent);
         menu.addAction("Add to current playlist", owner_, &AlbumList::addToCurrent);
         menu.addAction("Send to new playlist", owner_, &AlbumList::sendToNew);
+        menu.addSeparator();
+        addConvertActions(menu.addMenu("Convert"), owner_->c_, owner_->selectedTracks(), window());
         menu.exec(e->globalPos());
     }
 

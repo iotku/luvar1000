@@ -20,6 +20,6 @@ using Open = std::function<std::unique_ptr<audio::Source>(const audio::Track&)>;
 // out gets its final name only once it is complete. dsp, if any, has its chain set, and must not be
 // used by anyone else meanwhile. Throws; returns warnings, such as tags the new format cannot hold.
 std::vector<std::string> convert(const core::Track& track, const std::string& out, const Settings& settings, const Open& open,
-                                 bridge::WorkerClient* dsp = nullptr, const std::atomic<bool>* cancel = nullptr);
+                                 bridge::Processor* dsp = nullptr, const std::atomic<bool>* cancel = nullptr);
 
 } // namespace lv::convert

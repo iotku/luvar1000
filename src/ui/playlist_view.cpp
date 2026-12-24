@@ -1,4 +1,5 @@
 #include "playlist_view.h"
+#include "file_dialogs.h"
 #include "dialogs.h"
 
 #include <QApplication>
@@ -497,6 +498,13 @@ void TrackView::addTrackActions(QMenu* menu) {
         for (auto& t : selectedTracks()) lines.append(qt(name(*t)));
         QApplication::clipboard()->setText(lines.join('\n'));
     });
+    menu->addSeparator();
+    QMenu *convert = menu->addMenu("Convert"), *files = menu->addMenu("File operations");
+    for (auto* m : {convert, files}) m->setEnabled(any);
+    addConvertActions(convert, c_, selectedTracks(), window());
+    using Kind = FileOperationsDialog::Kind;
+    for (auto [name, kind] : {std::pair{"Copy to...", Kind::Copy}, {"Move to...", Kind::Move}, {"Rename to...", Kind::Rename}})
+        files->addAction(name, this, [this, kind] { (new FileOperationsDialog(c_, selectedTracks(), kind, window()))->show(); });
     menu->addSeparator();
     add("Properties", &TrackView::showProperties, QKeySequence("Alt+Return"));
 }

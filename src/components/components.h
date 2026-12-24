@@ -1,0 +1,86 @@
+// Windows components: installing them, what they offer, and using them for playback.
+// 64-bit and 32-bit ones need different workers; everything here hides that.
+#pragma once
+#include "audio/source.h"
+#include "bridge/chain_host.h"
+#include "core/track.h"
+
+#include <map>
+
+namespace lv::components {
+
+struct Component {
+    std::string name; // of its folder and .dll, such as foo_dsp_example
+    std::string path; // the .dll that is used
+    bool wide = true; // 64-bit
+};
+
+// The installed ones, a folder each.
+class Store {
+public:
+    static std::string defaultFolder(); // <APP_NAME>/components in the user's data directory
+    explicit Store(std::string folder) : folder_(std::move(folder)) {}
+
+    std::vector<Component> list() const; // by name; 64-bit versions are preferred
+    // A .fb2k-component or .zip archive, or a .dll. Replaces an older version. Throws std::runtime_error.
+    Component install(const std::string& file);
+    void remove(const std::string& name);
+
+private:
+    const std::string folder_;
+};
+
+// How to start a worker. $LUVAR_WORKER replaces the whole command, for tests.
+bridge::WorkerOptions workerOptions(bool wide); // throws std::runtime_error if there is no worker
+
+// What a component provides. Asking starts Wine, so the answer is worth keeping.
+struct Offer {
+    Component component;
+    std::vector<bridge::DspInfo> dsps;
+    std::vector<std::string> decoders;   // names
+    std::vector<std::string> extensions; // that these play, in lower case
+    std::string problem;                 // why it cannot be used, if so
+};
+std::vector<Offer> examine(const std::vector<Component>& which);
+
+struct Dsp {
+    Component component;
+    std::string guid, name;
+    bool hasConfig = false;
+    bridge::Bytes preset;
+};
+
+// DSPs in a row, in as few workers as their order allows.
+class Chain : public bridge::Processor {
+public:
+    // strict: a worker that dies throws from process(), as a file must not silently lack an effect.
+    // Otherwise audio passes unchanged while it restarts.
+    explicit Chain(const std::vector<Dsp>& dsps, bool strict = false);
+    bridge::ProcessResult process(const std::vector<bridge::Chunk>& in, uint32_t flags = 0) override;
+    void reset() override;
+    bridge::Bytes configure(size_t dsp); // opens its window and waits until it is closed; not if strict
+    void kill();                         // ends the workers at once, and so configure()
+    std::string lastError() const;       // of the workers
+
+private:
+    std::vector<std::unique_ptr<bridge::Processor>> parts_;
+    std::vector<bridge::ChainHost*> hosts_;                    // the same, unless strict
+    std::vector<std::pair<bridge::ChainHost*, uint32_t>> where_; // of each DSP
+};
+
+// Plays files through the decoders in offers. Thread-safe.
+class Decoders {
+public:
+    explicit Decoders(const std::vector<Offer>& offers);
+    ~Decoders();
+    bool handles(const std::string& path) const; // without starting anything
+    std::unique_ptr<audio::Source> open(const audio::Track& track, bool dsd);
+    std::vector<core::Track> read(const std::string& path); // for the library
+    std::vector<std::string> extensions() const;
+
+private:
+    std::map<std::string, audio::ComponentDecoders*> by_; // extension
+    std::unique_ptr<audio::ComponentDecoders> wide_, narrow_;
+};
+
+} // namespace lv::components

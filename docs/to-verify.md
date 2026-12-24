@@ -87,4 +87,21 @@ bypasses the desktop volume.
 - [ ] Dragging tracks, dropping files from your file manager, dragging from the album list
 - [ ] After quitting and starting again, playlists and window size are as before
 - [ ] Editing tags in Properties (on a copy)
+
+## Components in the interface (needs Wine and `tools/build-worker.sh`)
+
+- [ ] Preferences > Components: install your own `.fb2k-component` files. Is each listed with what it offers?
+- [ ] DSP Manager: add one while music plays. It is heard within a moment; `…` opens its window, and
+      changes there are heard while it is open
+- [ ] Cancel in Preferences brings the old sound back; OK keeps it after a restart
+- [ ] Quitting while a component's window is open
+- [ ] Files that only a component plays (.dsf, .miniusf) can be opened, and appear in the library
+- [ ] With a DAC that supports DoP: the option under Preferences > Output
+
+## Converting, moving and keys in the interface (on copies first)
+
+- [ ] Right-click > Convert on an album; then again with "Apply the active DSPs"
+- [ ] Right-click > File operations > Rename and Move: the preview is what you expect, and the files
+      still play from their playlists afterwards
+- [ ] Preferences > Keyboard Shortcuts: a key of your own, also after a restart
 - [ ] What feels out of place compared with the original: menus, keys, columns

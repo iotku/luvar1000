@@ -58,15 +58,49 @@ meanwhile; splitters and tabs do. *Undo layout change* takes back any of it.
         {"type": "album_list"},
         {"type": "playlist_tabs", "children": [{"type": "playlist"}]}]}}
 
+## Components
+
+*Preferences > Components* installs Windows components (`.fb2k-component`, `.zip` or `.dll`) into
+`~/.local/share/luvar1000/components/`. DSPs and decoders work; others are listed as unsupported.
+This needs Wine and the workers from `tools/build-worker.sh`, which are looked for in
+`$LUVAR_WORKERS`, then `../lib/luvar1000/worker`, then `../worker/build`, from the program's folder.
+A component's 64-bit version is used if it has one, else its 32-bit one. Both kinds can be mixed.
+
+- What a component offers is asked once and remembered. *Check again* asks anew.
+- Files that decoders play are added to the library and can be opened like any other. A component is
+  preferred over the built-in decoder for the same kind of file. If it fails there, the built-in one
+  plays the file, and the console says so once for each kind of file.
+- *Playback > DSP Manager*: `+` adds, `✕` removes, `…` opens the component's own window, dragging
+  changes the order. Everything is heard at once, and *Cancel* takes it back. Chains can be saved
+  under a name.
+- Playing with DSPs right after the start waits until Wine is ready.
+- *Playback > Output* has the option to send DSD as DoP.
+
+## Converting and moving files
+
+A right-click on tracks offers both; the album list only converting.
+
+- *Convert > ...* chooses format, destination, names, ReplayGain and whether the active DSPs apply,
+  and can save that under a name. Saved ones, and the last used, are then in the menu.
+- *File operations* copies, moves or renames by tags. The preview shows every file first. Nothing is
+  overwritten. Playlists and the library follow files that move.
+
+Name patterns are described in [converter.md](converter.md). Closing the progress window cancels.
+
+## Keyboard shortcuts
+
+*Preferences > Keyboard Shortcuts* changes the key of anything in the main menu. A key that is
+already taken moves to the new action. Keys inside the playlist (Enter, Delete, Q) are fixed.
+
 ## How far it is
 
 Menus are compared with `parity/menus.yaml` by a test. Published screenshots confirm the top-level
 menus, button order, default columns, window title and status bar. The entries inside the menus and
 most shortcuts are **not** confirmed yet.
 
-Missing: visualisations other than the spectrum, most preferences
-pages, custom shortcuts, DSP and decoder components, converting and moving files from the menus,
-the system tray and desktop media controls.
+Missing: visualisations other than the spectrum, some preferences pages, shortcuts that work while
+another program has the focus, scanning for ReplayGain, `.fpl` playlists, the system tray and
+desktop media controls.
 
 ## Structure
 
@@ -75,5 +109,5 @@ only. Scans, tag changes and reading added files run on its thread pool and hand
 events. It tells the player one track ahead what comes next, so gapless playback works while
 playlists, order and queue can still change.
 
-`ui-test speed 50000` times the interface with a large library, and `ui-test picture OUT FOLDER`
-writes pictures of the windows.
+`ui-test speed 50000` times the interface with a large library, `ui-test picture OUT FOLDER` writes
+pictures of the windows, and `ui-test wine OUT MUSIC COMPONENT...` tries real components.

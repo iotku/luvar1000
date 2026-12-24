@@ -35,7 +35,7 @@ void copyTags(const core::Track& track, const std::string& file, bool changed, s
 } // namespace
 
 std::vector<std::string> convert(const core::Track& track, const std::string& out, const Settings& settings, const Open& open,
-                                 bridge::WorkerClient* dsp, const std::atomic<bool>* cancel) {
+                                 bridge::Processor* dsp, const std::atomic<bool>* cancel) {
     std::error_code error;
     if (fs::exists(out, error)) {
         if (fs::equivalent(out, track.path, error)) throw Error("this would replace the original: " + out);
