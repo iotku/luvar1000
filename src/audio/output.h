@@ -20,14 +20,16 @@ public:
     virtual bool pause(bool on) = 0; // false if the device cannot
     virtual double delay() = 0;      // seconds written but not yet heard
     virtual bool exact(const Format& format) const = 0; // samples reach the device unchanged
+    virtual std::string whyInexact() const { return "the output may convert it"; }
     virtual std::string description() const = 0;
     virtual unsigned underruns() const { return 0; }
 };
 
-// device is an ALSA name: "hw:CARD=...,DEV=0" for direct access, "default" for the sound server.
-std::unique_ptr<Output> openAlsa(const std::string& device);
-struct AlsaDevice { std::string name, description; };
-std::vector<AlsaDevice> listAlsaDevices(); // direct hardware devices only
+// device is "pipewire", "pipewire:SINK", "jack" or an ALSA name: "hw:CARD=...,DEV=0" has direct access.
+// Empty means the system's default, through PipeWire if it runs and ALSA otherwise.
+std::unique_ptr<Output> openOutput(const std::string& device);
+struct Device { std::string name, description; };
+std::vector<Device> listDevices();
 
 std::string rateName(uint32_t rate); // "44.1 kHz"
 

@@ -294,6 +294,9 @@ public:
         return double(frames) / format_.rate;
     }
     bool exact(const Format& f) const override { return direct() && encoding_ && f.bits && f.bits <= bits_; }
+    std::string whyInexact() const override {
+        return direct() ? "the device uses " + std::to_string(bits_) + " bits" : Output::whyInexact();
+    }
     std::string rateReason() const override { return rateReason_; }
     std::string description() const override {
         if (!encoding_) return device_;
@@ -305,10 +308,13 @@ public:
 
 } // namespace
 
+std::unique_ptr<Output> openAlsa(const std::string& device);
+std::vector<Device> listAlsaDevices();
+
 std::unique_ptr<Output> openAlsa(const std::string& device) { return std::make_unique<AlsaOutput>(device); }
 
-std::vector<AlsaDevice> listAlsaDevices() {
-    std::vector<AlsaDevice> out;
+std::vector<Device> listAlsaDevices() { // direct hardware devices only
+    std::vector<Device> out;
     for (int card = -1; snd_card_next(&card) >= 0 && card >= 0;) {
         snd_ctl_t* control = nullptr;
         if (snd_ctl_open(&control, ("hw:" + std::to_string(card)).c_str(), 0) < 0) continue;

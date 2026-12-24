@@ -1,0 +1,43 @@
+# To verify on real hardware
+
+Automated tests run in a virtual machine with virtual sound devices. Nothing below is confirmed
+until someone has tried it on a real system. Tick an item, or note what happened instead.
+
+Replace `hw:CARD=X,DEV=0` with a name from `build/luvar-play -l`. Start with the volume low: `hw:`
+bypasses the desktop volume.
+
+## Confirmed
+
+- [x] 16-bit 44.1 kHz FLAC through `hw:` on a USB interface (2026-12-24)
+- [x] DSF to WAV with a DSD component, and .miniusf with a USF component (2026-12-24)
+
+## Direct output (`-d hw:CARD=X,DEV=0`)
+
+- [ ] The status says `32-bit container (24 used)` on a 24-bit interface.
+- [ ] A 96 or 192 kHz file plays and is called bit-perfect. If the interface shows its rate, it follows.
+- [ ] A mono file plays on both sides.
+- [ ] Desktop sound and recording come back after the player exits.
+- [ ] While a program records through ALSA directly (not the sound server) at 48 kHz, a 44.1 kHz file
+      plays resampled and the status names that program.
+- [ ] No clicks at the start, the end, pause, seek, or between tracks of different rates.
+- [ ] `dropouts` stays absent for a whole album while the computer is busy.
+- [ ] With a DAC that supports DoP: `--dsd` makes it show DSD, without noise at track changes.
+
+## PipeWire (no `-d`)
+
+- [ ] The status says `PipeWire, 44.1 kHz` for a CD-quality file, and it sounds right.
+- [ ] Another program playing at the same time (a browser) still sounds normal, and so does its video.
+- [ ] After playback, `pw-top` shows the device back at its usual rate.
+- [ ] Lowering the player's own volume in the system mixer shows as `turned to N% in the system mixer`.
+- [ ] Unplugging the interface, or changing the default output while playing: music moves over or stops
+      with an error, and the player still answers to `q`.
+
+## JACK (`-d jack`, or `pw-jack build/luvar-play -d jack` with PipeWire)
+
+- [ ] Plays, and connects to the right outputs.
+
+## ReplayGain, cue sheets, resampling
+
+- [ ] `--replaygain album` evens out loudness between albums.
+- [ ] A real `.cue` album: titles are right, and tracks join without a gap.
+- [ ] A 352.8 or 384 kHz file, if the interface lacks that rate, plays resampled.

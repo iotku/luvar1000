@@ -22,8 +22,9 @@ volatile std::sig_atomic_t g_stop = 0;
 [[noreturn]] void usage(int code) {
     std::fputs("usage: luvar-play [options] FILE...\n"
                "Files may be audio, or cue sheets (.cue or in a file's tags).\n"
-               "  -d, --device NAME     ALSA device (default \"default\"); a hw: name gives bit-perfect output\n"
-               "  -l, --list-devices    show the hw: devices\n"
+               "  -d, --device NAME     where to play; a hw: name gives bit-perfect output.\n"
+               "                        Also: pipewire, pipewire:SINK, jack, or any ALSA name\n"
+               "  -l, --list-devices    show the devices\n"
                "      --start SECONDS   start position in the first file\n"
                "      --track N         play track N (from 1) of files that hold several\n"
                "      --gain DB         change the volume; 0 leaves samples untouched\n"
@@ -91,7 +92,7 @@ public:
 } // namespace
 
 int main(int argc, char** argv) try {
-    std::string device = "default", worker;
+    std::string device, worker;
     std::vector<std::string> decoders, dsps;
     std::vector<Track> queue;
     std::vector<std::string> files;
@@ -104,7 +105,7 @@ int main(int argc, char** argv) try {
         auto value = [&]() -> std::string { if (++i >= argc) usage(2); return argv[i]; };
         if (a == "-h" || a == "--help") usage(0);
         else if (a == "-l" || a == "--list-devices") {
-            for (auto& d : listAlsaDevices()) std::printf("%-32s %s\n", d.name.c_str(), d.description.c_str());
+            for (auto& d : listDevices()) std::printf("%-40s %s\n", d.name.c_str(), d.description.c_str());
             return 0;
         }
         else if (a == "-d" || a == "--device") device = value();
@@ -159,7 +160,7 @@ int main(int argc, char** argv) try {
     }
 
     Player player([&](const Track& t) { return components.handles(t.path) ? components.open(t, dsd) : openNative(t); },
-                  openAlsa(device), chain);
+                  openOutput(device), chain);
     player.setGain(gain);
     player.setReplayGain(replayGain);
     for (int s : {SIGINT, SIGTERM}) std::signal(s, [](int) { g_stop = 1; });

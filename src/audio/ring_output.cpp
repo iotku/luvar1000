@@ -1,0 +1,78 @@
+#include "ring_output.h"
+
+#include <algorithm>
+#include <thread>
+
+namespace lv::audio {
+
+using namespace std::chrono_literals;
+
+void RingOutput::allocate(const Format& f) {
+    format_ = f;
+    capacity_ = f.rate * 2 / 5;
+    ring_.assign(capacity_ * f.channels, 0);
+    written_ = read_ = skipTo_ = 0;
+    running_ = draining_ = failed_ = false;
+    active_ = true;
+}
+
+void RingOutput::await(size_t most) {
+    size_t before = waiting();
+    for (auto moved = std::chrono::steady_clock::now(); before > most;) {
+        if (failed_) throw Error(failure());
+        std::this_thread::sleep_for(3ms);
+        const size_t now = waiting();
+        if (now != before) moved = std::chrono::steady_clock::now();
+        else if (std::chrono::steady_clock::now() - moved > 5s) throw Error("the sound server stopped taking audio");
+        before = now;
+    }
+}
+
+void RingOutput::write(const Block& block) {
+    if (!active_) { active_ = true; activate(true); }
+    const double* in = block.samples.data();
+    for (size_t left = block.frames(); left;) {
+        const size_t space = capacity_ - waiting();
+        if (space < std::min(left, capacity_ / 8)) {
+            running_ = true; // full enough to start
+            await(capacity_ - std::min(left, capacity_ / 8));
+            continue;
+        }
+        const size_t count = std::min(left, space);
+        const uint64_t at = written_.load(std::memory_order_relaxed);
+        for (size_t i = 0; i < count; ++i) {
+            float* to = &ring_[size_t((at + i) % capacity_) * format_.channels];
+            for (uint32_t c = 0; c < format_.channels; ++c) to[c] = float(*in++);
+        }
+        written_.store(at + count, std::memory_order_release);
+        left -= count;
+    }
+    if (failed_) throw Error(failure());
+}
+
+void RingOutput::drain() {
+    if (waiting() || running_) {
+        draining_ = running_ = true;
+        await(0);
+        // The server still holds the last buffers, and drops them if stopped now. Silence follows them.
+        std::this_thread::sleep_for(std::chrono::duration<double>(std::clamp(deviceDelay(), 0.0, 2.0) + 0.15));
+    }
+    drop();
+}
+
+void RingOutput::drop() {
+    running_ = draining_ = false;
+    skipTo_.store(written_.load(), std::memory_order_release);
+    if (active_ && capacity_) activate(false);
+    active_ = false;
+}
+
+bool RingOutput::pause(bool on) {
+    // The stream stays active and gets silence: stopping it would lose what the server holds.
+    running_ = !on && waiting();
+    return true;
+}
+
+double RingOutput::delay() { return format_.rate ? double(waiting()) / format_.rate + (running_ ? std::max(0.0, deviceDelay()) : 0) : 0; }
+
+} // namespace lv::audio

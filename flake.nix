@@ -23,6 +23,8 @@
               pkgs.ffmpeg
               pkgs.alsa-lib
               pkgs.soxr
+              pkgs.pipewire
+              pkgs.libjack2
               pkgs.dbus
               pkgs.systemdLibs # dbus-1.pc refers to it
               pkgs.python3

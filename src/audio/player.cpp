@@ -302,7 +302,7 @@ void Player::outputLoop() {
         status_.bitPerfect = exact;
         status_.why = exact ? "" : scaled ? "volume is applied" : item.replayGain ? "ReplayGain is applied"
                     : chain_ && !item.block.format.dop ? "DSPs are active" : resampler_ ? resampled
-                    : !item.block.format.bits ? "the decoder outputs floating point" : "the output may convert it";
+                    : !item.block.format.bits ? "the decoder outputs floating point" : output_->whyInexact();
         lock.unlock();
         updatePosition();
         lock.lock();

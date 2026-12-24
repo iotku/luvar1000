@@ -1,7 +1,7 @@
 # Audio engine
 
 ```
-Source (FFmpeg or component) -> DSP chain -> 2 s buffer -> Output (ALSA)
+Source (FFmpeg or component) -> DSP chain -> 2 s buffer -> Output (ALSA, PipeWire, JACK)
         decode thread                                    output thread
 ```
 
@@ -34,6 +34,13 @@ Source (FFmpeg or component) -> DSP chain -> 2 s buffer -> Output (ALSA)
 - Many DACs use 24 bits of a 32-bit container. The player asks ALSA how many, and for USB devices
   reads `/proc/asound/cardN/streamN`, as ALSA does not tell there. It calls output
   bit-perfect only if the file fits. A 32-bit file is dithered to what the DAC uses.
+- PipeWire is asked to run at the file's rate (`node.force-rate`), as it otherwise stays at 48 kHz
+  and converts with a lesser resampler. If something keeps it at another rate, soxr converts here.
+  Samples up to 24 bits arrive unchanged as long as its mixer is at 100% and nothing else plays, but
+  since neither can be promised the status never says bit-perfect. It does say when the mixer is lower.
+- JACK sets the rate, so other rates are resampled. Ports connect to the first physical outputs.
+- Neither takes DoP: choose a `hw:` device for that.
+- Without `-d`, PipeWire is used if it runs, and ALSA's `default` otherwise.
 - Decoder and DSP components run in separate workers, so one crashing leaves the other running.
 
 ## Tests
@@ -41,6 +48,9 @@ Source (FFmpeg or component) -> DSP chain -> 2 s buffer -> Output (ALSA)
 - `ctest -R audio` needs no sound device. It records what a device would get.
 - `tests/loopback_test.py` plays through ALSA's loopback card and compares every bit. It needs
   `sudo modprobe snd-aloop`.
+
+- `tests/server_test.py` compares what arrives at a virtual PipeWire sink and at a JACK server
+  without hardware (needs `jackd` and `jack_rec`).
 
 ## Results, 2026-12-24
 
@@ -52,6 +62,5 @@ through DSD Decoder 3.0.6 were all bit-exact.
 
 - On real hardware only 16-bit 44.1 kHz stereo has been tried (a 24-bit USB interface). DoP on a
   DAC and more than two channels are untested.
-- PipeWire is reached through its ALSA plugin, not natively. No JACK output.
 - No raw DSD output, and no scanning of files for ReplayGain values.
 - FLAC's own CUESHEET block and UTF-16 cue sheets are not read.
