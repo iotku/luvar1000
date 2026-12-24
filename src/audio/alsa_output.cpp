@@ -1,5 +1,6 @@
 #include "output.h"
 #include "reservation.h"
+#include "resampler.h"
 
 #include <alsa/asoundlib.h>
 
@@ -57,7 +58,9 @@ class AlsaOutput : public Output {
     const Encoding* encoding_ = nullptr;
     uint32_t bits_ = 0; // that the device uses, which may be fewer than the encoding has
     snd_pcm_uframes_t period_ = 0;
-    std::vector<uint32_t> order_; // device channel -> our channel; empty if the same
+    uint32_t channels_ = 0;  // of the device; more than the file has if it takes no fewer
+    std::vector<int> order_; // device channel -> our channel, or -1 for silence; empty if the same
+    std::string rateReason_;
     bool canPause_ = false;
     unsigned underruns_ = 0;
     Quantiser quantiser_;
@@ -86,18 +89,36 @@ class AlsaOutput : public Output {
         return snd_card_get_index(id.c_str());
     }
 
-    // Input and output of a device often share one clock. While something else has the other side
-    // open, only that rate is offered. The sound server may need a moment to let go.
-    void setRate(snd_pcm_hw_params_t* hw, uint32_t rate) {
-        if (snd_pcm_hw_params_set_rate(pcm_, hw, rate, 0) >= 0) return;
+    // Sets the file's rate, or the closest one unless it is DoP. Input and output of a device often
+    // share one clock: while something else has the other side open, only that rate is offered.
+    // The sound server may need a moment to let go, so wait first.
+    uint32_t setRate(snd_pcm_hw_params_t* hw, const Format& f, bool wait) {
+        rateReason_.clear();
+        if (snd_pcm_hw_params_set_rate(pcm_, hw, f.rate, 0) >= 0) return f.rate;
         unsigned low = 0, high = 0;
         snd_pcm_hw_params_get_rate_min(hw, &low, nullptr);
         snd_pcm_hw_params_get_rate_max(hw, &high, nullptr);
         const std::string user = low == high && direct() ? cardUser(card()) : "";
-        if (!user.empty()) throw Locked(device_ + ": fixed at " + std::to_string(low) + " Hz while " + user +
-                                        " uses the same device, perhaps to record; this needs " + std::to_string(rate) + " Hz");
-        throw Error(device_ + ": does not support " + std::to_string(rate) + " Hz (offers " + std::to_string(low) +
-                    (low == high ? "" : " to " + std::to_string(high)) + " Hz)");
+        if (!user.empty() && wait) throw Locked("");
+        rateReason_ = user.empty() ? "the device does not support " + rateName(f.rate)
+                                   : user + " keeps the device at " + rateName(low) + ", perhaps to record";
+        std::vector<uint32_t> supported;
+        for (uint32_t r : {low, high, 44100u, 48000u, 88200u, 96000u, 176400u, 192000u, 352800u, 384000u})
+            if (snd_pcm_hw_params_test_rate(pcm_, hw, r, 0) >= 0) supported.push_back(r);
+        const uint32_t rate = closestRate(f.rate, supported);
+        if (f.dop || !rate) throw Error(device_ + ": cannot play at " + rateName(f.rate) + ": " + rateReason_);
+        check(snd_pcm_hw_params_set_rate(pcm_, hw, rate, 0), "cannot set the rate");
+        return rate;
+    }
+
+    void setChannels(snd_pcm_hw_params_t* hw, uint32_t wanted) {
+        channels_ = wanted;
+        if (snd_pcm_hw_params_set_channels(pcm_, hw, wanted) >= 0) return;
+        unsigned least = 0;
+        snd_pcm_hw_params_get_channels_min(hw, &least);
+        if (least <= wanted || snd_pcm_hw_params_set_channels(pcm_, hw, least) < 0)
+            throw Error(device_ + ": does not support " + std::to_string(wanted) + " channels");
+        channels_ = least;
     }
 
     void openDevice() {
@@ -114,13 +135,18 @@ class AlsaOutput : public Output {
 
     void findChannelOrder() {
         order_.clear();
-        if (format_.channels <= 2) return;
+        if (channels_ == format_.channels && channels_ <= 2) return;
+        std::vector<int> plain(channels_, -1);
+        for (uint32_t i = 0; i < std::min(channels_, format_.channels); ++i) plain[i] = int(i);
+        if (format_.channels == 1) plain[1] = 0; // mono on both sides
+        order_ = plain;
+        if (format_.channels == 1) return;
         std::unique_ptr<snd_pcm_chmap_t, decltype(&free)> map(snd_pcm_get_chmap(pcm_), free);
-        if (!map || map->channels != format_.channels) return;
-        std::vector<uint32_t> order;
-        for (unsigned i = 0; i < map->channels; ++i) {
-            uint32_t ours = 0;
-            bool found = false;
+        if (!map || map->channels != channels_) return;
+        uint32_t placed = 0;
+        for (unsigned i = 0; i < channels_; ++i) {
+            order_[i] = -1;
+            int ours = 0;
             for (auto& s : kSpeakers) {
                 if (!(format_.mask & s.bit)) continue;
                 unsigned alsa = s.alsa;
@@ -129,22 +155,21 @@ class AlsaOutput : public Output {
                     if (alsa == SND_CHMAP_SL && map->pos[i] == SND_CHMAP_RL) alsa = SND_CHMAP_RL;
                     if (alsa == SND_CHMAP_SR && map->pos[i] == SND_CHMAP_RR) alsa = SND_CHMAP_RR;
                 }
-                if (alsa == map->pos[i]) { found = true; break; }
+                if (alsa == map->pos[i]) { order_[i] = ours; ++placed; break; }
                 ++ours;
             }
-            if (!found) return;
-            order.push_back(ours);
         }
-        order_ = std::move(order);
+        if (placed != format_.channels) order_ = plain; // the device names its channels differently
     }
 
     void send(const Block& block) {
-        const uint32_t channels = format_.channels, width = encoding_->bytes;
+        const uint32_t channels = channels_, width = encoding_->bytes;
         quantiser_.convert(block, bits_, integers_);
-        bytes_.resize(integers_.size() * width);
-        for (size_t i = 0; i < integers_.size(); ++i) {
-            const size_t from = order_.empty() ? i : i / channels * channels + order_[i % channels];
-            int32_t v = integers_[from];
+        const size_t count = block.frames() * channels;
+        bytes_.resize(count * width);
+        for (size_t i = 0; i < count; ++i) {
+            const int ours = order_.empty() ? int(i % channels) : order_[i % channels];
+            int32_t v = ours < 0 ? 0 : integers_[i / channels * format_.channels + size_t(ours)];
             if (encoding_->format == SND_PCM_FORMAT_S24_LE) v >>= 8;
             else if (width < 4) v >>= 8 * (4 - width);
             memcpy(&bytes_[i * width], &v, width);
@@ -166,7 +191,7 @@ public:
     explicit AlsaOutput(std::string device) : device_(std::move(device)) {}
     ~AlsaOutput() override { close(); }
 
-    void open(const Format& f) override {
+    Format open(const Format& f) override {
         if (direct() && !reservation_)
             if (const int n = cardByName(); n >= 0) {
                 try { reservation_ = std::make_unique<Reservation>(n); }
@@ -174,10 +199,9 @@ public:
             }
         for (int tries = 0;; ++tries) {
             try {
-                configure(f);
-                return;
+                configure(f, tries < 20);
+                return format_;
             } catch (const Locked&) {
-                if (tries == 20) throw;
                 close();
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
@@ -185,7 +209,7 @@ public:
     }
 
 private:
-    void configure(const Format& f) {
+    void configure(const Format& f, bool wait) {
         close();
         openDevice();
         format_ = f;
@@ -197,8 +221,9 @@ private:
         check(snd_pcm_hw_params_any(pcm_, hw), "no usable settings");
         if (direct()) check(snd_pcm_hw_params_set_rate_resample(pcm_, hw, 0), "cannot turn off resampling");
         check(snd_pcm_hw_params_set_access(pcm_, hw, SND_PCM_ACCESS_RW_INTERLEAVED), "no interleaved access");
-        check(snd_pcm_hw_params_set_channels(pcm_, hw, f.channels), "does not support " + std::to_string(f.channels) + " channels");
-        setRate(hw, f.rate);
+        setChannels(hw, f.channels);
+        format_.rate = setRate(hw, f, wait);
+        if (format_.rate != f.rate) format_.bits = 0;
         for (auto& e : kEncodings) {
             if (f.dop && e.bits < 24) continue;
             if (snd_pcm_hw_params_set_format(pcm_, hw, e.format) >= 0) { encoding_ = &e; break; }
@@ -210,6 +235,13 @@ private:
         check(snd_pcm_hw_params(pcm_, hw), "refused the settings");
         const int used = snd_pcm_hw_params_get_sbits(hw); // many DACs use 24 bits of 32
         bits_ = used >= 16 ? std::min(uint32_t(used), encoding_->bits) : encoding_->bits;
+        if (direct()) {
+            snd_pcm_info_t* info;
+            snd_pcm_info_alloca(&info);
+            snd_pcm_info(pcm_, info);
+            std::ifstream usb("/proc/asound/card" + std::to_string(card()) + "/stream" + std::to_string(snd_pcm_info_get_device(info)));
+            if (const uint32_t n = usbBits(usb, snd_pcm_format_name(encoding_->format), channels_, format_.rate); n >= 16) bits_ = std::min(bits_, n);
+        }
         snd_pcm_uframes_t size = 0;
         check(snd_pcm_get_params(pcm_, &size, &period_), "cannot read the settings");
         canPause_ = snd_pcm_hw_params_can_pause(hw) == 1;
@@ -262,6 +294,7 @@ public:
         return double(frames) / format_.rate;
     }
     bool exact(const Format& f) const override { return direct() && encoding_ && f.bits && f.bits <= bits_; }
+    std::string rateReason() const override { return rateReason_; }
     std::string description() const override {
         if (!encoding_) return device_;
         const std::string container = std::to_string(encoding_->bits) + "-bit container";

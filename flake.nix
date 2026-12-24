@@ -22,6 +22,7 @@
               pkgs.pkg-config
               pkgs.ffmpeg
               pkgs.alsa-lib
+              pkgs.soxr
               pkgs.dbus
               pkgs.systemdLibs # dbus-1.pc refers to it
               pkgs.python3

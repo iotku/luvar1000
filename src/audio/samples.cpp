@@ -1,9 +1,10 @@
 #include "output.h"
 
-#include <cstdio>
-
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <sstream>
 
 namespace lv::audio {
 
@@ -11,6 +12,35 @@ std::string rateName(uint32_t rate) {
     char text[32];
     std::snprintf(text, sizeof text, "%g kHz", rate / 1000.0);
     return text;
+}
+
+uint32_t usbBits(std::istream& in, const std::string& format, uint32_t channels, uint32_t rate) {
+    struct { std::string format; uint32_t channels = 0, bits = 0; bool rate = false; } now; // one alternate setting
+    uint32_t least = 0;
+    bool playback = false;
+    const auto finish = [&] {
+        if (playback && now.format == format && now.channels == channels && now.rate && now.bits) least = least ? std::min(least, now.bits) : now.bits;
+        now = {};
+    };
+    for (std::string line; std::getline(in, line);) {
+        const size_t at = line.find_first_not_of(' ');
+        if (at == std::string::npos) continue;
+        if (at == 0 || line.compare(at, 7, "Altset ") == 0) finish();
+        if (at == 0) playback = line.rfind("Playback", 0) == 0;
+        const size_t colon = line.find(": ", at);
+        if (colon == std::string::npos) continue;
+        const std::string name = line.substr(at, colon - at), value = line.substr(colon + 2);
+        if (name == "Format") now.format = value;
+        if (name == "Channels") now.channels = uint32_t(std::atoi(value.c_str()));
+        if (name == "Bits") now.bits = uint32_t(std::atoi(value.c_str()));
+        if (name == "Rates") {
+            now.rate = value.find("continuous") != std::string::npos;
+            std::istringstream list(value);
+            for (std::string r; std::getline(list, r, ',');) now.rate |= uint32_t(std::atoi(r.c_str())) == rate;
+        }
+    }
+    finish();
+    return least;
 }
 
 double Quantiser::uniform() { // xorshift; 0..1

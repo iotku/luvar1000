@@ -5,6 +5,7 @@
 #pragma once
 #include "bridge/chain_host.h"
 #include "output.h"
+#include "resampler.h"
 
 #include <deque>
 #include <optional>
@@ -39,18 +40,19 @@ public:
     void seek(double seconds);  // within the track being heard
     void skipTo(size_t track);  // past the end stops
     void setGain(double decibels); // 0 leaves samples untouched; never applied to DoP
+    void setReplayGain(const ReplayGainMode& mode); // applied before the DSPs; never to DoP
     Status status() const;
     void wait(); // until stopped
 
 private:
-    struct Item { Block block; size_t track; double position; }; // position at the block's start
+    struct Item { Block block; size_t track; double position; bool replayGain; }; // position at the block's start
     struct Heard { size_t track; double end, length; };          // written to the device, newest last
     struct Jump { size_t track; double position; };
 
     void decodeLoop();
     void outputLoop();
     void jump(size_t track, double position); // with mutex_ held
-    void push(std::unique_lock<std::mutex>& lock, uint64_t epoch, Block block, size_t track, double end);
+    void push(std::unique_lock<std::mutex>& lock, uint64_t epoch, Block block, size_t track, double end, bool replayGain);
     void updatePosition();
     void fail(const std::string& message);
 
@@ -60,6 +62,7 @@ private:
     const Open open_;
     const std::unique_ptr<Output> output_; // output thread only
     const std::shared_ptr<bridge::ChainHost> chain_;
+    std::unique_ptr<Resampler> resampler_; // output thread only; null if the device takes the rate
 
     mutable std::mutex mutex_; // guards everything below
     std::condition_variable changed_;
@@ -74,6 +77,7 @@ private:
     bool decoded_ = true;    // nothing more will be buffered in this epoch
     bool quit_ = false;
     double gain_ = 1;
+    ReplayGainMode replayGain_;
     Status status_;
     std::thread decoder_, writer_;
 };

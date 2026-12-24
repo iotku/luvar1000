@@ -1,4 +1,5 @@
 #include "player.h"
+#include "cue.h"
 
 #include <algorithm>
 #include <cmath>
@@ -56,6 +57,11 @@ void Player::pause(bool on) {
     changed_.notify_all();
 }
 void Player::setGain(double decibels) { std::lock_guard lock(mutex_); gain_ = decibels == 0 ? 1 : std::pow(10, decibels / 20); }
+void Player::setReplayGain(const ReplayGainMode& mode) {
+    std::lock_guard lock(mutex_);
+    replayGain_ = mode;
+    if (status_.state != State::Stopped) jump(status_.track, status_.position); // what is buffered has the old gain
+}
 
 Player::Status Player::status() const {
     std::lock_guard lock(mutex_);
@@ -72,12 +78,12 @@ void Player::wait() {
 
 void Player::fail(const std::string& message) { std::lock_guard lock(mutex_); status_.errors.push_back(message); }
 
-void Player::push(std::unique_lock<std::mutex>& lock, uint64_t epoch, Block block, size_t track, double end) {
+void Player::push(std::unique_lock<std::mutex>& lock, uint64_t epoch, Block block, size_t track, double end, bool replayGain) {
     changed_.wait(lock, [&] { return quit_ || epoch != epoch_ || buffered_ < kBuffer; });
     if (quit_ || epoch != epoch_) return;
     const double length = block.seconds();
     buffered_ += length;
-    buffer_.push_back({std::move(block), track, end - length});
+    buffer_.push_back({std::move(block), track, end - length, replayGain});
     changed_.notify_all();
 }
 
@@ -92,10 +98,11 @@ void Player::decodeLoop() {
         const auto current = [&] { return !quit_ && epoch == epoch_; };
 
         // Audio for the device, and how far into the track it reaches.
+        bool scaled = false; // by ReplayGain, in the current track
         const auto deliver = [&](Block b, size_t track, double end) {
             if (!b.frames()) return;
             lock.lock();
-            push(lock, epoch, std::move(b), track, end);
+            push(lock, epoch, std::move(b), track, end, scaled);
             lock.unlock();
         };
         const auto processed = [&](std::vector<bridge::Chunk> in, uint32_t flags, size_t track, double position) {
@@ -117,9 +124,12 @@ void Player::decodeLoop() {
         double lastEnd = 0;
         for (size_t track = at.track; current() && track < queue_.size(); ++track) {
             const Track which = queue_[track];
+            const ReplayGainMode mode = replayGain_;
             lock.unlock();
             try {
-                auto source = open_(which);
+                auto source = cutToTrack(open_(which), which);
+                const double scale = source->info().format.dop ? 1 : mode.scale(source->info().gain);
+                scaled = scale != 1;
                 double position = 0;
                 if (track == at.track && at.position > 0 && source->info().canSeek) {
                     position = source->info().length > 0 ? std::min(at.position, source->info().length) : at.position;
@@ -131,6 +141,10 @@ void Player::decodeLoop() {
                     { std::lock_guard l(mutex_); if (!current()) break; }
                     if (!source->read(b)) break;
                     position += b.seconds();
+                    if (scaled) {
+                        for (double& s : b.samples) s *= scale;
+                        b.format.bits = 0;
+                    }
                     if (chain_ && !b.format.dop) processed({{b.format.rate, b.format.channels, b.format.mask, std::move(b.samples)}}, 0, track, position);
                     else deliver(std::move(b), track, position);
                     b = {};
@@ -156,7 +170,7 @@ void Player::decodeLoop() {
 }
 
 void Player::updatePosition() {
-    double late = output_->delay();
+    double late = output_->delay() + (resampler_ ? resampler_->delay() : 0);
     std::lock_guard lock(mutex_);
     if (flush_ || heard_.empty()) return;
     size_t i = heard_.size() - 1;
@@ -177,12 +191,18 @@ void Player::outputLoop() {
     Format format; // what the device is open for; rate 0 if it is not
     bool paused = false;
     bool holding = false; // the device has audio it was given
+    const auto drain = [this] {
+        if (resampler_)
+            if (const Block rest = resampler_->finish(); rest.frames()) output_->write(rest);
+        output_->drain();
+    };
     std::unique_lock lock(mutex_);
     while (!quit_) {
         if (flush_) {
             flush_ = false;
             lock.unlock();
             output_->drop();
+            if (resampler_) resampler_->reset();
             paused = holding = false;
             lock.lock();
             continue;
@@ -212,7 +232,7 @@ void Player::outputLoop() {
             if (decoded_ && status_.state == State::Playing) {
                 const uint64_t epoch = epoch_;
                 lock.unlock();
-                output_->drain();
+                try { drain(); } catch (const std::exception& e) { fail(e.what()); }
                 holding = false;
                 lock.lock();
                 if (epoch == epoch_) {
@@ -230,7 +250,7 @@ void Player::outputLoop() {
         buffer_.pop_front();
         // Hand over a small piece at a time, so that a jump does not wait for a long block.
         if (item.block.frames() > kSlice) {
-            Item rest{{item.block.format, {}}, item.track, item.position + double(kSlice) / item.block.format.rate};
+            Item rest{{item.block.format, {}}, item.track, item.position + double(kSlice) / item.block.format.rate, item.replayGain};
             const auto cut = item.block.samples.begin() + long(kSlice * item.block.format.channels);
             rest.block.samples.assign(cut, item.block.samples.end());
             item.block.samples.erase(cut, item.block.samples.end());
@@ -246,24 +266,29 @@ void Player::outputLoop() {
         const bool scaled = gain != 1 && !item.block.format.dop;
         try {
             if (!format.rate || !format.sameStream(item.block.format)) {
-                if (format.rate) output_->drain();
+                if (format.rate) drain();
                 format = {};
-                output_->open(item.block.format);
+                resampler_.reset();
+                const Format device = output_->open(item.block.format);
+                if (device.rate != item.block.format.rate) resampler_ = std::make_unique<Resampler>(item.block.format, device.rate);
                 format = item.block.format;
             }
             if (scaled) {
                 for (double& s : item.block.samples) s *= gain;
                 item.block.format.bits = 0;
             }
-            output_->write(item.block);
+            if (!resampler_) output_->write(item.block);
+            else if (const Block b = resampler_->process(item.block); b.frames()) output_->write(b);
             holding = true;
         } catch (const std::exception& e) {
             problem = e.what();
             format = {};
+            resampler_.reset();
         }
 
         const bool open = format.rate != 0;
-        const bool exact = open && output_->exact(item.block.format);
+        const bool exact = open && !resampler_ && output_->exact(item.block.format);
+        const std::string resampled = resampler_ ? "resampled, as " + output_->rateReason() : "";
         const std::string description = open ? output_->description() : "";
         lock.lock();
         if (!problem.empty()) status_.errors.push_back(problem);
@@ -275,7 +300,8 @@ void Player::outputLoop() {
         heard_.push_back({item.track, item.position + length, length});
         status_.output = description;
         status_.bitPerfect = exact;
-        status_.why = exact ? "" : scaled ? "volume or ReplayGain is applied" : chain_ && !item.block.format.dop ? "DSPs are active"
+        status_.why = exact ? "" : scaled ? "volume is applied" : item.replayGain ? "ReplayGain is applied"
+                    : chain_ && !item.block.format.dop ? "DSPs are active" : resampler_ ? resampled
                     : !item.block.format.bits ? "the decoder outputs floating point" : "the output may convert it";
         lock.unlock();
         updatePosition();

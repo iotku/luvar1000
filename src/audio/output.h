@@ -2,13 +2,17 @@
 #pragma once
 #include "source.h"
 
+#include <istream>
+
 namespace lv::audio {
 
 class Output {
 public:
     virtual ~Output() = default;
-    // Throws Error if the device cannot play the format. Closes what was open before.
-    virtual void open(const Format& format) = 0;
+    // Closes what was open before. Returns the format to write: another rate if the device lacks
+    // this one, but never for DoP. Throws Error if the device cannot play it.
+    virtual Format open(const Format& format) = 0;
+    virtual std::string rateReason() const { return "the device does not support the file's rate"; } // for another rate
     // Blocks until the device has taken everything.
     virtual void write(const Block& block) = 0;
     virtual void drain() = 0; // plays what was written, then stops
@@ -26,6 +30,10 @@ struct AlsaDevice { std::string name, description; };
 std::vector<AlsaDevice> listAlsaDevices(); // direct hardware devices only
 
 std::string rateName(uint32_t rate); // "44.1 kHz"
+
+// Bits a USB device uses of each sample, from /proc/asound/cardN/streamN, as ALSA itself does not
+// tell. 0 if not stated. format is ALSA's name, such as "S32_LE".
+uint32_t usbBits(std::istream& description, const std::string& format, uint32_t channels, uint32_t rate);
 
 // Integers of the given precision, left-justified in 32 bits. Dithers only if that loses precision.
 class Quantiser {

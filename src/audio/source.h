@@ -1,6 +1,7 @@
 // Where audio comes from: files decoded natively, or through a Windows component.
 #pragma once
 #include "bridge/worker_client.h"
+#include "replaygain.h"
 
 #include <memory>
 #include <string>
@@ -34,7 +35,8 @@ struct TrackInfo {
     double length = 0; // seconds; 0 if unknown
     bool canSeek = false;
     std::string codec;
-    std::vector<std::pair<std::string, std::string>> tags; // lower-case names
+    Fields tags{};
+    ReplayGain gain{};
 };
 
 class Source {
@@ -48,6 +50,8 @@ public:
 struct Track {
     std::string path;
     uint32_t subsong = 0;
+    double start = 0, end = 0; // part of the file, in seconds; end 0 means all of the rest
+    Fields tags{};             // replace the file's own
 };
 
 uint32_t defaultMask(uint32_t channels);

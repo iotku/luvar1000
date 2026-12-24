@@ -122,6 +122,25 @@ with tempfile.TemporaryDirectory() as d:
     got, text = capture(44100, [files[0], "--gain", "-6"])
     report("a volume change is reported", source[:800] not in got and "not bit-perfect: volume" in text)
 
+    # The recorder already holds the card at 2 channels, and in the next test at another rate.
+    mono = noise(1, 44100, 16, 9)[:44100 * 4]
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "s32le", "-ar", "44100", "-ac", "1", "-i", "-", "-sample_fmt", "s16", f"{d}/mono.flac"], input=mono, check=True)
+    both = b"".join(mono[i:i + 4] * 2 for i in range(0, len(mono), 4))
+    got, text = capture(44100, [f"{d}/mono.flac"])
+    report("mono plays on both sides, bit-exact", both in got and ", bit-perfect" in text, difference(both, got, 44100))
+
+    got, text = capture(48000, [files[1]])
+    report("a rate held by another program is resampled to, and it is named", any(got) and "resampled, as arecord (" in text)
+
+    sheet = ('FILE "long.wav" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nTITLE "Second"\nINDEX 01 00:01:30\n')
+    open(f"{d}/album.cue", "w").write(sheet)
+    got, text = capture(44100, [f"{d}/album.cue"])
+    report("the tracks of a cue sheet join exactly", long in got and "Second" in text, difference(long, got, 44100))
+
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", f"{d}/long.flac", "-c", "copy", "-metadata", "CUESHEET=" + sheet, f"{d}/tagged.flac"], check=True)
+    got, text = capture(44100, [f"{d}/tagged.flac", "--track", "2"])
+    report("one track of a cue sheet in a file's tags is exact", long[105 * 588 * 8 - 8:] not in got and long[105 * 588 * 8:] in got and "[1/1] Second" in text, difference(long[105 * 588 * 8:], got, 44100))
+
     if len(sys.argv) > 5:
         worker, decoder, dsf, raw = sys.argv[2:6]
         got, text = capture(176400, ["--worker", worker, "--decoder", decoder, "--dsd", dsf])

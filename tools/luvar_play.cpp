@@ -1,4 +1,5 @@
 // Plays files from the command line.
+#include "audio/cue.h"
 #include "audio/player.h"
 
 #include <climits>
@@ -20,11 +21,14 @@ volatile std::sig_atomic_t g_stop = 0;
 
 [[noreturn]] void usage(int code) {
     std::fputs("usage: luvar-play [options] FILE...\n"
+               "Files may be audio, or cue sheets (.cue or in a file's tags).\n"
                "  -d, --device NAME     ALSA device (default \"default\"); a hw: name gives bit-perfect output\n"
                "  -l, --list-devices    show the hw: devices\n"
                "      --start SECONDS   start position in the first file\n"
                "      --track N         play track N (from 1) of files that hold several\n"
                "      --gain DB         change the volume; 0 leaves samples untouched\n"
+               "      --replaygain MODE track or album: even out loudness, using the files' tags\n"
+               "      --preamp DB       with --replaygain, added to the files' values\n"
                "      --worker COMMAND  Windows component worker, such as \"wine luvar-worker64.exe\"\n"
                "      --decoder DLL     decoder component; may be repeated\n"
                "      --dsp DLL[#N]     DSP component; may be repeated\n"
@@ -90,6 +94,8 @@ int main(int argc, char** argv) try {
     std::string device = "default", worker;
     std::vector<std::string> decoders, dsps;
     std::vector<Track> queue;
+    std::vector<std::string> files;
+    ReplayGainMode replayGain;
     double start = 0, gain = 0;
     long subsong = 0;
     bool dsd = false;
@@ -103,17 +109,29 @@ int main(int argc, char** argv) try {
         }
         else if (a == "-d" || a == "--device") device = value();
         else if (a == "--start") start = std::atof(value().c_str());
-        else if (a == "--track") subsong = std::max(0L, std::atol(value().c_str()) - 1);
+        else if (a == "--track") subsong = std::max(1L, std::atol(value().c_str()));
         else if (a == "--gain") gain = std::atof(value().c_str());
+        else if (a == "--replaygain") {
+            const std::string m = value();
+            if (m != "track" && m != "album") usage(2);
+            replayGain.use = m == "track" ? ReplayGainMode::Use::Track : ReplayGainMode::Use::Album;
+        }
+        else if (a == "--preamp") replayGain.preamp = std::atof(value().c_str());
         else if (a == "--worker") worker = value();
         else if (a == "--decoder") decoders.push_back(absolute(value()));
         else if (a == "--dsp") dsps.push_back(value());
         else if (a == "--dsd") dsd = true;
         else if (a.size() > 1 && a[0] == '-') usage(2);
-        else queue.push_back({absolute(a), 0});
+        else files.push_back(absolute(a));
     }
-    if (queue.empty()) usage(2);
-    for (auto& t : queue) t.subsong = uint32_t(subsong);
+    if (files.empty()) usage(2);
+    for (auto& f : files) {
+        auto tracks = cueTracks(f);
+        if (tracks.empty()) queue.push_back({f, uint32_t(std::max(1L, subsong) - 1)});
+        else if (!subsong) queue.insert(queue.end(), tracks.begin(), tracks.end());
+        else if (size_t(subsong) <= tracks.size()) queue.push_back(tracks[size_t(subsong) - 1]);
+        else throw Error(f + ": has only " + std::to_string(tracks.size()) + " tracks");
+    }
     if ((!decoders.empty() || !dsps.empty()) && worker.empty()) throw Error("--decoder and --dsp need --worker");
 
     bridge::WorkerOptions options;
@@ -143,6 +161,7 @@ int main(int argc, char** argv) try {
     Player player([&](const Track& t) { return components.handles(t.path) ? components.open(t, dsd) : openNative(t); },
                   openAlsa(device), chain);
     player.setGain(gain);
+    player.setReplayGain(replayGain);
     for (int s : {SIGINT, SIGTERM}) std::signal(s, [](int) { g_stop = 1; });
 
     Keys keys;

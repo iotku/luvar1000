@@ -8,21 +8,31 @@ Source (FFmpeg or component) -> DSP chain -> 2 s buffer -> Output (ALSA)
 - Samples are `double` everywhere. That holds 32-bit integers exactly, so a file that no DSP,
   volume or conversion touches reaches the device bit for bit. `Format::bits` records the integer
   precision; 0 means floating point, which cannot be called bit-perfect.
-- `hw:` devices get the file's own rate, never a resampled one. If the device lacks it, the track
-  fails with a message. Any other ALSA name (`default`, `pipewire`) may convert.
+- `hw:` devices get the file's own rate if they support it. If not, soxr resamples (its "very high"
+  quality) to the closest rate: a multiple first, then a divisor, then the next higher. The status
+  says so and why. DoP is never resampled; it fails instead. Any other ALSA name (`default`,
+  `pipewire`) may convert by itself.
+- Mono plays on both sides of a stereo device, and devices with more channels than the file get
+  silence on the rest. More channels than the device has is an error: nothing is mixed down.
 - The most precise sample format the device offers is used, normally 32-bit, with the samples
   left-justified. Dither is added only when precision is lost, and never to DoP.
 - Tracks of the same rate and layout join without a gap or reopening the device. A change of
   precision alone does not interrupt it either.
-- DoP bypasses the DSP chain and volume, since any change turns it into noise.
+- ReplayGain (off, track or album) is applied before the DSPs, lowered where the stored peak would
+  clip. A file without values stays untouched, and so bit-perfect. Opus R128 values count too.
+- Cue sheets, as `.cue` files or in a file's tags, become ordinary tracks with a start and an end.
+  Consecutive tracks of one lossless file join exactly. Names are matched without regard to case,
+  and `album.wav` finds `album.flac`. Sheets that are not UTF-8 are read as Windows-1252.
+- DoP bypasses the DSP chain, ReplayGain and volume, since any change turns it into noise.
 - When a stream ends, silence follows the last samples until they have played. `snd_pcm_drain`
   is avoided: with snd-aloop it blanks about 1 ms near the end (`aplay` shows the same).
 - For a `hw:` device the player reserves the card over D-Bus (`org.freedesktop.ReserveDevice1`),
   so PipeWire or PulseAudio lets go of its outputs and inputs, and takes it back afterwards.
   This matters when both share one clock: while anything records at 48 kHz, only 48 kHz can be
-  played. A program that ignores the convention is waited for (2 s for the clock, 6 s if it has
-  the output open), then named in the error.
-- Many DACs use 24 bits of a 32-bit container. The player asks how many, and calls output
+  played. A program that ignores the convention is waited for. If after 2 s it still keeps the
+  clock, playback is resampled and the status names it; if it has the output open, playback fails after 6 s.
+- Many DACs use 24 bits of a 32-bit container. The player asks ALSA how many, and for USB devices
+  reads `/proc/asound/cardN/streamN`, as ALSA does not tell there. It calls output
   bit-perfect only if the file fits. A 32-bit file is dithered to what the DAC uses.
 - Decoder and DSP components run in separate workers, so one crashing leaves the other running.
 
@@ -40,6 +50,8 @@ through DSD Decoder 3.0.6 were all bit-exact.
 
 ## Not done yet
 
-- No test on a real sound card or DAC, or with more than two channels.
+- On real hardware only 16-bit 44.1 kHz stereo has been tried (a 24-bit USB interface). DoP on a
+  DAC and more than two channels are untested.
 - PipeWire is reached through its ALSA plugin, not natively. No JACK output.
-- No resampler, ReplayGain, cue sheets, or raw DSD output.
+- No raw DSD output, and no scanning of files for ReplayGain values.
+- FLAC's own CUESHEET block and UTF-16 cue sheets are not read.

@@ -119,6 +119,7 @@ public:
         else if (raw->duration != AV_NOPTS_VALUE) info_.length = double(raw->duration) / AV_TIME_BASE;
         addTags(raw->metadata);
         addTags(stream_->metadata);
+        info_.gain.read(info_.tags);
     }
 
     const TrackInfo& info() const override { return info_; }
@@ -158,7 +159,9 @@ public:
 
     void seek(double seconds) override {
         const auto sample = std::max<int64_t>(0, std::llround(seconds * info_.format.rate));
-        const int64_t at = streamStart() + av_rescale_q(sample, AVRational{1, int(info_.format.rate)}, stream_->time_base);
+        // Lossy decoders need some audio before the point they are to be right from.
+        const int64_t early = info_.format.bits ? sample : std::max<int64_t>(0, sample - info_.format.rate / 8);
+        const int64_t at = streamStart() + av_rescale_q(early, AVRational{1, int(info_.format.rate)}, stream_->time_base);
         check(avformat_seek_file(file_.get(), stream_->index, INT64_MIN, at, at, 0), "cannot seek in " + path_);
         avcodec_flush_buffers(codec_.get());
         draining_ = false;

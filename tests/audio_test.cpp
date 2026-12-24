@@ -1,3 +1,4 @@
+#include "audio/cue.h"
 #include "audio/player.h"
 #include "check.h"
 
@@ -6,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <random>
+#include <sstream>
 
 using namespace lv::audio;
 using namespace std::chrono_literals;
@@ -44,16 +46,19 @@ class Recorder : public Output {
     std::shared_ptr<Record> r_;
     double speed_;
     bool canPause_;
-    uint32_t refused_, rate_ = 0;
+    uint32_t refused_, only_, rate_ = 0; // only: the one rate it has, if any
 
 public:
-    Recorder(std::shared_ptr<Record> r, double speed = 0, bool canPause = true, uint32_t refused = 0)
-        : r_(std::move(r)), speed_(speed), canPause_(canPause), refused_(refused) {}
-    void open(const Format& f) override {
+    Recorder(std::shared_ptr<Record> r, double speed = 0, bool canPause = true, uint32_t refused = 0, uint32_t only = 0)
+        : r_(std::move(r)), speed_(speed), canPause_(canPause), refused_(refused), only_(only) {}
+    Format open(const Format& wanted) override {
+        Format f = wanted;
+        if (only_) f.rate = only_;
         if (f.rate == refused_) throw Error("rate refused");
         std::lock_guard l(r_->mutex);
         r_->opened.push_back(f);
         rate_ = f.rate;
+        return f;
     }
     void write(const Block& b) override {
         CHECK(b.format.rate == rate_);
@@ -244,6 +249,119 @@ static void gain() {
     for (size_t i = 0; i < a.size(); ++i) CHECK(std::abs(r->samples[i] - a[i] * std::pow(10, -0.3)) < 1e-12);
 }
 
+static void replaygain() {
+    ReplayGain g;
+    g.read({{"replaygain_track_gain", "-6.50 dB"}, {"replaygain_track_peak", "0.5"}, {"replaygain_album_gain", "+3,0 dB"}, {"replaygain_album_peak", "junk"}});
+    CHECK(g.trackGain == -6.5 && g.trackPeak == 0.5 && g.albumGain == 3 && std::isnan(g.albumPeak));
+    ReplayGain opus;
+    opus.read({{"r128_track_gain", "-512"}});
+    CHECK(opus.trackGain == 3);
+    ReplayGainMode m;
+    const auto near = [](double a, double b) { return std::abs(a - b) < 1e-12; };
+    CHECK(m.scale(g) == 1);
+    m.use = ReplayGainMode::Use::Track;
+    CHECK(near(m.scale(g), std::pow(10, -6.5 / 20)) && m.scale({}) == 1);
+    m.preamp = 20;
+    CHECK(m.scale(g) == 2); // held at the peak
+    m.preventClipping = false;
+    CHECK(near(m.scale(g), std::pow(10, 13.5 / 20)));
+    m = {ReplayGainMode::Use::Album};
+    CHECK(near(m.scale(g), std::pow(10, 3 / 20.0)));
+    CHECK(near(m.scale(opus), std::pow(10, 3 / 20.0))); // no album value: the track's
+
+    // In playback, each track gets its own; one without values stays untouched.
+    const Samples a = noise(30000 * 2, 16, 1), b = noise(30000 * 2, 16, 2);
+    auto r = std::make_shared<Record>();
+    Player p(openNative, std::make_unique<Recorder>(r));
+    p.setReplayGain({ReplayGainMode::Use::Track});
+    p.play({{wav("r1.wav", a, 44100, 2, 16), 0, 0, 0, {{"replaygain_track_gain", "-6 dB"}}}, {wav("r2.wav", b, 44100, 2, 16)}});
+    p.wait();
+    CHECK(p.status().bitPerfect);
+    std::lock_guard l(r->mutex);
+    CHECK(r->samples.size() == a.size() + b.size() && r->opened.size() == 1);
+    for (size_t i = 0; i < a.size(); ++i) CHECK(near(r->samples[i], a[i] * std::pow(10, -0.3)));
+    CHECK(std::equal(b.begin(), b.end(), r->samples.begin() + long(a.size())));
+}
+
+static void cue() {
+    const auto tag = [](const Track& t, const char* name) { for (auto& [k, v] : t.tags) if (k == name) return v; return std::string(); };
+    const Samples s = noise(44100 * 2 * 3, 16, 9), s2 = noise(44100 * 2, 16, 10);
+    const std::string image = wav("Image.wav", s, 44100, 2, 16), second = wav("second.wav", s2, 44100, 2, 16);
+    const std::string text =
+        "\xEF\xBB\xBFREM GENRE Pop\r\nREM DATE 1999\r\nREM REPLAYGAIN_ALBUM_GAIN -3.00 dB\r\nPERFORMER \"The Band\"\r\nTITLE \"The Album\"\r\n"
+        "FILE \"IMAGE.WAV\" WAVE\r\n  TRACK 01 AUDIO\r\n    TITLE \"One\"\r\n    INDEX 01 00:00:00\r\n"
+        "  TRACK 02 AUDIO\r\n    TITLE \"Two\"\r\n    PERFORMER \"Guest\"\r\n    INDEX 00 00:00:60\r\n    INDEX 01 00:01:07\r\n"
+        "  TRACK 03 AUDIO\r\n    TITLE \"Three\"\r\n    INDEX 00 00:02:00\r\n"
+        "FILE \"second.flac\" WAVE\r\n    INDEX 01 00:00:00\r\n  TRACK 04 MODE1/2352\r\n    INDEX 01 00:00:50\r\n";
+    std::ofstream(g_dir + "/album.cue") << text;
+    auto t = cueTracks(g_dir + "/album.cue");
+    CHECK(t.size() == 3 && t[0].path == image && t[1].path == image && t[2].path == second); // case, and .flac since turned to .wav
+    CHECK(t[0].start == 0 && t[0].end == t[1].start && std::abs(t[1].start - (1 + 7 / 75.0)) < 1e-12);
+    CHECK(t[1].end == 0 && t[2].end == 50 / 75.0); // to the end of its file; up to the data track
+    CHECK(tag(t[0], "title") == "One" && tag(t[0], "artist") == "The Band" && tag(t[1], "artist") == "Guest" && tag(t[1], "album artist") == "The Band");
+    CHECK(tag(t[2], "album") == "The Album" && tag(t[2], "tracknumber") == "03" && tag(t[0], "genre") == "Pop" && tag(t[0], "replaygain_album_gain") == "-3.00 dB");
+
+    // Together the tracks are the files, sample for sample; and each can be entered anywhere.
+    const size_t cut = (75 + 7) * 588 * 2, last = 50 * 588 * 2;
+    auto two = cutToTrack(openNative(t[1]), t[1]);
+    CHECK(std::abs(two->info().length - (3 - 82 / 75.0)) < 1e-6);
+    CHECK(readAll(*two) == Samples(s.begin() + long(cut), s.end()));
+    auto one = cutToTrack(openNative(t[0]), t[0]);
+    one->seek(0.25);
+    CHECK(readAll(*one) == Samples(s.begin() + 11025 * 2, s.begin() + long(cut)));
+    auto r = std::make_shared<Record>();
+    Player p(openNative, std::make_unique<Recorder>(r));
+    p.play(t);
+    p.wait();
+    Samples all = s;
+    all.insert(all.end(), s2.begin(), s2.begin() + long(last));
+    { std::lock_guard l(r->mutex); CHECK(r->samples == all && r->opened.size() == 1); }
+
+    auto inside = parseCue("FILE \"whatever\" WAVE\nTRACK 1 AUDIO\nINDEX 01 00:00:00\nTRACK 2 AUDIO\nTITLE Caf\xE9 \x80\nINDEX 01 00:01:00", image, true);
+    CHECK(inside.size() == 2 && inside[1].path == image && tag(inside[1], "title") == "Caf\u00E9 \u20AC");
+    CHECK(cueTracks(image).empty());
+    CHECK_THROWS(cueTracks(g_dir + "/none.cue"), Error);
+    for (const char* bad : {"", "TRACK", "INDEX 01 00:00:00", "FILE", "FILE \"", "TRACK 1 AUDIO\nINDEX 01 xx", "TRACK 1 AUDIO\nINDEX 01 00:00:00"}) CHECK(parseCue(bad, image, false).empty());
+}
+
+static void resampling() {
+    CHECK(closestRate(44100, {44100, 48000}) == 44100 && closestRate(44100, {48000, 88200, 192000}) == 88200);
+    CHECK(closestRate(352800, {44100, 176400, 192000}) == 176400 && closestRate(44100, {48000}) == 48000);
+    CHECK(closestRate(384000, {44100}) == 44100 && closestRate(22050, {44100, 48000}) == 44100 && closestRate(44100, {}) == 0);
+
+    // Two files joined, one tone: the result must be that tone at the new rate, without a seam.
+    constexpr double kPi = 3.14159265358979323846;
+    Samples tone(44100 * 2);
+    for (size_t i = 0; i < 44100; ++i) { tone[2 * i] = 0.5 * std::sin(2 * kPi * 1000 * double(i) / 44100); tone[2 * i + 1] = -tone[2 * i]; }
+    const std::vector<Track> queue{{wav("t1.wav", Samples(tone.begin(), tone.begin() + 30001 * 2), 44100, 2, 32)}, {wav("t2.wav", Samples(tone.begin() + 30001 * 2, tone.end()), 44100, 2, 32)}};
+    auto r = std::make_shared<Record>();
+    Player p(openNative, std::make_unique<Recorder>(r, 0, true, 0, 48000));
+    p.play(queue);
+    p.wait();
+    CHECK(!p.status().bitPerfect && p.status().why.rfind("resampled", 0) == 0 && p.status().errors.empty());
+    { std::lock_guard l(r->mutex);
+        CHECK(r->opened.size() == 1 && std::abs(double(r->samples.size() / 2) - 48000) <= 1);
+        for (size_t i = 1000; i < 47000; ++i) {
+            const double want = 0.5 * std::sin(2 * kPi * 1000 * double(i) / 48000);
+            CHECK(std::abs(r->samples[2 * i] - want) < 1e-6 && std::abs(r->samples[2 * i + 1] + want) < 1e-6);
+        }
+        r->samples.clear(); }
+    p.play(queue, 1); // starts clean, with nothing left from before
+    p.wait();
+    std::lock_guard l(r->mutex);
+    CHECK(std::abs(double(r->samples.size() / 2) - 14099 * 48000 / 44100.0) <= 1);
+}
+
+static void usb() {
+    const std::string text = "Some DAC at usb, high speed : USB Audio\n\nPlayback:\n  Status: Stop\n"
+        "  Interface 1\n    Altset 1\n    Format: S32_LE\n    Channels: 2\n    Rates: 44100, 48000, 192000\n    Bits: 24\n    Channel map: FL FR\n"
+        "  Interface 1\n    Altset 2\n    Format: S16_LE\n    Channels: 2\n    Rates: 44100, 48000\n    Bits: 16\n\n"
+        "Capture:\n  Interface 2\n    Altset 1\n    Format: S32_LE\n    Channels: 4\n    Rates: 8000 - 96000 (continuous)\n    Bits: 20\n";
+    const auto bits = [&](const char* format, uint32_t channels, uint32_t rate) { std::istringstream in(text); return usbBits(in, format, channels, rate); };
+    CHECK(bits("S32_LE", 2, 44100) == 24 && bits("S16_LE", 2, 48000) == 16);
+    CHECK(bits("S32_LE", 4, 48000) == 0 && bits("S32_LE", 2, 96000) == 0 && bits("S24_3LE", 2, 44100) == 0); // capture only; not offered
+}
+
 int main(int argc, char** argv) {
     CHECK(argc == 2);
     char dir[] = "/tmp/luvar-audio-XXXXXX";
@@ -257,6 +375,10 @@ int main(int argc, char** argv) {
     else if (t == "formats") formats();
     else if (t == "errors") errors();
     else if (t == "gain") gain();
+    else if (t == "replaygain") replaygain();
+    else if (t == "cue") cue();
+    else if (t == "resampling") resampling();
+    else if (t == "usb") usb();
     else return 2;
     std::filesystem::remove_all(g_dir);
 }

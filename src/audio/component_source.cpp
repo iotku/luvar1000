@@ -41,6 +41,10 @@ public:
         info_.length = o.length;
         info_.canSeek = o.canSeek;
         info_.tags = std::move(o.tags);
+        info_.gain.read(info_.tags);
+        for (auto [from, to] : {std::pair{o.trackGain, &info_.gain.trackGain}, {o.albumGain, &info_.gain.albumGain},
+                                {o.trackPeak, &info_.gain.trackPeak}, {o.albumPeak, &info_.gain.albumPeak}})
+            if (!std::isnan(from)) *to = from;
         std::string bits, extra;
         for (auto& [name, value] : o.tech) {
             if (name == "codec") info_.codec = value;
