@@ -1983,6 +1983,68 @@ static void files() {
     r.findChild<QLineEdit*>("pattern")->setText("%filename% again");
     r.preview();
     CHECK(finish(r.start()).isEmpty() && tracks()[0]->path == path("moved/x/one again.wav") && tracks()[1]->path == path("two again.wav"));
+
+    // Presets
+    const auto names = [](QDialog& of) { QStringList n; auto* l = of.findChild<QListWidget*>("presets"); for (int i = 0; i < l->count(); ++i) n.append(l->item(i)->text()); return n; };
+    const auto choose = [](QDialog& of, int i) { of.findChild<QListWidget*>("presets")->setCurrentRow(i); return of.findChild<PresetList*>(); };
+    {
+        FileOperationsDialog p(c.get(), tracks(), FileOperationsDialog::Kind::Copy, &w);
+        p.setAttribute(Qt::WA_DeleteOnClose, false);
+        CHECK(names(p).isEmpty() && p.current()["pattern"].toString().contains("%title%") && !p.current()["others"].toBool());
+        const QJsonObject phone{{"folder", qt(path("phone"))}, {"pattern", "a/%filename%"}, {"flat", false}, {"others", false}, {"portable", true}};
+        p.show(phone);
+        CHECK(p.current() == phone && p.findChild<QLineEdit*>("pattern")->isEnabled());
+        p.findChild<PresetList*>()->save("Phone & car");
+        p.findChild<QLineEdit*>("pattern")->setText("b/%filename%");
+        p.findChild<PresetList*>()->save("Another");
+        CHECK(names(p) == QStringList({"Another", "Phone & car"}));
+        p.QDialog::show();
+        CHECK(p.findChild<QListWidget*>("presets")->viewport()->height() > 3 * p.fontMetrics().height()); // room for some
+        choose(p, 1)->load();
+        CHECK(p.current() == phone && p.findChild<QTreeWidget*>("preview")->topLevelItem(0)->text(2) == qt(path("phone/a/one again.wav")));
+        p.findChild<QCheckBox*>("flat")->setChecked(true);
+        choose(p, 1)->save("Phone & car"); // in its place
+        CHECK(names(p).size() == 2);
+        choose(p, 0)->remove();
+        CHECK(names(p) == QStringList("Phone & car"));
+        p.findChild<PresetList*>()->remove(); // nothing is chosen
+        CHECK(names(p).size() == 1);
+    }
+    {
+        FileOperationsDialog other(c.get(), tracks(), FileOperationsDialog::Kind::Move, &w);
+        other.setAttribute(Qt::WA_DeleteOnClose, false);
+        CHECK(names(other).isEmpty()); // each kind has its own
+        FileOperationsDialog rename(c.get(), tracks(), FileOperationsDialog::Kind::Rename, &w);
+        rename.setAttribute(Qt::WA_DeleteOnClose, false);
+        CHECK(!rename.current().contains("folder"));
+    }
+    {
+        QMenu menu;
+        addFileActions(&menu, c.get(), tracks(), &w);
+        QStringList entries;
+        for (auto* a : menu.actions()) if (!a->isSeparator()) entries.append(a->text());
+        CHECK(entries == QStringList({"Copy to...", "Move to...", "Rename to...", "Copy: Phone && car..."}));
+        menu.actions().last()->trigger();
+        FileOperationsDialog* opened = nullptr;
+        for (auto* x : w.findChildren<FileOperationsDialog*>()) if (x->isVisible()) opened = x;
+        CHECK(opened && opened->current()["folder"] == qt(path("phone")) && opened->current()["flat"].toBool() && !QFile::exists(qt(path("phone"))));
+        CHECK(finish(opened->start()).isEmpty() && QFile::exists(qt(path("phone/two again.wav"))));
+        opened->close();
+    }
+    { // Those of the converter, also from before
+        c->settings().setValue("converter/presets", QByteArray(R"({"Car":{"format":"mp3","bitrate":192,"folder":"/car","pattern":"%title%"}})"));
+        ConverterDialog p(c.get(), tracks(), &w);
+        p.setAttribute(Qt::WA_DeleteOnClose, false);
+        CHECK(names(p) == QStringList("Car"));
+        choose(p, 0)->load();
+        CHECK(p.current()["format"] == "mp3" && p.current()["bitrate"] == 192 && p.current()["folder"] == "/car");
+        p.findChild<PresetList*>()->save("Opus");
+        QMenu menu;
+        addConvertActions(&menu, c.get(), tracks(), &w);
+        QStringList entries;
+        for (auto* a : menu.actions()) entries.append(a->text());
+        CHECK(entries.contains("Car") && entries.contains("Opus"));
+    }
 }
 
 static void places() {
@@ -2761,10 +2823,15 @@ int main(int argc, char** argv) {
         convert.setAttribute(Qt::WA_DeleteOnClose, false);
         convert.QDialog::show();
         CHECK(convert.grab().save(QString(argv[2]) + "/converter.png"));
+        c->settings().setValue("file_operations/copy_presets", QByteArray(R"({"Phone":{},"Car stick":{},"Backup":{}})"));
         FileOperationsDialog move(c.get(), all, FileOperationsDialog::Kind::Copy, &w);
         move.setAttribute(Qt::WA_DeleteOnClose, false);
-        move.show();
+        move.QDialog::show();
         CHECK(move.grab().save(QString(argv[2]) + "/copy.png"));
+        FileOperationsDialog rename(c.get(), all, FileOperationsDialog::Kind::Rename, &w);
+        rename.setAttribute(Qt::WA_DeleteOnClose, false);
+        rename.QDialog::show();
+        CHECK(rename.grab().save(QString(argv[2]) + "/rename.png"));
         all.assign(1, std::make_shared<core::Track>());
         std::const_pointer_cast<core::Track>(all[0])->path = "/tmp/a.mp3";
         TagTypesDialog types(c.get(), all, &w);

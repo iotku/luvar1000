@@ -542,9 +542,7 @@ void TrackView::addTrackActions(QMenu* menu) {
     addGainActions(gain, c_, chosen, window());
     addTaggingActions(tagging, c_, chosen, window());
     addConvertActions(convert, c_, chosen, window());
-    using Kind = FileOperationsDialog::Kind;
-    for (auto [name, kind] : {std::pair{"Copy to...", Kind::Copy}, {"Move to...", Kind::Move}, {"Rename to...", Kind::Rename}})
-        files->addAction(name, this, [this, kind] { (new FileOperationsDialog(c_, selectedTracks(), kind, window()))->show(); });
+    addFileActions(files, c_, chosen, window());
     menu->addSeparator();
     add("Properties", &TrackView::showProperties, QKeySequence("Alt+Return"));
 }

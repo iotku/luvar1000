@@ -119,6 +119,7 @@ bypasses the desktop volume.
 - [ ] The icon in the notification area: a click hides the window and brings it back, a middle click pauses, its menu works
 - [ ] Preferences > Display > Default User Interface > Background and Notifications: with "Close hides" music plays on, and
       File > Exit ends it. With "Show only when hidden" the icon comes and goes with the window. An own icon is shown
+- [ ] File operations: a saved preset is in the menu of a track, and opens the window with its settings and the right preview
 - [ ] Tagging > MP3 tag types, in the menu of a track: on a copy of a real album, other programs or devices still show all tags
       and the cover after changing the kind, and after editing a title
 - [ ] Library > Navidrome opens in dark colours with a dark theme, and changes with the theme while it is open

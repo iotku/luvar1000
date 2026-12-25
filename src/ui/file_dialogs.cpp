@@ -6,6 +6,8 @@
 #include <QApplication>
 #include <QThreadPool>
 #include <QCheckBox>
+#include <QTimer>
+#include <QDir>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -55,8 +57,8 @@ std::vector<core::Track> copies(const Tracks& tracks) {
     for (auto& t : tracks) out.push_back(*t);
     return out;
 }
-QJsonObject readObject(Controller* c, const char* key) { return QJsonDocument::fromJson(c->settings().value(key).toByteArray()).object(); }
-void writeObject(Controller* c, const char* key, const QJsonObject& o) { c->settings().setValue(key, QJsonDocument(o).toJson(QJsonDocument::Compact)); }
+QJsonObject readObject(Controller* c, const QString& key) { return QJsonDocument::fromJson(c->settings().value(key).toByteArray()).object(); }
+void writeObject(Controller* c, const QString& key, const QJsonObject& o) { c->settings().setValue(key, QJsonDocument(o).toJson(QJsonDocument::Compact)); }
 } // namespace
 
 // Progress
@@ -120,10 +122,65 @@ void ProgressDialog::problem(const QString& text) {
 }
 QString ProgressDialog::problems() const { return problems_->toPlainText(); }
 
+// Presets
+
+PresetList::PresetList(Controller* controller, const QString& key, Read read, Show show, std::function<QString()> suggest, QWidget* parent)
+    : QWidget(parent), c_(controller), key_(key), read_(std::move(read)), show_(std::move(show)), suggest_(std::move(suggest)), list_(new QListWidget), load_(new QPushButton("Load")), remove_(new QPushButton("Delete")) {
+    auto* save = new QPushButton("Save...");
+    list_->setObjectName("presets");
+    auto* row = new QHBoxLayout;
+    for (auto* b : {load_, save, remove_}) { b->setAutoDefault(false); row->addWidget(b); } // Enter does what the dialog is for
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(new QLabel("Saved presets"));
+    layout->addWidget(list_, 1);
+    layout->addLayout(row);
+    connect(load_, &QPushButton::clicked, this, &PresetList::load);
+    connect(list_, &QListWidget::itemDoubleClicked, this, &PresetList::load);
+    connect(save, &QPushButton::clicked, this, &PresetList::ask);
+    connect(remove_, &QPushButton::clicked, this, &PresetList::remove);
+    connect(list_, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* now) { load_->setEnabled(now); remove_->setEnabled(now); });
+    fill("");
+}
+void PresetList::fill(const QString& current) {
+    list_->clear();
+    list_->addItems(readObject(c_, key_).keys());
+    const auto at = current.isEmpty() ? QList<QListWidgetItem*>{} : list_->findItems(current, Qt::MatchExactly | Qt::MatchCaseSensitive);
+    list_->setCurrentItem(at.isEmpty() ? nullptr : at[0]);
+    load_->setEnabled(!at.isEmpty());
+    remove_->setEnabled(!at.isEmpty());
+}
+void PresetList::load() {
+    if (auto* i = list_->currentItem()) show_(readObject(c_, key_)[i->text()].toObject());
+}
+void PresetList::save(const QString& name) {
+    auto o = readObject(c_, key_);
+    o[name] = read_();
+    writeObject(c_, key_, o);
+    fill(name);
+}
+void PresetList::ask() {
+    const auto* i = list_->currentItem();
+    const QString chosen = i ? i->text() : "";
+    const QString name = QInputDialog::getText(this, "Save preset", "Name", QLineEdit::Normal, i ? chosen : suggest_()).trimmed();
+    if (name.isEmpty()) return;
+    if (name != chosen && readObject(c_, key_).contains(name)
+        && QMessageBox::question(this, "Save preset", "There is a preset \"" + name + "\" already. Replace it?") != QMessageBox::Yes) return;
+    save(name);
+}
+void PresetList::remove() {
+    auto* i = list_->currentItem();
+    if (!i) return;
+    auto o = readObject(c_, key_);
+    o.remove(i->text());
+    writeObject(c_, key_, o);
+    fill("");
+}
+
 // Converter
 
 ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget* parent)
-    : QDialog(parent), c_(controller), tracks_(std::move(tracks)), presets_(new QListWidget), format_(new QComboBox), bits_(new QComboBox), replayGain_(new QComboBox),
+    : QDialog(parent), c_(controller), tracks_(std::move(tracks)), format_(new QComboBox), bits_(new QComboBox), replayGain_(new QComboBox),
       bitrate_(new QSpinBox), folder_(new QLineEdit), pattern_(new QLineEdit), portable_(new QCheckBox("Only characters that Windows allows")),
       dsps_(new QCheckBox("Apply the active DSPs")), overwrite_(new QCheckBox("Replace existing files")), example_(new QLabel), bitsLabel_(new QLabel("Bits per sample")), bitrateLabel_(new QLabel("Bitrate")) {
     setAttribute(Qt::WA_DeleteOnClose);
@@ -156,15 +213,8 @@ ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget*
     form->addRow("ReplayGain", replayGain_);
     form->addRow("", dsps_);
 
-    auto *load = new QPushButton("Load"), *save = new QPushButton("Save..."), *remove = new QPushButton("Delete");
-    auto* row = new QHBoxLayout;
-    for (auto* b : {load, save, remove}) { b->setAutoDefault(false); row->addWidget(b); } // Enter converts
-    auto* left = new QVBoxLayout;
-    left->addWidget(new QLabel("Saved presets"));
-    left->addWidget(presets_, 1);
-    left->addLayout(row);
     auto* columns = new QHBoxLayout;
-    columns->addLayout(left, 1);
+    columns->addWidget(new PresetList(c_, "converter/presets", [this] { return current(); }, [this](const QJsonObject& o) { show(o); }, [this] { return format_->currentText(); }), 1);
     columns->addLayout(form, 2);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
     auto* go = buttons->addButton("Convert", QDialogButtonBox::AcceptRole);
@@ -173,19 +223,6 @@ ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget*
     all->addLayout(columns, 1);
     all->addWidget(buttons);
 
-    presets_->addItems(readObject(c_, "converter/presets").keys());
-    const auto open = [this] { if (auto* i = presets_->currentItem()) show(readObject(c_, "converter/presets")[i->text()].toObject()); };
-    connect(load, &QPushButton::clicked, this, open);
-    connect(presets_, &QListWidget::itemDoubleClicked, this, open);
-    connect(save, &QPushButton::clicked, this, &ConverterDialog::savePreset);
-    connect(remove, &QPushButton::clicked, this, [this] {
-        auto* i = presets_->currentItem();
-        if (!i) return;
-        auto o = readObject(c_, "converter/presets");
-        o.remove(i->text());
-        writeObject(c_, "converter/presets", o);
-        delete i;
-    });
     connect(format_, &QComboBox::currentIndexChanged, this, [this] {
         const bool lossless = convert::formatInfo(std8(format_->currentData().toString())).lossless;
         for (auto* w : std::initializer_list<QWidget*>{bits_, bitsLabel_}) w->setVisible(lossless);
@@ -228,17 +265,6 @@ void ConverterDialog::showExample() {
     } catch (const std::exception& e) { example_->setText(qt(e.what())); }
     example_->setToolTip(example_->text());
 }
-void ConverterDialog::savePreset() {
-    const auto* i = presets_->currentItem();
-    const QString name = QInputDialog::getText(this, "Save preset", "Name", QLineEdit::Normal, i ? i->text() : format_->currentText()).trimmed();
-    if (name.isEmpty()) return;
-    auto o = readObject(c_, "converter/presets");
-    o[name] = current();
-    writeObject(c_, "converter/presets", o);
-    presets_->clear();
-    presets_->addItems(o.keys());
-}
-
 ProgressDialog* convertTracks(Controller* c, const Tracks& tracks, const QJsonObject& o, QWidget* parent) {
     convert::Settings s;
     s.encoding.format = std8(o["format"].toString("flac"));
@@ -466,26 +492,20 @@ void addTaggingActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget
 
 // File operations
 
+static constexpr const char* kKinds[] = {"Copy", "Move", "Rename"};
+static QString presetsOf(FileOperationsDialog::Kind kind) { return QString("file_operations/%1_presets").arg(QString(kKinds[int(kind)]).toLower()); }
+
 FileOperationsDialog::FileOperationsDialog(Controller* controller, Tracks tracks, Kind kind, QWidget* parent)
     : QDialog(parent), c_(controller), tracks_(std::move(tracks)), kind_(kind), folder_(new QLineEdit), pattern_(new QLineEdit), flat_(new QCheckBox("Only the files, without making folders or changing names")), others_(new QCheckBox("Also take the other files of each folder, such as covers")),
-      portable_(new QCheckBox("Only characters that Windows allows")), list_(new Steady<QTreeWidget>), note_(new QLabel) {
-    static constexpr const char* names[] = {"Copy", "Move", "Rename"};
-    const QString name = names[int(kind)], key = "file_operations/" + name.toLower();
+      portable_(new QCheckBox("Only characters that Windows allows")), list_(new Steady<QTreeWidget>), note_(new QLabel), wait_(new QTimer(this)) {
+    const QString name = kKinds[int(kind)], key = "file_operations/" + name.toLower();
     setAttribute(Qt::WA_DeleteOnClose);
     setObjectName("file_operations");
     setWindowTitle(name + " files");
     resize(860, 480);
-    QSettings& s = c_->settings();
     folder_->setObjectName("folder");
-    folder_->setText(s.value(key + "/folder").toString());
-    if (folder_->text().isEmpty() && kind != Kind::Rename)
-        for (auto& f : c_->library().folders()) if (!library::isAddress(f)) { folder_->setText(qt(f)); break; }
     pattern_->setObjectName("pattern");
-    pattern_->setText(s.value(key + "/pattern", kind == Kind::Rename ? kName : kPattern).toString());
     flat_->setObjectName("flat");
-    flat_->setChecked(s.value(key + "/flat", false).toBool());
-    others_->setChecked(s.value(key + "/others", kind == Kind::Move).toBool());
-    portable_->setChecked(s.value(key + "/portable", false).toBool());
     list_->setObjectName("preview");
     list_->setRootIsDecorated(false);
     list_->setAlternatingRowColors(true);
@@ -500,39 +520,65 @@ FileOperationsDialog::FileOperationsDialog(Controller* controller, Tracks tracks
         form->addRow("", flat_);
         form->addRow("File name pattern", pattern_);
         form->addRow("", others_);
-        pattern_->setDisabled(flat_->isChecked());
         connect(flat_, &QCheckBox::toggled, pattern_, &QWidget::setDisabled);
     }
     form->addRow("", portable_);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     run_ = buttons->addButton("Run", QDialogButtonBox::AcceptRole);
     auto* layout = new QVBoxLayout(this);
-    layout->addLayout(form);
+    auto* columns = new QHBoxLayout;
+    auto* presets = new PresetList(c_, presetsOf(kind), [this] { return current(); }, [this](const QJsonObject& o) { show(o); }, [this] {
+        const QString last = QDir(folder_->text().trimmed()).dirName();
+        return kind_ == Kind::Rename || last.isEmpty() ? QString(kKinds[int(kind_)]) : last;
+    });
+    presets->setFixedHeight(fontMetrics().height() * 10); // the preview has the rest
+    columns->addWidget(presets, 1);
+    columns->addLayout(form, 2);
+    layout->addLayout(columns);
     layout->addWidget(new QLabel("Preview"));
     layout->addWidget(list_, 1);
     layout->addWidget(note_);
     layout->addWidget(buttons);
-    auto* wait = new QTimer(this);
-    wait->setSingleShot(true);
-    wait->setInterval(250);
-    connect(wait, &QTimer::timeout, this, &FileOperationsDialog::preview);
-    for (auto* e : {folder_, pattern_}) connect(e, &QLineEdit::textChanged, this, [this, wait] { run_->setEnabled(false); wait->start(); }); // what runs is what was shown
+    wait_->setSingleShot(true);
+    wait_->setInterval(250);
+    connect(wait_, &QTimer::timeout, this, &FileOperationsDialog::preview);
+    for (auto* e : {folder_, pattern_}) connect(e, &QLineEdit::textChanged, this, [this] { run_->setEnabled(false); wait_->start(); }); // what runs is what was shown
     for (auto* b : {flat_, others_, portable_}) connect(b, &QCheckBox::toggled, this, &FileOperationsDialog::preview);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(buttons, &QDialogButtonBox::accepted, this, [this, key] {
-        QSettings& now = c_->settings();
-        now.setValue(key + "/folder", folder_->text());
-        now.setValue(key + "/pattern", pattern_->text());
-        now.setValue(key + "/flat", flat_->isChecked());
-        now.setValue(key + "/others", others_->isChecked());
-        now.setValue(key + "/portable", portable_->isChecked());
+        const QJsonObject o = current();
+        for (auto i = o.begin(); i != o.end(); ++i) c_->settings().setValue(key + "/" + i.key(), i.value().toVariant());
         if (start()) accept();
     });
-    preview();
+    QJsonObject last{{"pattern", kind == Kind::Rename ? kName : kPattern}, {"others", kind == Kind::Move}};
+    for (auto& f : c_->library().folders()) if (!library::isAddress(f)) { last["folder"] = qt(f); break; }
+    for (auto* option : {"folder", "pattern", "flat", "others", "portable"})
+        if (const QVariant v = c_->settings().value(key + "/" + option); v.isValid() && (option != std::string_view("folder") || !v.toString().isEmpty()))
+            last[option] = last[option].isString() || option == std::string_view("folder") ? QJsonValue(v.toString()) : QJsonValue(v.toBool());
+    show(last);
     for (int i = 0; i < 3; ++i) list_->setColumnWidth(i, i ? 370 : 90);
 }
 
+QJsonObject FileOperationsDialog::current() const {
+    QJsonObject o{{"pattern", pattern_->text()}, {"portable", portable_->isChecked()}};
+    if (kind_ != Kind::Rename) { o["folder"] = folder_->text().trimmed(); o["flat"] = flat_->isChecked(); o["others"] = others_->isChecked(); }
+    return o;
+}
+void FileOperationsDialog::show(const QJsonObject& o) {
+    {
+        const QSignalBlocker a(folder_), b(pattern_), c(flat_), d(others_), e(portable_); // one preview is enough
+        folder_->setText(o["folder"].toString());
+        pattern_->setText(o["pattern"].toString());
+        flat_->setChecked(o["flat"].toBool());
+        others_->setChecked(o["others"].toBool());
+        portable_->setChecked(o["portable"].toBool());
+    }
+    pattern_->setDisabled(kind_ != Kind::Rename && flat_->isChecked());
+    preview();
+}
+
 void FileOperationsDialog::preview() {
+    wait_->stop();
     plan_.clear();
     list_->clear();
     const auto sheets = c_->library().sheets();
@@ -554,12 +600,11 @@ void FileOperationsDialog::preview() {
         run_->setEnabled(false);
         return;
     }
-    static constexpr const char* names[] = {"Copy", "Move", "Rename"};
     size_t good = 0;
     QList<QTreeWidgetItem*> rows;
     for (auto& m : plan_) {
         good += m.problem.empty();
-        auto* i = new QTreeWidgetItem({m.problem.empty() ? names[int(kind_)] : "Skip", qt(m.from), m.problem.empty() ? qt(m.to) : qt(m.problem)});
+        auto* i = new QTreeWidgetItem({m.problem.empty() ? kKinds[int(kind_)] : "Skip", qt(m.from), m.problem.empty() ? qt(m.to) : qt(m.problem)});
         for (int column : {1, 2}) i->setToolTip(column, i->text(column));
         rows.append(i);
     }
@@ -580,6 +625,22 @@ ProgressDialog* FileOperationsDialog::start() {
     }, [c = c_, copy, done] { c->filesMoved(copy ? std::map<std::string, std::string>{} : *done); });
     p->show();
     return p;
+}
+
+void addFileActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent) {
+    using Kind = FileOperationsDialog::Kind;
+    const auto kinds = {Kind::Copy, Kind::Move, Kind::Rename};
+    for (const Kind kind : kinds) menu->addAction(QString(kKinds[int(kind)]) + " to...", c, [=] { (new FileOperationsDialog(c, tracks, kind, parent))->QDialog::show(); });
+    menu->addSeparator();
+    for (const Kind kind : kinds) { // these show what they would do first, too
+        const QJsonObject presets = readObject(c, presetsOf(kind));
+        for (auto& name : presets.keys())
+            menu->addAction(QString("%1: %2...").arg(kKinds[int(kind)], QString(name).replace("&", "&&")), c, [=, o = presets[name].toObject()] {
+                auto* d = new FileOperationsDialog(c, tracks, kind, parent);
+                d->show(o);
+                d->QDialog::show();
+            });
+    }
 }
 
 } // namespace lv::ui

@@ -182,7 +182,8 @@ A right-click on tracks offers both; the album list only converting and ReplayGa
 - *Convert > Choose format and folder...* chooses format, destination, names, ReplayGain and whether the active DSPs apply,
   and can save that under a name. Saved ones, and the last used, are then in the menu.
 - *File operations* copies, moves or renames by tags. For copying and moving, *Only the files* puts them
-  straight into the folder under their own names. The preview shows every file first. Nothing is
+  straight into the folder under their own names. Settings can be saved under a name here, too. Those are in the menu
+  then, and open the window with them. The preview shows every file first. Nothing is
   overwritten. Playlists and the library follow files that move.
 
 Name patterns are described in [converter.md](converter.md). Closing the progress window cancels.

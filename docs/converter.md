@@ -22,4 +22,4 @@
 
 Encoding is done by FFmpeg, so no separate encoder programs are needed.
 
-Not done yet: joining tracks into one file, separate command-line encoders, and saved presets.
+Not done yet: joining tracks into one file, separate command-line encoders, and saved presets on the command line (the player has them).

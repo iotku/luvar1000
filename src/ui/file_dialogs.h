@@ -19,6 +19,7 @@ class QPlainTextEdit;
 class QProgressBar;
 class QPushButton;
 class QSpinBox;
+class QTimer;
 class QTreeWidget;
 
 namespace lv::ui {
@@ -51,6 +52,30 @@ private:
     std::thread thread_;
 };
 
+// Settings that were saved under names, in a dialog that has them as JSON
+class PresetList : public QWidget {
+    Q_OBJECT
+
+public:
+    using Read = std::function<QJsonObject()>;
+    using Show = std::function<void(const QJsonObject&)>;
+    PresetList(Controller* controller, const QString& key, Read read, Show show, std::function<QString()> suggest, QWidget* parent = nullptr);
+    void load();
+    void save(const QString& name); // in place of one of that name
+    void remove();
+
+private:
+    void fill(const QString& current);
+    void ask();
+    Controller* c_;
+    const QString key_; // in the settings
+    const Read read_;
+    const Show show_;
+    const std::function<QString()> suggest_; // a name for a new one
+    QListWidget* list_;
+    QPushButton *load_, *remove_;
+};
+
 // How to convert, as JSON: format, bits, bitrate, folder, pattern, portable, replaygain, dsps, overwrite
 class ConverterDialog : public QDialog {
     Q_OBJECT
@@ -61,10 +86,8 @@ public:
     void show(const QJsonObject& settings);
 
 private:
-    void savePreset();
     Controller* c_;
     const Tracks tracks_;
-    QListWidget* presets_;
     QComboBox *format_, *bits_, *replayGain_;
     QSpinBox* bitrate_;
     QLineEdit *folder_, *pattern_;
@@ -117,7 +140,10 @@ class FileOperationsDialog : public QDialog {
 
 public:
     enum class Kind { Copy, Move, Rename };
+    // Settings, as JSON: pattern, portable, and except for renaming folder, flat, others
     FileOperationsDialog(Controller* controller, Tracks tracks, Kind kind, QWidget* parent);
+    QJsonObject current() const;
+    void show(const QJsonObject& settings);
     void preview();
     ProgressDialog* start(); // does what the preview shows
 
@@ -130,7 +156,9 @@ private:
     QTreeWidget* list_;
     QLabel* note_;
     QPushButton* run_;
+    QTimer* wait_; // for the end of typing
     std::vector<library::FileMove> plan_;
 };
+void addFileActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent);
 
 } // namespace lv::ui
