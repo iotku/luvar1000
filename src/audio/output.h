@@ -33,7 +33,7 @@ public:
 
 // device is "pipewire", "pipewire:SINK", "jack", "null" (silence, for tests) or an ALSA name: "hw:CARD=...,DEV=0" has direct access.
 // Empty means the system's default, through PipeWire if it runs and ALSA otherwise.
-// pipewireBuffer: samples per cycle that PipeWire is told to use, 0 for a safe choice, or -1 to leave it alone.
+// pipewireBuffer: samples per cycle that PipeWire is told to use, 0 to ask for a safe size within its limits, or -1 to leave it alone.
 std::unique_ptr<Output> openOutput(const std::string& device, int pipewireBuffer = 0);
 std::unique_ptr<Output> brokenOutput(const std::string& why); // fails with that when something is played
 struct Device { std::string name, description; };

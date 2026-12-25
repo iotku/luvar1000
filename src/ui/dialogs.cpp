@@ -579,11 +579,11 @@ QWidget* PreferencesDialog::outputPage() {
     layout->addWidget(dop);
     auto* buffer = new QComboBox;
     buffer->setObjectName("pipewire_buffer");
-    buffer->addItem("Automatic (1024 at 44.1 and 48 kHz)", 0);
+    buffer->addItem("Automatic", 0);
     buffer->addItem("As PipeWire decides", -1);
     for (int n = 64; n <= 8192; n *= 2) buffer->addItem(QString("%1 samples (%2 ms at 48 kHz)").arg(n).arg(n / 48.0, 0, 'f', n < 480 ? 1 : 0), n);
     buffer->setCurrentIndex(std::max(0, buffer->findData(c_->settings().value("pipewire_buffer", 0).toInt())));
-    buffer->setToolTip("Larger is safer against dropouts. The whole PipeWire server uses this size while something plays.");
+    buffer->setToolTip("Larger is safer against dropouts. Automatic asks for 1024 samples, but keeps to what the server and other programs allow.\nA chosen size is forced on the whole server while something plays: other programs may fall silent if it is larger than they are used to.");
     auto* sizes = new QHBoxLayout;
     sizes->addWidget(new QLabel("PipeWire buffer size"));
     sizes->addWidget(buffer);

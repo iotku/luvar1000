@@ -127,17 +127,22 @@ def pipewire(d):
         flac(f"{d}/long.flac", noise(12 * 44100, 16, 3), 44100, 16)
         sizes = []
         try:
-            for args in ([], ["--buffer", "256"], ["--buffer", "-1"]):
+            # The last with another program playing, which wants small cycles and must get them
+            for args, usual in (([], False), (["--buffer", "256"], False), (["--buffer", "-1"], False), ([], True), ([], "shared")):
+                if usual:
+                    change(before | {"clock.min-quantum": "32"})
+                other = subprocess.Popen(["pw-play", "--target", sink, "--latency", "256", f"{d}/long.flac"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) if usual == "shared" else None
                 p = subprocess.Popen([player, "-d", "pipewire:" + sink, *args, f"{d}/long.flac"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 time.sleep(0.8)
                 top = subprocess.run(["pw-top", "-b", "-n", "3"], capture_output=True, text=True).stdout
-                p.terminate()
-                p.wait()
+                for q in filter(None, (p, other)):
+                    q.terminate()
+                    q.wait()
                 # The first lists come before anything was measured
                 sizes += [n for l in top.splitlines() if l.split()[-1:] == [sink] and l.startswith("R") and (n := int(l.split()[2]))][-1:] or [0]
         finally:
             change(before)
-        report("PipeWire uses the buffer size asked for, and a safe one by default", sizes == [1024, 256, 64], str(sizes))
+        report("PipeWire uses the buffer size asked for, and by default one that suits the server and other programs", sizes == [128, 256, 64, 1024, 256], str(sizes))
 
         # The user has fixed the server at another rate.
         settings = ["pw-metadata", "-n", "settings", "0", "clock.force-rate"]

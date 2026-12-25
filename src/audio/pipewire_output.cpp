@@ -1,11 +1,13 @@
 #include "ring_output.h"
 
+#include <pipewire/extensions/metadata.h>
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
 #include <spa/param/props.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <thread>
 
@@ -19,6 +21,21 @@ constexpr Speaker kSpeakers[] = {
     {0x1, SPA_AUDIO_CHANNEL_FL}, {0x2, SPA_AUDIO_CHANNEL_FR}, {0x4, SPA_AUDIO_CHANNEL_FC}, {0x8, SPA_AUDIO_CHANNEL_LFE},
     {0x10, SPA_AUDIO_CHANNEL_RL}, {0x20, SPA_AUDIO_CHANNEL_RR}, {0x40, SPA_AUDIO_CHANNEL_FLC}, {0x80, SPA_AUDIO_CHANNEL_FRC},
     {0x100, SPA_AUDIO_CHANNEL_RC}, {0x200, SPA_AUDIO_CHANNEL_SL}, {0x400, SPA_AUDIO_CHANNEL_SR}};
+
+// The largest cycle the server allows, in samples at its usual rate, and that rate. Zeros if unknown.
+struct Limit { uint32_t frames = 0, rate = 0; };
+Limit serverLimit();
+
+// The cycle to insist on, or 0 where asking is enough. A server scales its limit to our rate and rounds down to a
+// power of two, so one set to 128 at 48 kHz goes down to 64 at 44.1 kHz. Then it is told to keep its 128. Nothing
+// above the limit is ever insisted on: other programs may fall silent if their buffers are made for less.
+uint32_t insist(uint32_t wanted, uint32_t rate, Limit limit) {
+    if (!limit.frames || !limit.rate) return 0;
+    const double most = double(limit.frames) * rate / limit.rate;
+    uint32_t down = 1;
+    while (down * 2 <= most) down *= 2;
+    return down >= wanted || down > most * 0.99 ? 0 : down * 2 <= most * 1.1 ? down * 2 : 0;
+}
 
 class PipewireOutput : public RingOutput {
     const std::string target_; // empty: the default sink
@@ -80,6 +97,7 @@ class PipewireOutput : public RingOutput {
     uint32_t connect(const Format& f) {
         close();
         allocate(f);
+        const Limit limit = buffer_ ? Limit{} : serverLimit();
         static const pw_stream_events events = [] {
             pw_stream_events e{};
             e.version = PW_VERSION_STREAM_EVENTS;
@@ -96,11 +114,9 @@ class PipewireOutput : public RingOutput {
         pw_properties_set(p, PW_KEY_NODE_RATE, ("1/" + rate).c_str());
         pw_properties_set(p, PW_KEY_NODE_FORCE_RATE, rate.c_str()); // servers otherwise stay at 48 kHz
         if (buffer_ >= 0) {
-            // Asking is not enough: a server set to at most 128 at 48 kHz goes down to 64 at 44.1 kHz, as it
-            // scales its limits and rounds down to a power of two.
             uint32_t frames = uint32_t(buffer_);
             if (!frames) for (frames = 1024; frames < 8192 && f.rate > 50000 * (frames / 1024); ) frames *= 2;
-            pw_properties_set(p, "node.force-quantum", std::to_string(frames).c_str());
+            if (const uint32_t n = buffer_ ? frames : insist(frames, f.rate, limit)) pw_properties_set(p, "node.force-quantum", std::to_string(n).c_str());
             pw_properties_set(p, PW_KEY_NODE_LATENCY, (std::to_string(frames) + "/" + rate).c_str());
         } else pw_properties_set(p, PW_KEY_NODE_LATENCY, (std::to_string(f.rate / 20) + "/" + rate).c_str());
         if (!target_.empty()) {
@@ -192,6 +208,57 @@ public:
         return "PipeWire" + (target_.empty() ? "" : " " + target_) + ", " + rateName(format_.rate);
     }
 };
+
+Limit serverLimit() {
+    initialise();
+    struct State { pw_main_loop* loop; pw_registry* registry = nullptr; pw_metadata* metadata = nullptr; spa_hook hook{}; int pending = 0; uint32_t most = 0, rate = 0, force = 0; } state{pw_main_loop_new(nullptr)};
+    pw_context* context = pw_context_new(pw_main_loop_get_loop(state.loop), nullptr, 0);
+    if (pw_core* core = context ? pw_context_connect(context, nullptr, 0) : nullptr) {
+        state.registry = pw_core_get_registry(core, PW_VERSION_REGISTRY, 0);
+        pw_core_events coreEvents{};
+        coreEvents.version = PW_VERSION_CORE_EVENTS;
+        coreEvents.done = [](void* p, uint32_t, int seq) { auto& s = *static_cast<State*>(p); if (seq == s.pending) pw_main_loop_quit(s.loop); };
+        coreEvents.error = [](void* p, uint32_t id, int, int, const char*) { if (id == PW_ID_CORE) pw_main_loop_quit(static_cast<State*>(p)->loop); };
+        static const pw_metadata_events metadataEvents = [] {
+            pw_metadata_events e{};
+            e.version = PW_VERSION_METADATA_EVENTS;
+            e.property = [](void* p, uint32_t, const char* key, const char*, const char* value) {
+                auto& s = *static_cast<State*>(p);
+                if (!key || !value) return 0;
+                const auto n = uint32_t(std::strtoul(value, nullptr, 10));
+                if (!strcmp(key, "clock.max-quantum")) s.most = n;
+                if (!strcmp(key, "clock.rate")) s.rate = n;
+                if (!strcmp(key, "clock.force-quantum")) s.force = n;
+                return 0;
+            };
+            return e;
+        }();
+        pw_registry_events registryEvents{};
+        registryEvents.version = PW_VERSION_REGISTRY_EVENTS;
+        registryEvents.global = [](void* p, uint32_t id, uint32_t, const char* type, uint32_t, const spa_dict* props) {
+            auto& s = *static_cast<State*>(p);
+            const char* name = props ? spa_dict_lookup(props, PW_KEY_METADATA_NAME) : nullptr;
+            if (s.metadata || strcmp(type, PW_TYPE_INTERFACE_Metadata) || !name || strcmp(name, "settings")) return;
+            s.metadata = static_cast<pw_metadata*>(pw_registry_bind(s.registry, id, type, PW_VERSION_METADATA, 0));
+            if (s.metadata) pw_metadata_add_listener(s.metadata, &s.hook, &metadataEvents, &s);
+        };
+        spa_hook coreHook{}, registryHook{};
+        pw_core_add_listener(core, &coreHook, &coreEvents, &state);
+        pw_registry_add_listener(state.registry, &registryHook, &registryEvents, &state);
+        for (int round = 0; round < 2; ++round) { // finds the settings, then hears them
+            state.pending = pw_core_sync(core, PW_ID_CORE, 0);
+            pw_main_loop_run(state.loop);
+        }
+        if (state.metadata) { spa_hook_remove(&state.hook); pw_proxy_destroy(reinterpret_cast<pw_proxy*>(state.metadata)); }
+        spa_hook_remove(&registryHook);
+        spa_hook_remove(&coreHook);
+        pw_proxy_destroy(reinterpret_cast<pw_proxy*>(state.registry));
+        pw_core_disconnect(core);
+    }
+    if (context) pw_context_destroy(context);
+    pw_main_loop_destroy(state.loop);
+    return state.force ? Limit{} : Limit{state.most, state.rate}; // a size that the user fixed is left alone
+}
 
 // Connects, and calls found(name, description) for each sink. False if there is no server.
 template <class F> bool eachSink(F found) {

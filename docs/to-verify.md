@@ -36,7 +36,8 @@ bypasses the desktop volume.
 - [ ] The status says `PipeWire, 44.1 kHz` for a CD-quality file, and it sounds right.
 - [ ] Another program playing at the same time (a browser) still sounds normal, and so does its video.
 - [ ] After playback, `pw-top` shows the device back at its usual rate and buffer size (QUANT).
-- [ ] While playing, `pw-top` shows 1024, or what Preferences > Output is set to, and no new errors (ERR)
+- [ ] With the buffer size on "Automatic", other programs (Discord) stay audible while music plays, also when
+      they start or stop during it, and `pw-top` shows the server's usual size and no new errors (ERR)
       with whatever caused dropouts before
 - [ ] Other low-latency programs cope with that size while music plays. "As PipeWire decides" is there if not
 - [ ] Lowering the player's own volume in the system mixer shows as `turned to N% in the system mixer`.
