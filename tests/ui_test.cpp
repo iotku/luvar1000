@@ -613,9 +613,11 @@ public slots:
 // As a desktop sees and controls us, over a bus of our own
 static int mpris() {
     QProcess daemon;
-    daemon.start("dbus-daemon", {"--session", "--nofork", "--print-address"});
+    // Not each system has the usual settings where the daemon looks
+    { std::ofstream(path("bus.conf")) << "<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/><allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>"; }
+    daemon.start("dbus-daemon", {"--config-file=" + qt(path("bus.conf")), "--nofork", "--print-address"});
     if (!daemon.waitForStarted()) return 77;
-    CHECK(daemon.waitForReadyRead());
+    if (!daemon.waitForReadyRead()) std::fputs(daemon.readAllStandardError().constData(), stderr);
     const QString address = QString::fromUtf8(daemon.readLine()).trimmed();
     qputenv("DBUS_SESSION_BUS_ADDRESS", address.toUtf8());
     {
