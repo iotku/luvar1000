@@ -20,7 +20,7 @@ extern "C" {
 namespace lv::audio {
 
 static std::mutex networkMutex;
-static Network network;
+static Network& network = *new Network; // stays to the very end: a connection that was left behind may still read it while the program exits
 Network networkNow() { std::lock_guard lock(networkMutex); return network; }
 void setNetwork(Network n) { std::lock_guard lock(networkMutex); network = std::move(n); }
 
