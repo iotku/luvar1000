@@ -485,8 +485,9 @@ void Controller::loadComponents() {
             for (auto d : o["dsps"].toArray()) offer.dsps.push_back({c.path, std8(d.toObject()["guid"].toString()), std8(d.toObject()["name"].toString()), d.toObject()["config"].toBool(), bytes(d.toObject()["preset"])});
             offer.decoders = strings(o["decoders"]);
             offer.extensions = strings(o["extensions"]);
-            if (!o.contains("listens")) continue; // from an older version, which did not ask
-            offer.settings = strings(o["settings"]);
+            if (!o.contains("folder")) continue; // from an older version, which did not ask
+            for (auto p : o["settings"].toArray()) offer.settings.push_back(strings(p));
+            offer.folder = std8(o["folder"].toString());
             offer.viewers = strings(o["viewers"]);
             offer.listens = o["listens"].toBool();
             known.push_back(std::move(offer));
@@ -511,7 +512,9 @@ void Controller::examineComponents() {
                 if (!o.problem.empty()) { report("Component " + qt(o.component.name) + ": " + qt(o.problem)); continue; } // tried again next time
                 QJsonArray dsps;
                 for (auto& d : o.dsps) dsps.append(QJsonObject{{"guid", qt(d.guid)}, {"name", qt(d.name)}, {"config", d.hasConfig}, {"preset", QString(base64(d.defaultPreset))}});
-                all.append(QJsonObject{{"path", qt(o.component.path)}, {"changed", double(stamp(o.component))}, {"dsps", dsps}, {"decoders", strings(o.decoders)}, {"extensions", strings(o.extensions)}, {"settings", strings(o.settings)}, {"viewers", strings(o.viewers)}, {"listens", o.listens}});
+                QJsonArray pages;
+                for (auto& p : o.settings) pages.append(strings(p));
+                all.append(QJsonObject{{"path", qt(o.component.path)}, {"changed", double(stamp(o.component))}, {"dsps", dsps}, {"decoders", strings(o.decoders)}, {"extensions", strings(o.extensions)}, {"settings", pages}, {"folder", qt(o.folder)}, {"viewers", strings(o.viewers)}, {"listens", o.listens}});
             }
             settings_->setValue("components", QJsonDocument(all).toJson(QJsonDocument::Compact));
             useOffers(offers);

@@ -52,8 +52,9 @@ If a component gives access to a server as a folder, its music can be in the lib
 other folder: in the album list, filters, searches and autoplaylists. The list is kept here, so
 looking through it does not wait for the server. For foo_navidrome:
 
-1. Set the server in the component's own settings (*Preferences > Components*).
-2. *Preferences > Media Library > Add network location...*: `navidrome://` and any name, such as `navidrome://home`.
+1. Set the server in *Preferences > Tools > Navidrome*.
+2. In *Preferences > Media Library > Library viewers*, select its viewer and press *Add to Media Library*, then
+   *OK*. The same by hand: *+ Network* in *Preferences > Media Library*, with `navidrome://` and any name.
 
 The list is fetched with each scan: at the start if *Autoscan* is on, and by *Rescan folders*. While the
 server cannot be reached, everything stays as it was.
@@ -125,13 +126,15 @@ This needs Wine and the workers from `tools/build-worker.sh`, which are looked f
 A component's 64-bit version is used if it has one, else its 32-bit one. Both kinds can be mixed.
 
 - What a component offers is asked once and remembered. *Check again* asks anew.
-- *Settings...*, or a double-click, opens the component's own preferences, with what it adds to the
-  advanced ones on a tab of their own. They hold from the next track on, and are kept in
+- The pages of a component are in the tree of *Preferences* where its instructions say, such as below
+  *Tools* or *Media Library*; what it adds to the advanced ones is below *Advanced*. Each has a button that opens
+  it in the component's own window, where the others are tabs. *Settings...* on *Components*, or a double-click, opens the same window. They hold from the next track on, and are kept in
   `~/.local/share/luvar1000/component-settings/`.
 - Files that decoders play are added to the library and can be opened like any other. A component is
   preferred over the built-in decoder for the same kind of file. If it fails there, the built-in one
   plays the file, and the console says so once for each kind of file.
-- *Library* lists the libraries that components show, such as a browser for a music server. Each opens in a
+- *Preferences > Media Library > Library viewers* lists the libraries that components show, such as a browser for
+  a music server, and *Activate* opens one. They are in the *Library* menu, too. Each opens in a
   window of its own, in the light colours of Windows. What is chosen there goes into ordinary playlists. The
   component finds the track, and the built-in decoder plays it from the server, so DSPs, ReplayGain
   and seeking work as usual. If the component's settings change, its open library opens anew.

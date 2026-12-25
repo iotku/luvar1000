@@ -39,8 +39,9 @@ struct Offer {
     Component component;
     std::vector<bridge::DspInfo> dsps;
     std::vector<std::string> decoders;   // names
-    std::vector<std::string> settings;   // names of its preferences pages
+    std::vector<bridge::SettingsPage> settings; // its preferences
     std::vector<std::string> viewers;    // names of the libraries it can show
+    std::string folder;                  // how addresses of its own folders begin, for the library; empty if unknown
     bool listens = false;                // wants to know what is played
     std::vector<std::string> extensions; // that these play, in lower case
     std::string problem;                 // why it cannot be used, if so
@@ -50,13 +51,13 @@ class Host {
 public:
     // What the user does in a library may add to playlists or play something. onCommand is told, in any thread.
     explicit Host(const Component& component, bridge::WorkerClient::CommandCallback onCommand = {});
-    bool openSettings();                          // until they are closed; whether something changed, which workers started from then on see
+    bool openSettings(uint32_t page);             // until they are closed; whether something changed, which workers started from then on see
     void openViewer(const std::string& viewer);   // a library, until its window is closed
     // The tracks in a folder that only this component knows; none if it does not. May take minutes
     std::optional<std::vector<core::Track>> listFolder(const std::string& address, const std::function<void(size_t)>& progress);
     void listen();                                // what tell() says of playback goes to the component from now on
     void tell(const bridge::PlayerState& state) { worker_.setPlayer(state); }
-    void raise() { worker_.raiseWindow(); }       // the open window, to the front
+    void raise(uint32_t page) { worker_.raiseWindow(0, page); }     // the open window, to the front
     void close() { worker_.closeWindow(); }       // it, as the user does, so what it remembers is kept
     void kill() { worker_.kill(); }               // an open window then throws
     bool alive() const { return worker_.alive(); }

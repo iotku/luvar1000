@@ -9,10 +9,10 @@ namespace lv::ui {
 
 using Clock = std::chrono::steady_clock;
 
-void Controller::openComponentSettings(const QString& name) {
+void Controller::openComponentSettings(const QString& name, uint32_t page) {
     const auto offer = std::find_if(offers_.begin(), offers_.end(), [&](auto& o) { return o.component.name == std8(name); });
     if (offer == offers_.end() || offer->settings.empty()) return report(name + " has no settings");
-    openWindow(offer->component, "");
+    openWindow(offer->component, "", page);
 }
 void Controller::openViewer(const QString& component, const QString& viewer) {
     for (auto& o : offers_)
@@ -20,16 +20,16 @@ void Controller::openViewer(const QString& component, const QString& viewer) {
     report(component + " has no library " + viewer);
 }
 
-void Controller::openWindow(const components::Component& component, const std::string& viewer) {
+void Controller::openWindow(const components::Component& component, const std::string& viewer, uint32_t page) {
     const WindowKey key{component.path, viewer};
     if (const auto open = windows_.find(key); open != windows_.end()) { // it may be hidden behind others
-        if (const auto host = open->second.host.lock()) componentPool_.start([host] { try { host->raise(); } catch (const std::exception&) {} }); // gone just now
+        if (const auto host = open->second.host.lock()) componentPool_.start([host, page] { try { host->raise(page); } catch (const std::exception&) {} }); // gone just now
         return; // otherwise it is about to appear
     }
     const bool listens = !viewer.empty() && std::any_of(offers_.begin(), offers_.end(), [&](auto& o) { return o.listens && o.component.path == component.path; });
     // Each worker shows one library
     const bool busy = std::any_of(windows_.begin(), windows_.end(), [&](auto& w) { return w.first.first == component.path && !w.first.second.empty(); });
-    if (!listens || busy) return openWindow(component, viewer, nullptr);
+    if (!listens || busy) return openWindow(component, viewer, nullptr, page == bridge::kEnd ? 0 : page);
     Listener& l = listeners_[component.path];
     if (l.host && l.host->alive()) return openWindow(component, viewer, l.host);
     l.host.reset();
@@ -45,13 +45,13 @@ Controller::HostRef Controller::makeHost(const components::Component& component,
     if (quit_) return nullptr;
     std::erase_if(hosts_, [](auto& h) { return h.expired(); });
     hosts_.push_back(host);
-        return host;
+    return host;
 }
 
-void Controller::openWindow(const components::Component& component, const std::string& viewer, HostRef in) {
+void Controller::openWindow(const components::Component& component, const std::string& viewer, HostRef in, uint32_t page) {
     const WindowKey key{component.path, viewer};
     windows_[key].host = in;
-    windowPool_.start([this, key, component, viewer, host = std::move(in)]() mutable {
+    windowPool_.start([this, key, component, viewer, page, host = std::move(in)]() mutable {
         bool changed = false;
         QString problem;
         try {
@@ -60,10 +60,10 @@ void Controller::openWindow(const components::Component& component, const std::s
                 if (!(host = makeHost(component, id))) return;
                 QMetaObject::invokeMethod(this, [this, key, id, w = std::weak_ptr(host)] {
                     windows_[key].host = w;
-                    if (const auto host = w.lock(); host && !key.second.empty()) follow(id, host, 0);
+                    if (const auto host = w.lock()) follow(id, host, 0); // pages of preferences can show a library, too
                 });
             }
-            if (viewer.empty()) changed = host->openSettings();
+            if (viewer.empty()) changed = host->openSettings(page);
             else host->openViewer(viewer);
         } catch (const std::exception& e) { problem = qt(e.what()); }
         host.reset(); // before what follows, so that its commands have all come

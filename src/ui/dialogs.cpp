@@ -320,13 +320,17 @@ void showQueryHelp(QWidget* parent) {
 
 // Preferences
 
-PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : QDialog(parent), c_(controller), pages_(new QTreeWidget), stack_(new QStackedWidget) {
+// What an item of the tree holds, beside the number of its page
+enum { kAdded = Qt::UserRole + 1, // shown for a component
+       kComponent, kPage };       // whose settings it opens, and where
+
+PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : QDialog(parent), c_(controller), pages_(new QTreeWidget), stack_(new QStackedWidget), componentPage_(new ComponentPage(controller)) {
     setAttribute(Qt::WA_DeleteOnClose);
     setObjectName("preferences");
     setWindowTitle("Preferences");
     resize(900, 560);
     pages_->setHeaderHidden(true);
-    pages_->setFixedWidth(190);
+    pages_->setFixedWidth(220);
     const auto add = [this](const QString& name, QWidget* page, QTreeWidgetItem* parent = nullptr) {
         auto* item = parent ? new QTreeWidgetItem(parent, {name}) : new QTreeWidgetItem(pages_, {name});
         item->setData(0, Qt::UserRole, stack_->addWidget(page));
@@ -337,15 +341,36 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
     auto* keys = new ShortcutsPage(c_, parent ? parent : this);
     add("Keyboard Shortcuts", keys);
     apply_.push_back([keys] { keys->apply(); });
-    add("Media Library", libraryPage());
+    auto* library = add("Media Library", libraryPage());
+    auto* viewers = new LibraryViewersPage(c_);
+    add("Library viewers", viewers, library);
+    connect(viewers, &LibraryViewersPage::albumListWanted, this, &PreferencesDialog::albumListWanted);
+    connect(viewers, &LibraryViewersPage::folderWanted, this, [this](const QString& address) {
+        auto* folders = stack_->findChild<QListWidget*>("folders");
+        const QString scheme = address.left(address.indexOf("://") + 3);
+        if (folders->findItems(scheme, Qt::MatchStartsWith).isEmpty()) folders->addItem(address);
+        folders->clearSelection();
+        folders->setCurrentItem(folders->findItems(scheme, Qt::MatchStartsWith)[0]);
+        showPage("Media Library");
+    });
     auto* playback = add("Playback", playbackPage());
     auto* dsp = new DspPage(c_);
     add("DSP Manager", dsp, playback);
     apply_.push_back([dsp] { dsp->keep(); });
     connect(this, &QDialog::rejected, dsp, &DspPage::revert);
     add("Output", outputPage(), playback);
-    pages_->expandAll();
-    connect(pages_, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* i) { if (i) stack_->setCurrentIndex(i->data(0, Qt::UserRole).toInt()); });
+    stack_->addWidget(componentPage_);
+    branch_ = new QLabel("Its pages are below it.");
+    branch_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    stack_->addWidget(branch_);
+    showComponentPages();
+    connect(pages_, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* i) {
+        if (!i) return;
+        if (const QString component = i->data(0, kComponent).toString(); !component.isEmpty()) componentPage_->show(component, i->text(0), i->data(0, kPage).toUInt());
+        stack_->setCurrentIndex(i->data(0, Qt::UserRole).toInt());
+    });
+    connect(pages_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* i) { if (!i->data(0, kComponent).toString().isEmpty()) componentPage_->open(); });
+    connect(c_, &Controller::componentsChanged, this, &PreferencesDialog::showComponentPages);
     pages_->setCurrentItem(pages_->topLevelItem(0));
     const auto apply = [this] { for (auto& f : apply_) f(); emit displayChanged(); };
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::Apply);
@@ -361,8 +386,51 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
 }
 
 void PreferencesDialog::showPage(const QString& name) {
-    const auto found = pages_->findItems(name, Qt::MatchExactly | Qt::MatchRecursive);
-    if (!found.isEmpty()) pages_->setCurrentItem(found[0]);
+    for (auto* i : pages_->findItems(name, Qt::MatchExactly | Qt::MatchRecursive))
+        if (!i->data(0, kAdded).toBool()) return pages_->setCurrentItem(i);
+}
+
+void PreferencesDialog::showComponentPages() {
+    const auto path = [](const QTreeWidgetItem* i) { QStringList out; for (; i; i = i->parent()) out.prepend(i->text(0)); return out; };
+    const auto* selected = pages_->currentItem();
+    const QStringList before = path(selected);
+    const bool restore = selected && selected->data(0, kAdded).toBool();
+    // Of the last time. What is below them goes with them
+    std::vector<QTreeWidgetItem*> old;
+    for (QTreeWidgetItemIterator i(pages_); *i; ++i) if ((*i)->data(0, kAdded).toBool() && !((*i)->parent() && (*i)->parent()->data(0, kAdded).toBool())) old.push_back(*i);
+    if (restore) pages_->setCurrentItem(pages_->topLevelItem(0));
+    for (auto* i : old) delete i;
+
+    const auto child = [this](QTreeWidgetItem* parent, const QString& name) {
+        auto* in = parent ? parent : pages_->invisibleRootItem();
+        for (int i = 0; i < in->childCount(); ++i) if (in->child(i)->text(0) == name) return in->child(i);
+        auto* made = new QTreeWidgetItem(in, {name});
+        made->setData(0, Qt::UserRole, stack_->indexOf(branch_));
+        made->setData(0, kAdded, true);
+        return made;
+    };
+    for (auto& o : c_->offers())
+        for (size_t n = 0; n < o.settings.size(); ++n) {
+            const auto& place = o.settings[n];
+            if (place.empty()) continue;
+            QTreeWidgetItem* at = nullptr;
+            for (size_t i = 0; i + 1 < place.size(); ++i) at = child(at, qt(place[i]));
+            auto* item = child(at, qt(place.back()));
+            // Its name may be taken, by one of ours or by one of another component
+            if (!item->data(0, kAdded).toBool() || !item->data(0, kComponent).toString().isEmpty()) {
+                item = new QTreeWidgetItem(at ? at : pages_->invisibleRootItem(), {qt(place.back())});
+                item->setData(0, kAdded, true);
+            }
+            item->setData(0, Qt::UserRole, stack_->indexOf(componentPage_));
+            item->setData(0, kComponent, qt(o.component.name));
+            item->setData(0, kPage, uint(n));
+        }
+    for (int i = 0; i + 1 < pages_->topLevelItemCount(); ++i) // where one looks for it
+        if (pages_->topLevelItem(i)->text(0) == "Advanced") { pages_->addTopLevelItem(pages_->takeTopLevelItem(i)); break; }
+    for (QTreeWidgetItemIterator i(pages_); *i; ++i) {
+        (*i)->setExpanded((*i)->data(0, kComponent).toString().isEmpty()); // those of a component are often many
+        if (restore && path(*i) == before) pages_->setCurrentItem(*i);
+    }
 }
 
 QWidget* PreferencesDialog::displayPage() {
@@ -447,11 +515,11 @@ QWidget* PreferencesDialog::libraryPage() {
     for (auto& f : c_->library().folders()) list->addItem(qt(f));
     layout->addWidget(list, 1);
     auto* row = new QHBoxLayout;
-    auto *add = new QPushButton("Add..."), *network = new QPushButton("Add network location..."), *remove = new QPushButton("Remove"), *scan = new QPushButton("Rescan");
+    auto *add = new QPushButton("Add..."), *network = new QPushButton("+ Network"), *remove = new QPushButton("Remove"), *scan = new QPushButton("Rescan");
     scan->setObjectName("rescan");
     scan->setToolTip("The selected folders, or all if none is selected");
     network->setObjectName("network");
-    network->setToolTip("Music that an installed component reaches, such as one for a music server");
+    network->setToolTip("Add a network location: music that an installed component reaches, such as one for a music server");
     for (auto* b : {add, network, remove, scan}) row->addWidget(b);
     row->addStretch();
     layout->addLayout(row);
@@ -490,6 +558,9 @@ QWidget* PreferencesDialog::libraryPage() {
         ask.setObjectName("address");
         ask.setWindowTitle("Add network location");
         ask.setLabelText("Address, as the component for it describes. For foo_navidrome: navidrome://\nand any name; the server is the one in its settings.\n\nFor shares, mount them and add their folder.");
+        QStringList known; // to start from
+        for (auto& o : c_->offers()) if (!o.folder.empty()) known.append(qt(o.folder) + "server");
+        if (!known.isEmpty()) { ask.setComboBoxEditable(true); ask.setComboBoxItems(known); }
         if (!ask.exec()) return;
         const QString f = ask.textValue().trimmed();
         if (!library::isAddress(std8(f))) QMessageBox::warning(this, "Media Library", "This is no address that a component could know: " + f);

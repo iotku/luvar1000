@@ -66,6 +66,11 @@ struct OpenedInput {
     std::string elsewhere, headers;
 };
 
+// Where a page is in a tree of preferences, itself included, such as {"Tools", "Name"}
+using SettingsPage = std::vector<std::string>;
+// folder: how addresses begin that listFolder() takes, such as "scheme://"; empty if that is not known
+struct ViewerList { std::vector<std::string> names; std::string folder; };
+
 struct WorkerOptions {
     std::vector<std::string> command; // e.g. {"wine", "/path/luvar-worker64.exe"}
     std::string workingDir;
@@ -93,15 +98,15 @@ public:
     Bytes preset(uint32_t stage);
     void setPreset(uint32_t stage, const Bytes& preset);
     Bytes configure(uint32_t stage); // blocks until the user closes the dialog
-    void raiseWindow(uint32_t stage = 0); // brings its open dialog, or that of openSettings() or openViewer(), to the front; throws if there is none
+    void raiseWindow(uint32_t stage = 0, uint32_t page = kEnd); // brings its open dialog, or that of openSettings() (at that page) or openViewer(), to the front; throws if there is none
     void closeWindow(uint32_t stage = 0); // asks the same window to close
 
     // Preferences of a component. Workers that already run do not see changes.
-    std::vector<std::string> listSettings(const std::string& component); // the names of its pages
-    bool openSettings(const std::string& component, const std::string& title); // blocks until the user closes the window; whether something changed
+    std::vector<SettingsPage> listSettings(const std::string& component);
+    bool openSettings(const std::string& component, const std::string& title, uint32_t page = 0); // starts at that page, and blocks until the user closes the window; whether something changed
 
     // Windows in which a component shows a library of its own.
-    std::vector<std::string> listViewers(const std::string& component); // names
+    ViewerList listViewers(const std::string& component);
     void openViewer(const std::string& component, const std::string& viewer, const std::string& title); // blocks until the user closes it
     // Components that want to know what is played, such as those that report it to a server
     bool listens(const std::string& component);
@@ -135,7 +140,6 @@ private:
     void fail(const std::string& why);
     void shutdown();
     std::string write(Msg type, uint32_t id, const Bytes& payload); // what went wrong, if so
-    std::vector<std::string> names(Msg question, const std::string& component, Msg answer);
     Bytes call(Msg type, const Bytes& payload, Msg expected, std::chrono::milliseconds timeout);
 
     WorkerOptions opt_;

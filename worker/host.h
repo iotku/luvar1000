@@ -50,8 +50,11 @@ struct Settings {
     std::vector<preferences_page::ptr> pages;
     std::vector<advconfig_entry::ptr> advanced;
     std::vector<std::string> names() const; // of the tabs
-    void show(const std::string& title, HWND owner) const; // until it is closed
+    std::vector<std::string> place(size_t tab) const; // where it is in the player's tree of preferences, itself included
+    void show(const std::string& title, HWND owner, size_t tab) const; // until it is closed
 };
+
+void showSettingsTab(size_t tab); // in the open window
 
 // Windows in which a component shows a library of its own. viewer.cpp
 struct Viewers {

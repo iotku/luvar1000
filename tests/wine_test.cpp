@@ -127,7 +127,7 @@ static void viewing(const WorkerOptions& opt, const std::string& dll) {
     std::condition_variable changed;
     std::vector<PlayerCommand> commands;
     WorkerClient w(opt, {}, [&](PlayerCommand c) { std::lock_guard lock(mutex); commands.push_back(std::move(c)); changed.notify_all(); });
-    CHECK(w.listViewers(dll) == std::vector<std::string>{"Fixture library"});
+    CHECK(w.listViewers(dll).names == std::vector<std::string>{"Fixture library"} && w.listViewers(dll).folder == "fixture://");
     const auto wait = [&](size_t n) { std::unique_lock lock(mutex); CHECK(changed.wait_for(lock, 20s, [&] { return commands.size() >= n; })); CHECK(commands.size() == n); return commands; };
 
     PlayerState s;
@@ -309,10 +309,14 @@ int main(int argc, char** argv) {
             return std::string();
         };
         WorkerClient first(keeps), other(keeps);
-        CHECK(first.listSettings(dll) == (std::vector<std::string>{"Fixture page", "Advanced"}));
+        const auto pages = first.listSettings(dll);
+        const auto page = [&](const SettingsPage& p) { return uint32_t(std::find(pages.begin(), pages.end(), p) - pages.begin()); };
+        const uint32_t above = page({"Playback", "Decoding", "Fixture page"}), below = page({"Playback", "Decoding", "Fixture page", "Fixture below"});
+        const auto seen = [&](WorkerClient& w) { for (auto& [name, value] : w.openInput(dll, toWinePath(file)).tech) if (name == "below") return value; return std::string(); };
+        CHECK(pages.size() == 3 && above < 2 && below < 2 && pages[2] == (SettingsPage{"Advanced", "Decoding", "Fixture: Check"}));
         CHECK(settings(first) == "0 0 1" && settings(other) == "0 0 1");
-        CHECK(first.openSettings(dll, "Fixture") && settings(first) == "7 9 0");
-        CHECK(!first.openSettings(dll, "Fixture") && settings(first) == "7 9 0"); // cancelled
+        CHECK(first.openSettings(dll, "Fixture", above) && settings(first) == "7 9 0" && seen(first) == "0");
+        CHECK(!first.openSettings(dll, "Fixture", below) && settings(first) == "7 9 0" && seen(first) == "1"); // cancelled, with the other page in sight
         WorkerClient later(keeps);
         CHECK(settings(later) == "7 9 0" && !later.openSettings(dll, "Fixture"));
         CHECK(settings(other) == "0 0 1"); // as it was started before

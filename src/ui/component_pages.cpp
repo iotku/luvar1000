@@ -79,6 +79,90 @@ void ComponentsPage::reload() {
                                    : "Windows components run under Wine, in processes of their own. If one crashes, the player goes on.");
 }
 
+// Pages of components
+
+ComponentPage::ComponentPage(Controller* controller, QWidget* parent) : QWidget(parent), c_(controller), text_(new QLabel), open_(new QPushButton) {
+    text_->setTextFormat(Qt::PlainText);
+    text_->setWordWrap(true);
+    open_->setObjectName("open_page");
+    auto* row = new QHBoxLayout;
+    row->addWidget(open_);
+    row->addStretch();
+    auto* layout = new QVBoxLayout(this);
+    layout->addWidget(text_);
+    layout->addLayout(row);
+    layout->addStretch();
+    connect(open_, &QPushButton::clicked, this, &ComponentPage::open);
+}
+void ComponentPage::show(const QString& component, const QString& name, uint32_t page) {
+    component_ = component;
+    page_ = page;
+    text_->setText(QString("%1 is a page of %2. It opens in a window of its own, as Windows components run under Wine.").arg(name, component));
+    open_->setText("Open " + QString(name).replace("&", "&&") + "...");
+}
+
+// Library viewers
+
+LibraryViewersPage::LibraryViewersPage(Controller* controller, QWidget* parent)
+    : QWidget(parent), c_(controller), list_(new Steady<QTreeWidget>), activate_(new QPushButton("Activate")), add_(new QPushButton("Add to Media Library")), note_(new QLabel) {
+    list_->setObjectName("library_viewers");
+    list_->setRootIsDecorated(false);
+    list_->setAlternatingRowColors(true);
+    list_->setHeaderLabels({"Library viewer", "Component"});
+    list_->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    activate_->setObjectName("activate");
+    add_->setObjectName("add_folder");
+    note_->setWordWrap(true);
+    note_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    note_->setMinimumHeight(fontMetrics().lineSpacing() * 3); // the longest text, so that nothing moves
+    auto* row = new QHBoxLayout;
+    row->addWidget(activate_);
+    row->addWidget(add_);
+    row->addStretch();
+    auto* layout = new QVBoxLayout(this);
+    layout->addWidget(new QLabel("Library viewers"));
+    layout->addWidget(list_, 1);
+    layout->addLayout(row);
+    layout->addWidget(note_);
+    const auto activate = [this] {
+        const auto* i = list_->currentItem();
+        if (!i) return;
+        if (offer()) c_->openViewer(i->text(1), i->text(0));
+        else emit albumListWanted();
+    };
+    connect(activate_, &QPushButton::clicked, this, activate);
+    connect(list_, &QTreeWidget::itemDoubleClicked, this, activate);
+    connect(add_, &QPushButton::clicked, this, [this] { if (const auto* o = offer()) emit folderWanted(qt(o->folder) + "server"); });
+    connect(list_, &QTreeWidget::currentItemChanged, this, &LibraryViewersPage::choose);
+    connect(c_, &Controller::componentsChanged, this, &LibraryViewersPage::reload);
+    reload();
+}
+const components::Offer* LibraryViewersPage::offer() const {
+    const auto* i = list_->currentItem();
+    if (i) for (auto& o : c_->offers()) if (qt(o.component.name) == i->text(1)) return &o;
+    return nullptr;
+}
+void LibraryViewersPage::reload() {
+    const auto* before = list_->currentItem();
+    const QString name = before ? before->text(0) : "", component = before ? before->text(1) : "";
+    list_->clear();
+    list_->setCurrentItem(new QTreeWidgetItem(list_, {"Album List", ""}));
+    for (auto& o : c_->offers())
+        for (auto& v : o.viewers) {
+            auto* i = new QTreeWidgetItem(list_, {qt(v), qt(o.component.name)});
+            if (i->text(0) == name && i->text(1) == component) list_->setCurrentItem(i);
+        }
+    choose();
+}
+void LibraryViewersPage::choose() {
+    const auto* o = offer();
+    activate_->setEnabled(list_->currentItem());
+    add_->setVisible(o && !o->folder.empty());
+    note_->setText(!o ? "Activate opens a window with the viewer. Those of components are also in the Library menu."
+        : o->folder.empty() ? "Activate opens the component's own window."
+                            : "Activate opens the component's own window. Add to Media Library puts what it reaches, such as the music of a server, among your music folders, so that Album List and the search find it too.");
+}
+
 // DSPs
 
 // Rows in the order audio goes through them. Dragging changes it.

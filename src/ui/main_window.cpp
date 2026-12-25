@@ -488,6 +488,7 @@ void MainWindow::showPreferences(const QString& page) {
     auto* d = new PreferencesDialog(c_, this);
     preferences_ = d;
     if (!page.isEmpty()) d->showPage(page);
+    connect(d, &PreferencesDialog::albumListWanted, this, &MainWindow::showAlbumList);
     connect(d, &PreferencesDialog::displayChanged, this, [this] {
         emit c_->styleChanged();
         loadFormats();

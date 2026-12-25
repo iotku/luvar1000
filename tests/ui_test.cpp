@@ -875,6 +875,58 @@ static void componentPages() {
         CHECK(until([&] { return waited.elapsed() > 500; }) && c->openWindows() == 1);
         settings->click();
         CHECK(until([&] { return !c->openWindows(); }) && c->messages().size() == 1);
+        // Its pages are in the tree where it puts them, and so are the libraries that can be shown
+        auto* tree = p.findChild<QTreeWidget*>();
+        const auto at = [&](const QString& where) -> QTreeWidgetItem* {
+            QTreeWidgetItem* i = tree->invisibleRootItem();
+            for (auto& name : where.split('/')) {
+                QTreeWidgetItem* next = nullptr;
+                for (int n = 0; n < i->childCount(); ++n) if (i->child(n)->text(0) == name) { CHECK(!next); next = i->child(n); }
+                if (!(i = next)) return nullptr;
+            }
+            return i;
+        };
+        const auto pagesOpened = [] { QFile f(qt(path("pages"))); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+        CHECK(at("Tools/Fake/More") && at("Media Library/Fake") && at("Media Library/Library viewers") && at("Playback/Output"));
+        CHECK(at("Advanced/Tools/Fake") && tree->indexOfTopLevelItem(at("Advanced")) == tree->topLevelItemCount() - 1);
+        CHECK(at("Tools")->isExpanded() && !at("Tools/Fake")->isExpanded());
+        setenv("LUVAR_FAKE_PAGE", path("pages").c_str(), 1);
+        tree->setCurrentItem(at("Tools"));
+        CHECK(!p.findChild<QPushButton*>("open_page")->isVisible());
+        tree->setCurrentItem(at("Media Library/Fake"));
+        auto* openPage = p.findChild<QPushButton*>("open_page");
+        CHECK(openPage->isVisible() && openPage->text() == "Open Fake...");
+        const auto picture = [&](const char* name) { if (const auto to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) CHECK(p.grab().save(to + "/" + name + ".png")); };
+        picture("component-page");
+        openPage->click();
+        CHECK(until([&] { return pagesOpened() == "2 "; }));
+        tree->setCurrentItem(at("Tools/Fake/More")); // the open window turns to it
+        openPage->click();
+        CHECK(until([&] { return !c->openWindows(); }) && pagesOpened() == "2 0 " && c->messages().size() == 1);
+        unsetenv("LUVAR_FAKE_PAGE");
+        c->examineComponents(); // which makes the tree anew
+        CHECK(until([&] { return !c->examining(); }) && tree->currentItem() == at("Tools/Fake/More") && openPage->isVisible());
+        p.showPage("Library viewers");
+        auto* viewers = p.findChild<QTreeWidget*>("library_viewers");
+        auto *activate = p.findChild<QPushButton*>("activate"), *addFolder = p.findChild<QPushButton*>("add_folder");
+        CHECK(viewers->topLevelItemCount() == 2 && viewers->currentItem()->text(0) == "Album List" && addFolder->isHidden());
+        int wanted = 0;
+        QObject::connect(&p, &PreferencesDialog::albumListWanted, &p, [&] { ++wanted; });
+        activate->click();
+        CHECK(wanted == 1);
+        viewers->setCurrentItem(viewers->topLevelItem(1));
+        CHECK(viewers->currentItem()->text(0) == "Fake library" && viewers->currentItem()->text(1) == "foo_fake" && !addFolder->isHidden());
+        picture("library-viewers");
+        auto* folders = p.findChild<QListWidget*>("folders");
+        const int foldersBefore = folders->count();
+        for (int i = 0; i < 2; ++i) { // the second time it is there
+            p.showPage("Library viewers");
+            addFolder->click();
+            CHECK(tree->currentItem() == at("Media Library") && folders->count() == foldersBefore + 1 && folders->currentItem()->text() == "fake://server");
+        }
+        delete folders->currentItem(); // so nothing is applied
+        p.showPage("Components");
+
         // Each component has its own
         QFile::copy(f.fileName(), qt(path("foo_other.dll")));
         c->installComponents({qt(path("foo_other.dll"))});
@@ -898,11 +950,12 @@ static void componentPages() {
         // track, both with addresses that only the component knows; it leaves the third to our own decoder
         CHECK(list->topLevelItem(0)->text(1).contains("Library viewer: Fake library"));
         QAction* viewer = nullptr;
+        viewers->setCurrentItem(viewers->topLevelItem(1));
         for (auto* a : w.findChildren<QAction*>()) if (a->text() == "Fake library") viewer = a;
         CHECK(viewer);
         const auto listsBefore = c->lists().all().size();
         const uint64_t activeBefore = c->active();
-        viewer->trigger();
+        activate->click();
         CHECK(until([&] { return c->lists().all().size() == listsBefore + 1 && c->active() == c->lists().all().back().id && c->state() == State::Playing && c->track()->path == "fake://song?2"; }));
         const auto made = [&]() -> const core::Playlist& { return c->lists().all().back(); };
         CHECK(made().name == "From afar" && made().items.size() == 3 && made().items[0].track->length == 7 && *made().items[1].track->values("title").data() == "Two");

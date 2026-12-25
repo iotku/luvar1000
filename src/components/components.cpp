@@ -163,7 +163,7 @@ std::vector<Offer> examine(const std::vector<Component>& which) {
             const auto inputs = worker->listInputs(path);
             try { o.settings = worker->listSettings(path); }
             catch (const bridge::WorkerError&) {} // the rest works without
-            try { o.viewers = worker->listViewers(path); }
+            try { auto v = worker->listViewers(path); o.viewers = std::move(v.names); o.folder = std::move(v.folder); }
             catch (const bridge::WorkerError&) {}
             o.listens = worker->listens(path);
             for (auto& i : inputs.inputs) o.decoders.push_back(i.name);
@@ -185,15 +185,10 @@ std::vector<Offer> examine(const std::vector<Component>& which) {
 }
 
 Host::Host(const Component& c, bridge::WorkerClient::CommandCallback onCommand) : component_(c), worker_(workerOptions(c.wide), {}, std::move(onCommand)) {}
-bool Host::openSettings() { return worker_.openSettings(bridge::toWinePath(component_.path), component_.name + " settings"); }
+bool Host::openSettings(uint32_t page) { return worker_.openSettings(bridge::toWinePath(component_.path), component_.name + " settings", page); }
 void Host::openViewer(const std::string& viewer) { worker_.openViewer(bridge::toWinePath(component_.path), viewer, viewer); }
 std::optional<std::vector<core::Track>> Host::listFolder(const std::string& address, const std::function<void(size_t)>& progress) {
-    std::optional<std::vector<bridge::TrackData>> found;
-    try { found = worker_.listFolder(bridge::toWinePath(component_.path), address, progress); }
-    catch (const bridge::WorkerError& e) {
-        if (e.what() == std::string("unknown request")) throw std::runtime_error("the worker is of an older version than the player; tools/build-worker.sh makes a new one");
-        throw;
-    }
+    const auto found = worker_.listFolder(bridge::toWinePath(component_.path), address, progress);
     if (!found) return {};
     std::vector<core::Track> out;
     out.reserve(found->size());

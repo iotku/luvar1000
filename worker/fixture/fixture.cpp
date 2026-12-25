@@ -165,6 +165,26 @@ struct Page : preferences_page_v3 {
 };
 preferences_page_factory_t<Page> g_page;
 
+// Below the other one. Counts how often it was the page in sight
+int g_belowSeen = 0;
+struct PageBelow : preferences_page_v3 {
+    struct Instance : preferences_page_instance {
+        HWND window;
+        explicit Instance(HWND parent) : window(CreateWindowExW(0, WC_STATICW, L"A page below", WS_CHILD, 0, 0, 300, 150, parent, nullptr, nullptr, nullptr)) {
+            SetTimer(window, 1, 100, [](HWND w, UINT, UINT_PTR t, DWORD) { KillTimer(w, t); g_belowSeen += IsWindowVisible(w) != 0; });
+        }
+        t_uint32 get_state() override { return 0; }
+        fb2k::hwnd_t get_wnd() override { return window; }
+        void apply() override {}
+        void reset() override {}
+    };
+    const char* get_name() override { return "Fixture below"; }
+    GUID get_guid() override { return id(115); }
+    GUID get_parent_guid() override { return id(113); }
+    preferences_page_instance::ptr instantiate(fb2k::hwnd_t parent, preferences_page_callback::ptr) override { return new service_impl_t<Instance>(HWND(parent)); }
+};
+preferences_page_factory_t<PageBelow> g_pageBelow;
+
 // "LVT1", then u32 rate, channels, frames, subsongs, then s32 interleaved samples per subsong.
 class Decoder : public input_stubs {
     file::ptr file_;
@@ -228,6 +248,7 @@ public:
         replaygain_info g = replaygain_info_invalid;
         g.m_track_gain = -6.5f;
         info.set_replaygain(g);
+        info.info_set_int("below", g_belowSeen);
         info.info_set("settings", pfc::format(g_setting.get(), " ", g_older.get_value(), " ", g_advanced.get() ? 1 : 0));
         checkPlayer(info);
     }

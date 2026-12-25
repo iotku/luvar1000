@@ -163,9 +163,14 @@ bypasses the desktop volume.
       ticked, it has only been tried with a test component:
   - [x] It is in the *Library* menu, and its window shows the server's music (2026-12-24)
   - [ ] Searching in that window
-  - [ ] Preferences > Media Library > Add network location, `navidrome://home`: after the scan the server's
-        songs are in the album list, clicking there does not wait, and they play and scrobble.
-        How long does the scan take, and does a song added on the server appear after a rescan?
+  - [x] With `navidrome://home` as a network location, the server's songs are in the album list after the
+        scan, and clicking there does not wait (2026-12-25)
+  - [ ] How long does that scan take, and does a song added on the server appear after a rescan?
+  - [ ] After `tools/build-worker.sh`: its pages are in Preferences where its instructions say (Tools > Navidrome
+        and what is below it, Media Library > Navidrome, Advanced > Tools > Navidrome), and each opens at that page
+  - [ ] Preferences > Media Library > Library viewers lists it. Activate opens its window; Add to Media
+        Library selects your network location, or adds one if there is none
+  - [ ] Playing something from Media Library > Navidrome, which shows the browser in the settings window
   - [ ] Playing or adding an album puts it into a playlist with titles and lengths, and it plays
   - [ ] Seeking, the next track without a gap, and the playlist after a restart
   - [ ] With scrobbling on in the component's settings: the server shows a song as now playing, and counts

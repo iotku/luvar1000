@@ -140,7 +140,11 @@ int main(int argc, char** argv) try {
         for (auto& d : c.listDsps(winePath(a[1]))) std::cout << d.guid << "  " << d.name << (d.hasConfig ? "  [configurable]" : "") << "\n";
     } else if (a[0] == "settings" && (a.size() == 2 || a.size() == 3)) {
         const auto pages = c.listSettings(winePath(a[1]));
-        for (auto& p : pages) std::cout << "page: " << p << "\n";
+        for (auto& p : pages) {
+            std::cout << "page: ";
+            for (size_t i = 0; i < p.size(); ++i) std::cout << (i ? " > " : "") << p[i];
+            std::cout << "\n";
+        }
         std::cout.flush();
         if (!pages.empty()) std::cout << (c.openSettings(winePath(a[1]), "Component settings") ? "changed\n" : "not changed\n");
     } else if (a[0] == "inputs" && a.size() == 2) {

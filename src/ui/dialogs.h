@@ -7,11 +7,13 @@
 class QLabel;
 class QLineEdit;
 class QStackedWidget;
+class QTreeWidgetItem;
 class QTableWidget;
 class QTreeWidget;
 
 namespace lv::ui {
 
+class ComponentPage;
 class LayoutView;
 class TrackView;
 
@@ -69,8 +71,10 @@ public:
 
 signals:
     void displayChanged();
+    void albumListWanted();
 
 private:
+    void showComponentPages(); // in the tree, where each component puts its own
     QWidget* displayPage();
     QWidget* libraryPage();
     QWidget* playbackPage();
@@ -78,6 +82,8 @@ private:
     Controller* c_;
     QTreeWidget* pages_;
     QStackedWidget* stack_;
+    ComponentPage* componentPage_; // whichever is selected
+    QLabel* branch_ = nullptr;     // for what only holds others
     std::vector<std::function<void()>> apply_; // one per page
 };
 

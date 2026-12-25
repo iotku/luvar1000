@@ -1,4 +1,4 @@
-# Bridge protocol, version 5
+# Bridge protocol, version 6
 
 Framed messages over the worker's stdin (requests) and stdout (replies, events).
 stderr is free-form diagnostics. The single source of truth for constants is
@@ -6,7 +6,8 @@ stderr is free-form diagnostics. The single source of truth for constants is
 
 Version 1 is the protocol of the MIT-licensed `foobar-dsp-host`, from which the
 worker is derived. Later versions are not compatible with it. Version 3 added decoding,
-version 4 the settings of components, version 5 windows that show a library.
+version 4 the settings of components, version 5 windows that show a library,
+version 6 the places of preferences pages.
 
 ## Frame
 
@@ -40,11 +41,11 @@ payload gets an `Error` reply and the stream carries on.
 | ReadInput | u32 handle, u32 minFrames | Audio: f64 0, chunks. No chunks means the end |
 | SeekInput | u32 handle, f64 seconds | Ok |
 | CloseInput | u32 handle | Ok |
-| ListSettings | string component | SettingsList: u32 n, n × string page name. None if the component has no preferences |
-| OpenSettings | string component, string window title | SettingsClosed: u32 1 if something changed, once the window closes |
-| RaiseWindow | stage | Ok. Brings the window of that stage's Configure, or of OpenSettings or OpenViewer (stage 0), to the front; Error if there is none |
+| ListSettings | string component | SettingsList: u32 n, n × (u32 k, k × string): where each page is in a tree of preferences, itself included. None if the component has no preferences |
+| OpenSettings | string component, string window title, u32 page to start with | SettingsClosed: u32 1 if something changed, once the window closes |
+| RaiseWindow | stage, u32 page of OpenSettings to turn to, or 0xFFFFFFFF | Ok. Brings the window of that stage's Configure, or of OpenSettings or OpenViewer (stage 0), to the front; Error if there is none |
 | CloseWindow | u32 stage | Ok. Asks the same window to close |
-| ListViewers | string component | ViewerList: u32 n, n × string name of a library it can show |
+| ListViewers | string component | ViewerList: u32 n, n × string name of a library it can show, string how addresses begin that ListFolder takes (empty if unknown) |
 | OpenViewer | string component, string name, string window title | Ok, once the window closes |
 | SetPlayer | the player's state, below | – |
 | Listens | string component | Ok if the component wants to know what is played; else Error |

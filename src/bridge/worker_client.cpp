@@ -388,9 +388,9 @@ Bytes WorkerClient::configure(uint32_t stage) {
     return parsePreset(call(Msg::Configure, w.data, Msg::Preset, kNoTimeout));
 }
 
-void WorkerClient::raiseWindow(uint32_t stage) {
+void WorkerClient::raiseWindow(uint32_t stage, uint32_t page) {
     Writer w;
-    w.u32(stage);
+    w.u32(stage); w.u32(page);
     call(Msg::RaiseWindow, w.data, Msg::Ok, opt_.callTimeout);
 }
 void WorkerClient::closeWindow(uint32_t stage) {
@@ -399,19 +399,33 @@ void WorkerClient::closeWindow(uint32_t stage) {
     call(Msg::CloseWindow, w.data, Msg::Ok, opt_.callTimeout);
 }
 
-std::vector<std::string> WorkerClient::names(Msg question, const std::string& component, Msg answer) {
-    Writer w;
-    w.str(component);
-    const Bytes b = call(question, w.data, answer, opt_.callTimeout);
-    Reader r(b);
-    std::vector<std::string> names(r.count(4));
-    for (auto& n : names) n = r.str();
-    r.end();
-    return names;
+static std::vector<std::string> strings(Reader& r) {
+    std::vector<std::string> out(r.count(4));
+    for (auto& s : out) s = r.str();
+    return out;
 }
 
-std::vector<std::string> WorkerClient::listSettings(const std::string& component) { return names(Msg::ListSettings, component, Msg::SettingsList); }
-std::vector<std::string> WorkerClient::listViewers(const std::string& component) { return names(Msg::ListViewers, component, Msg::ViewerList); }
+std::vector<SettingsPage> WorkerClient::listSettings(const std::string& component) {
+    Writer w;
+    w.str(component);
+    const Bytes b = call(Msg::ListSettings, w.data, Msg::SettingsList, opt_.callTimeout);
+    Reader r(b);
+    std::vector<SettingsPage> out(r.count(4));
+    for (auto& p : out) p = strings(r);
+    r.end();
+    return out;
+}
+ViewerList WorkerClient::listViewers(const std::string& component) {
+    Writer w;
+    w.str(component);
+    const Bytes b = call(Msg::ListViewers, w.data, Msg::ViewerList, opt_.callTimeout);
+    Reader r(b);
+    ViewerList out;
+    out.names = strings(r);
+    out.folder = r.str();
+    r.end();
+    return out;
+}
 
 void WorkerClient::openViewer(const std::string& component, const std::string& viewer, const std::string& title) {
     Writer w;
@@ -462,9 +476,9 @@ bool WorkerClient::plays(const std::string& component, const std::string& file) 
     catch (const WorkerError&) { return false; }
 }
 
-bool WorkerClient::openSettings(const std::string& component, const std::string& title) {
+bool WorkerClient::openSettings(const std::string& component, const std::string& title, uint32_t page) {
     Writer w;
-    w.str(component); w.str(title);
+    w.str(component); w.str(title); w.u32(page);
     const Bytes b = call(Msg::OpenSettings, w.data, Msg::SettingsClosed, kNoTimeout);
     return Reader(b).u32() != 0;
 }

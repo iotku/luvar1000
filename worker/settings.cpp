@@ -157,6 +157,7 @@ class Frame : public Handler {
     std::unique_ptr<Advanced> advanced_;
     HWND bar_ = nullptr, buttons_[3] = {};
     size_t shown_ = 0;
+    static Frame* open_;
 
     RECT inside() const { // of the tabs
         RECT r;
@@ -194,8 +195,14 @@ class Frame : public Handler {
 
 public:
     bool done = false;
+    static Frame* open() { return open_; }
+    void select(size_t tab) {
+        if (tab >= tabs_.size()) return;
+        if (bar_) TabCtrl_SetCurSel(bar_, int(tab));
+        showTab(tab);
+    }
 
-    Frame(const Settings& s, const std::string& title, HWND owner) {
+    Frame(const Settings& s, const std::string& title, HWND owner, size_t first) {
         create(wide(title.c_str()).c_str(), WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_CLIPCHILDREN, WS_EX_CONTROLPARENT | WS_EX_DLGMODALFRAME, owner);
         const auto names = s.names();
         if (names.size() > 1) {
@@ -251,11 +258,14 @@ public:
         SetWindowPos(window, nullptr, (screen.left + screen.right - width) / 2, (screen.top + screen.bottom - height) / 2, width, height, SWP_NOZORDER);
         arrange();
         showTab(0);
+        select(first);
         ShowWindow(window, SW_SHOW);
         SetForegroundWindow(window);
-        if (const HWND first = GetNextDlgTabItem(window, nullptr, FALSE)) SetFocus(first);
+        if (const HWND start = GetNextDlgTabItem(window, nullptr, FALSE)) SetFocus(start);
+        open_ = this;
     }
     ~Frame() {
+        open_ = nullptr;
         for (auto& t : tabs_) { DestroyWindow(t.window); t.instance.release(); } // in this order, as the SDK asks
         DestroyWindow(window);
     }
@@ -278,7 +288,59 @@ public:
     }
 };
 
+Frame* Frame::open_ = nullptr;
+
 } // namespace
+
+void showSettingsTab(size_t tab) { if (Frame::open()) Frame::open()->select(tab); }
+
+// Below which of the player's own branches something is
+template <size_t N> std::vector<std::string> below(const std::pair<const GUID*, std::vector<std::string>> (&known)[N], const GUID& parent, const char* otherwise) {
+    for (auto& [guid, place] : known) if (*guid == parent) return place;
+    return {otherwise};
+}
+
+std::vector<std::string> Settings::place(size_t tab) const {
+    using P = preferences_page;
+    using A = advconfig_branch;
+    static const std::pair<const GUID*, std::vector<std::string>> kPages[] = {
+        {&P::guid_root, {}}, {&P::guid_tools, {"Tools"}}, {&P::guid_media_library, {"Media Library"}}, {&P::guid_display, {"Display"}},
+        {&P::guid_playback, {"Playback"}}, {&P::guid_input, {"Playback", "Decoding"}}, {&P::guid_dsp, {"Playback", "DSP Manager"}},
+        {&P::guid_output, {"Playback", "Output"}}, {&P::guid_visualisations, {"Display", "Visualisations"}}, {&P::guid_components, {"Components"}},
+        {&P::guid_keyboard_shortcuts, {"Keyboard Shortcuts"}}, {&P::guid_advanced, {"Advanced"}}};
+    static const std::pair<const GUID*, std::vector<std::string>> kAdvanced[] = {
+        {&A::guid_root, {"Advanced"}}, {&A::guid_branch_tools, {"Advanced", "Tools"}}, {&A::guid_branch_playback, {"Advanced", "Playback"}},
+        {&A::guid_branch_decoding, {"Advanced", "Decoding"}}, {&A::guid_branch_display, {"Advanced", "Display"}}, {&A::guid_branch_tagging, {"Advanced", "Tagging"}}};
+    if (tab >= pages.size()) { // named after its own branch, or else after an entry in one of the player's
+        std::vector<std::string> out = {"Advanced"};
+        std::pair<bool, std::string> best = {true, ""};
+        for (auto& a : advanced) {
+            const GUID up = a->get_parent();
+            if (std::any_of(advanced.begin(), advanced.end(), [&](auto& b) { return b->get_guid() == up; })) continue;
+            pfc::string8 name;
+            a->get_name(name);
+            service_ptr_t<advconfig_branch> branch;
+            const std::pair<bool, std::string> one = {!a->service_query_t(branch), name.get_ptr()};
+            if (out.size() > 1 && best <= one) continue;
+            best = one;
+            out = below(kAdvanced, up, "Advanced");
+            out.push_back(one.second);
+        }
+        return out;
+    }
+    const auto all = names();
+    std::vector<std::string> own = {all[tab]};
+    GUID up = pages[tab]->get_parent_guid();
+    for (size_t depth = 0; depth < pages.size(); ++depth) { // it may be below others of the component
+        const auto parent = std::find_if(pages.begin(), pages.end(), [&](auto& p) { return p->get_guid() == up; });
+        if (parent == pages.end()) break;
+        own.insert(own.begin(), all[size_t(parent - pages.begin())]);
+        up = (*parent)->get_parent_guid();
+    }
+    auto out = below(kPages, up, "Tools");
+    out.insert(out.end(), own.begin(), own.end());
+    return out;
+}
 
 std::vector<std::string> Settings::names() const {
     std::vector<std::string> out;
@@ -288,8 +350,8 @@ std::vector<std::string> Settings::names() const {
     return out;
 }
 
-void Settings::show(const std::string& title, HWND owner) const {
-    Frame frame(*this, title, owner);
+void Settings::show(const std::string& title, HWND owner, size_t tab) const {
+    Frame frame(*this, title, owner, tab);
     for (MSG m; !frame.done;) {
         const BOOL got = GetMessageW(&m, nullptr, 0, 0);
         if (got <= 0) { if (!got) PostQuitMessage(int(m.wParam)); return; }

@@ -229,6 +229,19 @@ struct Component {
 };
 std::map<std::string, Component> g_components;
 
+// How addresses of a component's own folders begin. It cannot be asked for that, but whether it knows one:
+// that of foo_server would be "server://".
+std::string folderOf(const std::string& path) {
+    std::string name = path.substr(path.find_last_of("\\/") + 1);
+    name = pfc::stringToLower(name.substr(0, name.rfind('.')).c_str()).get_ptr();
+    for (const char* kind : {"foo_", "input_", "dsp_", "ui_"}) if (name.rfind(kind, 0) == 0) name.erase(0, strlen(kind));
+    if (name.empty() || name == "file" || name == "http" || name == "https") return "";
+    const std::string address = name + "://";
+    filesystem_v3::ptr fs;
+    const auto any = filesystem::tryGet((address + "server").c_str());
+    return any.is_valid() && (fs &= any) ? address : "";
+}
+
 const Component& component(const std::string& path) {
     auto known = g_components.find(path);
     if (known != g_components.end()) return known->second;
@@ -565,9 +578,10 @@ void handleOnMain(const Request& q) {
         return;
     }
     case Msg::RaiseWindow: {
-        const uint32_t stage = r.u32();
+        const uint32_t stage = r.u32(), page = r.u32();
         r.end();
         raiseWindows(stage);
+        showSettingsTab(page);
         send(Msg::Ok, q.id, {});
         return;
     }
@@ -579,30 +593,38 @@ void handleOnMain(const Request& q) {
         return;
     }
     case Msg::ListSettings: {
-        const auto names = component(r.str()).settings.names();
-        w.u32(uint32_t(names.size()));
-        for (auto& n : names) w.str(n);
+        const Settings& settings = component(r.str()).settings;
+        const size_t count = settings.names().size();
+        w.u32(uint32_t(count));
+        for (size_t i = 0; i < count; ++i) {
+            const auto place = settings.place(i);
+            w.u32(uint32_t(place.size()));
+            for (auto& p : place) w.str(p);
+        }
         send(Msg::SettingsList, q.id, w.data);
         return;
     }
     case Msg::OpenSettings: {
         const Settings settings = component(r.str()).settings;
         const std::string title = r.str();
+        const uint32_t page = r.u32();
         r.end();
         if (settings.names().empty()) throw RequestError("this component has no settings");
         if (!g_dialogs.empty()) throw RequestError("a settings dialog is already open");
         g_dialogs.push_back({0, openWindows()});
         struct Guard { ~Guard() { g_dialogs.pop_back(); } } guard;
         const Talking talking;
-        settings.show(title, g_window);
+        settings.show(title, g_window, page);
         w.u32(saveConfig());
         send(Msg::SettingsClosed, q.id, w.data);
         return;
     }
     case Msg::ListViewers: {
-        const auto names = component(r.str()).viewers.names();
+        const std::string path = r.str();
+        const auto names = component(path).viewers.names();
         w.u32(uint32_t(names.size()));
         for (auto& n : names) w.str(n);
+        w.str(folderOf(path));
         send(Msg::ViewerList, q.id, w.data);
         return;
     }

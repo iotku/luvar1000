@@ -62,6 +62,10 @@ static void heard(const PlayerState& s) {
     fprintf(f, "%s|%s|%g|%d\n", s.track.path.c_str(), title.c_str(), s.track.length, int(s.reported));
     fclose(f);
 }
+static void notePage(uint32_t page) { // of the settings, that is wanted
+    FILE* f = std::getenv("LUVAR_FAKE_PAGE") ? fopen(std::getenv("LUVAR_FAKE_PAGE"), "a") : nullptr;
+    if (f) { fprintf(f, "%d ", int(page)); fclose(f); }
+}
 // Whether the player has done all that, and says so
 static bool told(const PlayerState& s) {
     if (s.commands != commands || s.active != key || !s.on || s.playing != key || s.index != 1 || s.track.path != "fake://song?2" || !s.canSeek) return false;
@@ -145,14 +149,23 @@ int main(int argc, char** argv) {
                 w.u32(1); w.raw(preset.data(), kGuidSize); w.str("Fake " + r.str()); w.u32(1); w.str("*.FAKE");
                 send(Msg::InputList, h.id, w.data);
                 break;
-            case Msg::ListSettings: w.u32(1); w.str("Fake page"); send(Msg::SettingsList, h.id, w.data); break;
+            case Msg::ListSettings: // one below another, which comes later
+                w.u32(4);
+                for (const std::vector<const char*>& page : std::vector<std::vector<const char*>>{{"Tools", "Fake", "More"}, {"Tools", "Fake"}, {"Media Library", "Fake"}, {"Advanced", "Tools", "Fake"}}) {
+                    w.u32(uint32_t(page.size()));
+                    for (auto* s : page) w.str(s);
+                }
+                send(Msg::SettingsList, h.id, w.data);
+                break;
             case Msg::OpenSettings:
                 r.str();
                 w.u32(r.str() == "foo_fake settings");
+                notePage(r.u32());
+                r.end();
                 if (std::getenv("LUVAR_FAKE_HOLD")) { heldId = h.id; break; } // until it is raised
                 send(Msg::SettingsClosed, h.id, w.data);
                 break;
-            case Msg::ListViewers: w.u32(1); w.str("Fake library"); send(Msg::ViewerList, h.id, w.data); break;
+            case Msg::ListViewers: w.u32(1); w.str("Fake library"); w.str("fake://"); send(Msg::ViewerList, h.id, w.data); break;
             case Msg::OpenViewer:
                 r.str(); r.str(); r.str(); r.end();
                 viewerId = h.id;
@@ -197,6 +210,9 @@ int main(int argc, char** argv) {
                 break;
             case Msg::CloseWindow:
             case Msg::RaiseWindow:
+                r.u32();
+                if (Msg(h.type) == Msg::RaiseWindow) notePage(r.u32());
+                r.end();
                 if (viewerId) { send(Msg::Ok, h.id, {}); send(Msg::Ok, std::exchange(viewerId, 0), {}); break; }
                 if (!heldId) { sendError(h.id, "no settings are open"); break; }
                 send(Msg::Ok, h.id, {});

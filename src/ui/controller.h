@@ -74,7 +74,7 @@ public:
     void setFileTypes(const QString& restrict, const QString& exclude); // of the library, as Library::setTypes() takes them
     void showFolders(); // after folders were added or removed: what was in them goes at once
     size_t openWindows() const { return windows_.size(); } // of components: preferences and libraries
-    void openComponentSettings(const QString& name); // the component's; what changes holds from the next track on
+    void openComponentSettings(const QString& name, uint32_t page = bridge::kEnd); // the component's; what changes holds from the next track on
     void openViewer(const QString& component, const QString& viewer); // a library that the component shows. What is chosen there goes into playlists
     std::vector<components::Dsp> readDsps(const QJsonArray& saved) const;
     static QJsonArray writeDsps(const std::vector<components::Dsp>& dsps);
@@ -177,8 +177,8 @@ private:
     };
     HostRef makeHost(const components::Component& component, uint64_t id); // in another thread; null if we are quitting
     void follow(uint64_t id, const HostRef& host, uint32_t skip, const std::string& listensFor = "");
-    void openWindow(const components::Component& component, const std::string& viewer);
-    void openWindow(const components::Component& component, const std::string& viewer, HostRef in); // null: in a worker of its own
+    void openWindow(const components::Component& component, const std::string& viewer, uint32_t page = bridge::kEnd); // page: of the preferences
+    void openWindow(const components::Component& component, const std::string& viewer, HostRef in, uint32_t page = 0); // null: in a worker of its own
     void listen(const components::Component& component);
     void listenAll();                                // those that are missing
     void restartListeners(const std::string& path = ""); // of this component, or all
