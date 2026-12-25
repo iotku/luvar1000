@@ -18,6 +18,9 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QApplication>
+#include <QScrollBar>
+#include <QMouseEvent>
+#include <QHeaderView>
 #include <QContextMenuEvent>
 #include <QElapsedTimer>
 #include <QFile>
@@ -783,6 +786,24 @@ static void componentPages() {
         CHECK(until([&] { return !c->examining(); }) && c->offers().size() == 1 && Controller::fileTypes().contains("*.fake ") && c->messages().size() == 1 && c->messages()[0].contains("missing.zip"));
         auto* list = p.findChild<QTreeWidget*>("components");
         CHECK(list->topLevelItemCount() == 1 && list->topLevelItem(0)->text(0) == "foo_fake" && list->topLevelItem(0)->text(1).startsWith("DSP: Fake"));
+
+        // A click on a cell that is wider than the list does not move the list sideways, not even later
+        p.showPage("Components");
+        const QString provides = list->topLevelItem(0)->text(1);
+        list->topLevelItem(0)->setText(1, QString(400, 'x'));
+        CHECK(until([&] { return list->horizontalScrollBar()->maximum() > 0; }));
+        for (const int x : {0, 1}) {
+            list->horizontalScrollBar()->setValue(x);
+            const QPointF at(list->header()->sectionViewportPosition(1) + 20, list->visualItemRect(list->topLevelItem(0)).center().y());
+            for (const auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+                QMouseEvent e(type, at, list->viewport()->mapToGlobal(at), Qt::LeftButton, type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, {});
+                QApplication::sendEvent(list->viewport(), &e);
+            }
+            until([] { return false; }, QApplication::doubleClickInterval() + 300);
+            CHECK(list->currentItem() == list->topLevelItem(0) && list->currentColumn() == 1 && list->horizontalScrollBar()->value() == x);
+        }
+        list->topLevelItem(0)->setText(1, provides);
+        list->setCurrentItem(nullptr);
 
         // Its files are music now, here with three tracks each
         QFile song(qt(path("long.fake")));

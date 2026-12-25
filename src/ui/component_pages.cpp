@@ -1,4 +1,5 @@
 #include "component_pages.h"
+#include "steady.h"
 
 #include <QComboBox>
 #include <QDropEvent>
@@ -20,7 +21,7 @@ namespace lv::ui {
 
 // Components
 
-ComponentsPage::ComponentsPage(Controller* controller, QWidget* parent) : QWidget(parent), c_(controller), list_(new QTreeWidget), note_(new QLabel) {
+ComponentsPage::ComponentsPage(Controller* controller, QWidget* parent) : QWidget(parent), c_(controller), list_(new Steady<QTreeWidget>), note_(new QLabel) {
     list_->setObjectName("components");
     list_->setRootIsDecorated(false);
     list_->setAlternatingRowColors(true);

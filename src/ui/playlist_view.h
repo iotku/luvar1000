@@ -2,6 +2,7 @@
 #pragma once
 #include "controller.h"
 #include "covers.h"
+#include "steady.h"
 
 #include <set>
 #include <string>
@@ -82,7 +83,7 @@ private:
     std::vector<core::Item> kept_;
 };
 
-class TrackView : public QTreeView {
+class TrackView : public Steady<QTreeView> {
     Q_OBJECT
 
 public:

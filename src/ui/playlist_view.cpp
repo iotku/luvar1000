@@ -237,7 +237,7 @@ bool TrackModel::dropMimeData(const QMimeData* m, Qt::DropAction action, int row
 
 // View
 
-TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent) : QTreeView(parent), c_(controller), model_(new TrackModel(controller, this)), playlist_(playlist) {
+TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent) : Steady(parent), c_(controller), model_(new TrackModel(controller, this)), playlist_(playlist) {
     setObjectName(playlist ? "playlist" : "results");
     setModel(model_);
     setRootIsDecorated(false);

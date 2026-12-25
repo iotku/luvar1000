@@ -1,5 +1,6 @@
 #include "file_dialogs.h"
 #include "convert/batch.h"
+#include "steady.h"
 
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -282,7 +283,7 @@ void addConvertActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget
 
 FileOperationsDialog::FileOperationsDialog(Controller* controller, Tracks tracks, Kind kind, QWidget* parent)
     : QDialog(parent), c_(controller), tracks_(std::move(tracks)), kind_(kind), folder_(new QLineEdit), pattern_(new QLineEdit), flat_(new QCheckBox("Only the files, without making folders or changing names")), others_(new QCheckBox("Also take the other files of each folder, such as covers")),
-      portable_(new QCheckBox("Only characters that Windows allows")), list_(new QTreeWidget), note_(new QLabel) {
+      portable_(new QCheckBox("Only characters that Windows allows")), list_(new Steady<QTreeWidget>), note_(new QLabel) {
     static constexpr const char* names[] = {"Copy", "Move", "Rename"};
     const QString name = names[int(kind)], key = "file_operations/" + name.toLower();
     setAttribute(Qt::WA_DeleteOnClose);

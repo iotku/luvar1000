@@ -3,6 +3,7 @@
 #include "layout.h"
 #include "playlist_view.h"
 #include "shortcuts.h"
+#include "steady.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -564,7 +565,7 @@ QWidget* PreferencesDialog::playbackPage() {
 QWidget* PreferencesDialog::outputPage() {
     auto* page = new QWidget;
     auto* layout = new QVBoxLayout(page);
-    auto* device = new QTreeWidget;
+    auto* device = new Steady<QTreeWidget>;
     device->setObjectName("device");
     device->setRootIsDecorated(false);
     device->setAlternatingRowColors(true);
