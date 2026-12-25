@@ -1,4 +1,5 @@
 #include "shortcuts.h"
+#include "global_keys.h"
 
 #include <QAction>
 #include <QHBoxLayout>
@@ -39,15 +40,17 @@ void loadShortcuts(QWidget* window, Controller* c) {
     for (auto& i : commands(window)) i.action->setShortcut(changed.contains(i.name) ? QKeySequence(changed[i.name].toString(), QKeySequence::PortableText) : i.standard);
 }
 
-ShortcutsPage::ShortcutsPage(Controller* controller, QWidget* window, QWidget* parent) : QWidget(parent), c_(controller), window_(window), list_(new QTreeWidget) {
+ShortcutsPage::ShortcutsPage(Controller* controller, QWidget* window, GlobalKeys* global, QWidget* parent)
+    : QWidget(parent), c_(controller), window_(window), global_(global), list_(new QTreeWidget), desktop_(new QLabel), ask_(new QPushButton) {
     for (auto& i : commands(window)) keys_[i.name] = i.action->shortcut();
     list_->setObjectName("shortcuts");
     list_->setRootIsDecorated(false);
     list_->setAlternatingRowColors(true);
-    list_->setHeaderLabels({"Action", "Key"});
+    list_->setHeaderLabels({"Action", "Key", "In all programs"});
     list_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     list_->header()->setStretchLastSection(false);
-    list_->setColumnWidth(1, 160);
+    list_->setColumnWidth(1, 150);
+    list_->setColumnWidth(2, 170);
     auto* filter = new QLineEdit;
     filter->setPlaceholderText("Filter");
     filter->setClearButtonEnabled(true);
@@ -63,7 +66,14 @@ ShortcutsPage::ShortcutsPage(Controller* controller, QWidget* window, QWidget* p
     layout->addWidget(list_, 1);
     layout->addLayout(row);
     layout->addWidget(taken);
-    layout->addWidget(new QLabel("Media keys always work while the window has the focus."));
+    desktop_->setObjectName("desktop");
+    desktop_->setWordWrap(true);
+    ask_->setObjectName("ask");
+    auto* below = new QHBoxLayout;
+    below->addWidget(desktop_, 1);
+    below->addWidget(ask_);
+    layout->addLayout(below);
+    connect(ask_, &QPushButton::clicked, this, [this] { if (global_->canConfigure()) global_->configure(); else global_->update(true); });
     connect(filter, &QLineEdit::textChanged, this, [this](const QString& text) {
         for (int i = 0; i < list_->topLevelItemCount(); ++i) list_->topLevelItem(i)->setHidden(!list_->topLevelItem(i)->text(0).contains(text, Qt::CaseInsensitive));
     });
@@ -77,13 +87,38 @@ ShortcutsPage::ShortcutsPage(Controller* controller, QWidget* window, QWidget* p
     connect(clear, &QPushButton::clicked, this, [this, key] { key->clear(); if (auto* i = list_->currentItem()) assign(i->text(0), {}); });
     connect(standard, &QPushButton::clicked, this, [this] { for (auto& i : commands(window_)) keys_[i.name] = i.standard; reload(); });
     for (auto& [name, k] : keys_) new QTreeWidgetItem(list_, {name, ""});
+    const QStringList everywhere = GlobalKeys::wanted(c_->settings());
+    for (int i = 0; global_ && i < list_->topLevelItemCount(); ++i) list_->topLevelItem(i)->setCheckState(2, everywhere.contains(list_->topLevelItem(i)->text(0)) ? Qt::Checked : Qt::Unchecked);
+    if (!global_) list_->hideColumn(2);
+    else connect(global_, &GlobalKeys::changed, this, &ShortcutsPage::showGlobal);
     reload();
+    showGlobal();
 }
 void ShortcutsPage::reload() {
     for (int i = 0; i < list_->topLevelItemCount(); ++i) {
         auto* row = list_->topLevelItem(i);
         row->setText(1, keys_[row->text(0)].toString(QKeySequence::NativeText));
     }
+}
+void ShortcutsPage::showGlobal() {
+    const auto state = global_ ? global_->state() : GlobalKeys::State::Off;
+    const bool on = state == GlobalKeys::State::On;
+    if (global_) for (int i = 0; i < list_->topLevelItemCount(); ++i) {
+        auto* row = list_->topLevelItem(i);
+        const QString command = row->text(0), key = global_->key(command);
+        row->setText(2, on && GlobalKeys::wanted(c_->settings()).contains(command) ? key.isEmpty() ? "no key yet" : key : "");
+    }
+    QString text = "Media keys always work.";
+    switch (state) {
+    case GlobalKeys::State::Off: text += " Other keys work in all programs if ticked in the last column. Your desktop may ask you first, and decides which key it is."; break;
+    case GlobalKeys::State::Asking: text = "Waiting for your desktop, which may ask you about the keys for all programs."; break;
+    case GlobalKeys::State::On: text = "The last column shows the keys your desktop has set. They can be changed in its settings."; break;
+    case GlobalKeys::State::Refused: text = "Your desktop or you turned down the keys for all programs. They work in this window only."; break;
+    case GlobalKeys::State::Unavailable: text = "Your desktop does not offer keys for all programs. Its own settings may let you bind keys to a command such as \"playerctl play-pause\", which controls this player too."; break;
+    }
+    desktop_->setText(text);
+    ask_->setText(on ? "Change..." : "Ask again");
+    ask_->setVisible(global_ && (global_->canConfigure() || state == GlobalKeys::State::Refused || state == GlobalKeys::State::Unavailable));
 }
 void ShortcutsPage::assign(const QString& command, const QKeySequence& key) {
     if (!keys_.count(command)) return;
@@ -96,6 +131,11 @@ void ShortcutsPage::apply() {
     for (auto& i : commands(window_)) if (keys_[i.name] != i.standard) changed[i.name] = keys_[i.name].toString(QKeySequence::PortableText);
     c_->settings().setValue("shortcuts", QJsonDocument(changed).toJson(QJsonDocument::Compact));
     loadShortcuts(window_, c_);
+    if (!global_) return;
+    QStringList everywhere;
+    for (int i = 0; i < list_->topLevelItemCount(); ++i) if (list_->topLevelItem(i)->checkState(2) == Qt::Checked) everywhere.append(list_->topLevelItem(i)->text(0));
+    c_->settings().setValue("global_shortcuts", everywhere);
+    global_->update();
 }
 
 } // namespace lv::ui

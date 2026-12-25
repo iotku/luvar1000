@@ -11,6 +11,7 @@
 #include "ui/tray.h"
 #include "ui/panels.h"
 #include "ui/file_dialogs.h"
+#include "ui/global_keys.h"
 #include "ui/places.h"
 #include "ui/playlist_view.h"
 #include "ui/shortcuts.h"
@@ -28,9 +29,13 @@
 #include <QContextMenuEvent>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
+#include <QDBusContext>
+#include <QDBusVirtualObject>
+#include <QDBusArgument>
 #include <QDBusMessage>
 #include <QDBusMetaType>
 #include <QDBusPendingCall>
+#include <QDBusObjectPath>
 #include <QDBusVariant>
 #include <QElapsedTimer>
 #include <QProcess>
@@ -1807,6 +1812,190 @@ static void shortcuts() {
     CHECK(action(w, "Edit", "Search")->shortcut() == QKeySequence("Ctrl+F"));
 }
 
+struct Bound { QString id; QVariantMap about; };
+static QDBusArgument& operator<<(QDBusArgument& a, const Bound& s) { a.beginStructure(); a << s.id << s.about; a.endStructure(); return a; }
+static const QDBusArgument& operator>>(const QDBusArgument& a, Bound& s) { a.beginStructure(); a >> s.id >> s.about; a.endStructure(); return a; }
+// The part of a desktop that watches keys for programs
+struct Desktop : QDBusVirtualObject {
+    QDBusConnection bus;
+    QStringList calls;
+    QString program, session, request;
+    QMap<QString, QVariantMap> asked; // by the program
+    uint answer = 0;     // to the next question
+    bool hold = false;   // the user has not answered yet
+    bool known = true;   // offers it at all
+    static constexpr char kPath[] = "/org/freedesktop/portal/desktop", kShortcuts[] = "org.freedesktop.portal.GlobalShortcuts";
+
+    explicit Desktop(const QString& address) : bus(QDBusConnection::connectToBus(address, "stand-in")) {
+        CHECK(bus.registerVirtualObject(kPath, this, QDBusConnection::SubPath));
+        CHECK(bus.registerService("org.freedesktop.portal.Desktop"));
+    }
+    ~Desktop() override { bus.unregisterService("org.freedesktop.portal.Desktop"); bus.unregisterObject(kPath, QDBusConnection::UnregisterTree); }
+    QString introspect(const QString&) const override { return {}; }
+    static QVariant list(const QMap<QString, QString>& keys) { // a(sa{sv})
+        QDBusArgument a;
+        a.beginArray(qMetaTypeId<Bound>());
+        for (auto i = keys.begin(); i != keys.end(); ++i) a << Bound{i.key(), {{"trigger_description", i.value()}}};
+        a.endArray();
+        return QVariant::fromValue(a);
+    }
+    void emitFrom(const QString& path, const char* interface, const char* name, const QVariantList& arguments) {
+        auto m = QDBusMessage::createSignal(path, interface, name);
+        m.setArguments(arguments);
+        CHECK(bus.send(m));
+    }
+    void respond(const QVariantMap& what) { emitFrom(request, "org.freedesktop.portal.Request", "Response", {answer, what}); }
+    void bindAll() {
+        QMap<QString, QString> keys;
+        for (auto i = asked.begin(); i != asked.end(); ++i) keys[i.key()] = i.value()["preferred_trigger"].toString().isEmpty() ? "" : "Press " + i.value()["preferred_trigger"].toString();
+        respond({{"shortcuts", list(keys)}});
+    }
+    void press(const QString& id, const QString& in = {}) {
+        emitFrom(kPath, kShortcuts, "Activated", {QVariant::fromValue(QDBusObjectPath(in.isEmpty() ? session : in)), id, qulonglong(1), QVariantMap()});
+    }
+    bool handleMessage(const QDBusMessage& m, const QDBusConnection&) override {
+        const auto a = m.arguments();
+        const QString name = m.member();
+        calls.append(name);
+        if (name == "Register") { program = a[0].toString(); bus.send(m.createReply()); return true; }
+        if (!known) return false;
+        const auto path = [&](const char* kind, const QVariantMap& options, const char* token) { return QString(kPath) + "/" + kind + "/" + m.service().mid(1).replace('.', '_') + "/" + options[token].toString(); };
+        if (name == "Get") bus.send(m.createReply(QVariant::fromValue(QDBusVariant(2u))));
+        else if (name == "CreateSession") {
+            const auto options = qdbus_cast<QVariantMap>(a[0]);
+            session = path("session", options, "session_handle_token");
+            request = path("request", options, "handle_token");
+            bus.send(m.createReply(QVariant::fromValue(QDBusObjectPath(request))));
+            emitFrom(request, "org.freedesktop.portal.Request", "Response", {0u, QVariantMap{{"session_handle", session}}});
+        } else if (name == "BindShortcuts") {
+            CHECK(m.signature() == "oa(sa{sv})sa{sv}" && a[0].value<QDBusObjectPath>().path() == session);
+            asked.clear();
+            const auto all = a[1].value<QDBusArgument>();
+            for (all.beginArray(); !all.atEnd();) {
+                Bound b;
+                all.beginStructure();
+                all >> b.id >> b.about;
+                all.endStructure();
+                asked[b.id] = b.about;
+            }
+            all.endArray();
+            request = path("request", qdbus_cast<QVariantMap>(a[3]), "handle_token");
+            bus.send(m.createReply(QVariant::fromValue(QDBusObjectPath(request))));
+            if (!hold) bindAll();
+        } else bus.send(m.createReply());
+        return true;
+    }
+};
+static int globalKeys() {
+    using Keys = GlobalKeys::State;
+    for (auto& [key, want] : {std::pair{"Ctrl+Alt+P", "CTRL+ALT+p"}, {"Meta+Shift+Right", "SHIFT+LOGO+Right"}, {"F9", "F9"}, {"Media Next", "XF86AudioNext"}, {"Ctrl+.", "CTRL+period"}, {"Alt+7", "ALT+7"},
+                              {"X", ""}, {"Shift+X", ""}, {"Space", ""}, {"Ctrl+K, Ctrl+C", ""}, {"", ""}}) // what one types with is not taken from other programs
+        CHECK(GlobalKeys::written(QKeySequence(key)) == want);
+    QProcess daemon;
+    const QString address = startBus(daemon);
+    if (address.isEmpty()) return 77;
+    qDBusRegisterMetaType<Bound>();
+    {
+        auto c = open();
+        MainWindow w(c.get());
+        w.show();
+        GlobalKeys* g = w.globalKeys();
+        auto desktop = std::make_unique<Desktop>(address);
+        const auto rest = [] { QElapsedTimer t; t.start(); while (t.elapsed() < 150) QApplication::processEvents(QEventLoop::AllEvents, 10); };
+        rest();
+        CHECK(g->state() == Keys::Off && desktop->calls.isEmpty()); // nobody is asked for nothing
+
+        PreferencesDialog p(c.get(), &w);
+        p.setAttribute(Qt::WA_DeleteOnClose, false);
+        p.showPage("Keyboard Shortcuts");
+        p.show();
+        auto* page = p.findChild<ShortcutsPage*>();
+        auto* list = p.findChild<QTreeWidget*>("shortcuts");
+        auto *says = p.findChild<QLabel*>("desktop");
+        auto *ask = p.findChild<QPushButton*>("ask"), *apply = p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply);
+        const auto row = [&](const char* command) { const auto found = list->findItems(command, Qt::MatchExactly); CHECK(found.size() == 1); return found[0]; };
+        CHECK(!ask->isVisible());
+        page->assign("Playback / Volume down", QKeySequence("Ctrl+Alt+D"));
+        for (auto* n : {"Playback / Volume down", "Playback / Mute"}) row(n)->setCheckState(2, Qt::Checked);
+        desktop->hold = true;
+        apply->click();
+        CHECK(g->state() == Keys::Asking && until([&] { return desktop->calls.contains("BindShortcuts"); }));
+        CHECK(desktop->calls[0] == "Register" && desktop->program == QGuiApplication::desktopFileName()); // before anything else
+        CHECK(desktop->asked.size() == 2 && desktop->asked["playback___volume_down"]["preferred_trigger"] == "CTRL+ALT+d" && desktop->asked["playback___volume_down"]["description"] == "Playback / Volume down");
+        CHECK(!desktop->asked["playback___mute"].contains("preferred_trigger") && g->state() == Keys::Asking);
+        desktop->bindAll();
+        CHECK(until([&] { return g->state() == Keys::On; }));
+        CHECK(row("Playback / Volume down")->text(2) == "Press CTRL+ALT+d" && row("Playback / Mute")->text(2) == "no key yet" && row("Playback / Next")->text(2).isEmpty());
+        CHECK(until([&] { return ask->isVisible(); }));
+        ask->click();
+        CHECK(until([&] { return desktop->calls.contains("ConfigureShortcuts"); }));
+
+        // Pressed
+        c->setVolume(0);
+        desktop->press("playback___volume_down", "/org/freedesktop/portal/desktop/session/other/one");
+        desktop->press("playback___next");
+        rest();
+        CHECK(c->volume() == 0);
+        desktop->press("playback___volume_down");
+        CHECK(until([&] { return c->volume() < 0 && c->volume() > -5; }));
+        desktop->press("playback___mute");
+        CHECK(until([&] { return c->volume() == -100; }));
+        desktop->press("playback___mute");
+        CHECK(until([&] { return c->volume() < 0 && c->volume() > -5; }));
+
+        // Changed in the desktop's settings
+        desktop->emitFrom(Desktop::kPath, Desktop::kShortcuts, "ShortcutsChanged", {QVariant::fromValue(QDBusObjectPath(desktop->session)), Desktop::list({{"playback___mute", "Press F5"}})});
+        CHECK(until([&] { return row("Playback / Mute")->text(2) == "Press F5"; }));
+
+        // Applying the same again asks nothing; another key does, and ends what was
+        desktop->calls.clear();
+        desktop->hold = false;
+        apply->click();
+        rest();
+        CHECK(desktop->calls.isEmpty());
+        page->assign("Playback / Mute", QKeySequence("Ctrl+Alt+M"));
+        apply->click();
+        CHECK(until([&] { return g->state() == Keys::On && g->key("Playback / Mute") == "Press CTRL+ALT+m"; }));
+        CHECK(desktop->calls == (QStringList{"Close", "CreateSession", "BindShortcuts"}));
+
+        // The service starts anew
+        desktop.reset();
+        CHECK(until([&] { return g->state() != Keys::On; }));
+        desktop = std::make_unique<Desktop>(address);
+        CHECK(until([&] { return g->state() == Keys::On; }) && desktop->calls[0] == "Register");
+
+        // Turned down
+        desktop->answer = 1;
+        row("Playback / Next")->setCheckState(2, Qt::Checked);
+        apply->click();
+        CHECK(until([&] { return g->state() == Keys::Refused; }) && says->text().contains("turned down") && ask->isVisible() && row("Playback / Mute")->text(2).isEmpty());
+        desktop->answer = 0;
+        ask->click();
+        CHECK(until([&] { return g->state() == Keys::On; }));
+        desktop->emitFrom(desktop->session, "org.freedesktop.portal.Session", "Closed", {QVariantMap()});
+        CHECK(until([&] { return g->state() == Keys::Refused; }));
+        // Not offered
+        desktop->known = false;
+        ask->click();
+        CHECK(until([&] { return g->state() == Keys::Unavailable; }) && says->text().contains("playerctl"));
+        desktop->known = true;
+        desktop->calls.clear();
+        p.reject();
+    }
+    { // after a restart
+        Desktop desktop(address);
+        auto c = open();
+        MainWindow w(c.get());
+        CHECK(until([&] { return w.globalKeys()->state() == Keys::On; }) && desktop.asked.size() == 3);
+        c->settings().setValue("global_shortcuts", QStringList());
+        w.globalKeys()->update();
+        CHECK(w.globalKeys()->state() == Keys::Off && until([&] { return desktop.calls.last() == "Close"; }));
+    }
+    daemon.terminate();
+    daemon.waitForFinished();
+    return 0;
+}
+
 static QString shape(const QJsonObject& o) { // such as horizontal(album_list,playlist)
     QStringList inside;
     for (auto c : o["children"].toArray()) inside.append(shape(c.toObject()));
@@ -2071,6 +2260,7 @@ int main(int argc, char** argv) {
     }
     if (t == "unread") unread();
     else if (t == "foreign_playlist") foreignPlaylist();
+    else if (t == "global_keys") return globalKeys();
     else if (t == "menus") menus(argv[2]);
     else if (t == "arrows") arrows();
     else if (t == "radio") radio();

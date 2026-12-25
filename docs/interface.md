@@ -195,6 +195,13 @@ is applied.
 
 *Preferences > Keyboard Shortcuts* changes the key of anything in the main menu. A key that is
 already taken moves to the new action. Keys inside the playlist (Enter, Delete, Q) are fixed.
+The list also has some without a menu entry: play or pause, volume, mute, and showing or hiding the window.
+
+What is ticked under *In all programs* also works while another program has the focus. The player asks
+the desktop for this (the GlobalShortcuts portal), as programs cannot see each other's keys under Wayland. The
+desktop may ask first, and has the last word on which key it is. The player proposes the key from the list, unless
+it is one that people type with, such as a letter alone. Desktops without this portal can bind their
+own keys to `playerctl` commands. Tried with a stand-in for a desktop only.
 
 ## How far it is
 
@@ -202,8 +209,7 @@ Menus are compared with `parity/menus.yaml` by a test. Published screenshots con
 menus, button order, default columns, window title and status bar. The entries inside the menus and
 most shortcuts are **not** confirmed yet.
 
-Missing: some visualisations, some preferences pages, and shortcuts that work while
-another program has the focus.
+Missing: some visualisations and some preferences pages.
 
 ## Structure
 

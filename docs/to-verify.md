@@ -110,6 +110,9 @@ bypasses the desktop volume.
       one back. Add files... and Add folder... only add
 - [ ] The desktop's player widget shows title, artist, cover and position, and its buttons, seek bar and volume work;
       media keys work while another window has the focus. Also in the Flatpak
+- [ ] Preferences > Keyboard Shortcuts: give "Playback / Play or pause" a key such as Ctrl+Alt+P, tick "In all programs" and
+      apply. The desktop may ask; then the key works in another program, the last column shows it, and it still works
+      after a restart without another question. Also "View / Show or hide the window", and in the Flatpak
 - [ ] The icon in the notification area: a click hides the window and brings it back, a middle click pauses, its menu works
 - [ ] Preferences > Display > "Closing the window leaves the player running there": music plays on, and File > Exit ends it
 - [ ] Starting the player from the menu while it runs brings its window to the front, also when that was hidden

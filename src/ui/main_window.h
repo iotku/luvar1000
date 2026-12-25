@@ -14,6 +14,7 @@ class QToolButton;
 
 namespace lv::ui {
 
+class GlobalKeys;
 class LayoutView;
 class PreferencesDialog;
 class TrackView;
@@ -32,6 +33,7 @@ public:
     TrackView* playlist() const; // the playlist view that menus act on; a hidden one if the layout has none
     LayoutView* layout() const { return layout_; }
     Tray* tray() const { return tray_; }
+    GlobalKeys* globalKeys() const { return globalKeys_; }
     void showQuickSetup();
     void showPreferences(const QString& page = {});
     void present();    // shows it, and brings it to the front
@@ -66,6 +68,8 @@ private:
     LayoutView* layout_;
     TrackView* hidden_;
     Tray* tray_ = nullptr;
+    GlobalKeys* globalKeys_ = nullptr;
+    double loud_ = -20; // the volume before it was muted
     bool quitting_ = false;
     QPointer<QMessageBox> failure_; // of the output
     QMenuBar* menus_;

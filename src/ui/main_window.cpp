@@ -5,6 +5,7 @@
 #include "layout.h"
 #include "panels.h"
 #include "file_dialogs.h"
+#include "global_keys.h"
 #include "playlist_view.h"
 #include "shortcuts.h"
 #include "spectrum.h"
@@ -192,6 +193,7 @@ MainWindow::MainWindow(Controller* controller)
     showPosition();
     playlist()->setFocus();
     tray_ = new Tray(c_, this);
+    globalKeys_ = new GlobalKeys(c_, this);
 }
 
 void MainWindow::save() {
@@ -401,6 +403,17 @@ void MainWindow::makeMenus() {
     key("Media Stop", [this] { c_->stop(); });
     key("Media Next", [this] { c_->next(); });
     key("Media Previous", [this] { c_->previous(); });
+    // Only in the list of keyboard shortcuts
+    const auto command = [this](const char* name, auto action) { auto* a = new QAction(name, this); a->setProperty("command", name); connect(a, &QAction::triggered, this, action); };
+    command("Playback / Play or pause", [this] { c_->playOrPause(); });
+    command("Playback / Volume up", [this] { c_->setVolume(toDecibels(std::min(fromDecibels(c_->volume()) + 50, 1000))); });
+    command("Playback / Volume down", [this] { c_->setVolume(toDecibels(std::max(fromDecibels(c_->volume()) - 50, 0))); });
+    command("Playback / Mute", [this] {
+        const bool silent = c_->volume() <= -100;
+        if (!silent) loud_ = c_->volume();
+        c_->setVolume(silent ? loud_ : -100);
+    });
+    command("View / Show or hide the window", [this] { showOrHide(); });
 }
 
 void MainWindow::makeToolbar() {

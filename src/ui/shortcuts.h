@@ -1,4 +1,4 @@
-// Keyboard shortcuts of the main menu, which the user can change.
+// Keyboard shortcuts of what is in the main menu and a little more, which the user can change.
 #pragma once
 #include "controller.h"
 
@@ -6,10 +6,14 @@
 #include <QWidget>
 
 class QAction;
+class QLabel;
 class QMenuBar;
+class QPushButton;
 class QTreeWidget;
 
 namespace lv::ui {
+
+class GlobalKeys;
 
 struct Command { QString name; QAction* action; QKeySequence standard; }; // name: such as "Edit / Sort / Reverse"
 
@@ -22,15 +26,19 @@ class ShortcutsPage : public QWidget {
     Q_OBJECT
 
 public:
-    ShortcutsPage(Controller* controller, QWidget* window, QWidget* parent = nullptr);
+    ShortcutsPage(Controller* controller, QWidget* window, GlobalKeys* global = nullptr, QWidget* parent = nullptr);
     void assign(const QString& command, const QKeySequence& key); // taken away from whatever has it
     void apply();
 
 private:
     void reload();
+    void showGlobal();
     Controller* c_;
     QWidget* window_;
+    GlobalKeys* global_;
     QTreeWidget* list_;
+    QLabel* desktop_;     // what it says
+    QPushButton* ask_;
     std::map<QString, QKeySequence> keys_;
 };
 

@@ -2,6 +2,7 @@
 #include "component_pages.h"
 #include "layout.h"
 #include "playlist_view.h"
+#include "global_keys.h"
 #include "shortcuts.h"
 #include "steady.h"
 #include "tray.h"
@@ -355,7 +356,7 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
     };
     add("Components", new ComponentsPage(c_));
     add("Display", displayPage());
-    auto* keys = new ShortcutsPage(c_, parent ? parent : this);
+    auto* keys = new ShortcutsPage(c_, parent ? parent : this, parent ? parent->findChild<GlobalKeys*>() : nullptr);
     add("Keyboard Shortcuts", keys);
     apply_.push_back([keys] { keys->apply(); });
     auto* library = add("Media Library", libraryPage());
