@@ -5,7 +5,7 @@ active playlist. `cmake -DUI=OFF` builds without it, and then without Qt.
 
 | Part | Does |
 |---|---|
-| Toolbar | Menus, playback buttons, order, a small spectrum, volume and seeking, in one row if it fits. The parts can be dragged around; a right-click hides them. |
+| Toolbar | Menus, playback buttons, order, a small spectrum, volume and seeking, in one row. In a narrow window the others shrink first, then the menus; the playback buttons always stay. The parts can be dragged around; a right-click hides them. |
 | Quick setup | On the first start, and under View > Layout: whole layouts, colours and playlist styles to choose from. |
 | Album list | The library as a tree, in one of six views. View and filter are below it. The filter takes the same queries as the search. Double-click a track to add it; right-click or drag anything. |
 | Tabs | One per playlist. Drag to reorder, double-click to rename, right-click for the rest. |

@@ -16,6 +16,7 @@ class Spectrum : public Visualisation {
 public:
     Spectrum(Controller* controller, bool small, QWidget* parent = nullptr); // small: for the toolbar, without a scale
     const std::vector<double>& levels() const { return levels_; }
+    QSize sizeHint() const override { return small_ ? QSize(92, 22) : Visualisation::sizeHint(); }
 
 protected:
     bool step() override;

@@ -32,6 +32,7 @@
 #include <QSlider>
 #include <QStatusBar>
 #include <QTabBar>
+#include <QToolBar>
 #include <QTableWidget>
 #include <QTemporaryDir>
 
@@ -189,6 +190,29 @@ static void unread() {
     auto c = open();
     CHECK(count(*c) == 3 && c->unread() == 1);
     CHECK(until([&] { return !c->unread(); }) && c->lists().find(c->active())->items[1].track->length == 5);
+}
+
+// The playback buttons are the last to go when the window gets narrow
+static void toolbar() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    const auto bar = [&](const char* name) { return w.findChild<QToolBar*>(name); };
+    for (int width = 1100; width > 0; width -= 50) {
+        w.resize(width, 600);
+        QApplication::processEvents();
+        QString line = QString("%1 (%2):").arg(width).arg(w.width());
+        for (auto* name : {"Menu", "Playback buttons", "Playback order", "Spectrum", "Volume", "Seekbar"}) line += QString(" %1+%2/%3").arg(bar(name)->x()).arg(bar(name)->width()).arg(bar(name)->sizeHint().width());
+        std::puts(qPrintable(line));
+        if (bar("Menu")->width() < bar("Menu")->sizeHint().width()) // the others gave way before
+            CHECK(bar("Spectrum")->width() < 50 && bar("Volume")->width() < 80 && bar("Seekbar")->width() < 100 && bar("Playback order")->width() < 80);
+        if (qEnvironmentVariableIsSet("LUVAR_PICTURES") && width % 200 == 0) w.grab(QRect(0, 0, w.width(), 60)).save(qEnvironmentVariable("LUVAR_PICTURES") + QString("/bar%1.png").arg(width));
+        for (auto* a : bar("Playback buttons")->actions()) {
+            const QWidget* b = bar("Playback buttons")->widgetForAction(a);
+            CHECK(b->isVisible() && w.rect().contains(QRect(b->mapTo(&w, QPoint()), b->size())));
+        }
+        if (w.width() > width) break;
+    }
 }
 
 static void folders() {
@@ -927,6 +951,7 @@ int main(int argc, char** argv) {
     else if (t == "playback") playback();
     else if (t == "output_failure") outputFailure();
     else if (t == "folders") folders();
+    else if (t == "toolbar") toolbar();
     else if (t == "library") media();
     else if (t == "layout") layout();
     else if (t == "panels") panels();

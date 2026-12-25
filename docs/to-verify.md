@@ -103,6 +103,7 @@ bypasses the desktop volume.
 - [ ] The spectrum moves in time with the music, through PipeWire and with `hw:`
 - [ ] Preferences > Output lists your devices with their full names
 - [ ] The toolbar's parts are in one row, menus included, and can be dragged around
+- [ ] Making the window as narrow as it goes, or tiling it: all playback buttons stay
 - [ ] Dragging tracks, dropping files from your file manager, dragging from the album list
 - [ ] After quitting and starting again, playlists and window size are as before
 - [ ] Editing tags in Properties (on a copy)

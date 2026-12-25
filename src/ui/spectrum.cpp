@@ -65,7 +65,11 @@ std::vector<double> spectrum(const std::vector<float>& samples, uint32_t rate, i
 }
 
 Spectrum::Spectrum(Controller* controller, bool small, QWidget* parent) : Visualisation("spectrum", controller, parent), small_(small) {
-    if (small) setFixedSize(92, 22);
+    if (small) {
+        setFixedHeight(22);
+        setMinimumWidth(20);
+        setMaximumWidth(92);
+    }
     else setMinimumSize(60, 40);
 }
 
@@ -74,7 +78,7 @@ QRectF Spectrum::area() const {
     const QFontMetrics m(small());
     return QRectF(rect()).adjusted(0, m.height() * 0.7, 0, -m.height() * 1.4);
 }
-int Spectrum::bars() const { return small_ ? 22 : std::clamp(int(width() / 16 / std::sqrt(unit())), 4, 80); }
+int Spectrum::bars() const { return small_ ? std::clamp(width() / 4, 4, 22) : std::clamp(int(width() / 16 / std::sqrt(unit())), 4, 80); }
 
 bool Spectrum::step() {
     const size_t count = size_t(bars());

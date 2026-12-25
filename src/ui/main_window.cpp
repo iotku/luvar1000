@@ -44,7 +44,9 @@ constexpr char kStatus[] = "$if(%ispaused%,Paused | ,)%codec% | %bitrate% kbps |
 // Jumps to where it is clicked, instead of moving a page at a time. A thin line, or a wedge for loudness.
 class Slider : public QSlider {
 public:
-    explicit Slider(bool wedge) : QSlider(Qt::Horizontal), wedge_(wedge) {}
+    Slider(bool wedge, int width, int least) : QSlider(Qt::Horizontal), wedge_(wedge), width_(width), least_(least) {}
+    QSize sizeHint() const override { return {width_, QSlider::sizeHint().height()}; }
+    QSize minimumSizeHint() const override { return {least_, QSlider::minimumSizeHint().height()}; }
 
 protected:
     void paintEvent(QPaintEvent*) override {
@@ -79,6 +81,14 @@ protected:
 
 private:
     const bool wedge_;
+    const int width_, least_;
+};
+
+// Never folds its buttons away; the others give way instead.
+class FirmToolBar : public QToolBar {
+public:
+    using QToolBar::QToolBar;
+    QSize minimumSizeHint() const override { return sizeHint(); }
 };
 
 // Drawn here so that they fit any palette, and are there without an icon theme.
@@ -124,7 +134,7 @@ MainWindow::~MainWindow() { qDeleteAll(findChildren<ProgressDialog*>()); }
 
 MainWindow::MainWindow(Controller* controller)
     : c_(controller), layout_(new LayoutView(controller)), hidden_(new TrackView(controller, true, this)),
-      menus_(new QMenuBar), seek_(new Slider(false)), volume_(new Slider(true)), order_(new QComboBox), status_(new QLabel), output_(new QLabel) {
+      menus_(new QMenuBar), seek_(new Slider(false, 200, 60)), volume_(new Slider(true, 110, 50)), order_(new QComboBox), status_(new QLabel), output_(new QLabel) {
     setWindowTitle(APP_NAME);
     resize(1100, 680);
     makeMenus();
@@ -338,13 +348,13 @@ void MainWindow::makeMenus() {
 }
 
 void MainWindow::makeToolbar() {
-    // Menus and buttons share a row, as long as it is wide enough
+    // Menus and buttons share a row. When it gets narrow the last ones shrink first, then the menus; the buttons never do
     auto *menus = new QToolBar("Menu"), *spectrum = new QToolBar("Spectrum");
     menus_->setNativeMenuBar(false);
     menus_->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
     menus->addWidget(menus_);
     spectrum->addWidget(new Spectrum(c_, true));
-    auto* buttons = new QToolBar("Playback buttons"), *orders = new QToolBar("Playback order"), *seek = new QToolBar("Seekbar"), *volume = new QToolBar("Volume");
+    QToolBar *buttons = new FirmToolBar("Playback buttons"), *orders = new QToolBar("Playback order"), *seek = new QToolBar("Seekbar"), *volume = new QToolBar("Volume");
     const auto button = [&](const char* name, auto action) {
         QAction* a = buttons->addAction(name);
         buttons_.push_back(a);
@@ -360,12 +370,12 @@ void MainWindow::makeToolbar() {
     for (auto* name : kOrders) order_->addItem(name);
     order_->setObjectName("order");
     order_->setFocusPolicy(Qt::ClickFocus);
+    order_->setMinimumWidth(50);
     orders->addWidget(order_);
     connect(order_, &QComboBox::activated, this, [this](int i) { c_->setOrder(i); playlist()->setFocus(); });
 
     seek_->setObjectName("seek");
     seek_->setFocusPolicy(Qt::NoFocus);
-    seek_->setMinimumWidth(200);
     seek->addWidget(seek_);
     connect(seek_, &QSlider::sliderMoved, this, [this](int v) { QToolTip::showText(QCursor::pos(), qt(core::formatTime(v / 1000.0)), seek_); });
     connect(seek_, &QSlider::sliderReleased, this, [this] { c_->seek(seek_->value() / 1000.0); });
@@ -373,7 +383,7 @@ void MainWindow::makeToolbar() {
     volume_->setObjectName("volume");
     volume_->setFocusPolicy(Qt::NoFocus);
     volume_->setRange(0, 1000);
-    volume_->setFixedWidth(110);
+    volume_->setMaximumWidth(110);
     volume->addWidget(volume_);
     connect(volume_, &QSlider::valueChanged, this, [this](int v) {
         c_->setVolume(toDecibels(v));
