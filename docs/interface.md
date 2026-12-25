@@ -50,7 +50,10 @@ line, or be in playlist files.
 - "Buffering" in the status bar means that the server is slow. A broken connection is made again, for
   about a minute.
 - A station cannot be sought in. After a long pause, it goes on where it was and then skips ahead.
-- MP3, AAC, Ogg (Vorbis, Opus, FLAC) and HLS. Certificates of `https://` servers are not checked.
+- MP3, AAC, Ogg (Vorbis, Opus, FLAC) and HLS.
+- *Preferences > Networking* sets a proxy, and whether certificates of `https://` servers are checked, which they are at first.
+  A server with a certificate that it made itself is refused until this is turned off or the system trusts its certificate.
+  A password for the proxy is kept as it is typed in the settings file.
 
 ## Music servers in the library
 

@@ -119,6 +119,8 @@ bypasses the desktop volume.
 - [ ] Preferences > Display > Default User Interface > Background and Notifications: with "Close hides" music plays on, and
       File > Exit ends it. With "Show only when hidden" the icon comes and goes with the window. An own icon is shown
 - [ ] The same page: messages on song change, with the cover, and on pause and volume. Also in the Flatpak
+- [ ] Stations and Navidrome over https:// still play, now that certificates are checked. If one is refused, the console says why, and
+      Preferences > Networking can turn the check off. Also in the Flatpak
 - [ ] Starting the player from the menu while it runs brings its window to the front, also when that was hidden
 - [ ] The icon in the Flatpak, too
 - [ ] View > Layout > Quick setup opens with your present layout selected and changes nothing by itself

@@ -49,6 +49,7 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     for (auto changed : {&Controller::listsChanged, &Controller::activeChanged, &Controller::trackChanged, &Controller::songChanged, &Controller::stateChanged}) connect(this, changed, &tell_, qOverload<>(&QTimer::start));
     connect(this, &Controller::positionChanged, this, &Controller::followPlayback);
     dop_ = settings_->value("dop", false).toBool();
+    applyNetwork();
     qApp->installEventFilter(this);
     showColours();
     loadComponents();
@@ -663,6 +664,15 @@ std::function<std::unique_ptr<audio::Source>(const audio::Track&)> Controller::o
 void Controller::applyDop() {
     const bool now = settings_->value("dop", false).toBool();
     if (dop_.exchange(now) != now) restartOutput();
+}
+
+void Controller::applyNetwork() {
+    audio::Network n;
+    const QString mode = settings_->value("proxy").toString(), server = settings_->value("proxy_server").toString();
+    if (mode == "none") n.proxy = "";
+    if (mode == "http") n.proxy = server.isEmpty() ? "" : std8(server) + ":" + std::to_string(settings_->value("proxy_port", 8080).toInt());
+    n.checkCertificates = settings_->value("check_certificates", true).toBool();
+    audio::setNetwork(n);
 }
 
 // DSPs

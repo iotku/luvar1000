@@ -24,6 +24,7 @@
 #include <QColorDialog>
 #include <QFontDialog>
 #include <QRadioButton>
+#include <QSpinBox>
 #include <QComboBox>
 #include <QClipboard>
 #include <QDialogButtonBox>
@@ -361,6 +362,42 @@ public:
     ~Radio() { quit_ = true; shutdown(listen_, SHUT_RDWR); thread_.join(); close(listen_); }
 };
 
+static void network() {
+    Radio station;
+    auto c = open();
+    PreferencesDialog p(c.get(), nullptr);
+    p.setAttribute(Qt::WA_DeleteOnClose, false);
+    const auto choice = [&](const char* name) { auto* b = p.findChild<QAbstractButton*>(name); CHECK(b); return b; };
+    auto* server = p.findChild<QLineEdit*>("proxy_server");
+    auto* port = p.findChild<QSpinBox*>("proxy_port");
+    const auto reached = [&] { // in another thread, as the station is in this one
+        std::atomic<int> result{-1};
+        std::thread t([&] { try { result = audio::openNative({std8(station.address + "live")})->info().format.rate == 44100; } catch (const std::exception&) { result = 0; } });
+        CHECK(until([&] { return result >= 0; }));
+        t.join();
+        return result == 1;
+    };
+    const auto apply = [&] { p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click(); };
+    CHECK(choice("proxy_system")->isChecked() && !server->isEnabled() && port->value() == 8080 && choice("check_certificates")->isChecked());
+    choice("proxy_http")->setChecked(true);
+    CHECK(server->isEnabled());
+    server->setText("127.0.0.1");
+    port->setValue(1); // where nobody is
+    choice("check_certificates")->setChecked(false);
+    apply();
+    CHECK(c->settings().value("proxy") == "http" && !c->settings().value("check_certificates").toBool());
+    CHECK(!reached());
+    choice("proxy_none")->setChecked(true);
+    apply();
+    CHECK(reached());
+    choice("proxy_http")->setChecked(true);
+    apply();
+    CHECK(!reached());
+    audio::setNetwork({});
+    auto again = open(); // which uses what is set
+    CHECK(!reached());
+    CHECK(again->settings().value("proxy_port").toInt() == 1);
+}
 static void radio() {
     Radio station;
     auto c = open();
@@ -2458,6 +2495,7 @@ int main(int argc, char** argv) {
         qputenv("LUVAR_WINEPREFIX", QByteArray::fromStdString(path("wine")));
     }
     if (t == "unread") unread();
+    else if (t == "network") network();
     else if (t == "foreign_playlist") foreignPlaylist();
     else if (t == "look") looks();
     else if (t == "global_keys") return globalKeys();
@@ -2546,7 +2584,7 @@ int main(int argc, char** argv) {
         p.setAttribute(Qt::WA_DeleteOnClose, false);
         p.show();
         CHECK(p.grab().save(QString(argv[2]) + "/preferences.png"));
-        for (auto* name : {"Components", "DSP Manager", "Keyboard Shortcuts", "Media Library", "Background and Notifications", "Colours and fonts"}) {
+        for (auto* name : {"Components", "DSP Manager", "Keyboard Shortcuts", "Media Library", "Networking", "Background and Notifications", "Colours and fonts"}) {
             p.showPage(name);
             CHECK(p.grab().save(QString(argv[2]) + "/" + QString(name).section(' ', 0, 0).toLower() + ".png"));
         }

@@ -5,7 +5,7 @@
 
 Needs ffmpeg to make what they send. Nothing is heard.
 """
-import concurrent.futures, http.server, os, re, subprocess, sys, tempfile, threading, time
+import concurrent.futures, http.server, os, re, shutil, socket, ssl, subprocess, sys, tempfile, threading, time
 
 player, worker = sys.argv[1:]
 folder = tempfile.mkdtemp()
@@ -70,8 +70,8 @@ class Station(http.server.BaseHTTPRequestHandler):
         assert self.headers.get("Icy-MetaData") == "1"
         meta = f"icy-metaint: {INTERVAL}".encode()
         try:
-            if self.path in ("/mp3", "/old", "/aac"):
-                kind, data = ("audio/aac", AAC) if self.path == "/aac" else ("audio/mpeg", RAW)
+            if self.path in ("/mp3", "/mp3?safe", "/old", "/aac", "/aac?direct"):
+                kind, data = ("audio/aac", AAC) if self.path.startswith("/aac") else ("audio/mpeg", RAW)
                 self.head(kind, meta, line=b"ICY 200 OK" if self.path == "/old" else b"HTTP/1.0 200 OK")
                 self.send(icy(data, [(0, "Böse Band - It's one; two".encode("latin1")), (48000, "Björk - Jóga".encode())]))
             elif self.path == "/drops":  # ends in the middle of a song, and refuses the second attempt
@@ -83,6 +83,11 @@ class Station(http.server.BaseHTTPRequestHandler):
                 self.head("audio/mpeg")
                 self.wfile.write(RAW[:40000])
                 finished.wait(30)
+            elif self.path.startswith("/hls/"):  # its parts are elsewhere
+                self.wfile.write(b"HTTP/1.0 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\n\r\n#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:20\n#EXTINF:20,\n"
+                                 + f"https://localhost:{self.path.split('/')[2]}/part.aac\n#EXT-X-ENDLIST\n".encode())
+            elif self.path == "/part.aac":
+                self.wfile.write(b"HTTP/1.0 200 OK\r\nContent-Type: audio/aac\r\nContent-Length: %d\r\n\r\n" % len(AAC) + AAC)
             elif self.path == "/never":
                 finished.wait(30)
             elif self.path in OGG:
@@ -106,10 +111,69 @@ class Server(http.server.ThreadingHTTPServer):
     request_queue_size = 32
 
 
+environment = {k: v for k, v in os.environ.items() if k.lower() not in ("http_proxy", "no_proxy")} | {"SSL_CERT_FILE": os.path.join(folder, "ca.pem")}
 server = Server(("127.0.0.1", 0), Station)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 address = f"http://127.0.0.1:{server.server_port}"
 failed = []
+
+
+# Servers with certificates: one of an authority that is trusted here, one for another name, and one of nobody
+def certificates():
+    def run(*more):
+        subprocess.run(["openssl", *more], cwd=folder, check=True, capture_output=True)
+    run("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=Test authority", "-addext", "basicConstraints=critical,CA:TRUE", "-keyout", "ca.key", "-out", "ca.pem")
+    for name, host in (("good", "localhost"), ("other", "elsewhere.test")):
+        with open(os.path.join(folder, name + ".ext"), "w") as f:
+            f.write(f"subjectAltName=DNS:{host}\nbasicConstraints=CA:FALSE\n")
+        run("req", "-newkey", "rsa:2048", "-nodes", "-subj", f"/CN={host}", "-keyout", name + ".key", "-out", name + ".csr")
+        run("x509", "-req", "-in", name + ".csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days", "2", "-extfile", name + ".ext", "-out", name + ".pem")
+    run("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost", "-keyout", "own.key", "-out", "own.pem")
+
+
+class Secure(Server):
+    def __init__(self, name):
+        super().__init__(("127.0.0.1", 0), Station)
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.context.load_cert_chain(os.path.join(folder, name + ".pem"), os.path.join(folder, name + ".key"))
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+    def finish_request(self, request, client):
+        try:
+            with self.context.wrap_socket(request, server_side=True) as s:
+                super().finish_request(s, client)
+        except OSError:
+            pass  # refused, as is wanted
+
+
+class Proxy(http.server.BaseHTTPRequestHandler):
+    asked = []
+
+    def log_message(self, *_):
+        pass
+
+    def join(self, to):
+        def pump(a, b):
+            try:
+                while data := a.recv(65536):
+                    b.sendall(data)
+            except OSError:
+                pass
+        threading.Thread(target=pump, args=(self.connection, to), daemon=True).start()
+        pump(to, self.connection)
+
+    def do_CONNECT(self):
+        self.asked.append(self.path)
+        self.wfile.write(b"HTTP/1.1 200 Connected\r\n\r\n")
+        with socket.create_connection(("127.0.0.1", int(self.path.split(":")[1]))) as to:
+            self.join(to)
+
+    def do_GET(self):  # each name is this computer
+        self.asked.append(self.path)
+        with socket.create_connection(("127.0.0.1", server.server_port)) as to:
+            path = "/" + self.path.split("/", 3)[3]
+            to.sendall(f"GET {path} HTTP/1.0\r\n".encode() + b"".join(f"{k}: {v}\r\n".encode() for k, v in self.headers.items()) + b"\r\n")
+            self.join(to)
 
 
 def report(name, good, text=""):
@@ -118,9 +182,9 @@ def report(name, good, text=""):
         failed.append(name)
 
 
-def play(path, seconds, *more, prefix=""):
+def play(path, seconds, *more, prefix="", whole=False, more_environment={}):
     """What it said, with the time of each line, and how long it took to stop."""
-    p = subprocess.Popen([player, "-d", "null", *more, prefix + address + path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True)
+    p = subprocess.Popen([player, "-d", "null", *more, path if whole else prefix + address + path], env=environment | more_environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True)
     lines, begun = [], time.time()
     reader = threading.Thread(target=lambda: lines.extend((time.time() - begun, l) for l in p.stdout))
     reader.start()
@@ -190,8 +254,71 @@ def elsewhere():
     report("its errors do not show the address", code == 1 and "404" in text and "secret" not in ours, text)
 
 
-with concurrent.futures.ThreadPoolExecutor(20) as pool:
-    for job in [pool.submit(*j) for j in [(station, "/mp3", "MP3"), (station, "/aac", "AAC"), (station, "/old", "an old server"), (drops,), (silent,), (never,), (file,), (missing,), (elsewhere,), *((ogg, p) for p in OGG)]]:
+def web(port, path="/mp3?safe"):
+    return f"https://localhost:{port}{path}"
+
+
+def plays(text):
+    return "Test Radio" in text and "error" not in text
+
+
+def trusted(port):
+    text, _, _ = play(web(port), 3, whole=True)
+    report("https: a server with a good certificate", plays(text), text)
+
+
+def refused(name, port):
+    text, _, code = play(web(port), 10, whole=True)
+    report(f"https: a certificate {name} is refused", code == 1 and "certificate is not trusted" in text and "Test Radio" not in text, text)
+    text, _, _ = play(web(port), 3, "--any-certificate", whole=True)
+    report(f"https: a certificate {name} is taken if wanted", plays(text), text)
+
+
+def not_there(port):
+    text, _, code = play(web(port, "/none"), 10, whole=True)
+    report("https: another problem is not blamed on the certificate", code == 1 and "404" in text and "certificate" not in text, text)
+
+
+def parts(good, own):
+    text, _, _ = play(web(good, f"/hls/{good}"), 3, whole=True)
+    report("https: HLS", "aac, 44.1 kHz" in text and "cannot" not in text, text)
+    text, _, _ = play(web(good, f"/hls/{own}"), 10, whole=True)
+    report("https: parts of HLS from a server that is not trusted are refused", "aac, 44.1 kHz" not in text and "error" in text, text)
+    text, _, _ = play(web(good, f"/hls/{own}"), 3, "--any-certificate", whole=True)
+    report("https: and taken if wanted", "aac, 44.1 kHz" in text, text)
+
+
+def asked(what):
+    return any(what in a for a in Proxy.asked)
+
+
+def tunnel(port):
+    text, _, _ = play(web(port), 3, "--proxy", proxy, whole=True)
+    report("https: through a proxy", plays(text) and asked(f"localhost:{port}"), text + str(Proxy.asked))
+
+
+def proxied():
+    text, _, _ = play("http://station.invalid/mp3?safe", 3, "--proxy", proxy, whole=True)
+    report("a proxy is asked, and knows the name", plays(text) and asked("station.invalid"), text + str(Proxy.asked))
+    system = {"http_proxy": "http://" + proxy}
+    text, _, _ = play("http://system.invalid/mp3?safe", 3, whole=True, more_environment=system)
+    report("the proxy of the environment", plays(text) and asked("system.invalid"), text + str(Proxy.asked))
+    text, _, _ = play("/aac?direct", 3, "--proxy", "none", more_environment=system)
+    report("no proxy, though the environment has one", plays(text) and not asked("direct"), text + str(Proxy.asked))
+
+
+relay = Server(("127.0.0.1", 0), Proxy)
+threading.Thread(target=relay.serve_forever, daemon=True).start()
+proxy = f"127.0.0.1:{relay.server_port}"
+jobs = [(proxied,)]
+if shutil.which("openssl"):
+    certificates()
+    good, other, own = (Secure(n).server_port for n in ("good", "other", "own"))
+    jobs += [(trusted, good), (refused, "for another name", other), (refused, "of nobody", own), (not_there, good), (parts, good, own), (tunnel, good)]
+else:
+    print("skip certificates: there is no openssl")
+with concurrent.futures.ThreadPoolExecutor(30) as pool:
+    for job in [pool.submit(*j) for j in [(station, "/mp3", "MP3"), (station, "/aac", "AAC"), (station, "/old", "an old server"), (drops,), (silent,), (never,), (file,), (missing,), (elsewhere,), *((ogg, p) for p in OGG), *jobs]]:
         job.result()
 report("it says who asks", re.match(r"\w+/\d", seen["agent"]) is not None, seen["agent"])
 finished.set()

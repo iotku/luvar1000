@@ -24,6 +24,8 @@
 #include <QGroupBox>
 #include <QImageReader>
 #include <QRadioButton>
+#include <QRegularExpressionValidator>
+#include <QSpinBox>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
@@ -365,6 +367,7 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
         folders->setCurrentItem(folders->findItems(scheme, Qt::MatchStartsWith)[0]);
         showPage("Media Library");
     });
+    add("Networking", networkPage());
     auto* playback = add("Playback", playbackPage());
     auto* dsp = new DspPage(c_);
     add("DSP Manager", dsp, playback);
@@ -505,6 +508,58 @@ QWidget* PreferencesDialog::displayPage() {
         saveColumns(c_->settings(), columns);
         c_->settings().setValue("window_title", title->text());
         c_->settings().setValue("status_bar", status->text());
+    });
+    return page;
+}
+
+QWidget* PreferencesDialog::networkPage() {
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+    auto& s = c_->settings();
+    auto* proxies = new QGroupBox("Proxy server");
+    auto* in = new QVBoxLayout(proxies);
+    const QString mode = s.value("proxy").toString();
+    const auto choice = [&](const QString& text, const char* name, bool on) { auto* b = new QRadioButton(text); b->setObjectName(name); b->setChecked(on); in->addWidget(b); return b; };
+    auto* system = choice("As set for all programs (http_proxy in the environment)", "proxy_system", mode != "none" && mode != "http");
+    auto* none = choice("None", "proxy_none", mode == "none");
+    auto* own = choice("This HTTP proxy:", "proxy_http", mode == "http");
+    auto* server = new QLineEdit(s.value("proxy_server").toString());
+    server->setObjectName("proxy_server");
+    server->setPlaceholderText("server, or user:password@server");
+    server->setValidator(new QRegularExpressionValidator(QRegularExpression("[^/\\s]*"), server));
+    auto* port = new QSpinBox;
+    port->setObjectName("proxy_port");
+    port->setRange(1, 65535);
+    port->setValue(s.value("proxy_port", 8080).toInt());
+    auto* row = new QHBoxLayout;
+    row->addWidget(server, 1);
+    row->addWidget(new QLabel("Port"));
+    row->addWidget(port);
+    in->addLayout(row);
+    for (QWidget* w : std::initializer_list<QWidget*>{server, port}) { w->setEnabled(own->isChecked()); connect(own, &QRadioButton::toggled, w, &QWidget::setEnabled); }
+    layout->addWidget(proxies);
+    auto* safety = new QGroupBox("Secure connections");
+    auto* below = new QVBoxLayout(safety);
+    auto* check = new QCheckBox("Check the certificates of https:// servers");
+    check->setObjectName("check_certificates");
+    check->setChecked(s.value("check_certificates", true).toBool());
+    below->addWidget(check);
+    auto* why = new QLabel("Without it, somebody between you and the server could pretend to be it. A server of your own with a certificate that it made itself needs this off, "
+                           "or its certificate among those that the system trusts.");
+    why->setWordWrap(true);
+    below->addWidget(why);
+    layout->addWidget(safety);
+    auto* note = new QLabel("This is for stations and files that " APP_NAME " opens itself, from the next connection on. Components have settings of their own for what they fetch.");
+    note->setWordWrap(true);
+    layout->addWidget(note);
+    layout->addStretch();
+    apply_.push_back([this, system, none, server, port, check] {
+        auto& s = c_->settings();
+        s.setValue("proxy", system->isChecked() ? "" : none->isChecked() ? "none" : "http");
+        s.setValue("proxy_server", server->text());
+        s.setValue("proxy_port", port->value());
+        s.setValue("check_certificates", check->isChecked());
+        c_->applyNetwork();
     });
     return page;
 }

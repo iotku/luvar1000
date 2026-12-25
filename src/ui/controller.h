@@ -110,6 +110,7 @@ public:
     void restartOutput(); // after the device changed
     void applyReplayGain();
     void applyDop();
+    void applyNetwork();
     const QStringList& messages() const { return messages_; }
 
 public slots:

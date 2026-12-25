@@ -34,6 +34,8 @@ volatile std::sig_atomic_t g_stop = 0;
                "      --worker COMMAND  Windows component worker, such as \"wine luvar-worker64.exe\"\n"
                "      --decoder DLL     decoder component; may be repeated\n"
                "      --dsp DLL[#N]     DSP component; may be repeated\n"
+               "      --proxy SERVER:PORT  for web addresses; none to use none\n"
+               "      --any-certificate trust each https server\n"
                "      --dsd             keep DSD as DoP, for a DAC that supports it\n"
                "Keys: space pause, left/right seek 10 s, +/- volume, n next, p previous, q quit\n", code ? stderr : stdout);
     std::exit(code);
@@ -102,6 +104,7 @@ int main(int argc, char** argv) try {
     long subsong = 0;
     int buffer = 0;
     bool dsd = false;
+    Network network;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto value = [&]() -> std::string { if (++i >= argc) usage(2); return argv[i]; };
@@ -112,6 +115,8 @@ int main(int argc, char** argv) try {
         }
         else if (a == "-d" || a == "--device") device = value();
         else if (a == "--buffer") buffer = std::atoi(value().c_str());
+        else if (a == "--proxy") { network.proxy = value(); if (network.proxy == "none") network.proxy = ""; }
+        else if (a == "--any-certificate") network.checkCertificates = false;
         else if (a == "--start") start = std::atof(value().c_str());
         else if (a == "--track") subsong = std::max(1L, std::atol(value().c_str()));
         else if (a == "--gain") gain = std::atof(value().c_str());
@@ -129,6 +134,7 @@ int main(int argc, char** argv) try {
         else files.push_back(absolute(a));
     }
     if (files.empty()) usage(2);
+    setNetwork(network);
     for (auto& f : files) {
         auto tracks = cueTracks(f);
         if (tracks.empty()) queue.push_back({f, uint32_t(std::max(1L, subsong) - 1)});

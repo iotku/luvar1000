@@ -76,6 +76,7 @@ private:
     void showComponentPages(); // in the tree, where each component puts its own
     QWidget* displayPage();
     QWidget* lookPage();
+    QWidget* networkPage();
     QWidget* backgroundPage();
     QWidget* libraryPage();
     QWidget* playbackPage();

@@ -11,7 +11,10 @@ extern "C" {
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <deque>
+#include <filesystem>
+#include <mutex>
 #include <sstream>
 
 namespace lv::audio {
@@ -58,14 +61,65 @@ std::string readable(const std::string& s) {
     for (const char c : s) wide += char32_t(uint8_t(c));
     return trimmed(core::encode(wide));
 }
+std::mutex networkMutex;
+Network network;
+Network networkNow() { std::lock_guard lock(networkMutex); return network; }
+
+// Not each FFmpeg finds the authorities that the system trusts.
+std::string authorities() {
+    std::error_code e;
+    for (const char* name : {"SSL_CERT_FILE", "NIX_SSL_CERT_FILE"}) if (const char* v = std::getenv(name); v && std::filesystem::exists(v, e)) return v;
+    for (const char* f : {"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem"}) if (std::filesystem::exists(f, e)) return f;
+    return "";
+}
+void addNetwork(AVDictionary** o) {
+    const Network n = networkNow();
+    if (n.proxy) av_dict_set(o, "http_proxy", n.proxy->empty() ? "" : ("http://" + *n.proxy).c_str(), 0);
+    av_dict_set(o, "tls_verify", n.checkCertificates ? "1" : "0", 0);
+    if (const std::string f = authorities(); n.checkCertificates && !f.empty()) av_dict_set(o, "ca_file", f.c_str(), 0);
+}
+
 AVDictionary* webOptions(const std::string& headers = "") {
     AVDictionary* o = nullptr;
     if (!headers.empty()) av_dict_set(&o, "headers", headers.c_str(), 0);
     av_dict_set(&o, "user_agent", APP_NAME "/" APP_VERSION, 0);
     av_dict_set(&o, "protocol_whitelist", "http,https,httpproxy,tcp,tls,crypto", 0); // what a server sends must not lead to files here
+    addNetwork(&o);
     return o;
 }
 int asked(void* stop) { return (*static_cast<Stop*>(stop))(); }
+
+// The parts of an HLS stream, for which FFmpeg forgets most options
+int (*openPart)(AVFormatContext*, AVIOContext**, const char*, int, AVDictionary**) = nullptr;
+int openPartToo(AVFormatContext* s, AVIOContext** to, const char* address, int flags, AVDictionary** options) {
+    AVDictionary* own = nullptr;
+    if (!options) options = &own;
+    addNetwork(options);
+    const int result = openPart(s, to, address, flags, options);
+    av_dict_free(&own);
+    return result;
+}
+
+// FFmpeg only says "Input/output error". If the server can be reached without a check, that was the reason.
+void checkConnected(int code, const std::string& address, const AVIOInterruptCB& interrupt) {
+    if (code < 0 && code != AVERROR_EXIT && address.rfind("https://", 0) == 0 && networkNow().checkCertificates) {
+        char host[256];
+        int port = -1;
+        av_url_split(nullptr, 0, nullptr, 0, host, sizeof host, &port, nullptr, 0, address.c_str());
+        const std::string name = std::string(host).find(':') == std::string::npos ? host : "[" + std::string(host) + "]";
+        const auto reached = [&](bool any) { // nothing is sent
+            AVDictionary* o = webOptions();
+            if (any) av_dict_set(&o, "tls_verify", "0", 0);
+            AVIOContext* c = nullptr;
+            const int result = avio_open2(&c, ("tls://" + name + ":" + std::to_string(port < 0 ? 443 : port)).c_str(), AVIO_FLAG_READ_WRITE, &interrupt, &o);
+            av_dict_free(&o);
+            avio_closep(&c);
+            return result >= 0;
+        };
+        if (!reached(false) && reached(true)) throw Error("cannot open " + address + ": the server's certificate is not trusted (see Networking in the preferences)");
+    }
+    check(code, "cannot open " + address);
+}
 
 class NativeSource : public Connection {
     struct CloseInput { void operator()(AVFormatContext* p) const { avformat_close_input(&p); } };
@@ -209,7 +263,7 @@ public:
             options = webOptions(track.headers);
             const int connected = avio_open2(&web, path_.c_str(), AVIO_FLAG_READ, &interrupt, &options);
             av_dict_free(&options);
-            check(connected, "cannot open " + path_);
+            checkConnected(connected, path_, interrupt);
             connection_.reset(web);
             options = webOptions(track.headers);
             const std::string type = lower(option(web, "mime_type"));
@@ -217,6 +271,8 @@ public:
             else if ((type.find("ogg") != type.npos || type.find("opus") != type.npos) && avio_size(web) <= 0) tap_ = std::make_unique<Tap>(web);
             if (!(raw = avformat_alloc_context())) throw std::bad_alloc();
             raw->interrupt_callback = interrupt;
+            openPart = raw->io_open; // always the same
+            raw->io_open = openPartToo;
             raw->pb = tap_ ? tap_->to : connection_.get();
         }
         const int opened = avformat_open_input(&raw, web_ ? path_.c_str() : ("file:" + path_).c_str(), nullptr, &options); // frees raw if it fails
@@ -314,6 +370,8 @@ std::unique_ptr<Source> openNative(const Track& track) {
 }
 std::unique_ptr<Connection> connectTo(const Track& track, Stop stop) { return std::make_unique<NativeSource>(track, std::move(stop)); }
 
+void setNetwork(Network n) { std::lock_guard lock(networkMutex); network = std::move(n); }
+
 std::string playlistAt(const std::string& address, Stop stop) {
     struct Close { void operator()(AVIOContext* c) const { avio_closep(&c); } };
     av_log_set_level(AV_LOG_FATAL);
@@ -322,7 +380,7 @@ std::string playlistAt(const std::string& address, Stop stop) {
     const AVIOInterruptCB interrupt{asked, &stop};
     const int opened = avio_open2(&raw, address.c_str(), AVIO_FLAG_READ, &interrupt, &options);
     av_dict_free(&options);
-    check(opened, "cannot open " + address);
+    checkConnected(opened, address, interrupt);
     const std::unique_ptr<AVIOContext, Close> web(raw);
     const std::string type = lower(option(raw, "mime_type")), path = lower(address.substr(0, address.find_first_of("?#")));
     const auto says = [&](const char* s) { return type.find(s) != type.npos; };

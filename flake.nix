@@ -32,6 +32,7 @@
               pkgs.systemdLibs # dbus-1.pc refers to it
               pkgs.qt6.qtbase
               pkgs.python3
+              pkgs.openssl # certificates for a test
               pkgs.xwin
               llvmPackages.lld
               llvmPackages.llvm

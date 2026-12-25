@@ -6,6 +6,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -65,6 +66,13 @@ struct Track {
 uint32_t defaultMask(uint32_t channels);
 
 std::unique_ptr<Source> openNative(const Track& track); // FFmpeg
+
+// How to reach servers, from the next connection on. Not for what components do themselves.
+struct Network {
+    std::optional<std::string> proxy{}; // as "server:port", perhaps with "user:password@" before; empty: none. Not set: as the environment has it
+    bool checkCertificates = true;
+};
+void setNetwork(Network network); // thread-safe
 
 bool isStream(const std::string& path);  // an address on the web, not a file
 bool isAddress(const std::string& path); // that, or one that only a component understands
