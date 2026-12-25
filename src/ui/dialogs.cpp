@@ -4,6 +4,7 @@
 #include "playlist_view.h"
 #include "shortcuts.h"
 #include "steady.h"
+#include "tray.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -499,8 +500,20 @@ QWidget* PreferencesDialog::displayPage() {
     viewers->addItems({"Prefer current selection", "Prefer currently playing track"});
     viewers->setCurrentIndex(c_->settings().value("viewers_follow_playback", false).toBool());
     form->addRow("Artwork and properties", viewers);
+    auto *tray = new QCheckBox("Show an icon there"), *close = new QCheckBox("Closing the window leaves the player running there");
+    tray->setObjectName("tray");
+    close->setObjectName("close_to_tray");
+    tray->setChecked(Tray::wanted(c_->settings()));
+    close->setChecked(c_->settings().value("close_to_tray", false).toBool());
+    close->setEnabled(tray->isChecked());
+    connect(tray, &QCheckBox::toggled, close, &QWidget::setEnabled);
+    form->addRow("Notification area", tray);
+    form->addRow("", close);
+    if (!Tray::available()) form->addRow("", new QLabel("This desktop shows no such icons now, so closing the window ends the player."));
     layout->addLayout(form);
-    apply_.push_back([this, table, title, status, group, viewers] {
+    apply_.push_back([this, table, title, status, group, viewers, tray, close] {
+        c_->settings().setValue("tray", tray->isChecked());
+        c_->settings().setValue("close_to_tray", close->isChecked());
         c_->settings().setValue("playlist_group", group->text());
         c_->settings().setValue("viewers_follow_playback", viewers->currentIndex() == 1);
         std::vector<Column> columns;

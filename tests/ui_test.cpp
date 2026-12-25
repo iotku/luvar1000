@@ -8,6 +8,7 @@
 #include "ui/main_window.h"
 #include "ui/menus.h"
 #include "ui/mpris.h"
+#include "ui/tray.h"
 #include "ui/panels.h"
 #include "ui/file_dialogs.h"
 #include "ui/places.h"
@@ -34,6 +35,7 @@
 #include <QElapsedTimer>
 #include <QProcess>
 #include <QUrl>
+#include <QWindow>
 #include <QFileDialog>
 #include <QFile>
 #include <QJsonArray>
@@ -732,15 +734,20 @@ public slots:
 };
 
 // As a desktop sees and controls us, over a bus of our own
-static int mpris() {
-    QProcess daemon;
+static QString startBus(QProcess& daemon) { // empty if there is none here
     // Not each system has the usual settings where the daemon looks
     { std::ofstream(path("bus.conf")) << "<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/><allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>"; }
     daemon.start("dbus-daemon", {"--config-file=" + qt(path("bus.conf")), "--nofork", "--print-address"});
-    if (!daemon.waitForStarted()) return 77;
+    if (!daemon.waitForStarted()) return {};
     if (!daemon.waitForReadyRead()) std::fputs(daemon.readAllStandardError().constData(), stderr);
     const QString address = QString::fromUtf8(daemon.readLine()).trimmed();
     qputenv("DBUS_SESSION_BUS_ADDRESS", address.toUtf8());
+    return address;
+}
+static int mpris() {
+    QProcess daemon;
+    const QString address = startBus(daemon);
+    if (address.isEmpty()) return 77;
     {
         auto c = open();
         MainWindow w(c.get());
@@ -836,6 +843,139 @@ static int mpris() {
         ask("org.mpris.MediaPlayer2", "Quit");
         CHECK(until([&] { return !w.isVisible(); }));
         QDBusConnection::disconnectFromBus("desktop");
+    }
+    daemon.kill();
+    daemon.waitForFinished();
+    return 0;
+}
+
+// The part of the desktop that shows such icons, in a process of its own, as Qt waits for its answers
+class Watcher : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.kde.StatusNotifierWatcher")
+    Q_PROPERTY(bool IsStatusNotifierHostRegistered READ yes)
+    Q_PROPERTY(int ProtocolVersion READ zero)
+
+public:
+    bool yes() const { return true; }
+    int zero() const { return 0; }
+
+public slots:
+    void RegisterStatusNotifierItem(const QString& service) { std::puts(qPrintable(service)); std::fflush(stdout); }
+};
+static int trayWatcher() {
+    Watcher w;
+    auto bus = QDBusConnection::sessionBus();
+    if (!bus.registerObject("/StatusNotifierWatcher", &w, QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllProperties)) return 1;
+    if (!bus.registerService("org.kde.StatusNotifierWatcher")) return 1;
+    std::puts("ready");
+    std::fflush(stdout);
+    return QApplication::exec();
+}
+
+static int trayIcon(bool shown) { // shown: on a platform where Qt can show it, so also what the desktop gets
+    QProcess daemon, watcher;
+    const QString address = startBus(daemon);
+    if (address.isEmpty()) return 77;
+    const auto line = [&] { CHECK(until([&] { return watcher.canReadLine(); })); return QString::fromUtf8(watcher.readLine()).trimmed(); };
+    if (shown) {
+        watcher.start(QCoreApplication::applicationFilePath(), {"tray_watcher", "-"});
+        CHECK(line() == "ready");
+    }
+    {
+        auto c = open();
+        const auto w = std::make_unique<MainWindow>(c.get());
+        int ends = 0;
+        QObject::connect(w.get(), &MainWindow::finished, [&] { ++ends; });
+        w->show();
+        CHECK(!w->windowIcon().isNull() && !w->tray()->icon()->icon().isNull() && Tray::available() == shown);
+        const auto item = [&](const QString& name) -> QAction* { for (auto* a : w->tray()->menu()->actions()) if (a->text() == name) return a; return nullptr; };
+        c->addFiles({wav("a.wav", 30), wav("b.wav", 30)}, c->active(), 0);
+        CHECK(until([&] { return count(*c) == 2; }));
+        CHECK(w->tray()->icon()->toolTip() == APP_NAME);
+        item("Play")->trigger();
+        CHECK(c->state() == State::Playing && until([&] { return w->tray()->icon()->toolTip() == "a"; }));
+        item("Next")->trigger();
+        CHECK(until([&] { return w->tray()->icon()->toolTip() == "b"; }));
+        item("Pause")->trigger();
+        CHECK(c->state() == State::Paused && w->tray()->icon()->toolTip() == "b (paused)");
+        item("Pause")->trigger();
+
+        CHECK(until([&] { return w->windowHandle()->isExposed(); }));
+        w->showOrHide();
+        CHECK(!w->isVisible() && c->state() == State::Playing && !ends);
+        w->showOrHide();
+        CHECK(w->isVisible() && until([&] { return w->windowHandle()->isExposed(); }));
+
+        PreferencesDialog p(c.get(), w.get());
+        p.setAttribute(Qt::WA_DeleteOnClose, false);
+        QObject::connect(&p, &PreferencesDialog::displayChanged, [&] { emit c->styleChanged(); });
+        auto *tray = p.findChild<QCheckBox*>("tray"), *close = p.findChild<QCheckBox*>("close_to_tray");
+        CHECK(tray->isChecked() && !close->isChecked() && close->isEnabled());
+        const auto apply = [&] { p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click(); };
+        close->setChecked(true);
+        apply();
+        CHECK(Tray::wantedOnClose(c->settings()) && w->tray()->staysOnClose() == shown);
+        if (shown) {
+            const QString service = line();
+            auto desktop = QDBusConnection::connectToBus(address, "desktop");
+            const auto ask = [&](const QString& path, const QString& interface, const QString& method, const QVariantList& arguments) {
+                auto m = QDBusMessage::createMethodCall(service, path, interface, method);
+                m.setArguments(arguments);
+                QDBusPendingCall call = desktop.asyncCall(m);
+                CHECK(until([&] { return call.isFinished(); }));
+                if (call.isError()) std::fprintf(stderr, "%s: %s\n", qPrintable(method), qPrintable(call.error().message()));
+                CHECK(!call.isError());
+                return call.reply().arguments().value(0);
+            };
+            const QString kItem = "org.kde.StatusNotifierItem";
+            const auto get = [&](const QString& name) { return ask("/StatusNotifierItem", "org.freedesktop.DBus.Properties", "Get", {kItem, name}).value<QDBusVariant>().variant(); };
+            CHECK(get("Status") == "Active");
+            const auto click = [&](const QString& how) { ask("/StatusNotifierItem", kItem, how, {0, 0}); };
+            // Closed, it plays on, and a click brings it back
+            w->close();
+            CHECK(!w->isVisible() && c->state() == State::Playing && !ends);
+            click("Activate");
+            CHECK(until([&] { return w->isVisible() && w->windowHandle()->isExposed(); }));
+            click("Activate");
+            CHECK(until([&] { return !w->isVisible(); }));
+            click("SecondaryActivate");
+            CHECK(until([&] { return c->state() == State::Paused; }));
+            click("Activate");
+            CHECK(until([&] { return w->isVisible(); }));
+            // Without an icon there would be no way back
+            tray->setChecked(false);
+            CHECK(!close->isEnabled());
+            apply();
+            CHECK(!w->tray()->icon()->isVisible() && !w->tray()->staysOnClose());
+            tray->setChecked(true);
+            apply();
+            CHECK(w->tray()->staysOnClose());
+            line();
+            watcher.kill(); // nor once the desktop has none any more
+            watcher.waitForFinished();
+            CHECK(until([&] { return !w->tray()->staysOnClose(); }));
+            QDBusConnection::disconnectFromBus("desktop");
+        }
+
+        // A second start shows the first one, which gets its files
+        CHECK(!startElsewhere({}, {}));
+        auto* mpris = new Mpris(c.get(), w.get());
+        w->hide();
+        bool taken = false;
+        std::thread second([&, file = wav("c.wav", 1)] { taken = startElsewhere({file}, "token"); });
+        CHECK(until([&] { return w->isVisible() && count(*c) == 3; }));
+        second.join();
+        CHECK(taken && qgetenv("XDG_ACTIVATION_TOKEN") == "token");
+        qunsetenv("XDG_ACTIVATION_TOKEN");
+        delete mpris;
+
+        w->close();
+        CHECK(ends == 1 && !w->isVisible() && c->state() == State::Stopped);
+        w->show();
+        w->hide();
+        item("Exit")->trigger(); // also while hidden
+        CHECK(ends == 2);
     }
     daemon.kill();
     daemon.waitForFinished();
@@ -1916,6 +2056,9 @@ int main(int argc, char** argv) {
     else if (t == "panels") panels();
     else if (t == "quiet_decoder") quietDecoder();
     else if (t == "mpris") return mpris();
+    else if (t == "tray") return trayIcon(false);
+    else if (t == "tray_shown") return trayIcon(true); // needs a display, X11 or Wayland
+    else if (t == "tray_watcher") return trayWatcher();
     else if (t == "groups") { discs(); groups(); }
     else if (t == "components") componentPages();
     else if (t == "files") { files(); quitWhileMoving(); }

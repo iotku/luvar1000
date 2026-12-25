@@ -11,9 +11,9 @@
 
 #include <atomic>
 
-class QMainWindow;
-
 namespace lv::ui {
+
+class MainWindow;
 
 // The program
 class MprisRoot : public QDBusAbstractAdaptor {
@@ -28,7 +28,7 @@ class MprisRoot : public QDBusAbstractAdaptor {
     Q_PROPERTY(QStringList SupportedMimeTypes READ none CONSTANT)
 
 public:
-    MprisRoot(QObject* parent, QMainWindow* window) : QDBusAbstractAdaptor(parent), window_(window) {}
+    MprisRoot(QObject* parent, MainWindow* window) : QDBusAbstractAdaptor(parent), window_(window) {}
     bool yes() const { return true; }
     bool no() const { return false; }
     QString name() const { return APP_NAME; }
@@ -40,8 +40,26 @@ public slots:
     void Quit();
 
 private:
-    QMainWindow* window_;
+    MainWindow* window_;
 };
+
+// Ours: what a second start of the program asks the first one to do
+class RemoteStart : public QDBusAbstractAdaptor {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "io.github.iotku.player.Start")
+
+public:
+    RemoteStart(QObject* parent, Controller* controller, MainWindow* window) : QDBusAbstractAdaptor(parent), c_(controller), window_(window) {}
+
+public slots:
+    void Start(const QStringList& files, const QString& token); // token: with which Wayland lets a window come to the front
+
+private:
+    Controller* c_;
+    MainWindow* window_;
+};
+// True if the program runs already, and shows itself and adds these files instead of us.
+bool startElsewhere(const QStringList& files, const QString& token);
 
 // What it plays
 class MprisPlayer : public QDBusAbstractAdaptor {
@@ -118,7 +136,7 @@ class Mpris : public QObject {
     Q_OBJECT
 
 public:
-    Mpris(Controller* controller, QMainWindow* window); // nothing comes of it if there is no session bus
+    Mpris(Controller* controller, MainWindow* window); // nothing comes of it if there is no session bus
     ~Mpris() override;
 
 private:

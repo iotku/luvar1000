@@ -110,6 +110,10 @@ bypasses the desktop volume.
       one back. Add files... and Add folder... only add
 - [ ] The desktop's player widget shows title, artist, cover and position, and its buttons, seek bar and volume work;
       media keys work while another window has the focus. Also in the Flatpak
+- [ ] The icon in the notification area: a click hides the window and brings it back, a middle click pauses, its menu works
+- [ ] Preferences > Display > "Closing the window leaves the player running there": music plays on, and File > Exit ends it
+- [ ] Starting the player from the menu while it runs brings its window to the front, also when that was hidden
+- [ ] The icon in the Flatpak, too
 - [ ] View > Layout > Quick setup opens with your present layout selected and changes nothing by itself
 - [ ] Tracks added from Navidrome: no "CD1" after the album unless there are several discs
 - [ ] View > Layout: Quick setup, then layout editing mode; right-click to replace, add and remove things

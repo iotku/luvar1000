@@ -8,8 +8,10 @@
 #include "playlist_view.h"
 #include "shortcuts.h"
 #include "spectrum.h"
+#include "tray.h"
 
 #include <QActionGroup>
+#include <QApplication>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QFileDialog>
@@ -31,6 +33,7 @@
 #include <QToolButton>
 #include <QToolTip>
 #include <QVBoxLayout>
+#include <QWindow>
 
 #include <cmath>
 #include <set>
@@ -137,6 +140,7 @@ MainWindow::MainWindow(Controller* controller)
     : c_(controller), layout_(new LayoutView(controller)), hidden_(new TrackView(controller, true, this)),
       menus_(new QMenuBar), seek_(new Slider(false, 200, 60)), volume_(new Slider(true, 110, 50)), order_(new QComboBox), status_(new QLabel), decoder_(new QToolButton), output_(new QToolButton) {
     setWindowTitle(APP_NAME);
+    setWindowIcon(QIcon(":/icon.png"));
     resize(1100, 680);
     makeMenus();
     makeToolbar();
@@ -187,16 +191,47 @@ MainWindow::MainWindow(Controller* controller)
     showTitle();
     showPosition();
     playlist()->setFocus();
+    tray_ = new Tray(c_, this);
 }
 
-void MainWindow::closeEvent(QCloseEvent* e) {
+void MainWindow::save() {
     auto& s = c_->settings();
     s.setValue("window/geometry", saveGeometry());
     s.setValue("window/toolbars", saveState(2));
     s.setValue("layout", writeLayout(layout_->layout()));
+}
+void MainWindow::finish() {
     c_->stop();
     c_->save();
+    emit finished();
+}
+void MainWindow::closeEvent(QCloseEvent* e) {
+    save();
+    if (!quitting_ && !qApp->isSavingSession() && tray_->staysOnClose()) {
+        c_->save();
+        e->ignore();
+        hide();
+        return;
+    }
+    finish();
     QMainWindow::closeEvent(e);
+}
+void MainWindow::quit() {
+    quitting_ = true;
+    if (isVisible()) close();
+    else finish(); // was saved when it was hidden
+}
+void MainWindow::present() {
+    if (isMinimized()) setWindowState(windowState() & ~Qt::WindowMinimized);
+    show();
+    raise();
+    activateWindow();
+}
+void MainWindow::showOrHide() {
+    // Under Wayland a window does not know that it is minimized, only that nobody sees it
+    const bool seen = isVisible() && !isMinimized() && windowHandle()->isExposed();
+    if (isVisible()) { save(); hide(); }
+    if (!seen) present();
 }
 
 void MainWindow::drawIcons() {
@@ -255,7 +290,7 @@ void MainWindow::makeMenus() {
     file->addSeparator();
     add(file, "&Preferences", "Ctrl+P", [this] { showPreferences(); });
     file->addSeparator();
-    add(file, "E&xit", "", &QWidget::close);
+    add(file, "E&xit", "", &MainWindow::quit);
 
     QMenu* edit = menus_->addMenu("&Edit");
     undo_ = add(edit, "&Undo", "Ctrl+Z", [this, active] { if (c_->lists().undo(active())) c_->edited(); });

@@ -172,6 +172,15 @@ A right-click on tracks offers both; the album list only converting and ReplayGa
 
 Name patterns are described in [converter.md](converter.md). Closing the progress window cancels.
 
+## Notification area and quitting
+
+- An icon there has playback, *Preferences* and *Exit* in its menu. A click shows or hides the window, a middle click
+  pauses. *Preferences > Display* turns it off.
+- With *Closing the window leaves the player running there*, off at first, the window's close button only hides it.
+  *File > Exit* always ends the program. So does closing where the desktop shows no such icons, such as GNOME without an extension.
+- There is no option to hide it when it is minimized: under Wayland a program is not told of that.
+- Starting the program while it runs shows the window of the first, and adds files given to it to the active playlist.
+
 ## ReplayGain
 
 A right-click on tracks > *ReplayGain* measures how loud they are, one by one, as a single album, or as the albums
@@ -194,8 +203,7 @@ menus, button order, default columns, window title and status bar. The entries i
 most shortcuts are **not** confirmed yet.
 
 Missing: some visualisations, some preferences pages, shortcuts that work while
-another program has the focus, `.fpl` playlists, the system tray and
-desktop media controls.
+another program has the focus, and `.fpl` playlists.
 
 ## Structure
 

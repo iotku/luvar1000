@@ -14,10 +14,10 @@ class QToolButton;
 
 namespace lv::ui {
 
-class PreferencesDialog;
-
 class LayoutView;
+class PreferencesDialog;
 class TrackView;
+class Tray;
 
 // Of the volume slider, from 0 to 1000
 double toDecibels(int volume);
@@ -31,7 +31,15 @@ public:
     ~MainWindow() override;
     TrackView* playlist() const; // the playlist view that menus act on; a hidden one if the layout has none
     LayoutView* layout() const { return layout_; }
+    Tray* tray() const { return tray_; }
     void showQuickSetup();
+    void showPreferences(const QString& page = {});
+    void present();    // shows it, and brings it to the front
+    void showOrHide();
+    void quit();       // also if closing the window would not
+
+signals:
+    void finished(); // the program should end
 
 protected:
     void closeEvent(QCloseEvent* e) override;
@@ -47,7 +55,8 @@ private:
     void exportLayout();
     void showTitle();
     void showPosition();
-    void showPreferences(const QString& page = {});
+    void save();
+    void finish();
     void showOutputFailure(const QString& why);
     void showConsole();
     void sortBy(const std::string& format);
@@ -56,6 +65,8 @@ private:
     Controller* c_;
     LayoutView* layout_;
     TrackView* hidden_;
+    Tray* tray_ = nullptr;
+    bool quitting_ = false;
     QPointer<QMessageBox> failure_; // of the output
     QMenuBar* menus_;
     QSlider *seek_, *volume_;

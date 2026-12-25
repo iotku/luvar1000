@@ -4,6 +4,7 @@
 
 #include <QCoreApplication>
 #include <QDBusConnection>
+#include <QDBusConnectionInterface>
 #include <QDBusMessage>
 #include <QDir>
 #include <QGuiApplication>
@@ -17,12 +18,22 @@ namespace lv::ui {
 constexpr char kPath[] = "/org/mpris/MediaPlayer2";
 
 QString MprisRoot::entry() const { return QGuiApplication::desktopFileName(); }
-void MprisRoot::Raise() {
-    if (window_->isMinimized()) window_->showNormal();
-    window_->raise();
-    window_->activateWindow();
+void MprisRoot::Raise() { window_->present(); }
+void MprisRoot::Quit() { QMetaObject::invokeMethod(window_, &MainWindow::quit, Qt::QueuedConnection); } // after the answer
+
+void RemoteStart::Start(const QStringList& files, const QString& token) {
+    if (!token.isEmpty()) qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8()); // where Qt looks for it
+    window_->present();
+    if (!files.isEmpty()) c_->addFiles(files, c_->active(), SIZE_MAX);
 }
-void MprisRoot::Quit() { QMetaObject::invokeMethod(window_, &QWidget::close, Qt::QueuedConnection); } // after the answer
+bool startElsewhere(const QStringList& files, const QString& token) {
+    auto bus = QDBusConnection::sessionBus();
+    const QString name = QString("org.mpris.MediaPlayer2.") + APP_NAME;
+    if (!bus.isConnected() || !bus.interface()->isServiceRegistered(name)) return false;
+    auto m = QDBusMessage::createMethodCall(name, kPath, "io.github.iotku.player.Start", "Start");
+    m << files << token;
+    return bus.call(m, QDBus::Block, 5000).type() == QDBusMessage::ReplyMessage; // if it hangs, or is an older version, start as usual
+}
 
 static QString coverFolder() {
     const QString base = QStandardPaths::writableLocation(QStandardPaths::CacheLocation); // which the desktop can read, also if we are in a Flatpak
@@ -145,11 +156,12 @@ void MprisPlayer::findCover() {
     });
 }
 
-Mpris::Mpris(Controller* controller, QMainWindow* window) : QObject(window) {
+Mpris::Mpris(Controller* controller, MainWindow* window) : QObject(window) {
     auto bus = QDBusConnection::sessionBus();
     if (!bus.isConnected()) return;
     new MprisRoot(this, window);
     new MprisPlayer(this, controller);
+    new RemoteStart(this, controller, window);
     if (!bus.registerObject(kPath, this)) return;
     name_ = QString("org.mpris.MediaPlayer2.") + APP_NAME;
     if (!bus.registerService(name_)) bus.registerService(name_ += ".instance" + QString::number(QCoreApplication::applicationPid())); // we run twice
