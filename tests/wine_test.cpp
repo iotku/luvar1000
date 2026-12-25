@@ -120,6 +120,88 @@ static void decoding(WorkerClient& c, const std::string& dll) {
     std::filesystem::remove_all(root);
 }
 
+// A page of preferences inside a window of the player: pictures come, and what the user does goes back
+static void mirroring(const WorkerOptions& opt, const std::string& dll) {
+    using I = PageInput;
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::vector<uint32_t> shown;
+    uint32_t width = 0, height = 0, pictures = 0;
+    std::vector<PageChoices> choices;
+    std::string copied;
+    PageCallbacks calls;
+    calls.picture = [&](PagePicture p) {
+        std::lock_guard lock(mutex);
+        if (p.width != width || p.height != height) { width = p.width; height = p.height; shown.assign(size_t(width) * height, 0); CHECK(p.w == width && p.h == height); }
+        for (uint32_t y = 0; y < p.h; ++y) std::memcpy(&shown[size_t(p.y + y) * width + p.x], p.pixels.data() + size_t(y) * p.w * 4, size_t(p.w) * 4);
+        ++pictures;
+        changed.notify_all();
+    };
+    calls.choices = [&](PageChoices c) { std::lock_guard lock(mutex); choices.push_back(std::move(c)); changed.notify_all(); };
+    calls.copied = [&](std::string s) { std::lock_guard lock(mutex); copied = std::move(s); changed.notify_all(); };
+    WorkerClient w(opt, {}, {}, calls);
+    const auto pages = w.listSettings(dll);
+    const uint32_t page = uint32_t(std::find(pages.begin(), pages.end(), SettingsPage{"Tools", "Fixture controls"}) - pages.begin());
+    CHECK(page < pages.size());
+    const auto wait = [&](auto done) { std::unique_lock lock(mutex); return changed.wait_for(lock, 20s, done); };
+    const auto region = [&](uint32_t y) { std::vector<uint32_t> r; std::lock_guard lock(mutex); for (uint32_t row = y; row < y + 20; ++row) r.insert(r.end(), shown.begin() + long(row * width + 10), shown.begin() + long(row * width + 60)); return r; };
+    const auto settled = [&] { for (uint32_t n = 0, last = UINT32_MAX; n < 40; ++n) { { std::lock_guard lock(mutex); if (pictures == last) return; last = pictures; } std::this_thread::sleep_for(300ms); } };
+    const auto send = [&](uint32_t kind, int x, int y, uint32_t held = 0, int code = 0, const std::string& text = "") { I i; i.kind = kind; i.x = x; i.y = y; i.held = held; i.code = code; i.text = text; w.pageInput(i); };
+    const auto click = [&](int x, int y) { send(I::Move, x, y); send(I::Press, x, y, I::Left, I::Left); send(I::Release, x, y, 0, I::Left); };
+    const auto controls = [&] {
+        for (auto& [name, value] : w.openInput(dll, toWinePath("/tmp/luvar-mirror.lvt")).tech) if (name == "controls") return value;
+        return std::string();
+    };
+    writeTestFile("/tmp/luvar-mirror.lvt", 10, 1);
+
+    const auto least = w.showPage(dll, page, 400, 250);
+    CHECK(least.first >= 300 && least.first < 330 && least.second >= 200);
+    CHECK(wait([&] { return width == 400 && height == 250; }));
+    CHECK((shown[size_t(240) * 400 + 390] & 0xFFFFFF) == 0x0AC81E); // its own background, to the edge
+    CHECK(std::system("test -z \"$(xdotool search --onlyvisible --name . 2>/dev/null)\"") == 0); // nothing on the desktop
+    settled();
+    const auto unchecked = region(10);
+    click(20, 20);
+    settled();
+    CHECK(region(10) != unchecked);
+    click(50, 50);
+    send(I::Text, 0, 0, 0, 0, "h\xC3\xA4llox");
+    send(I::KeyDown, 0, 0, 0, 0x08); // backspace
+    send(I::KeyUp, 0, 0, 0, 0x08);
+    click(50, 80);
+    CHECK(wait([&] { return choices.size() == 1; }));
+    CHECK(choices[0].names == (std::vector<std::string>{"One", "Two", "Three"}) && choices[0].current == 0 && choices[0].x == 10 && choices[0].page == page);
+    send(I::Choose, 0, 0, 0, 2);
+    send(I::KeyDown, 0, 0, 0, 0x09); // tab, to the slider
+    send(I::KeyUp, 0, 0, 0, 0x09);
+    for (int i = 0; i < 3; ++i) { send(I::KeyDown, 0, 0, 0, 0x27); send(I::KeyUp, 0, 0, 0, 0x27); }
+    settled();
+    w.applyPages();
+    if (controls() != "1|h\xC3\xA4llo|2|3") std::fprintf(stderr, "applied: %s\n", controls().c_str());
+    CHECK(controls() == "1|h\xC3\xA4llo|2|3");
+    // Dragging, which the control follows in a loop of its own
+    send(I::Press, 20, 115, I::Left, I::Left);
+    send(I::Release, 20, 115, 0, I::Left);
+    settled();
+    w.applyPages();
+    CHECK(controls() == "1|h\xC3\xA4llo|2|0" || controls() == "1|h\xC3\xA4llo|2|1");
+    // Other pages, and back: what was typed is still there
+    w.resetPage();
+    w.showPage(dll, 0, 200, 100);
+    w.showPage(dll, page, 100, 100);
+    CHECK(wait([&] { return width == least.first; }));
+    click(50, 50);
+    send(I::KeyDown, 0, 0, I::Control, 'A');
+    send(I::KeyUp, 0, 0, I::Control, 'A');
+    send(I::KeyDown, 0, 0, 0, 0x23); // to the end, and back while selecting
+    send(I::KeyDown, 0, 0, I::Shift, 0x24);
+    settled();
+    send(I::KeyDown, 0, 0, I::Control, 'C');
+    CHECK(wait([&] { return !copied.empty(); }));
+    CHECK(copied == "reset");
+    std::filesystem::remove("/tmp/luvar-mirror.lvt");
+}
+
 // A component's library in its window. We are the player.
 static void viewing(const WorkerOptions& opt, const std::string& dll) {
     using Kind = PlayerCommand;
@@ -279,6 +361,9 @@ int main(int argc, char** argv) {
     decoding(c, dll);
     pass("decoder: tags, subsongs, seeking and samples are exact");
 
+    mirroring(opt, dll);
+    if (std::getenv("LUVAR_ONLY_MIRROR")) return 0;
+    pass("a page of preferences is mirrored, used and applied without a window on the desktop");
     viewing(opt, dll);
     pass("library in a window: playlists, playing, questions, work in the background");
 
@@ -313,7 +398,7 @@ int main(int argc, char** argv) {
         const auto page = [&](const SettingsPage& p) { return uint32_t(std::find(pages.begin(), pages.end(), p) - pages.begin()); };
         const uint32_t above = page({"Playback", "Decoding", "Fixture page"}), below = page({"Playback", "Decoding", "Fixture page", "Fixture below"});
         const auto seen = [&](WorkerClient& w) { for (auto& [name, value] : w.openInput(dll, toWinePath(file)).tech) if (name == "below") return value; return std::string(); };
-        CHECK(pages.size() == 3 && above < 2 && below < 2 && pages[2] == (SettingsPage{"Advanced", "Decoding", "Fixture: Check"}));
+        CHECK(pages.size() == 4 && above < 3 && below < 3 && pages[3] == (SettingsPage{"Advanced", "Decoding", "Fixture: Check"}));
         CHECK(settings(first) == "0 0 1" && settings(other) == "0 0 1");
         CHECK(first.openSettings(dll, "Fixture", above) && settings(first) == "7 9 0" && seen(first) == "0");
         CHECK(!first.openSettings(dll, "Fixture", below) && settings(first) == "7 9 0" && seen(first) == "1"); // cancelled, with the other page in sight

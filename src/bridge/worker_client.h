@@ -71,6 +71,12 @@ using SettingsPage = std::vector<std::string>;
 // folder: how addresses begin that listFolder() takes, such as "scheme://"; empty if that is not known
 struct ViewerList { std::vector<std::string> names; std::string folder; };
 
+struct PageCallbacks { // in a thread of the client
+    std::function<void(PagePicture)> picture;
+    std::function<void(PageChoices)> choices;
+    std::function<void(std::string)> copied; // for the clipboard
+};
+
 struct WorkerOptions {
     std::vector<std::string> command; // e.g. {"wine", "/path/luvar-worker64.exe"}
     std::string workingDir;
@@ -86,7 +92,7 @@ public:
     using PresetCallback = std::function<void(uint32_t stage, const Bytes& preset)>;
     using CommandCallback = std::function<void(PlayerCommand command)>; // of a component to the player; in a thread of the client
 
-    explicit WorkerClient(WorkerOptions options, PresetCallback onPresetChanged = {}, CommandCallback onCommand = {});
+    explicit WorkerClient(WorkerOptions options, PresetCallback onPresetChanged = {}, CommandCallback onCommand = {}, PageCallbacks pages = {});
     ~WorkerClient() override;
     WorkerClient(const WorkerClient&) = delete;
     WorkerClient& operator=(const WorkerClient&) = delete;
@@ -104,6 +110,12 @@ public:
     // Preferences of a component. Workers that already run do not see changes.
     std::vector<SettingsPage> listSettings(const std::string& component);
     bool openSettings(const std::string& component, const std::string& title, uint32_t page = 0); // starts at that page, and blocks until the user closes the window; whether something changed
+
+    // The same pages, for a window of ours. Those shown before keep what was changed there until it is applied.
+    std::pair<uint32_t, uint32_t> showPage(const std::string& component, uint32_t page, uint32_t width, uint32_t height); // the least size that it needs
+    void pageInput(const PageInput& input); // does not wait for the worker
+    bool applyPages();                      // may ask the user something, so may take long; whether something changed
+    void resetPage();                       // the one shown
 
     // Windows in which a component shows a library of its own.
     ViewerList listViewers(const std::string& component);
@@ -145,6 +157,7 @@ private:
     WorkerOptions opt_;
     PresetCallback onPreset_;
     CommandCallback onCommand_;
+    PageCallbacks pages_;
     pid_t pid_ = -1;
     int in_ = -1, out_ = -1;
     std::string ident_;

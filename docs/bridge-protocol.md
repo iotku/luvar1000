@@ -1,4 +1,4 @@
-# Bridge protocol, version 6
+# Bridge protocol, version 7
 
 Framed messages over the worker's stdin (requests) and stdout (replies, events).
 stderr is free-form diagnostics. The single source of truth for constants is
@@ -7,7 +7,8 @@ stderr is free-form diagnostics. The single source of truth for constants is
 Version 1 is the protocol of the MIT-licensed `foobar-dsp-host`, from which the
 worker is derived. Later versions are not compatible with it. Version 3 added decoding,
 version 4 the settings of components, version 5 windows that show a library,
-version 6 the places of preferences pages.
+version 6 the places of preferences pages,
+version 7 pages inside the player's own window.
 
 ## Frame
 
@@ -45,6 +46,10 @@ payload gets an `Error` reply and the stream carries on.
 | OpenSettings | string component, string window title, u32 page to start with | SettingsClosed: u32 1 if something changed, once the window closes |
 | RaiseWindow | stage, u32 page of OpenSettings to turn to, or 0xFFFFFFFF | Ok. Brings the window of that stage's Configure, or of OpenSettings or OpenViewer (stage 0), to the front; Error if there is none |
 | CloseWindow | u32 stage | Ok. Asks the same window to close |
+| ShowPage | string component, u32 page, u32 width, u32 height | PageShown: u32 width, u32 height that it needs at least. Pictures of the page follow until another one is shown or it is hidden |
+| PageInput | u32 kind, i32 x, y, u32 what is held, i32 code, string text (see `PageInput` in protocol.h) | none |
+| ApplyPages | | SettingsClosed: u32 1 if something changed. Applies all pages shown so far |
+| ResetPage | | Ok. Sets the page shown to its defaults, not applied yet |
 | ListViewers | string component | ViewerList: u32 n, n × string name of a library it can show, string how addresses begin that ListFolder takes (empty if unknown) |
 | OpenViewer | string component, string name, string window title | Ok, once the window closes |
 | SetPlayer | the player's state, below | – |
@@ -80,6 +85,9 @@ frames than asked for.
 |---|---|
 | PresetChanged | u32 stage, blob. Sent while a dialog is open and the user changes something |
 | Command | what a component wants the player to do, below |
+| Picture | u32 page, u32 width, u32 height of the page, u32 x, y, w, h of the part that follows, its pixels as BGRX. The first one after ShowPage is the whole page |
+| Choices | u32 page, i32 x, y, width, current, u32 count, count strings: a drop-down list was opened. The player answers with PageInput Choose, -1 for none |
+| Copied | string text that the page put on the clipboard |
 
 ## Playlists and playback
 

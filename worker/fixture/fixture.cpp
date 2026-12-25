@@ -185,6 +185,43 @@ struct PageBelow : preferences_page_v3 {
 };
 preferences_page_factory_t<PageBelow> g_pageBelow;
 
+// Has one of each common control. Applying writes down what they hold
+pfc::string8 g_controls = "nothing";
+struct PageControls : preferences_page_v3 {
+    struct Instance : preferences_page_instance {
+        HWND window, check, edit, list, slider;
+        HWND add(const wchar_t* kind, const wchar_t* text, DWORD style, int y, int height) { return CreateWindowExW(0, kind, text, WS_CHILD | WS_VISIBLE | WS_TABSTOP | style, 10, y, 200, height, window, nullptr, nullptr, nullptr); }
+        explicit Instance(HWND parent) : window(CreateWindowExW(0, L"FixtureControls", L"", WS_CHILD | WS_VISIBLE, 0, 0, 300, 200, parent, nullptr, nullptr, nullptr)) {
+            check = add(L"BUTTON", L"Check", BS_AUTOCHECKBOX, 10, 20);
+            edit = add(L"EDIT", L"", ES_AUTOHSCROLL, 40, 20);
+            list = add(L"COMBOBOX", L"", CBS_DROPDOWNLIST, 70, 200);
+            for (auto* s : {L"One", L"Two", L"Three"}) SendMessageW(list, CB_ADDSTRING, 0, LPARAM(s));
+            SendMessageW(list, CB_SETCURSEL, 0, 0);
+            slider = add(TRACKBAR_CLASSW, L"", 0, 100, 30);
+        }
+        t_uint32 get_state() override { return preferences_state::changed; }
+        fb2k::hwnd_t get_wnd() override { return window; }
+        void apply() override {
+            wchar_t text[100] = {};
+            GetWindowTextW(edit, text, 100);
+            g_controls = pfc::format(SendMessageW(check, BM_GETCHECK, 0, 0) ? 1 : 0, "|", pfc::stringcvt::string_utf8_from_wide(text).get_ptr(), "|", int(SendMessageW(list, CB_GETCURSEL, 0, 0)), "|", int(SendMessageW(slider, TBM_GETPOS, 0, 0)));
+        }
+        void reset() override { SetWindowTextW(edit, L"reset"); }
+    };
+    const char* get_name() override { return "Fixture controls"; }
+    GUID get_guid() override { return id(116); }
+    GUID get_parent_guid() override { return guid_tools; }
+    preferences_page_instance::ptr instantiate(fb2k::hwnd_t parent, preferences_page_callback::ptr) override {
+        WNDCLASSW c = {};
+        c.lpfnWndProc = DefWindowProcW;
+        c.lpszClassName = L"FixtureControls";
+        c.hbrBackground = CreateSolidBrush(RGB(10, 200, 30));
+        RegisterClassW(&c);
+        return new service_impl_t<Instance>(HWND(parent));
+    }
+};
+preferences_page_factory_t<PageControls> g_pageControls;
+
 // "LVT1", then u32 rate, channels, frames, subsongs, then s32 interleaved samples per subsong.
 class Decoder : public input_stubs {
     file::ptr file_;
@@ -248,6 +285,7 @@ public:
         replaygain_info g = replaygain_info_invalid;
         g.m_track_gain = -6.5f;
         info.set_replaygain(g);
+        info.info_set("controls", g_controls);
         info.info_set_int("below", g_belowSeen);
         info.info_set("settings", pfc::format(g_setting.get(), " ", g_older.get_value(), " ", g_advanced.get() ? 1 : 0));
         checkPlayer(info);

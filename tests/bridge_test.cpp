@@ -47,6 +47,19 @@ static void codec() {
     // frames * channels must not wrap.
     Writer wrap; wrap.u32(1); wrap.u32(48000); wrap.u32(32); wrap.u32(0); wrap.u32(0x08000001); wrap.f64(0);
     CHECK_THROWS([&] { Reader t(wrap.data); t.chunks(); }(), ProtocolError);
+    // A picture never says that it is where the page is not
+    const auto fits = [](PagePicture p) {
+        Writer out;
+        put(out, p);
+        Reader t(out.data);
+        try { get(t, p); return true; } catch (const ProtocolError&) { return false; }
+    };
+    CHECK(fits({0, 10, 10, 8, 9, 2, 1, Bytes(8)}));
+    CHECK(!fits({0, 10, 10, 9, 9, 2, 1, Bytes(8)}));
+    CHECK(!fits({0, 10, 10, 0, 10, 2, 1, Bytes(8)}));
+    CHECK(!fits({0, 10, 10, 0xFFFFFFFF, 0, 2, 1, Bytes(8)}));
+    CHECK(!fits({0, 10, 10, 0, 0, 2, 1, Bytes(7)}));
+    CHECK(!fits({0, kMaxPage + 1, 10, 0, 0, 2, 1, Bytes(8)}));
 }
 
 static void roundTrip() {

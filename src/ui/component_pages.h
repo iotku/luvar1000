@@ -2,11 +2,19 @@
 #pragma once
 #include "controller.h"
 
+#include <QImage>
+#include <QTimer>
 #include <QWidget>
+
+#include <map>
+#include <memory>
+#include <optional>
 
 class QComboBox;
 class QLabel;
 class QPushButton;
+class QScrollArea;
+class QThreadPool;
 class QTreeWidget;
 
 namespace lv::ui {
@@ -26,21 +34,84 @@ private:
 };
 
 // Changes are heard at once; revert() takes them back.
-// A page of a component's preferences. It is a window of Wine, so it cannot be inside ours
+// Shows pictures of a page and tells what the user does there
+class PageView : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit PageView(QWidget* parent = nullptr);
+    void clear();
+    void draw(const bridge::PagePicture& picture);
+    void choose(const bridge::PageChoices& choices); // shows them as a menu
+    const QImage& picture() const { return picture_; }
+
+signals:
+    void input(const bridge::PageInput& input);
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+    void mousePressEvent(QMouseEvent* e) override { button(e, bridge::PageInput::Press); }
+    void mouseReleaseEvent(QMouseEvent* e) override { button(e, bridge::PageInput::Release); }
+    void mouseDoubleClickEvent(QMouseEvent* e) override { button(e, bridge::PageInput::DoubleClick); }
+    void mouseMoveEvent(QMouseEvent* e) override;
+    void wheelEvent(QWheelEvent* e) override;
+    void keyPressEvent(QKeyEvent* e) override { key(e, true); }
+    void keyReleaseEvent(QKeyEvent* e) override { key(e, false); }
+    void inputMethodEvent(QInputMethodEvent* e) override;
+    void focusInEvent(QFocusEvent* e) override;
+    void focusOutEvent(QFocusEvent* e) override;
+    bool focusNextPrevChild(bool) override { return false; } // Tab is for the page
+    bool event(QEvent* e) override;
+
+private:
+    void button(QMouseEvent* e, uint32_t kind);
+    void key(QKeyEvent* e, bool down);
+    void sendMove();
+    void sendText(const QString& text);
+    QImage picture_;
+    std::optional<bridge::PageInput> move_; // not sent yet, as there are more than are of use
+    QTimer moves_;
+};
+
+// Pages of components' preferences. They are drawn by a worker, which runs from the first look at one
+// until the preferences are closed. What cannot be used this way can be opened in the component's own window.
 class ComponentPage : public QWidget {
     Q_OBJECT
 
 public:
     explicit ComponentPage(Controller* controller, QWidget* parent = nullptr);
-    void show(const QString& component, const QString& name, uint32_t page);
-    void open() { c_->openComponentSettings(component_, page_); }
+    ~ComponentPage() override;
+    void show(const QString& component, uint32_t page);
+    void apply(); // all pages that were shown
+
+protected:
+    void showEvent(QShowEvent*) override;
+    void hideEvent(QHideEvent*) override;
+    void resizeEvent(QResizeEvent*) override;
 
 private:
+    struct Session {
+        Controller::HostRef host; // null while it starts
+        std::shared_ptr<QThreadPool> work; // one thing after the other, as the worker may take its time
+        QString problem;
+        bool applied = false;
+    };
+    using Sessions = std::map<QString, std::shared_ptr<Session>>;
+    void present();
+    void say(const QString& text); // instead of the page
+    void send(const bridge::PageInput& input);
+    void close(Sessions::iterator session);
+    std::shared_ptr<Session> current() const; // null if it is not usable
     Controller* c_;
     QString component_;
     uint32_t page_ = 0;
+    Sessions sessions_; // by component
     QLabel* text_;
-    QPushButton* open_;
+    QScrollArea* area_;
+    PageView* view_;
+    QPushButton *reset_, *open_, *again_;
+    QTimer resized_, watch_;
+    bool window_ = false; // it is open in the component's own
 };
 
 // The windows that show a library: ours, and those of components.

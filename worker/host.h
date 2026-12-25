@@ -56,6 +56,21 @@ struct Settings {
 
 void showSettingsTab(size_t tab); // in the open window
 
+// One of these pages, inside a window
+struct SettingsTab {
+    HWND window = nullptr;
+    SIZE room = {}; // that it needs
+    std::function<void()> apply, reset, close;
+};
+SettingsTab makeSettingsTab(const Settings& settings, size_t tab, HWND parent);
+
+// Pages that the player shows in its window, as pictures. mirror.cpp
+SIZE showMirror(const Settings& settings, size_t tab, SIZE size); // the least size it needs
+void mirrorInput(const lv::bridge::PageInput& input);
+void applyMirror();
+void resetMirror();
+void sendEvent(lv::bridge::Msg type, const lv::bridge::Bytes& payload); // main.cpp
+
 // Windows in which a component shows a library of its own. viewer.cpp
 struct Viewers {
     std::vector<ui_element::ptr> panels;       // for the player's window; here they get one of their own

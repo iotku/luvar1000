@@ -89,7 +89,7 @@ if(AUDIO)
   option(UI "Build the graphical interface (needs Qt 6.4)" ON)
   if(UI)
     find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets)
-    add_library(ui STATIC src/ui/controller.cpp src/ui/component_windows.cpp src/ui/playlist_view.cpp src/ui/dialogs.cpp src/ui/album_list.cpp
+    add_library(ui STATIC src/ui/controller.cpp src/ui/component_windows.cpp src/ui/component_view.cpp src/ui/playlist_view.cpp src/ui/dialogs.cpp src/ui/album_list.cpp
                           src/ui/panels.cpp src/ui/covers.cpp src/ui/spectrum.cpp src/ui/visualisation.cpp src/ui/component_pages.cpp
                           src/ui/file_dialogs.cpp src/ui/menus.cpp src/ui/shortcuts.cpp src/ui/layout.cpp src/ui/main_window.cpp
                           src/ui/places.cpp)

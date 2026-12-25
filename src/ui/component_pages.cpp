@@ -79,28 +79,6 @@ void ComponentsPage::reload() {
                                    : "Windows components run under Wine, in processes of their own. If one crashes, the player goes on.");
 }
 
-// Pages of components
-
-ComponentPage::ComponentPage(Controller* controller, QWidget* parent) : QWidget(parent), c_(controller), text_(new QLabel), open_(new QPushButton) {
-    text_->setTextFormat(Qt::PlainText);
-    text_->setWordWrap(true);
-    open_->setObjectName("open_page");
-    auto* row = new QHBoxLayout;
-    row->addWidget(open_);
-    row->addStretch();
-    auto* layout = new QVBoxLayout(this);
-    layout->addWidget(text_);
-    layout->addLayout(row);
-    layout->addStretch();
-    connect(open_, &QPushButton::clicked, this, &ComponentPage::open);
-}
-void ComponentPage::show(const QString& component, const QString& name, uint32_t page) {
-    component_ = component;
-    page_ = page;
-    text_->setText(QString("%1 is a page of %2. It opens in a window of its own, as Windows components run under Wine.").arg(name, component));
-    open_->setText("Open " + QString(name).replace("&", "&&") + "...");
-}
-
 // Library viewers
 
 LibraryViewersPage::LibraryViewersPage(Controller* controller, QWidget* parent)

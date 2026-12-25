@@ -17,7 +17,7 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 6;
+constexpr uint32_t kVersion = 7;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
@@ -27,8 +27,9 @@ enum class Msg : uint32_t {
     ListInputs = 20, OpenInput, ReadInput, SeekInput, CloseInput,
     ListSettings = 30, OpenSettings, RaiseWindow,
     ListViewers = 40, OpenViewer, SetPlayer, Plays, CloseWindow, Listens, Listen, ListFolder,
-    Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed, ViewerList, FolderList,
-    PresetChanged = 200, Command,
+    ShowPage = 60, PageInput, ApplyPages, ResetPage,
+    Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed, ViewerList, FolderList, PageShown,
+    PresetChanged = 200, Command, Picture, Choices, Copied,
 };
 
 enum ProcessFlags : uint32_t { kEndOfTrack = 1, kFlush = 2 };
@@ -115,6 +116,37 @@ private:
     const uint8_t* p_;
     size_t left_;
 };
+
+// A page of preferences that the player shows in its own window. The worker draws it where nobody sees
+// it and sends pictures of it; what the user does to them comes back. Points are pixels of the page.
+struct PageInput {
+    enum Kind : uint32_t { Move, Press, Release, DoubleClick, Wheel, KeyDown, KeyUp, Text, Focus, Blur, Size, Hide, Choose };
+    enum Held : uint32_t { Left = 1, Right = 2, Shift = 4, Control = 8, Middle = 16, Alt = 32 }; // the first five as in Windows
+    uint32_t kind = Move;
+    int32_t x = 0, y = 0; // Size: width and height
+    uint32_t held = 0;
+    int32_t code = 0;     // the button (one of Held), how far the wheel went (120 a step), the key as Windows numbers them, or which choice (-1: none)
+    std::string text;
+};
+inline void put(Writer& w, const PageInput& i) { w.u32(i.kind); w.u32(uint32_t(i.x)); w.u32(uint32_t(i.y)); w.u32(i.held); w.u32(uint32_t(i.code)); w.str(i.text); }
+inline void get(Reader& r, PageInput& i) { i.kind = r.u32(); i.x = int32_t(r.u32()); i.y = int32_t(r.u32()); i.held = r.u32(); i.code = int32_t(r.u32()); i.text = r.str(); }
+
+// The part of a page that changed
+struct PagePicture {
+    uint32_t page = 0, width = 0, height = 0; // of all of it
+    uint32_t x = 0, y = 0, w = 0, h = 0;
+    Bytes pixels; // rows from the top, 4 bytes each: blue, green, red, unused
+};
+constexpr uint32_t kMaxPage = 3000; // pixels each way
+inline void put(Writer& w, const PagePicture& p) { for (uint32_t v : {p.page, p.width, p.height, p.x, p.y, p.w, p.h}) w.u32(v); w.blob(p.pixels); }
+inline void get(Reader& r, PagePicture& p) {
+    for (uint32_t* v : {&p.page, &p.width, &p.height, &p.x, &p.y, &p.w, &p.h}) *v = r.u32();
+    p.pixels = r.blob();
+    if (p.width > kMaxPage || p.height > kMaxPage || p.w > p.width || p.h > p.height || p.x > p.width - p.w || p.y > p.height - p.h || p.pixels.size() != size_t(p.w) * p.h * 4)
+        throw ProtocolError("bad picture");
+}
+// A drop-down list, which the player shows itself. PageInput::Choose answers
+struct PageChoices { uint32_t page = 0; int32_t x = 0, y = 0, width = 0, current = -1; std::vector<std::string> names; };
 
 // What a component's window and the player tell each other. The worker keeps a copy of the playlists,
 // as components expect answers at once. Playlists go by keys: the player chooses small ones, the

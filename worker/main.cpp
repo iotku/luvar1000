@@ -619,6 +619,32 @@ void handleOnMain(const Request& q) {
         send(Msg::SettingsClosed, q.id, w.data);
         return;
     }
+    case Msg::ShowPage: {
+        const Settings& settings = component(r.str()).settings;
+        const uint32_t page = r.u32(), width = r.u32(), height = r.u32();
+        r.end();
+        if (page >= settings.names().size()) throw RequestError("this component has no such page");
+        const SIZE least = showMirror(settings, page, {LONG(std::min(width, kMaxPage)), LONG(std::min(height, kMaxPage))});
+        w.u32(uint32_t(least.cx)); w.u32(uint32_t(least.cy));
+        send(Msg::PageShown, q.id, w.data);
+        return;
+    }
+    case Msg::PageInput: {
+        PageInput input;
+        get(r, input);
+        r.end();
+        mirrorInput(input);
+        return;
+    }
+    case Msg::ApplyPages:
+        applyMirror();
+        w.u32(saveConfig());
+        send(Msg::SettingsClosed, q.id, w.data);
+        return;
+    case Msg::ResetPage:
+        resetMirror();
+        send(Msg::Ok, q.id);
+        return;
     case Msg::ListViewers: {
         const std::string path = r.str();
         const auto names = component(path).viewers.names();
@@ -958,6 +984,7 @@ LONG WINAPI onCrash(EXCEPTION_POINTERS* e) {
 
 } // namespace
 
+void sendEvent(Msg type, const Bytes& payload) { send(type, 0, payload); }
 void sendCommand(const PlayerCommand& command) {
     Writer w;
     put(w, command);

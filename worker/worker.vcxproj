@@ -37,7 +37,7 @@
       <AdditionalDependencies>$(ProjectDir)sdk\foobar2000\shared\shared-$(Platform).lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
-  <ItemGroup><ClCompile Include="main.cpp" /><ClCompile Include="host_files.cpp" /><ClCompile Include="host_player.cpp" /><ClCompile Include="host_config.cpp" /><ClCompile Include="host_playlists.cpp" /><ClCompile Include="remote.cpp" /><ClCompile Include="viewer.cpp" /><ClCompile Include="settings.cpp" /><ClCompile Include="..\src\tags\tags.cpp" /></ItemGroup>
+  <ItemGroup><ClCompile Include="main.cpp" /><ClCompile Include="host_files.cpp" /><ClCompile Include="host_player.cpp" /><ClCompile Include="host_config.cpp" /><ClCompile Include="host_playlists.cpp" /><ClCompile Include="remote.cpp" /><ClCompile Include="viewer.cpp" /><ClCompile Include="settings.cpp" /><ClCompile Include="mirror.cpp" /><ClCompile Include="..\src\tags\tags.cpp" /></ItemGroup>
   <ItemGroup>
     <ProjectReference Include="sdk\pfc\pfc.vcxproj"><Project>{ebfffb4e-261d-44d3-b89c-957b31a0bf9c}</Project></ProjectReference>
     <ProjectReference Include="sdk\foobar2000\SDK\foobar2000_SDK.vcxproj"><Project>{e8091321-d79d-4575-86ef-064ea1a4a20d}</Project></ProjectReference>

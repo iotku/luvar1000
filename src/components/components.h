@@ -50,8 +50,13 @@ struct Offer {
 class Host {
 public:
     // What the user does in a library may add to playlists or play something. onCommand is told, in any thread.
-    explicit Host(const Component& component, bridge::WorkerClient::CommandCallback onCommand = {});
+    explicit Host(const Component& component, bridge::WorkerClient::CommandCallback onCommand = {}, bridge::PageCallbacks pages = {});
     bool openSettings(uint32_t page);             // until they are closed; whether something changed, which workers started from then on see
+    // The same pages inside a window of ours, see WorkerClient
+    void showPage(uint32_t page, uint32_t width, uint32_t height);
+    void pageInput(const bridge::PageInput& input) { worker_.pageInput(input); }
+    bool applyPages() { return worker_.applyPages(); }
+    void resetPage() { worker_.resetPage(); }
     void openViewer(const std::string& viewer);   // a library, until its window is closed
     // The tracks in a folder that only this component knows; none if it does not. May take minutes
     std::optional<std::vector<core::Track>> listFolder(const std::string& address, const std::function<void(size_t)>& progress);

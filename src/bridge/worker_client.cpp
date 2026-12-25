@@ -79,8 +79,8 @@ std::string toWinePath(const std::string& unixPath) {
     return s;
 }
 
-WorkerClient::WorkerClient(WorkerOptions options, PresetCallback cb, CommandCallback onCommand)
-    : opt_(std::move(options)), onPreset_(std::move(cb)), onCommand_(std::move(onCommand)) {
+WorkerClient::WorkerClient(WorkerOptions options, PresetCallback cb, CommandCallback onCommand, PageCallbacks pages)
+    : opt_(std::move(options)), onPreset_(std::move(cb)), onCommand_(std::move(onCommand)), pages_(std::move(pages)) {
     // A dead worker must surface as a write error, not kill the player.
     struct sigaction sa{};
     if (sigaction(SIGPIPE, nullptr, &sa) == 0 && sa.sa_handler == SIG_DFL) std::signal(SIGPIPE, SIG_IGN);
@@ -158,6 +158,12 @@ void WorkerClient::spawn() {
     fcntl(in_, F_SETFL, fcntl(in_, F_GETFL) | O_NONBLOCK);
 }
 
+static std::vector<std::string> strings(Reader& r) {
+    std::vector<std::string> out(r.count(4));
+    for (auto& s : out) s = r.str();
+    return out;
+}
+
 void WorkerClient::readLoop() {
     auto readAll = [&](void* p, size_t n) {
         auto b = static_cast<uint8_t*>(p);
@@ -196,6 +202,21 @@ void WorkerClient::readLoop() {
                     get(r, c);
                     onCommand_(std::move(c));
                 }
+                if (Msg(h.type) == Msg::Picture && pages_.picture) {
+                    Reader r(payload);
+                    PagePicture p;
+                    get(r, p);
+                    pages_.picture(std::move(p));
+                }
+                if (Msg(h.type) == Msg::Choices && pages_.choices) {
+                    Reader r(payload);
+                    PageChoices c;
+                    c.page = r.u32();
+                    for (int32_t* v : {&c.x, &c.y, &c.width, &c.current}) *v = int32_t(r.u32());
+                    c.names = strings(r);
+                    pages_.choices(std::move(c));
+                }
+                if (Msg(h.type) == Msg::Copied && pages_.copied) pages_.copied(Reader(payload).str());
                 continue;
             }
             std::lock_guard lock(mutex_);
@@ -399,12 +420,6 @@ void WorkerClient::closeWindow(uint32_t stage) {
     call(Msg::CloseWindow, w.data, Msg::Ok, opt_.callTimeout);
 }
 
-static std::vector<std::string> strings(Reader& r) {
-    std::vector<std::string> out(r.count(4));
-    for (auto& s : out) s = r.str();
-    return out;
-}
-
 std::vector<SettingsPage> WorkerClient::listSettings(const std::string& component) {
     Writer w;
     w.str(component);
@@ -482,6 +497,23 @@ bool WorkerClient::openSettings(const std::string& component, const std::string&
     const Bytes b = call(Msg::OpenSettings, w.data, Msg::SettingsClosed, kNoTimeout);
     return Reader(b).u32() != 0;
 }
+
+std::pair<uint32_t, uint32_t> WorkerClient::showPage(const std::string& component, uint32_t page, uint32_t width, uint32_t height) {
+    Writer w;
+    w.str(component); w.u32(page); w.u32(width); w.u32(height);
+    const Bytes b = call(Msg::ShowPage, w.data, Msg::PageShown, kNoTimeout); // it may ask something first
+    Reader r(b);
+    const uint32_t least = r.u32();
+    return {least, r.u32()};
+}
+void WorkerClient::pageInput(const PageInput& input) {
+    if (!alive()) return;
+    Writer w;
+    put(w, input);
+    if (const std::string problem = write(Msg::PageInput, 0, w.data); !problem.empty()) fail(problem);
+}
+bool WorkerClient::applyPages() { return Reader(call(Msg::ApplyPages, {}, Msg::SettingsClosed, kNoTimeout)).u32() != 0; }
+void WorkerClient::resetPage() { call(Msg::ResetPage, {}, Msg::Ok, kNoTimeout); }
 
 InputList WorkerClient::listInputs(const std::string& component) {
     Writer w;

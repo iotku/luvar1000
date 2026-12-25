@@ -328,7 +328,7 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
     setAttribute(Qt::WA_DeleteOnClose);
     setObjectName("preferences");
     setWindowTitle("Preferences");
-    resize(900, 560);
+    resize(960, 620);
     pages_->setHeaderHidden(true);
     pages_->setFixedWidth(220);
     const auto add = [this](const QString& name, QWidget* page, QTreeWidgetItem* parent = nullptr) {
@@ -360,16 +360,16 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
     connect(this, &QDialog::rejected, dsp, &DspPage::revert);
     add("Output", outputPage(), playback);
     stack_->addWidget(componentPage_);
+    apply_.push_back([this] { componentPage_->apply(); });
     branch_ = new QLabel("Its pages are below it.");
     branch_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     stack_->addWidget(branch_);
     showComponentPages();
     connect(pages_, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* i) {
         if (!i) return;
-        if (const QString component = i->data(0, kComponent).toString(); !component.isEmpty()) componentPage_->show(component, i->text(0), i->data(0, kPage).toUInt());
+        if (const QString component = i->data(0, kComponent).toString(); !component.isEmpty()) componentPage_->show(component, i->data(0, kPage).toUInt());
         stack_->setCurrentIndex(i->data(0, Qt::UserRole).toInt());
     });
-    connect(pages_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* i) { if (!i->data(0, kComponent).toString().isEmpty()) componentPage_->open(); });
     connect(c_, &Controller::componentsChanged, this, &PreferencesDialog::showComponentPages);
     pages_->setCurrentItem(pages_->topLevelItem(0));
     const auto apply = [this] { for (auto& f : apply_) f(); emit displayChanged(); };

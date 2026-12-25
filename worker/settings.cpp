@@ -128,8 +128,9 @@ public:
     }
     void apply() { // only what was changed here, as the other pages may set the same things
         for (auto& e : entries_) {
-            if (e.check.is_valid()) { if (e.on != e.onBefore) e.check->set_state(e.on); continue; }
+            if (e.check.is_valid()) { if (e.on != e.onBefore) e.check->set_state(e.onBefore = e.on); continue; }
             if (e.value == e.valueBefore) continue;
+            e.valueBefore = e.value;
             pfc::string8 now = pfc::stringcvt::string_utf8_from_wide(e.value.c_str()).get_ptr();
             if (service_ptr_t<advconfig_entry_string_v2> v2; e.text->service_query_t(v2)) v2->validate(now);
             e.text->set_state(now);
@@ -152,9 +153,7 @@ public:
 };
 
 class Frame : public Handler {
-    struct Tab { HWND window = nullptr; preferences_page::ptr page; preferences_page_instance::ptr instance; };
-    std::vector<Tab> tabs_;
-    std::unique_ptr<Advanced> advanced_;
+    std::vector<SettingsTab> tabs_;
     HWND bar_ = nullptr, buttons_[3] = {};
     size_t shown_ = 0;
     static Frame* open_;
@@ -182,17 +181,6 @@ class Frame : public Handler {
         shown_ = which;
         for (size_t i = 0; i < tabs_.size(); ++i) ShowWindow(tabs_[i].window, i == which ? SW_SHOW : SW_HIDE);
     }
-    void apply() {
-        for (auto& t : tabs_) if (t.instance.is_valid() && (t.instance->get_state() & preferences_state::changed)) t.instance->apply();
-        if (advanced_) advanced_->apply();
-    }
-    void reset() {
-        Tab& t = tabs_[shown_];
-        if (t.instance.is_valid()) t.instance->reset();
-        else if (t.page.is_valid()) { if (t.page->reset_query()) t.page->reset(); }
-        else if (advanced_) advanced_->reset();
-    }
-
 public:
     bool done = false;
     static Frame* open() { return open_; }
@@ -214,24 +202,7 @@ public:
                 TabCtrl_InsertItem(bar_, int(i), &item);
             }
         }
-        for (auto& p : s.pages) {
-            Tab t;
-            t.page = p;
-            std::string problem = "This page cannot be shown";
-            try {
-                if (service_ptr_t<preferences_page_v3> v3; p->service_query_t(v3)) {
-                    t.instance = v3->instantiate(window, new service_impl_t<Changes>());
-                    if (t.instance.is_valid()) t.window = HWND(t.instance->get_wnd());
-                } else t.window = HWND(p->create(window));
-            } catch (std::exception const& e) { problem += std::string(": ") + e.what(); }
-            if (!t.window) { t.instance.release(); t.page.release(); t.window = make(window, WC_STATICW, wide(problem.c_str()).c_str(), 0); }
-            SetWindowLongPtrW(t.window, GWL_EXSTYLE, GetWindowLongPtrW(t.window, GWL_EXSTYLE) | WS_EX_CONTROLPARENT);
-            tabs_.push_back(t);
-        }
-        if (names.size() > s.pages.size()) {
-            advanced_ = std::make_unique<Advanced>(s.advanced, window);
-            tabs_.push_back({advanced_->window, nullptr, nullptr});
-        }
+        for (size_t i = 0; i < names.size(); ++i) tabs_.push_back(makeSettingsTab(s, i, window));
         buttons_[0] = make(window, WC_BUTTONW, L"Reset page", WS_TABSTOP, kReset);
         buttons_[1] = make(window, WC_BUTTONW, L"OK", WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK);
         buttons_[2] = make(window, WC_BUTTONW, L"Cancel", WS_TABSTOP, IDCANCEL);
@@ -239,16 +210,7 @@ public:
         // As large as the largest page, and in the middle of the screen
         const int line = lineHeight(), gap = line / 2;
         SIZE room = {line * 26, line * 10};
-        for (auto& t : tabs_) {
-            RECT r;
-            GetWindowRect(t.window, &r);
-            // Some pages are smaller than what they hold, and count on the space that the player gives them
-            for (HWND c = GetWindow(t.window, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
-                RECT in;
-                if (GetWindowLongPtrW(c, GWL_STYLE) & WS_VISIBLE) { GetWindowRect(c, &in); r.right = std::max(r.right, in.right + gap / 2); r.bottom = std::max(r.bottom, in.bottom + gap / 2); }
-            }
-            room.cx = std::max(room.cx, r.right - r.left); room.cy = std::max(room.cy, r.bottom - r.top);
-        }
+        for (auto& t : tabs_) { room.cx = std::max(room.cx, t.room.cx); room.cy = std::max(room.cy, t.room.cy); }
         RECT r = {0, 0, room.cx, room.cy}, screen;
         if (bar_) { InflateRect(&r, gap / 2, gap / 2); TabCtrl_AdjustRect(bar_, TRUE, &r); }
         r = {0, 0, r.right - r.left + 2 * gap, r.bottom - r.top + 3 * gap + 2 * line};
@@ -266,7 +228,7 @@ public:
     }
     ~Frame() {
         open_ = nullptr;
-        for (auto& t : tabs_) { DestroyWindow(t.window); t.instance.release(); } // in this order, as the SDK asks
+        for (auto& t : tabs_) t.close();
         DestroyWindow(window);
     }
     LRESULT on(UINT m, WPARAM w, LPARAM l) override {
@@ -278,9 +240,9 @@ public:
             return 0;
         case WM_COMMAND:
             try {
-                if (LOWORD(w) == IDOK) { apply(); done = true; }
+                if (LOWORD(w) == IDOK) { for (auto& t : tabs_) t.apply(); done = true; }
                 if (LOWORD(w) == IDCANCEL) done = true;
-                if (LOWORD(w) == kReset) reset();
+                if (LOWORD(w) == kReset) tabs_[shown_].reset();
             } catch (std::exception const& e) { MessageBoxW(window, wide(e.what()).c_str(), L"Settings", MB_ICONERROR); }
             return 0;
         }
@@ -293,6 +255,45 @@ Frame* Frame::open_ = nullptr;
 } // namespace
 
 void showSettingsTab(size_t tab) { if (Frame::open()) Frame::open()->select(tab); }
+
+SettingsTab makeSettingsTab(const Settings& s, size_t tab, HWND parent) {
+    SettingsTab t;
+    if (tab >= s.pages.size()) {
+        const auto advanced = std::make_shared<Advanced>(s.advanced, parent);
+        t.window = advanced->window;
+        t.apply = [advanced] { advanced->apply(); };
+        t.reset = [advanced] { advanced->reset(); };
+        t.close = [w = t.window] { DestroyWindow(w); };
+    } else {
+        preferences_page::ptr page = s.pages[tab];
+        preferences_page_instance::ptr instance;
+        std::string problem = "This page cannot be shown";
+        try {
+            if (service_ptr_t<preferences_page_v3> v3; page->service_query_t(v3)) {
+                instance = v3->instantiate(parent, new service_impl_t<Changes>());
+                if (instance.is_valid()) t.window = HWND(instance->get_wnd());
+            } else t.window = HWND(page->create(parent));
+        } catch (std::exception const& e) { problem += std::string(": ") + e.what(); }
+        if (!t.window) { instance.release(); page.release(); t.window = make(parent, WC_STATICW, wide(problem.c_str()).c_str(), 0); }
+        SetWindowLongPtrW(t.window, GWL_EXSTYLE, GetWindowLongPtrW(t.window, GWL_EXSTYLE) | WS_EX_CONTROLPARENT);
+        t.apply = [instance] { if (instance.is_valid() && (instance->get_state() & preferences_state::changed)) instance->apply(); };
+        t.reset = [instance, page] {
+            if (instance.is_valid()) instance->reset();
+            else if (page.is_valid() && page->reset_query()) page->reset();
+        };
+        t.close = [w = t.window, instance]() mutable { DestroyWindow(w); instance.release(); }; // in this order, as the SDK asks
+    }
+    RECT r;
+    GetWindowRect(t.window, &r);
+    // Some pages are smaller than what they hold, and count on the space that the player gives them
+    const int gap = lineHeight() / 4;
+    for (HWND c = GetWindow(t.window, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
+        RECT in;
+        if (GetWindowLongPtrW(c, GWL_STYLE) & WS_VISIBLE) { GetWindowRect(c, &in); r.right = std::max<LONG>(r.right, in.right + gap); r.bottom = std::max<LONG>(r.bottom, in.bottom + gap); }
+    }
+    t.room = {r.right - r.left, r.bottom - r.top};
+    return t;
+}
 
 // Below which of the player's own branches something is
 template <size_t N> std::vector<std::string> below(const std::pair<const GUID*, std::vector<std::string>> (&known)[N], const GUID& parent, const char* otherwise) {

@@ -151,6 +151,13 @@ bypasses the desktop volume.
       agree with `pw-top` (QUANT)?
 - [ ] With a component's window hidden behind another one, or minimized, press its button again: it
       comes to the front. The same for Preferences and for the windows of DSPs
+- [ ] After `tools/build-worker.sh`: the pages below Preferences > Playback > Decoding are shown in place, under
+      Wayland. Tried so far in a bare Wayland session with one real decoder, not with your desktop:
+  - [ ] Clicking, typing, drop-down lists, Tab and the wheel work, and nothing else appears on the screen
+  - [ ] OK and Apply keep the changes, Cancel does not; they are heard from the next track on
+  - [ ] Copying and pasting in text fields
+  - [ ] With a display scale other than 100 % they are readable, if less sharp than the rest
+  - [ ] "Open in a window..." shows the same page in a window, and it is back in place once that is closed
 - [ ] Settings... on a second component opens that one's window beside the first
 - [x] DSP Manager: add one while music plays. It is heard within a moment; `…` opens its window, and
       changes there are heard while it is open (2026-12-24)
@@ -167,7 +174,7 @@ bypasses the desktop volume.
         scan, and clicking there does not wait (2026-12-25)
   - [ ] How long does that scan take, and does a song added on the server appear after a rescan?
   - [ ] After `tools/build-worker.sh`: its pages are in Preferences where its instructions say (Tools > Navidrome
-        and what is below it, Media Library > Navidrome, Advanced > Tools > Navidrome), and each opens at that page
+        and what is below it, Media Library > Navidrome, Advanced > Tools > Navidrome), and work in place
   - [ ] Preferences > Media Library > Library viewers lists it. Activate opens its window; Add to Media
         Library selects your network location, or adds one if there is none
   - [ ] Playing something from Media Library > Navidrome, which shows the browser in the settings window

@@ -127,8 +127,10 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
 
 - What a component offers is asked once and remembered. *Check again* asks anew.
 - The pages of a component are in the tree of *Preferences* where its instructions say, such as below
-  *Tools* or *Media Library*; what it adds to the advanced ones is below *Advanced*. Each has a button that opens
-  it in the component's own window, where the others are tabs. *Settings...* on *Components*, or a double-click, opens the same window. They hold from the next track on, and are kept in
+  *Tools* or *Media Library*; what it adds to the advanced ones is below *Advanced*. They are shown in place, also under
+  Wayland: the component draws them out of sight, and the player shows the picture and passes on clicks and keys. *OK* and
+  *Apply* hold for them, too. *Open in a window...* is for what does not work that way, such as controls that
+  look for the mouse pointer themselves; menus of a page appear at the edge of the screen. *Settings...* on *Components*, or a double-click, opens the same window. They hold from the next track on, and are kept in
   `~/.local/share/luvar1000/component-settings/`.
 - Files that decoders play are added to the library and can be opened like any other. A component is
   preferred over the built-in decoder for the same kind of file. If it fails there, the built-in one

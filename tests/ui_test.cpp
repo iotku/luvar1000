@@ -1,4 +1,5 @@
 // Drives the real windows without a screen, playing into silence.
+#include "../src/ui/component_pages.h"
 #include "check.h"
 #include "ui/album_list.h"
 #include "ui/covers.h"
@@ -16,6 +17,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QClipboard>
 #include <QDialogButtonBox>
 #include <QApplication>
 #include <QScrollBar>
@@ -893,19 +895,77 @@ static void componentPages() {
         setenv("LUVAR_FAKE_PAGE", path("pages").c_str(), 1);
         tree->setCurrentItem(at("Tools"));
         CHECK(!p.findChild<QPushButton*>("open_page")->isVisible());
+        // Such a page is inside our window, as pictures from a worker, which is told what is done there
         tree->setCurrentItem(at("Media Library/Fake"));
         auto* openPage = p.findChild<QPushButton*>("open_page");
-        CHECK(openPage->isVisible() && openPage->text() == "Open Fake...");
+        auto* view = p.findChild<PageView*>();
+        const auto noted = [&](const char* what) { return pagesOpened().contains(what); };
+        CHECK(openPage->isVisible() && !view->isVisible());
+        CHECK(until([&] { return view->isVisible() && view->picture().pixel(50, 50) == 0xFF0000FF; }) && noted("show2 "));
+        CHECK(view->width() >= 300 && view->height() >= 200); // it has all the room there is
+        const auto button = [&](Qt::MouseButton b, QPointF where) {
+            for (const auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+                QMouseEvent e(type, where, view->mapToGlobal(where), b, type == QEvent::MouseButtonPress ? b : Qt::NoButton, {});
+                QApplication::sendEvent(view, &e);
+            }
+        };
+        const auto type = [&](int k, Qt::KeyboardModifiers held, const QString& text) { QKeyEvent e(QEvent::KeyPress, k, held, text); QApplication::sendEvent(view, &e); };
+        button(Qt::LeftButton, {30, 40});
+        CHECK(until([&] { return view->picture().pixel(32, 42) == 0xFFFF0000; }) && view->picture().pixel(29, 42) == 0xFF0000FF && noted("press30,40 "));
+        type(Qt::Key_A, {}, "a");
+        type(Qt::Key_Tab, {}, "\t");
+        type(Qt::Key_C, Qt::ControlModifier, "\x03");
+        QGuiApplication::clipboard()->setText("pasted");
+        type(Qt::Key_V, Qt::ControlModifier, "\x16");
+        CHECK(until([&] { return noted("texta key9+0 key67+8 textpasted "); }));
+        button(Qt::RightButton, {30, 40});
+        const auto menu = [&] { return view->findChild<QMenu*>("page_choices"); };
+        CHECK(until([&] { return menu() && menu()->isVisible(); }) && menu()->actions().size() == 2 && menu()->actions()[0]->isChecked());
+        menu()->setActiveAction(menu()->actions()[1]);
+        QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QApplication::sendEvent(menu(), &enter);
+        CHECK(until([&] { return noted("choice1 ") && !menu(); }));
+        button(Qt::RightButton, {30, 40});
+        CHECK(until([&] { return menu() && menu()->isVisible(); }));
+        menu()->close();
+        CHECK(until([&] { return noted("choice-1 "); }) && pagesOpened().count("choice") == 2);
         const auto picture = [&](const char* name) { if (const auto to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) CHECK(p.grab().save(to + "/" + name + ".png")); };
         picture("component-page");
+        // Another page is in the same worker, and all are applied at once
+        tree->setCurrentItem(at("Tools/Fake/More"));
+        CHECK(until([&] { return noted("show0 ") && !view->picture().isNull(); }));
+        int applied = 0;
+        const auto afterwards = QObject::connect(c.get(), &Controller::componentsChanged, [&] { ++applied; });
+        p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+        CHECK(until([&] { return applied >= 2 && !c->examining(); }) && noted("apply ")); // which makes the tree anew
+        QObject::disconnect(afterwards);
+        CHECK(tree->currentItem() == at("Tools/Fake/More") && view->isVisible());
+        // It can also be opened in the component's own window, but not in both places
+        QFile::remove(qt(path("pages")));
         openPage->click();
-        CHECK(until([&] { return pagesOpened() == "2 "; }));
-        tree->setCurrentItem(at("Tools/Fake/More")); // the open window turns to it
-        openPage->click();
-        CHECK(until([&] { return !c->openWindows(); }) && pagesOpened() == "2 0 " && c->messages().size() == 1);
+        CHECK(!view->isVisible() && p.findChild<QLabel*>("page_text")->text().contains("window of their own"));
+        const auto inWindow = [&] { return pagesOpened().replace("show0 ", ""); }; // the worker for the place may still have had that to do
+        CHECK(until([&] { return inWindow() == "0 "; }));
+        until([] { return false; }, 100); // so that we know its worker, too
+        c->openComponentSettings("foo_fake", 3); // the open window turns to it, on which the fake one closes
+        CHECK(until([&] { return !c->openWindows() && view->isVisible(); }) && inWindow() == "0 3 " && c->messages().size() == 1);
         unsetenv("LUVAR_FAKE_PAGE");
-        c->examineComponents(); // which makes the tree anew
-        CHECK(until([&] { return !c->examining(); }) && tree->currentItem() == at("Tools/Fake/More") && openPage->isVisible());
+        // One that fails says so, and can be tried again
+        {
+            const QByteArray worker = qgetenv("LUVAR_WORKER");
+            qputenv("LUVAR_WORKER", QByteArray(worker).replace(" gain", " exit"));
+            PreferencesDialog other(c.get(), &w);
+            other.setAttribute(Qt::WA_DeleteOnClose, false);
+            other.show();
+            auto* pages = other.findChild<QTreeWidget*>();
+            for (auto* i : pages->findItems("More", Qt::MatchExactly | Qt::MatchRecursive)) pages->setCurrentItem(i);
+            auto *again = other.findChild<QPushButton*>("page_again"), *open = other.findChild<QPushButton*>("open_page");
+            CHECK(until([&] { return again->isVisible(); }) && open->isVisible() && !other.findChild<PageView*>()->isVisible() && other.findChild<QLabel*>("page_text")->text().contains("cannot be shown here"));
+            qputenv("LUVAR_WORKER", worker);
+            again->click();
+            CHECK(until([&] { return other.findChild<PageView*>()->isVisible(); }) && !again->isVisible());
+            other.reject();
+        }
         p.showPage("Library viewers");
         auto* viewers = p.findChild<QTreeWidget*>("library_viewers");
         auto *activate = p.findChild<QPushButton*>("activate"), *addFolder = p.findChild<QPushButton*>("add_folder");
@@ -1576,6 +1636,58 @@ int main(int argc, char** argv) {
         c->playItem(c->active(), 0);
         CHECK(slowly([&] { return c->state() == State::Playing && !c->status().bitPerfect; }));
         lap("playing with all DSPs after a restart");
+    }
+    else if (t == "wine_pages") { // the pages of a real component inside ours: ui-test wine_pages OUT COMPONENT X,Y..., where to click
+        const auto slowly = [](auto&& done) { return until(done, 180000); };
+        std::printf("platform %s\n", qPrintable(QGuiApplication::platformName()));
+        auto c = open();
+        MainWindow w(c.get());
+        w.show();
+        c->installComponents({argv[3]});
+        CHECK(slowly([&] { return !c->examining() && c->offers().size() == 1; }) && !c->offers()[0].settings.empty());
+        PreferencesDialog p(c.get(), &w);
+        p.setAttribute(Qt::WA_DeleteOnClose, false);
+        p.show();
+        auto* pages = p.findChild<QTreeWidget*>();
+        auto* view = p.findChild<PageView*>();
+        int n = 0;
+        for (auto& place : c->offers()[0].settings) {
+            for (auto* i : pages->findItems(qt(place.back()), Qt::MatchExactly | Qt::MatchRecursive))
+                if (qt(place[0]) == [&] { auto* top = i; while (top->parent()) top = top->parent(); return top->text(0); }()) pages->setCurrentItem(i);
+            QElapsedTimer clock;
+            clock.start();
+            CHECK(slowly([&] { return view->isVisible() && !view->picture().isNull(); }));
+            std::printf("page %d after %lld ms: %d x %d\n", n, clock.elapsed(), view->width(), view->height());
+            until([] { return false; }, 700);
+            CHECK(p.grab().save(QString("%1/page-%2.png").arg(argv[2]).arg(n)));
+            for (int i = 4; i < argc && !n; ++i) {
+                const auto where = QString(argv[i]).split(',');
+                const QPointF at(where[0].toInt(), where[1].toInt());
+                const QImage before = view->picture();
+                clock.restart();
+                for (const auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+                    QMouseEvent e(type, at, view->mapToGlobal(at), Qt::LeftButton, type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, {});
+                    QApplication::sendEvent(view, &e);
+                }
+                const auto menu = [&] { return view->findChild<QMenu*>("page_choices"); };
+                CHECK(until([&] { return menu() || view->picture() != before; }));
+                if (!menu()) { until([] { return false; }, 400); view->picture().save(QString("%1/click-%2.png").arg(argv[2]).arg(i)); }
+                std::printf("click at %s: %s after %lld ms\n", argv[i], menu() ? "choices" : "a change", clock.elapsed());
+                if (menu()) {
+                    until([] { return false; }, 300);
+                    for (auto* a : menu()->actions()) std::printf("  %s\n", qPrintable(a->text()));
+                    menu()->actions().last()->trigger();
+                    menu()->close();
+                    CHECK(until([&] { return view->picture() != before; }));
+                }
+                until([] { return false; }, 300);
+            }
+            CHECK(p.grab().save(QString("%1/page-%2-after.png").arg(argv[2]).arg(n++)));
+        }
+        if (const auto look = qEnvironmentVariable("LUVAR_LOOK"); !look.isEmpty()) CHECK(std::system(qPrintable(look)) == 0);
+        p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        CHECK(slowly([&] { return c->examining(); }) && slowly([&] { return !c->examining(); }));
+        std::printf("applied, messages: %s\n", qPrintable(c->messages().join(" | ")));
     }
     else if (t == "scan") { // ui-test scan FOLDER: adds it, then starts again with it there
         for (int start = 0; start < 3; ++start) {

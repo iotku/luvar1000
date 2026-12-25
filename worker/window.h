@@ -42,7 +42,16 @@ inline HWND make(HWND parent, const wchar_t* kind, const wchar_t* text, DWORD st
 struct Handler {
     HWND window = nullptr;
     virtual ~Handler() = default;
-    virtual LRESULT on(UINT m, WPARAM w, LPARAM l) { return DefWindowProcW(window, m, w, l); }
+    virtual LRESULT on(UINT m, WPARAM w, LPARAM l) {
+        if (m == WM_NEXTDLGCTL) { // how Wine's IsDialogMessage handles Tab
+            const HWND to = l ? HWND(w) : GetNextDlgTabItem(window, GetFocus(), w != 0);
+            if (!to) return 0;
+            SetFocus(to);
+            if (SendMessageW(to, WM_GETDLGCODE, 0, 0) & DLGC_HASSETSEL) SendMessageW(to, EM_SETSEL, 0, -1);
+            return 0;
+        }
+        return DefWindowProcW(window, m, w, l);
+    }
     void create(const wchar_t* title, DWORD style, DWORD more, HWND parent) {
         static const ATOM once = [] {
             WNDCLASSW c = {};

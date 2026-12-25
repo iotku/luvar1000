@@ -37,10 +37,10 @@ void Controller::openWindow(const components::Component& component, const std::s
     listen(component);
 }
 
-Controller::HostRef Controller::makeHost(const components::Component& component, uint64_t id) {
+Controller::HostRef Controller::makeHost(const components::Component& component, uint64_t id, bridge::PageCallbacks pages) {
     auto host = std::make_shared<components::Host>(component, [this, id](bridge::PlayerCommand command) {
         QMetaObject::invokeMethod(this, [this, id, command = std::move(command)] { obey(id, command); });
-    });
+    }, std::move(pages));
     std::lock_guard lock(hostsMutex_);
     if (quit_) return nullptr;
     std::erase_if(hosts_, [](auto& h) { return h.expired(); });
@@ -72,19 +72,61 @@ void Controller::openWindow(const components::Component& component, const std::s
             windows_.erase(key);
             if (!problem.isEmpty()) report((viewer.empty() ? "Component settings: " : qt(viewer) + ": ") + problem);
             if (again) openWindow(component, viewer);
-            if (!changed) return;
-            // Its other workers have the old settings
-            restartListeners(component.path);
-            for (auto& [other, w] : windows_) {
-                if (other.first != key.first) continue;
-                const auto host = w.host.lock();
-                if (!host) continue;
-                w.again = true;
-                componentPool_.start([host] { try { host->close(); } catch (const std::exception&) {} });
-            }
-            examineComponents(); // it may play other files now. This also replaces the workers for that
-            if (automatic()) rescanAddresses();
+            settingsApplied(component.path, changed, "");
         });
+    });
+}
+
+void Controller::settingsApplied(const std::string& path, bool changed, const QString& problem) {
+    if (!problem.isEmpty()) report("Component settings: " + problem);
+    if (!changed) return;
+    // Its other workers have the old settings
+    restartListeners(path);
+    for (auto& [other, w] : windows_) {
+        if (other.first != path) continue;
+        const auto host = w.host.lock();
+        if (!host) continue;
+        w.again = true;
+        componentPool_.start([host] { try { host->close(); } catch (const std::exception&) {} });
+    }
+    examineComponents(); // it may play other files now. This also replaces the workers for that
+    if (automatic()) rescanAddresses();
+}
+
+// Pages of preferences inside our window
+
+bool Controller::settingsOpen(const QString& component) const {
+    return std::any_of(windows_.begin(), windows_.end(), [&](auto& w) {
+        return w.first.second.empty() && std::any_of(offers_.begin(), offers_.end(), [&](auto& o) { return o.component.path == w.first.first && qt(o.component.name) == component; });
+    });
+}
+
+void Controller::openPages(const components::Component& component, bridge::PageCallbacks callbacks, std::function<void(HostRef, QString)> ready) {
+    // The callbacks belong to this thread
+    const auto shared = std::make_shared<const bridge::PageCallbacks>(std::move(callbacks));
+    bridge::PageCallbacks here;
+    here.picture = [this, shared](bridge::PagePicture p) { QMetaObject::invokeMethod(this, [shared, p = std::move(p)] { shared->picture(p); }); };
+    here.choices = [this, shared](bridge::PageChoices c) { QMetaObject::invokeMethod(this, [shared, c = std::move(c)] { shared->choices(c); }); };
+    here.copied = [this, shared](std::string s) { QMetaObject::invokeMethod(this, [shared, s = std::move(s)] { shared->copied(s); }); };
+    componentPool_.start([this, component, here = std::move(here), ready = std::move(ready)] {
+        HostRef host;
+        QString problem;
+        const uint64_t id = nextFollower_++;
+        try {
+            if (!(host = makeHost(component, id, here))) return;
+        } catch (const std::exception& e) { problem = qt(e.what()); }
+        QMetaObject::invokeMethod(this, [this, id, problem, ready, host = std::move(host)] {
+            if (host) follow(id, host, 0);
+            ready(host, problem);
+        });
+    });
+}
+
+void Controller::closePages(HostRef host, std::shared_ptr<QThreadPool> work, bool patient) {
+    componentPool_.start([this, host = std::move(host), work = std::move(work), patient]() mutable {
+        for (int i = 0; work && !work->waitForDone(200); ++i) if (host && (quit_ || (!patient && i > 5))) host->kill();
+        work.reset();
+        host.reset();
     });
 }
 

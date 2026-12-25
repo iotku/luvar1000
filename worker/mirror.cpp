@@ -1,0 +1,337 @@
+// Pages of preferences that the player shows inside its own window. Another program's window cannot be put
+// there under Wayland. So the page is in a window far outside of the screen, where Wine draws it but asks
+// for no place on the desktop, the player gets pictures of it, and what the user does there comes back.
+
+#include "host.h"
+#include "window.h"
+
+#include <windows.h>
+#include <commctrl.h>
+
+#include <algorithm>
+#include <map>
+#include <memory>
+
+namespace {
+
+using lv::bridge::Bytes;
+using lv::bridge::Msg;
+using lv::bridge::PageChoices;
+using lv::bridge::PageInput;
+using lv::bridge::PagePicture;
+using lv::bridge::Writer;
+
+constexpr int kAway = -20000; // such that points there fit into 16 bits
+constexpr UINT kEvery = 40;   // milliseconds between looks at what changed
+constexpr UINT WM_LATER = WM_APP + 20, WM_DROPDOWN = WM_APP + 21;
+
+std::wstring kindOf(HWND w) { // also of a class that is made from another one
+    wchar_t name[64] = {};
+    RealGetWindowClassW(w, name, 64);
+    return name;
+}
+
+class Mirror : public Handler {
+    std::map<size_t, SettingsTab> tabs_;
+    size_t shown_ = 0;
+    SIZE size_ = {}, sent_ = {};
+    std::vector<uint32_t> before_; // what the player has
+    HDC picture_ = nullptr;
+    HBITMAP bitmap_ = nullptr;
+    void* pixels_ = nullptr;
+    HWND focus_ = nullptr; // when the page has it
+    HWND list_ = nullptr;  // whose choices the player shows
+    const Talking talking_;
+
+    void resize(SIZE wanted) {
+        const SIZE room = tabs_[shown_].room;
+        const LONG most = LONG(lv::bridge::kMaxPage);
+        size_ = {std::clamp(std::max(wanted.cx, room.cx), 1L, most), std::clamp(std::max(wanted.cy, room.cy), 1L, most)};
+        SetWindowPos(window, nullptr, kAway, kAway, size_.cx, size_.cy, SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(tabs_[shown_].window, HWND_TOP, 0, 0, size_.cx, size_.cy, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+
+    void look() {
+        if (sent_.cx != size_.cx || sent_.cy != size_.cy) {
+            BITMAPINFO info = {};
+            info.bmiHeader = {sizeof(BITMAPINFOHEADER), size_.cx, -size_.cy, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+            const HDC screen = GetDC(nullptr);
+            if (!picture_) picture_ = CreateCompatibleDC(screen);
+            const HBITMAP fresh = CreateDIBSection(picture_, &info, DIB_RGB_COLORS, &pixels_, nullptr, 0);
+            ReleaseDC(nullptr, screen);
+            if (!fresh) return;
+            SelectObject(picture_, fresh);
+            if (bitmap_) DeleteObject(bitmap_);
+            bitmap_ = fresh;
+            sent_ = size_;
+            before_.clear();
+        }
+        const HDC from = GetDC(window);
+        BitBlt(picture_, 0, 0, size_.cx, size_.cy, from, 0, 0, SRCCOPY);
+        ReleaseDC(window, from);
+        GdiFlush();
+        const auto* now = static_cast<const uint32_t*>(pixels_);
+        const size_t width = size_t(size_.cx), height = size_t(size_.cy);
+        size_t top = 0, bottom = height, left = 0, right = width;
+        if (before_.size() == width * height) {
+            const auto same = [&](size_t y) { return !memcmp(now + y * width, before_.data() + y * width, width * 4); };
+            while (top < bottom && same(top)) ++top;
+            if (top == bottom) return;
+            while (same(bottom - 1)) --bottom;
+            left = width;
+            right = 0;
+            for (size_t y = top; y < bottom; ++y) {
+                const uint32_t *a = now + y * width, *b = before_.data() + y * width;
+                size_t x = 0;
+                while (x < left && a[x] == b[x]) ++x;
+                left = x;
+                for (x = width; x > right && a[x - 1] == b[x - 1];) --x;
+                right = x;
+            }
+        }
+        before_.assign(now, now + width * height);
+        PagePicture p;
+        p.page = uint32_t(shown_);
+        p.width = uint32_t(width); p.height = uint32_t(height);
+        p.x = uint32_t(left); p.y = uint32_t(top); p.w = uint32_t(right - left); p.h = uint32_t(bottom - top);
+        p.pixels.resize(size_t(p.w) * p.h * 4);
+        for (size_t y = 0; y < p.h; ++y) memcpy(p.pixels.data() + y * p.w * 4, now + (top + y) * width + left, size_t(p.w) * 4);
+        Writer w;
+        put(w, p);
+        sendEvent(Msg::Picture, w.data);
+    }
+
+    // What a page opens is placed around it, so where nobody sees it
+    void fetchWindows() const {
+        EnumThreadWindows(GetCurrentThreadId(), [](HWND w, LPARAM self) -> BOOL {
+            RECT r, screen;
+            if (w == HWND(self) || !IsWindowVisible(w) || !(GetWindowLongPtrW(w, GWL_STYLE) & WS_CAPTION) || IsIconic(w)) return TRUE;
+            GetWindowRect(w, &r);
+            if (r.right <= r.left || MonitorFromRect(&r, MONITOR_DEFAULTTONULL)) return TRUE;
+            SystemParametersInfoW(SPI_GETWORKAREA, 0, &screen, 0);
+            SetWindowPos(w, HWND_TOP, std::max(screen.left, (screen.left + screen.right - r.right + r.left) / 2), std::max(screen.top, (screen.top + screen.bottom - r.bottom + r.top) / 2), 0, 0, SWP_NOSIZE);
+            SetForegroundWindow(w);
+            return TRUE;
+        }, LPARAM(window));
+    }
+
+    HWND at(HWND w, POINT p, LRESULT& part) const { // the window there, and which part of it
+        for (HWND c = GetWindow(w, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
+            RECT r;
+            GetWindowRect(c, &r);
+            if (!IsWindowVisible(c) || !IsWindowEnabled(c) || !PtInRect(&r, p)) continue;
+            if (const HWND in = at(c, p, part)) return in;
+        }
+        part = SendMessageW(w, WM_NCHITTEST, 0, MAKELPARAM(p.x, p.y));
+        return part == HTTRANSPARENT ? nullptr : w;
+    }
+
+    static void hold(uint32_t held) { // which keys components find held
+        BYTE keys[256] = {};
+        GetKeyboardState(keys);
+        const std::pair<int, uint32_t> all[] = {{VK_LBUTTON, PageInput::Left}, {VK_RBUTTON, PageInput::Right}, {VK_MBUTTON, PageInput::Middle}, {VK_SHIFT, PageInput::Shift},
+            {VK_LSHIFT, PageInput::Shift}, {VK_CONTROL, PageInput::Control}, {VK_LCONTROL, PageInput::Control}, {VK_MENU, PageInput::Alt}, {VK_LMENU, PageInput::Alt}};
+        for (auto& [key, bit] : all) keys[key] = BYTE((keys[key] & 1) | (held & bit ? 0x80 : 0));
+        SetKeyboardState(keys);
+    }
+
+    // Drop-down lists are windows of their own, so the player shows them
+    bool dropDown(HWND box) {
+        if (kindOf(box) != L"ComboBox") return false;
+        const HWND parent = GetParent(box);
+        const auto tell = [&](WORD what) { SendMessageW(parent, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(box), what), LPARAM(box)); };
+        const auto style = GetWindowLongPtrW(box, GWL_STYLE);
+        if ((style & 3) == CBS_SIMPLE) return false;
+        SetFocus(box);
+        tell(CBN_DROPDOWN); // some fill the list only now
+        const bool extended = kindOf(parent) == WC_COMBOBOXEXW, drawn = (style & (CBS_OWNERDRAWFIXED | CBS_OWNERDRAWVARIABLE)) && !(style & CBS_HASSTRINGS);
+        PageChoices c;
+        c.page = uint32_t(shown_);
+        const int count = int(SendMessageW(box, CB_GETCOUNT, 0, 0));
+        for (int i = 0; i < count; ++i) {
+            std::wstring name;
+            if (extended) {
+                wchar_t text[512] = {};
+                COMBOBOXEXITEMW item = {};
+                item.mask = CBEIF_TEXT;
+                item.iItem = i;
+                item.pszText = text;
+                item.cchTextMax = 511;
+                if (SendMessageW(parent, CBEM_GETITEMW, 0, LPARAM(&item)) && item.pszText && item.pszText != LPWSTR(-1)) name = item.pszText;
+            } else if (!drawn) {
+                name.resize(size_t(std::max<LRESULT>(SendMessageW(box, CB_GETLBTEXTLEN, WPARAM(i), 0), 0)) + 1);
+                name.resize(size_t(std::max<LRESULT>(SendMessageW(box, CB_GETLBTEXT, WPARAM(i), LPARAM(name.data())), 0)));
+            }
+            if (name.empty() && drawn) name = L"Item " + std::to_wstring(i + 1); // only the component knows what it draws
+            c.names.push_back(pfc::stringcvt::string_utf8_from_wide(name.c_str()).get_ptr());
+        }
+        RECT r;
+        GetWindowRect(box, &r);
+        list_ = box;
+        Writer w;
+        w.u32(c.page);
+        for (const LONG v : {r.left - kAway, r.bottom - kAway, r.right - r.left, LONG(SendMessageW(box, CB_GETCURSEL, 0, 0))}) w.u32(uint32_t(v));
+        w.u32(uint32_t(c.names.size()));
+        for (auto& n : c.names) w.str(n);
+        sendEvent(Msg::Choices, w.data);
+        return true;
+    }
+    void choose(int which) {
+        const HWND box = std::exchange(list_, nullptr);
+        if (!box || !IsWindow(box)) return;
+        const auto tell = [&](WORD what) { if (IsWindow(box)) SendMessageW(GetParent(box), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(box), what), LPARAM(box)); };
+        const bool chosen = which >= 0 && which != int(SendMessageW(box, CB_GETCURSEL, 0, 0));
+        if (chosen) SendMessageW(box, CB_SETCURSEL, WPARAM(which), 0);
+        tell(which >= 0 ? CBN_SELENDOK : CBN_SELENDCANCEL);
+        tell(CBN_CLOSEUP);
+        if (chosen) tell(CBN_SELCHANGE);
+    }
+
+    void mouse(const PageInput& i) {
+        GUITHREADINFO state = {sizeof state};
+        if (i.kind == PageInput::Press && GetGUIThreadInfo(GetCurrentThreadId(), &state) && (state.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE))) { EndMenu(); return; }
+        POINT p = {i.x + kAway, i.y + kAway};
+        LRESULT part = HTCLIENT;
+        HWND to = GetCapture();
+        if (!to || i.kind == PageInput::Wheel) to = at(window, p, part);
+        if (!to) return;
+        const WPARAM held = i.held & 0x1F;
+        if (i.kind == PageInput::Wheel) { PostMessageW(to, WM_MOUSEWHEEL, MAKEWPARAM(held, i.code), MAKELPARAM(p.x, p.y)); return; }
+        if (part == HTCLIENT && i.code == PageInput::Left && (i.kind == PageInput::Press || i.kind == PageInput::DoubleClick)) {
+            COMBOBOXINFO box = {sizeof box};
+            POINT in = p;
+            ScreenToClient(to, &in);
+            const bool list = kindOf(to) == L"ComboBox";
+            if (list && ((GetWindowLongPtrW(to, GWL_STYLE) & 3) == CBS_DROPDOWNLIST || (GetComboBoxInfo(to, &box) && PtInRect(&box.rcButton, in)))) { PostMessageW(window, WM_DROPDOWN, 0, LPARAM(to)); return; }
+        }
+        const bool right = i.code == PageInput::Right, middle = i.code == PageInput::Middle;
+        UINT m = WM_MOUSEMOVE;
+        if (i.kind != PageInput::Move) {
+            m = right ? WM_RBUTTONDOWN : middle ? WM_MBUTTONDOWN : WM_LBUTTONDOWN;
+            if (i.kind == PageInput::Release) m += 1;
+            if (i.kind == PageInput::DoubleClick && (part != HTCLIENT || (GetClassLongPtrW(to, GCL_STYLE) & CS_DBLCLKS))) m += 2;
+        }
+        // Posted, as some controls wait for what follows in a loop of their own
+        if (part != HTCLIENT) { PostMessageW(to, m - WM_MOUSEMOVE + WM_NCMOUSEMOVE, WPARAM(part), MAKELPARAM(p.x, p.y)); return; }
+        ScreenToClient(to, &p);
+        PostMessageW(to, m, held, MAKELPARAM(p.x, p.y));
+    }
+
+    void key(const PageInput& i) {
+        HWND to = GetFocus();
+        if (!to || !IsChild(window, to)) {
+            if (i.kind == PageInput::KeyUp) return;
+            to = GetNextDlgTabItem(window, nullptr, FALSE);
+            if (!to) return;
+            SetFocus(to);
+            if (i.code == VK_TAB) return;
+        }
+        if (i.kind == PageInput::Text) {
+            for (const wchar_t c : wide(i.text.c_str())) PostMessageW(to, WM_CHAR, c, 1);
+            return;
+        }
+        const bool down = i.kind == PageInput::KeyDown, control = (i.held & PageInput::Control) && !(i.held & PageInput::Alt);
+        const HWND box = kindOf(to) == L"ComboBox" ? to : kindOf(GetParent(to)) == L"ComboBox" ? GetParent(to) : nullptr;
+        if (down && box && (i.code == VK_F4 || (i.code == VK_DOWN && (i.held & PageInput::Alt))) && dropDown(box)) return;
+        if (down && control && (i.code == 'C' || i.code == 'X')) return copy(to, i.code == 'X');
+        const UINT scan = MapVirtualKeyW(UINT(i.code), MAPVK_VK_TO_VSC);
+        const bool more = (i.code >= VK_PRIOR && i.code <= VK_DOWN) || i.code == VK_INSERT || i.code == VK_DELETE;
+        MSG m = {to, UINT(i.held & PageInput::Alt ? (down ? WM_SYSKEYDOWN : WM_SYSKEYUP) : (down ? WM_KEYDOWN : WM_KEYUP)), WPARAM(i.code),
+                 LPARAM(1 | scan << 16 | (more ? 1u << 24 : 0) | (down ? 0 : 3u << 30)), GetTickCount(), {}};
+        if (IsDialogMessageW(window, &m)) return; // Tab, arrows between choices, and the like
+        PostMessageW(to, m.message, m.wParam, m.lParam);
+    }
+
+    // The desktop may not see what windows copy that it does not show, so the player does it
+    static void copy(HWND from, bool cut) {
+        const DWORD before = GetClipboardSequenceNumber();
+        SendMessageW(from, cut ? WM_CUT : WM_COPY, 0, 0);
+        if (GetClipboardSequenceNumber() == before || !OpenClipboard(from)) return;
+        std::string text;
+        if (const HANDLE h = GetClipboardData(CF_UNICODETEXT))
+            if (const auto* s = static_cast<const wchar_t*>(GlobalLock(h))) { text = pfc::stringcvt::string_utf8_from_wide(s).get_ptr(); GlobalUnlock(h); }
+        CloseClipboard();
+        if (text.empty()) return;
+        Writer w;
+        w.str(text);
+        sendEvent(Msg::Copied, w.data);
+    }
+
+public:
+    Mirror() { create(L"", WS_POPUP | WS_CLIPCHILDREN, WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_CONTROLPARENT, nullptr); }
+
+    SIZE show(const Settings& settings, size_t tab, SIZE size) {
+        if (!tabs_.count(tab)) tabs_[tab] = makeSettingsTab(settings, tab, window);
+        if (tab != shown_) focus_ = list_ = nullptr;
+        shown_ = tab;
+        for (auto& [i, t] : tabs_) if (i != tab) ShowWindow(t.window, SW_HIDE);
+        resize(size);
+        ShowWindow(window, SW_SHOWNOACTIVATE);
+        RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+        before_.clear(); // the player starts anew
+        SetTimer(window, 1, kEvery, nullptr);
+        look();
+        return tabs_[tab].room;
+    }
+    void input(const PageInput& i) {
+        if (!tabs_.count(shown_)) return;
+        switch (i.kind) {
+        case PageInput::Size: resize({i.x, i.y}); return;
+        case PageInput::Hide: KillTimer(window, 1); return;
+        case PageInput::Choose:
+        case PageInput::KeyDown:
+        case PageInput::KeyUp:
+        case PageInput::Text: // after the clicks before it, which are posted too
+            PostMessageW(window, WM_LATER, 0, LPARAM(new PageInput(i)));
+            return;
+        case PageInput::Focus:
+        case PageInput::Blur:
+        default: break;
+        }
+        act(i);
+    }
+    void act(const PageInput& i) {
+        if (i.kind == PageInput::Choose) return choose(i.code);
+        if (i.kind == PageInput::Blur) { // some take what was typed only then
+            if (const HWND w = GetFocus(); w && IsChild(window, w)) { focus_ = w; SetFocus(nullptr); }
+            return;
+        }
+        if (i.kind == PageInput::Focus) { if (!GetFocus() && focus_ && IsWindow(focus_) && IsWindowEnabled(window)) SetFocus(focus_); return; }
+        if (!IsWindowEnabled(window)) { // it asks something in a window of its own
+            if (i.kind == PageInput::Press) if (const HWND w = GetLastActivePopup(window); w != window) SetForegroundWindow(w);
+            return;
+        }
+        hold(i.held);
+        if (i.kind <= PageInput::Wheel) mouse(i); else key(i);
+    }
+    void apply() {
+        // What the user did just before is still under way
+        const std::pair<UINT, UINT> ranges[] = {{WM_NCMOUSEMOVE, WM_NCMBUTTONDBLCLK}, {WM_KEYFIRST, WM_KEYLAST}, {WM_MOUSEFIRST, WM_MOUSELAST}, {WM_LATER, WM_DROPDOWN}};
+        for (bool more = true; more;) {
+            more = false;
+            for (auto& [from, to] : ranges)
+                for (MSG m; PeekMessageW(&m, window, from, to, PM_REMOVE); more = true) { TranslateMessage(&m); DispatchMessageW(&m); }
+        }
+        for (auto& [i, t] : tabs_) t.apply();
+    }
+    void reset() { if (tabs_.count(shown_)) tabs_[shown_].reset(); }
+
+    LRESULT on(UINT m, WPARAM w, LPARAM l) override {
+        if (m == WM_TIMER && w == 1) { fetchWindows(); look(); return 0; }
+        if (m == WM_LATER) { act(*std::unique_ptr<PageInput>(reinterpret_cast<PageInput*>(l))); return 0; }
+        if (m == WM_DROPDOWN) { if (IsWindow(HWND(l))) dropDown(HWND(l)); return 0; }
+        if (m == WM_CLOSE) return 0;
+        return Handler::on(m, w, l);
+    }
+};
+Mirror* g_mirror = nullptr; // until the worker ends
+
+} // namespace
+
+SIZE showMirror(const Settings& settings, size_t tab, SIZE size) {
+    if (!g_mirror) g_mirror = new Mirror;
+    return g_mirror->show(settings, tab, size);
+}
+void mirrorInput(const PageInput& input) { if (g_mirror) g_mirror->input(input); }
+void applyMirror() { if (g_mirror) g_mirror->apply(); }
+void resetMirror() { if (g_mirror) g_mirror->reset(); }

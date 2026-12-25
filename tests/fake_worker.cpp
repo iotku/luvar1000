@@ -66,6 +66,17 @@ static void notePage(uint32_t page) { // of the settings, that is wanted
     FILE* f = std::getenv("LUVAR_FAKE_PAGE") ? fopen(std::getenv("LUVAR_FAKE_PAGE"), "a") : nullptr;
     if (f) { fprintf(f, "%d ", int(page)); fclose(f); }
 }
+static void noteInput(const std::string& what) {
+    FILE* f = std::getenv("LUVAR_FAKE_PAGE") ? fopen(std::getenv("LUVAR_FAKE_PAGE"), "a") : nullptr;
+    if (f) { fprintf(f, "%s ", what.c_str()); fclose(f); }
+}
+static void picture(uint32_t page, uint32_t width, uint32_t height, uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t colour) {
+    PagePicture p{page, width, height, x, y, w, h, Bytes(size_t(w) * h * 4)};
+    for (size_t i = 0; i < p.pixels.size(); i += 4) memcpy(&p.pixels[i], &colour, 4);
+    Writer out;
+    put(out, p);
+    send(Msg::Picture, 0, out.data);
+}
 // Whether the player has done all that, and says so
 static bool told(const PlayerState& s) {
     if (s.commands != commands || s.active != key || !s.on || s.playing != key || s.index != 1 || s.track.path != "fake://song?2" || !s.canSeek) return false;
@@ -81,6 +92,7 @@ int main(int argc, char** argv) {
     Bytes preset(20, 7);
     uint32_t configureId = 0, heldId = 0, viewerId = 0;
     bool listening = false;
+    uint32_t shownPage = 0, pageWidth = 0, pageHeight = 0;
     uint32_t renamed = 0;
     int processed = 0, readsLeft = 0;
     Header h;
@@ -165,6 +177,34 @@ int main(int argc, char** argv) {
                 if (std::getenv("LUVAR_FAKE_HOLD")) { heldId = h.id; break; } // until it is raised
                 send(Msg::SettingsClosed, h.id, w.data);
                 break;
+            case Msg::ShowPage: // blue; clicks leave red spots, the right button asks for a choice
+                r.str();
+                shownPage = r.u32();
+                pageWidth = std::max(r.u32(), 200u); pageHeight = std::max(r.u32(), 100u);
+                noteInput("show" + std::to_string(shownPage));
+                w.u32(200); w.u32(100);
+                send(Msg::PageShown, h.id, w.data);
+                picture(shownPage, pageWidth, pageHeight, 0, 0, pageWidth, pageHeight, 0x0000FF);
+                break;
+            case Msg::PageInput: {
+                PageInput i;
+                get(r, i);
+                if (i.kind == PageInput::Press && i.code == PageInput::Left) {
+                    noteInput("press" + std::to_string(i.x) + "," + std::to_string(i.y));
+                    picture(shownPage, pageWidth, pageHeight, uint32_t(i.x), uint32_t(i.y), 5, 5, 0xFF0000);
+                }
+                if (i.kind == PageInput::Press && i.code == PageInput::Right) {
+                    for (uint32_t v : {shownPage, 10u, 20u, 100u, 0u, 2u}) w.u32(v);
+                    w.str("One"); w.str("Two");
+                    send(Msg::Choices, 0, w.data);
+                }
+                if (i.kind == PageInput::Choose) noteInput("choice" + std::to_string(i.code));
+                if (i.kind == PageInput::Text) noteInput("text" + i.text);
+                if (i.kind == PageInput::KeyDown) noteInput("key" + std::to_string(i.code) + "+" + std::to_string(i.held));
+                break;
+            }
+            case Msg::ApplyPages: noteInput("apply"); w.u32(1); send(Msg::SettingsClosed, h.id, w.data); break;
+            case Msg::ResetPage: noteInput("reset"); send(Msg::Ok, h.id, {}); break;
             case Msg::ListViewers: w.u32(1); w.str("Fake library"); w.str("fake://"); send(Msg::ViewerList, h.id, w.data); break;
             case Msg::OpenViewer:
                 r.str(); r.str(); r.str(); r.end();

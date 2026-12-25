@@ -75,6 +75,12 @@ public:
     void showFolders(); // after folders were added or removed: what was in them goes at once
     size_t openWindows() const { return windows_.size(); } // of components: preferences and libraries
     void openComponentSettings(const QString& name, uint32_t page = bridge::kEnd); // the component's; what changes holds from the next track on
+    // The same pages for a window of ours. A worker shows them; ready(host, problem) and the callbacks come in this thread.
+    using HostRef = std::shared_ptr<components::Host>;
+    bool settingsOpen(const QString& component) const; // in their own window
+    void openPages(const components::Component& component, bridge::PageCallbacks callbacks, std::function<void(HostRef, QString)> ready);
+    void closePages(HostRef host, std::shared_ptr<QThreadPool> work, bool patient); // once that work is done, which is not waited for long unless patient
+    void settingsApplied(const std::string& path, bool changed, const QString& problem);
     void openViewer(const QString& component, const QString& viewer); // a library that the component shows. What is chosen there goes into playlists
     std::vector<components::Dsp> readDsps(const QJsonArray& saved) const;
     static QJsonArray writeDsps(const std::vector<components::Dsp>& dsps);
@@ -148,7 +154,6 @@ private:
     void useOffers(std::vector<components::Offer> offers);
     void startChain();
     // Windows of components, and those that listen to playback: component_windows.cpp
-    using HostRef = std::shared_ptr<components::Host>;
     using WindowKey = std::pair<std::string, std::string>; // path of the component, name of the library; that is empty for preferences
     struct ComponentWindow {
         std::weak_ptr<components::Host> host; // null until it has a worker
@@ -175,7 +180,7 @@ private:
         bool renew = false;               // with the next track, as it may know of too little
         bool starting = false, stale = false; // stale: to be started once more, as something changed
     };
-    HostRef makeHost(const components::Component& component, uint64_t id); // in another thread; null if we are quitting
+    HostRef makeHost(const components::Component& component, uint64_t id, bridge::PageCallbacks pages = {}); // in another thread; null if we are quitting
     void follow(uint64_t id, const HostRef& host, uint32_t skip, const std::string& listensFor = "");
     void openWindow(const components::Component& component, const std::string& viewer, uint32_t page = bridge::kEnd); // page: of the preferences
     void openWindow(const components::Component& component, const std::string& viewer, HostRef in, uint32_t page = 0); // null: in a worker of its own
