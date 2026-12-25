@@ -209,12 +209,13 @@ void MainWindow::finish() {
 }
 void MainWindow::closeEvent(QCloseEvent* e) {
     save();
-    if (!quitting_ && !qApp->isSavingSession() && tray_->staysOnClose()) {
+    if (!quitting_ && !qApp->isSavingSession() && tray_->hidesOn("close")) {
         c_->save();
         e->ignore();
         hide();
         return;
     }
+    quitting_ = true;
     finish();
     QMainWindow::closeEvent(e);
 }
@@ -241,6 +242,9 @@ void MainWindow::drawIcons() {
 }
 void MainWindow::changeEvent(QEvent* e) {
     if (e->type() == QEvent::PaletteChange) drawIcons();
+    // Later, as the window is in the middle of it. Wayland never tells
+    if (e->type() == QEvent::WindowStateChange && isMinimized() && tray_ && tray_->hidesOn("minimize"))
+        QTimer::singleShot(0, this, [this] { if (isMinimized() && isVisible()) { save(); hide(); } });
     QMainWindow::changeEvent(e);
 }
 

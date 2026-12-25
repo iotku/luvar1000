@@ -1,6 +1,7 @@
 #include "look.h"
 #include "main_window.h"
 #include "mpris.h"
+#include "notifications.h"
 #include "places.h"
 
 #include <QApplication>
@@ -33,6 +34,7 @@ int main(int argc, char** argv) {
         QObject::connect(&window, &ui::MainWindow::finished, &app, [] { QCoreApplication::exit(); }, Qt::QueuedConnection);
         window.show();
         new ui::Mpris(&controller, &window); // which owns it
+        new ui::Notifications(&controller, &window);
         if (!controller.settings().contains("layout")) window.showQuickSetup(); // the first start
         if (controller.automatic() && !controller.library().folders().empty()) controller.rescan();
         if (!files.isEmpty()) controller.addFiles(files, controller.active(), SIZE_MAX);

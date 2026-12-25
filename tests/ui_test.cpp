@@ -6,6 +6,7 @@
 #include "ui/dialogs.h"
 #include "ui/layout.h"
 #include "ui/look.h"
+#include "ui/notifications.h"
 #include "ui/main_window.h"
 #include "ui/menus.h"
 #include "ui/mpris.h"
@@ -22,6 +23,7 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QFontDialog>
+#include <QRadioButton>
 #include <QComboBox>
 #include <QClipboard>
 #include <QDialogButtonBox>
@@ -912,6 +914,78 @@ static int trayWatcher() {
     return QApplication::exec();
 }
 
+class NotificationServer : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.Notifications")
+
+public:
+    struct Note { uint replaces; QString title, text; bool picture; };
+    std::vector<Note> notes;
+
+public slots:
+    uint Notify(const QString&, uint replaces, const QString&, const QString& title, const QString& text, const QStringList&, const QVariantMap& hints, int) {
+        notes.push_back({replaces, title, text, hints.contains("image-data")});
+        return replaces ? replaces : 7;
+    }
+};
+static int notifications() {
+    QProcess daemon;
+    const QString address = startBus(daemon);
+    if (address.isEmpty()) return 77;
+    {
+        NotificationServer server;
+        auto desktop = QDBusConnection::connectToBus(address, "notifications");
+        CHECK(desktop.registerObject("/org/freedesktop/Notifications", &server, QDBusConnection::ExportAllSlots) && desktop.registerService("org.freedesktop.Notifications"));
+        auto& notes = server.notes;
+        auto c = open();
+        Notifications n(c.get(), nullptr);
+        const auto rest = [] { until([] { return false; }, 400); };
+        CHECK(QDir(g_dir->path()).mkpath("covered"));
+        QImage cover(300, 200, QImage::Format_RGB32);
+        cover.fill(Qt::blue);
+        CHECK(cover.save(qt(path("covered/cover.jpg"))));
+        c->addFiles({wav("a & b.wav", 30), wav("covered/c.wav", 30)}, c->active(), 0);
+        CHECK(until([&] { return count(*c) == 2; }));
+        c->playItem(c->active(), 0);
+        c->setVolume(-10);
+        rest();
+        CHECK(notes.empty()); // off at first
+
+        c->settings().setValue("notify_song", true);
+        c->playItem(c->active(), 1);
+        CHECK(until([&] { return notes.size() == 2; })); // the cover comes after the name
+        CHECK(notes[0].title == "c" && !notes[0].replaces && !notes[0].picture && notes[1].title == "c" && notes[1].replaces == 7 && notes[1].picture);
+        c->playOrPause();
+        c->setVolume(-20);
+        rest();
+        CHECK(notes.size() == 2);
+        c->playOrPause();
+        c->playItem(c->active(), 0);
+        CHECK(until([&] { return notes.size() == 3; }) && notes[2].title == "a & b" && notes[2].replaces == 7);
+
+        c->settings().setValue("notify_controls", true);
+        c->playOrPause();
+        CHECK(until([&] { return notes.size() == 4; }) && notes[3].title == "Paused" && notes[3].text == "a &amp; b");
+        c->playOrPause();
+        CHECK(until([&] { return notes.size() == 5; }) && notes[4].title == "Playing");
+        for (int i = 0; i < 20; ++i) c->setVolume(-20 - i); // as a slider does
+        rest();
+        CHECK(notes.size() == 6 && notes[5].title == "Volume: -39.0 dB");
+        c->setVolume(-100);
+        rest();
+        CHECK(notes.size() == 7 && notes[6].title == "Muted");
+        c->setOrder(1);
+        rest();
+        CHECK(notes.size() == 7);
+        c->stop();
+        CHECK(until([&] { return notes.size() == 8; }) && notes[7].title == "Stopped");
+        QDBusConnection::disconnectFromBus("notifications");
+    }
+    daemon.terminate();
+    daemon.waitForFinished();
+    return 0;
+}
+
 static int trayIcon(bool shown) { // shown: on a platform where Qt can show it, so also what the desktop gets
     QProcess daemon, watcher;
     const QString address = startBus(daemon);
@@ -936,13 +1010,16 @@ static int trayIcon(bool shown) { // shown: on a platform where Qt can show it, 
         c->addFiles({wav("a.wav", 30), wav("b.wav", 30)}, c->active(), 0);
         CHECK(until([&] { return count(*c) == 2; }));
         CHECK(w->tray()->icon()->toolTip() == APP_NAME);
-        item("Play")->trigger();
+        CHECK(!item("Pause") && !item("Stop")->isEnabled());
+        item("Play")->trigger(); // which is then Pause
         CHECK(c->state() == State::Playing && until([&] { return w->tray()->icon()->toolTip() == "a"; }));
         item("Next")->trigger();
         CHECK(until([&] { return w->tray()->icon()->toolTip() == "b"; }));
+        CHECK(!item("Play") && item("Stop")->isEnabled());
         item("Pause")->trigger();
-        CHECK(c->state() == State::Paused && w->tray()->icon()->toolTip() == "b (paused)");
-        item("Pause")->trigger();
+        CHECK(!item("Pause") && c->state() == State::Paused && w->tray()->icon()->toolTip() == "b (paused)");
+        item("Play")->trigger();
+        CHECK(c->state() == State::Playing);
 
         CHECK(until([&] { return w->windowHandle()->isExposed(); }));
         w->showOrHide();
@@ -953,12 +1030,12 @@ static int trayIcon(bool shown) { // shown: on a platform where Qt can show it, 
         PreferencesDialog p(c.get(), w.get());
         p.setAttribute(Qt::WA_DeleteOnClose, false);
         QObject::connect(&p, &PreferencesDialog::displayChanged, [&] { emit c->styleChanged(); });
-        auto *tray = p.findChild<QCheckBox*>("tray"), *close = p.findChild<QCheckBox*>("close_to_tray");
-        CHECK(tray->isChecked() && !close->isChecked() && close->isEnabled());
+        const auto choice = [&](const char* name) { auto* b = p.findChild<QRadioButton*>(name); CHECK(b); return b; };
+        CHECK(choice("tray_always")->isChecked() && choice("hide_never")->isChecked() && choice("hide_minimize")->isEnabled());
         const auto apply = [&] { p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click(); };
-        close->setChecked(true);
+        choice("hide_close")->setChecked(true);
         apply();
-        CHECK(Tray::wantedOnClose(c->settings()) && w->tray()->staysOnClose() == shown);
+        CHECK(Tray::hiding(c->settings()) == "close" && w->tray()->hidesOn("close") == shown);
         if (shown) {
             const QString service = line();
             auto desktop = QDBusConnection::connectToBus(address, "desktop");
@@ -987,17 +1064,25 @@ static int trayIcon(bool shown) { // shown: on a platform where Qt can show it, 
             click("Activate");
             CHECK(until([&] { return w->isVisible(); }));
             // Without an icon there would be no way back
-            tray->setChecked(false);
-            CHECK(!close->isEnabled());
+            choice("tray_hidden")->setChecked(true);
+            choice("hide_minimize")->setChecked(true);
             apply();
-            CHECK(!w->tray()->icon()->isVisible() && !w->tray()->staysOnClose());
-            tray->setChecked(true);
+            CHECK(!w->tray()->icon()->isVisible() && !w->tray()->hidesOn("close"));
+            w->showMinimized();
+            CHECK(until([&] { return !w->isVisible() && w->tray()->icon()->isVisible(); }) && item("Show window") && !ends);
+            item("Show window")->trigger();
+            CHECK(until([&] { return w->isVisible() && !w->isMinimized() && !w->tray()->icon()->isVisible(); }) && item("Hide window"));
+            choice("tray_always")->setChecked(true);
+            choice("hide_close")->setChecked(true);
+            QImage red(32, 32, QImage::Format_RGB32);
+            red.fill(Qt::red);
+            CHECK(red.save(qt(path("red.png"))));
+            p.findChild<QLineEdit*>("tray_icon")->setText(qt(path("red.png")));
             apply();
-            CHECK(w->tray()->staysOnClose());
-            line();
+            CHECK(w->tray()->hidesOn("close") && w->tray()->icon()->isVisible() && w->tray()->icon()->icon().pixmap(32).toImage().pixelColor(16, 16) == QColor(Qt::red));
             watcher.kill(); // nor once the desktop has none any more
             watcher.waitForFinished();
-            CHECK(until([&] { return !w->tray()->staysOnClose(); }));
+            CHECK(until([&] { return !w->tray()->hidesOn("close"); }));
             QDBusConnection::disconnectFromBus("desktop");
         }
 
@@ -2394,6 +2479,7 @@ int main(int argc, char** argv) {
     else if (t == "quiet_decoder") quietDecoder();
     else if (t == "mpris") return mpris();
     else if (t == "tray") return trayIcon(false);
+    else if (t == "notifications") return notifications();
     else if (t == "tray_shown") return trayIcon(true); // needs a display, X11 or Wayland
     else if (t == "tray_watcher") return trayWatcher();
     else if (t == "groups") { discs(); groups(); }
@@ -2460,7 +2546,7 @@ int main(int argc, char** argv) {
         p.setAttribute(Qt::WA_DeleteOnClose, false);
         p.show();
         CHECK(p.grab().save(QString(argv[2]) + "/preferences.png"));
-        for (auto* name : {"Components", "DSP Manager", "Keyboard Shortcuts", "Media Library", "Colours and fonts"}) {
+        for (auto* name : {"Components", "DSP Manager", "Keyboard Shortcuts", "Media Library", "Background and Notifications", "Colours and fonts"}) {
             p.showPage(name);
             CHECK(p.grab().save(QString(argv[2]) + "/" + QString(name).section(' ', 0, 0).toLower() + ".png"));
         }

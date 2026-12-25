@@ -181,11 +181,16 @@ Name patterns are described in [converter.md](converter.md). Closing the progres
 
 ## Notification area and quitting
 
-- An icon there has playback, *Preferences* and *Exit* in its menu. A click shows or hides the window, a middle click
-  pauses. *Preferences > Display* turns it off.
-- With *Closing the window leaves the player running there*, off at first, the window's close button only hides it.
-  *File > Exit* always ends the program. So does closing where the desktop shows no such icons, such as GNOME without an extension.
-- There is no option to hide it when it is minimized: under Wayland a program is not told of that.
+*Preferences > Display > Default User Interface > Background and Notifications* has the choices.
+
+- The icon's menu shows or hides the window, and has one entry that is *Play* or *Pause*, *Stop*, *Previous*, *Next*, *Random*,
+  *Preferences* and *Exit*. A click shows or hides the window, a middle click pauses. The icon is always there, or only while
+  the window is hidden, and may be a picture of one's own.
+- The window's close button ends the program, or only hides it. *File > Exit* always ends it. So does closing where the desktop
+  shows no such icons, such as GNOME without an extension.
+- Minimizing can hide the window too, but only under X11: Wayland does not tell a program that it is minimized.
+- The desktop can show a message when a song begins, and when playback is paused, resumed or stopped or the volume changes.
+  Both are off at first. Each message takes the place of the one before.
 - Starting the program while it runs shows the window of the first, and adds files given to it to the active playlist.
 
 ## ReplayGain

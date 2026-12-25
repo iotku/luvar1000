@@ -1,6 +1,7 @@
 #include "dialogs.h"
 #include "component_pages.h"
 #include "layout.h"
+#include "notifications.h"
 #include "look.h"
 #include "playlist_view.h"
 #include "global_keys.h"
@@ -21,6 +22,8 @@
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QGroupBox>
+#include <QImageReader>
+#include <QRadioButton>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
@@ -333,7 +336,7 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
     setWindowTitle("Preferences");
     resize(960, 620);
     pages_->setHeaderHidden(true);
-    pages_->setFixedWidth(220);
+    pages_->setFixedWidth(270);
     const auto add = [this](const QString& name, QWidget* page, QTreeWidgetItem* parent = nullptr) {
         auto* item = parent ? new QTreeWidgetItem(parent, {name}) : new QTreeWidgetItem(pages_, {name});
         item->setData(0, Qt::UserRole, stack_->addWidget(page));
@@ -341,10 +344,12 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
     };
     add("Components", new ComponentsPage(c_));
     auto* display = add("Display", displayPage());
-    auto* about = new QLabel("What the window is made of is chosen under View > Layout. Colours and fonts are on the page below this one.");
+    auto* about = new QLabel("What the window is made of is chosen under View > Layout. The pages below this one have the rest.");
     about->setWordWrap(true);
     about->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-    add("Colours and fonts", lookPage(), add("Default User Interface", about, display));
+    auto* standard = add("Default User Interface", about, display);
+    add("Background and Notifications", backgroundPage(), standard);
+    add("Colours and fonts", lookPage(), standard);
     auto* keys = new ShortcutsPage(c_, parent ? parent : this, parent ? parent->findChild<GlobalKeys*>() : nullptr);
     add("Keyboard Shortcuts", keys);
     apply_.push_back([keys] { keys->apply(); });
@@ -490,20 +495,8 @@ QWidget* PreferencesDialog::displayPage() {
     viewers->addItems({"Prefer current selection", "Prefer currently playing track"});
     viewers->setCurrentIndex(c_->settings().value("viewers_follow_playback", false).toBool());
     form->addRow("Artwork and properties", viewers);
-    auto *tray = new QCheckBox("Show an icon there"), *close = new QCheckBox("Closing the window leaves the player running there");
-    tray->setObjectName("tray");
-    close->setObjectName("close_to_tray");
-    tray->setChecked(Tray::wanted(c_->settings()));
-    close->setChecked(c_->settings().value("close_to_tray", false).toBool());
-    close->setEnabled(tray->isChecked());
-    connect(tray, &QCheckBox::toggled, close, &QWidget::setEnabled);
-    form->addRow("Notification area", tray);
-    form->addRow("", close);
-    if (!Tray::available()) form->addRow("", new QLabel("This desktop shows no such icons now, so closing the window ends the player."));
     layout->addLayout(form);
-    apply_.push_back([this, table, title, status, group, viewers, tray, close] {
-        c_->settings().setValue("tray", tray->isChecked());
-        c_->settings().setValue("close_to_tray", close->isChecked());
+    apply_.push_back([this, table, title, status, group, viewers] {
         c_->settings().setValue("playlist_group", group->text());
         c_->settings().setValue("viewers_follow_playback", viewers->currentIndex() == 1);
         std::vector<Column> columns;
@@ -512,6 +505,58 @@ QWidget* PreferencesDialog::displayPage() {
         saveColumns(c_->settings(), columns);
         c_->settings().setValue("window_title", title->text());
         c_->settings().setValue("status_bar", status->text());
+    });
+    return page;
+}
+
+QWidget* PreferencesDialog::backgroundPage() {
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+    const auto box = [&](const QString& title) { auto* b = new QGroupBox(title); layout->addWidget(b); return new QVBoxLayout(b); };
+    const auto option = [](QVBoxLayout* in, auto* button, const char* name, bool on) { button->setObjectName(name); button->setChecked(on); in->addWidget(button); return button; };
+    const auto note = [](QVBoxLayout* in, const QString& text) { auto* l = new QLabel(text); l->setWordWrap(true); in->addWidget(l); };
+
+    auto* window = box("Window minimize and close");
+    const QString hiding = Tray::hiding(c_->settings());
+    option(window, new QRadioButton("Default: close exits " APP_NAME), "hide_never", hiding.isEmpty());
+    auto* minimize = option(window, new QRadioButton("Minimize hides, close exits"), "hide_minimize", hiding == "minimize");
+    auto* close = option(window, new QRadioButton("Close hides"), "hide_close", hiding == "close");
+    if (QGuiApplication::platformName().startsWith("wayland")) {
+        minimize->setEnabled(false);
+        note(window, "Wayland does not tell programs that they are minimized, so that choice works under X11 only.");
+    }
+    if (!Tray::available()) note(window, "This desktop shows no notification area icons now, so nothing hides the window until it does.");
+
+    auto* area = box("Notification area icon");
+    option(area, new QRadioButton("Show only when " APP_NAME " is hidden"), "tray_hidden", !Tray::always(c_->settings()));
+    auto* always = option(area, new QRadioButton("Show always"), "tray_always", Tray::always(c_->settings()));
+    area->addWidget(new QLabel("Customize icon"));
+    auto* icon = new QLineEdit(c_->settings().value("tray_icon").toString());
+    icon->setObjectName("tray_icon");
+    icon->setPlaceholderText("built in");
+    icon->setClearButtonEnabled(true);
+    auto* browse = new QPushButton("...");
+    auto* row = new QHBoxLayout;
+    row->addWidget(icon, 1);
+    row->addWidget(browse);
+    area->addLayout(row);
+    connect(browse, &QPushButton::clicked, page, [page, icon] {
+        QStringList kinds;
+        for (auto& k : QImageReader::supportedImageFormats()) kinds.append("*." + QString::fromLatin1(k));
+        if (const QString f = QFileDialog::getOpenFileName(page, "Icon", icon->text(), "Pictures (" + kinds.join(' ') + ")"); !f.isEmpty()) icon->setText(f);
+    });
+
+    auto* messages = box("Notifications");
+    auto* songs = option(messages, new QCheckBox("Show on song change"), "notify_song", Notifications::songs(c_->settings()));
+    auto* controls = option(messages, new QCheckBox("Show on playback control (pause, stop and volume)"), "notify_controls", Notifications::controls(c_->settings()));
+    layout->addStretch();
+    apply_.push_back([this, minimize, close, always, icon, songs, controls] {
+        auto& s = c_->settings();
+        s.setValue("hide_on", close->isChecked() ? "close" : minimize->isChecked() ? "minimize" : "");
+        s.setValue("tray", always->isChecked());
+        s.setValue("tray_icon", icon->text());
+        s.setValue("notify_song", songs->isChecked());
+        s.setValue("notify_controls", controls->isChecked());
     });
     return page;
 }

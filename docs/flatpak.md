@@ -21,6 +21,7 @@ becomes part of the player. The worker is not compiled there: it comes from `wor
 | `xdg-run/pipewire-0` | PipeWire and JACK |
 | own `ReserveDevice1.*` | asking PipeWire to let go of a card |
 | `org.kde.StatusNotifierWatcher` | the icon in the notification area |
+| `org.freedesktop.Notifications` | messages on song change, if wanted |
 | `host` files | music on any disk or mounted share; copying, moving and converting |
 | `xdg-run/gvfs`, `org.gtk.vfs`, `KIOFuse` | network shares opened in the file manager |
 | `multiarch` | the system calls that 32-bit components need |

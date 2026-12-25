@@ -15,19 +15,24 @@ class Tray : public QObject {
 public:
     Tray(Controller* controller, MainWindow* window);
     static bool available(); // whether the desktop has such an area now
-    static bool wanted(QSettings& settings) { return settings.value("tray", true).toBool(); }
-    static bool wantedOnClose(QSettings& settings) { return wanted(settings) && settings.value("close_to_tray", false).toBool(); }
-    bool staysOnClose() const; // whether closing the window should leave the player here: only if one can get back to it
+    static bool always(QSettings& settings) { return settings.value("tray", true).toBool(); } // else only while the window is hidden
+    // What hides the window: "close", "minimize" or nothing
+    static QString hiding(QSettings& settings) { return settings.value("hide_on", always(settings) && settings.value("close_to_tray", false).toBool() ? "close" : "").toString(); }
+    bool hidesOn(const QString& what) const { return hiding(c_->settings()) == what && available(); } // only if one can get back to it
     QMenu* menu() { return &menu_; }
     QSystemTrayIcon* icon() { return &icon_; }
 
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override; // of the window
+
 private:
     void showTrack();
+    void showIcon();
     Controller* c_;
     MainWindow* window_;
     QMenu menu_;
     QSystemTrayIcon icon_;
-    QAction* window_action_;
+    QAction *window_action_, *play_, *stop_;
 };
 
 } // namespace lv::ui

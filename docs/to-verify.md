@@ -116,7 +116,9 @@ bypasses the desktop volume.
       apply. The desktop may ask; then the key works in another program, the last column shows it, and it still works
       after a restart without another question. Also "View / Show or hide the window", and in the Flatpak
 - [ ] The icon in the notification area: a click hides the window and brings it back, a middle click pauses, its menu works
-- [ ] Preferences > Display > "Closing the window leaves the player running there": music plays on, and File > Exit ends it
+- [ ] Preferences > Display > Default User Interface > Background and Notifications: with "Close hides" music plays on, and
+      File > Exit ends it. With "Show only when hidden" the icon comes and goes with the window. An own icon is shown
+- [ ] The same page: messages on song change, with the cover, and on pause and volume. Also in the Flatpak
 - [ ] Starting the player from the menu while it runs brings its window to the front, also when that was hidden
 - [ ] The icon in the Flatpak, too
 - [ ] View > Layout > Quick setup opens with your present layout selected and changes nothing by itself

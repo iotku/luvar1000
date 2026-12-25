@@ -38,6 +38,8 @@ public:
     void showPreferences(const QString& page = {});
     void present();    // shows it, and brings it to the front
     void showOrHide();
+    bool wasShown() const { return wasShown_; } // ever
+    bool leaves() const { return quitting_; }
     void quit();       // also if closing the window would not
 
 signals:
@@ -46,6 +48,7 @@ signals:
 protected:
     void closeEvent(QCloseEvent* e) override;
     void changeEvent(QEvent* e) override;
+    void showEvent(QShowEvent* e) override { wasShown_ = true; QMainWindow::showEvent(e); }
 
 private:
     void makeMenus();
@@ -68,6 +71,7 @@ private:
     LayoutView* layout_;
     TrackView* hidden_;
     Tray* tray_ = nullptr;
+    bool wasShown_ = false;
     GlobalKeys* globalKeys_ = nullptr;
     double loud_ = -20; // the volume before it was muted
     bool quitting_ = false;
