@@ -922,6 +922,18 @@ static void componentPages() {
         CHECK(until([&] { return c->lists().all().size() == listsBefore + 3 && c->openWindows() == 1 && !c->examining(); }));
         for (QAction* a : w.findChildren<QAction*>()) if (a->text() == "Fake library") viewer = a; // the menu is made anew
         CHECK(until([&] { return made().name == "Told"; }));
+        // An open library outlives a newer version of its component, but then only the new worker reports what is played
+        c->installComponents({f.fileName()});
+        CHECK(until([&] { return !c->examining(); }) && c->openWindows() == 1);
+        until([] { return false; }, 500);
+        QFile log(qt(path("heard")));
+        CHECK(log.open(QIODevice::ReadOnly));
+        log.readAll();
+        c->playItem(c->active(), 0);
+        until([] { return false; }, 700);
+        const auto news = log.readAll();
+        CHECK(news.count("fake://song?1|One|7|0") == 1 && news.count("fake://song?1|One|7|1") == 1);
+        for (QAction* a : w.findChildren<QAction*>()) if (a->text() == "Fake library") viewer = a;
         viewer->trigger();
         CHECK(until([&] { return !c->openWindows(); }) && c->messages().size() == 1);
         while (c->lists().all().size() > listsBefore) c->lists().remove(made().id);
@@ -952,6 +964,32 @@ static void componentPages() {
         last = heard()[before + 1];
         CHECK(last.contains("tone.wav|") && last.endsWith("|60|1"));
         CHECK(until([&] { return !c->examining() && !c->openWindows(); }) && c->messages().size() == 2);
+
+        // A folder that only the component knows is in the library like any other, and plays
+        setenv("LUVAR_FAKE_DOWN", path("down").c_str(), 1);
+        const auto libraryFiles = [&] { return library::countFiles(*c->library().tracks()); };
+        const auto filesBefore = libraryFiles();
+        CHECK(p.findChild<QPushButton*>("network"));
+        CHECK_THROWS(c->library().addFolder("http://host/x"), library::Error);
+        c->library().addFolder("fake://shelf/");
+        CHECK(c->library().folders()[0] == "fake://shelf");
+        c->rescan({false, {"fake://shelf"}, {}});
+        CHECK(until([&] { return libraryFiles() == filesBefore + 3 && !c->scanning(); }));
+        const auto afar = [&] { for (auto& t : *c->library().tracks()) if (t.path == "fake://shelf/Artist/2.mp3") return t; return core::Track{}; };
+        CHECK(afar().values("title") == std::vector<std::string>{"Song 2"} && afar().length == 7 && afar().values("replaygain_track_gain").size() == 1);
+        const auto items = count(*c);
+        c->addFiles({"fake://shelf/Artist/2.mp3"}, c->active(), SIZE_MAX);
+        CHECK(until([&] { return count(*c) == items + 1; }));
+        c->playItem(c->active(), items);
+        CHECK(until([&] { return c->track() && c->track()->path == "fake://shelf/Artist/2.mp3" && c->state() == Controller::State::Playing; }));
+        CHECK(until([&] { const auto h = heard(); return h.size() > 1 && h[h.size() - 2] == "fake://shelf/Artist/2.mp3|Song 2|7|0"; }));
+        c->stop();
+        { std::ofstream(path("down")) << "x"; } // what is there stays while the server cannot be reached
+        c->rescan();
+        CHECK(until([&] { return !c->scanning() && !c->messages().isEmpty() && c->messages().last().contains("server is down"); }) && libraryFiles() == filesBefore + 3);
+        c->library().removeFolder("fake://shelf");
+        CHECK(libraryFiles() == filesBefore);
+        c->showFolders();
 
         // Adding a DSP is heard while playing, and cancelling takes it out again
         c->playItem(c->active(), 3);

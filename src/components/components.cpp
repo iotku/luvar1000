@@ -187,6 +187,19 @@ std::vector<Offer> examine(const std::vector<Component>& which) {
 Host::Host(const Component& c, bridge::WorkerClient::CommandCallback onCommand) : component_(c), worker_(workerOptions(c.wide), {}, std::move(onCommand)) {}
 bool Host::openSettings() { return worker_.openSettings(bridge::toWinePath(component_.path), component_.name + " settings"); }
 void Host::openViewer(const std::string& viewer) { worker_.openViewer(bridge::toWinePath(component_.path), viewer, viewer); }
+std::optional<std::vector<core::Track>> Host::listFolder(const std::string& address, const std::function<void(size_t)>& progress) {
+    std::optional<std::vector<bridge::TrackData>> found;
+    try { found = worker_.listFolder(bridge::toWinePath(component_.path), address, progress); }
+    catch (const bridge::WorkerError& e) {
+        if (e.what() == std::string("unknown request")) throw std::runtime_error("the worker is of an older version than the player; tools/build-worker.sh makes a new one");
+        throw;
+    }
+    if (!found) return {};
+    std::vector<core::Track> out;
+    out.reserve(found->size());
+    for (auto& t : *found) out.push_back(toTrack(t));
+    return out;
+}
 void Host::listen() { worker_.listen(bridge::toWinePath(component_.path)); }
 
 // DSPs

@@ -293,7 +293,8 @@ FileOperationsDialog::FileOperationsDialog(Controller* controller, Tracks tracks
     QSettings& s = c_->settings();
     folder_->setObjectName("folder");
     folder_->setText(s.value(key + "/folder").toString());
-    if (folder_->text().isEmpty() && kind != Kind::Rename) if (const auto f = c_->library().folders(); !f.empty()) folder_->setText(qt(f[0]));
+    if (folder_->text().isEmpty() && kind != Kind::Rename)
+        for (auto& f : c_->library().folders()) if (!library::isAddress(f)) { folder_->setText(qt(f)); break; }
     pattern_->setObjectName("pattern");
     pattern_->setText(s.value(key + "/pattern", kind == Kind::Rename ? kName : kPattern).toString());
     flat_->setObjectName("flat");

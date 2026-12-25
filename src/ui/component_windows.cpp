@@ -83,6 +83,7 @@ void Controller::openWindow(const components::Component& component, const std::s
                 componentPool_.start([host] { try { host->close(); } catch (const std::exception&) {} });
             }
             examineComponents(); // it may play other files now. This also replaces the workers for that
+            if (automatic()) rescanAddresses();
         });
     });
 }
@@ -94,6 +95,7 @@ void Controller::listenAll() {
     for (auto& o : offers_) {
         if (!o.listens) continue;
         Listener& l = listeners_[o.component.path];
+        if (std::exchange(l.renew, false) && l.host) componentPool_.start([old = std::exchange(l.host, nullptr)]() mutable { old.reset(); });
         if (l.host && l.host->alive()) continue;
         if (l.host) { // it crashed
             l.host.reset();
@@ -124,7 +126,7 @@ void Controller::listen(const components::Component& component) {
             const auto waiting = std::exchange(l.waiting, {});
             if (host) {
                 l.host = host;
-                follow(id, host, l.reported);
+                follow(id, host, l.reported, component.path);
             } else {
                 l.failures = 3; // it would be no better with the next track
                 report(qt(component.name) + " cannot be told what is played: " + problem);
@@ -151,6 +153,7 @@ void Controller::closeWindows() {
         std::lock_guard lock(hostsMutex_);
         quit_ = true; // so no more are added
         for (auto& h : hosts_) if (auto host = h.lock()) all.push_back(std::move(host));
+        if (const auto h = lister_.lock()) h->kill(); // a server may be slow
     }
     tellPool_.clear();
     tellPool_.waitForDone();
@@ -162,6 +165,32 @@ void Controller::closeWindows() {
     if (!windows_.empty() && !windowPool_.waitForDone(3000)) for (auto& h : all) h->kill();
     listeners_.clear();
     for (auto& h : all) componentPool_.start([old = std::move(h)]() mutable { old.reset(); }); // each ends its worker
+}
+
+// Folders that only components know
+
+std::vector<core::Track> Controller::listFolder(const std::vector<components::Offer>& offers, const std::string& address, const std::function<void(size_t)>& looking) {
+    std::string problem;
+    for (auto& o : offers) {
+        if (o.decoders.empty()) continue;
+        try {
+            const HostRef host = makeHost(o.component, nextFollower_++);
+            if (!host) break;
+            {
+                std::lock_guard lock(hostsMutex_);
+                if (quit_) break;
+                lister_ = host;
+            }
+            if (auto found = host->listFolder(address, looking)) return std::move(*found);
+        } catch (const std::exception& e) { problem = o.component.name + ": " + e.what(); }
+    }
+    throw library::Error(problem.empty() ? "no installed component knows this address" : problem);
+}
+
+void Controller::rescanAddresses() {
+    Scope scope{false, {}, {}};
+    for (auto& f : library_.folders()) if (library::isAddress(f)) scope.folders.push_back(f);
+    if (!scope.folders.empty()) rescan(scope);
 }
 
 // Commands from a library's window
@@ -219,11 +248,12 @@ void Controller::obey(uint64_t from, const bridge::PlayerCommand& c) {
 
 // What the workers know of us
 
-void Controller::follow(uint64_t id, const HostRef& host, uint32_t skip) {
+void Controller::follow(uint64_t id, const HostRef& host, uint32_t skip, const std::string& listensFor) {
     Follower& f = followers_[id];
     f.host = host;
     f.known = true;
     f.skip = skip;
+    f.listensFor = listensFor;
     tell_.start();
 }
 
@@ -275,7 +305,9 @@ void Controller::tellFollowers() {
             s.canSeek = status_.info.canSeek && status_.info.format.rate;
             s.position = status_.position;
             s.started = started_;
-            s.reported = f.skip == started_;
+            const auto l = listeners_.find(f.listensFor);
+            const bool replaced = !f.listensFor.empty() && (l == listeners_.end() || l->second.host != f.host.lock()); // it only stays for its window
+            s.reported = replaced || f.skip == started_;
             s.track = components::fromTrack(*track());
         }
         tellPool_.start([host = f.host, s = std::move(s)] {

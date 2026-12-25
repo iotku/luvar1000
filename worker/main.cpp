@@ -653,6 +653,7 @@ void handleOnMain(const Request& q) {
         send(Msg::Ok, q.id);
         return;
     }
+    case Msg::ListFolder:
     case Msg::OpenInput: // components load on this thread, files open on the decode thread
         g_decodeQueue.push({q, component(r.str()).inputs});
         return;
@@ -693,28 +694,86 @@ template <class F> auto explainMissing(F f) {
 }
 
 // redirects: whether it may only know the way to the music
-input_decoder::ptr openDecoder(const std::vector<input_entry::ptr>& inputs, const char* path, bool& redirects) {
+template <class Reader> service_ptr_t<Reader> openInput(const std::vector<input_entry::ptr>& inputs, const char* path, bool& redirects) {
     const auto extension = pfc::string_extension(path);
     pfc::list_t<input_entry::ptr> matches;
     for (auto& e : inputs) if (e->is_our_path(path, extension)) matches.add_item(e);
     if (!matches.get_count()) throw RequestError("the component does not handle this kind of file");
     redirects = false;
     for (size_t i = 0; i < matches.get_count(); ++i) redirects |= matches[i]->is_redirect();
-    input_decoder::ptr d;
-    d ^= input_entry::g_open_from_list(matches, input_decoder::class_guid, nullptr, path, nullptr, fb2k::noAbort);
+    service_ptr_t<Reader> d;
+    d ^= input_entry::g_open_from_list(matches, Reader::class_guid, nullptr, path, nullptr, fb2k::noAbort);
     return d;
 }
+
+// A folder that only the component knows, with everything in it
+class Folder : public directory_callback_v3 {
+    std::vector<std::string> folders_, files_;
+    std::string address_;
+
+    bool on_entry(filesystem*, const char* path, t_filestats2 const& stats, abort_callback&) override {
+        (stats.is_folder() ? folders_ : files_).push_back(path);
+        return true;
+    }
+
+public:
+    bool look(const std::string& address) { // false if nobody knows it
+        files_.clear();
+        address_ = address;
+        pfc::string8 full;
+        filesystem::g_get_canonical_path(address.c_str(), full);
+        filesystem_v3::ptr fs;
+        if (const auto any = filesystem::tryGet(full); any.is_empty() || matchProtocol(full, "file") || !(fs &= any)) return false;
+        std::set<std::string> seen;
+        folders_ = {full.get_ptr()};
+        while (!folders_.empty()) {
+            const std::string at = std::move(folders_.back());
+            folders_.pop_back();
+            if (seen.insert(at).second) fs->list_directory_v3(at.c_str(), *this, listMode::files | listMode::folders, fb2k::noAbort);
+        }
+        return true;
+    }
+    const std::string& address() const { return address_; }
+    size_t size() const { return files_.size(); }
+    TrackData read(size_t n, const std::vector<input_entry::ptr>& inputs) const {
+        TrackData t;
+        t.path = files_[n];
+        t.known = true;
+        try {
+            bool redirects;
+            const auto reader = openInput<input_info_reader>(inputs, t.path.c_str(), redirects);
+            file_info_impl info;
+            reader->get_info(reader->get_subsong(0), info, fb2k::noAbort);
+            describe(t, info);
+        } catch (std::exception const&) {} // its name tells enough to find it
+        return t;
+    }
+};
 
 void decodeThread() {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     struct Input { input_decoder::ptr decoder; uint32_t subsong, flags; bool ended; };
     std::map<uint32_t, Input> open;
     uint32_t nextHandle = 1;
+    Folder folder;
     for (;;) {
         DecodeJob job = g_decodeQueue.pop();
         guarded(job.request, [&](const Request& q) {
             Reader r(q.payload);
             Writer w;
+            if (q.type == Msg::ListFolder) { // in parts, as it may be long
+                r.str();
+                const std::string address = r.str();
+                const uint32_t from = r.u32();
+                r.end();
+                const bool known = (from && folder.address() == address) || folder.look(address);
+                const size_t end = known ? pfc::min_t<size_t>(folder.size(), size_t(from) + 1000) : from;
+                w.u32(known ? uint32_t(folder.size()) : kEnd);
+                w.u32(uint32_t(end > from ? end - from : 0));
+                for (size_t i = from; i < end; ++i) put(w, folder.read(i, job.inputs));
+                send(Msg::FolderList, q.id, w.data);
+                return;
+            }
             if (q.type == Msg::OpenInput) {
                 r.str(); // the component, already loaded
                 std::string file = r.str();
@@ -724,7 +783,7 @@ void decodeThread() {
                 filesystem::g_get_canonical_path(file.c_str(), path);
                 bool redirects = false;
                 takeElsewhere();
-                auto d = explainMissing([&] { return openDecoder(job.inputs, path, redirects); });
+                auto d = explainMissing([&] { return openInput<input_decoder>(job.inputs, path, redirects); });
                 const uint32_t count = d->get_subsong_count();
                 if (subsong >= count) throw RequestError("no such subsong");
                 subsong = d->get_subsong(subsong); // position to the decoder's own number

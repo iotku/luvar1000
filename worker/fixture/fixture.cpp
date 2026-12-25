@@ -299,6 +299,45 @@ bool g_started = false;
 class Init : public initquit { void on_init() override { g_started = true; } };
 initquit_factory_t<Init> g_init;
 
+// A server's music as a folder: "fixture://<any name>/". 1500 files in two folders, one of them within the other
+class Shelf : public filesystem_v3 {
+    static bool isFolder(const char* path) { return pfc::string_extension(path).length() == 0; }
+    static t_filestats2 stats(const char* path) {
+        t_filestats2 s;
+        if (isFolder(path)) s.set_folder(); else { s.set_file(); s.m_size = 5; }
+        return s;
+    }
+
+public:
+    bool is_our_path(const char* path) override { return !pfc::strcmp_partial(path, "fixture://"); }
+    bool get_canonical_path(const char* path, pfc::string_base& out) override { if (!is_our_path(path)) return false; out = path; return true; }
+    bool get_display_path(const char* path, pfc::string_base& out) override { out = path; return true; }
+    bool supports_content_types() override { return false; }
+    bool is_remote(const char*) override { return true; }
+    char pathSeparator() override { return '/'; }
+    bool relative_path_create(const char*, const char*, pfc::string_base&) override { return false; }
+    bool relative_path_parse(const char*, const char*, pfc::string_base&) override { return false; }
+    void remove(const char*, abort_callback&) override { throw exception_io_denied(); }
+    void move(const char*, const char*, abort_callback&) override { throw exception_io_denied(); }
+    void move_overwrite(const char*, const char*, abort_callback&) override { throw exception_io_denied(); }
+    void create_directory(const char*, abort_callback&) override { throw exception_io_denied(); }
+    void make_directory(const char*, abort_callback&, bool*) override { throw exception_io_denied(); }
+    void open(file::ptr&, const char*, t_open_mode, abort_callback&) override { throw exception_io_not_found(); }
+    t_filestats2 get_stats2(const char* path, uint32_t, abort_callback&) override { return stats(path); }
+    void list_directory_v3(const char* path, directory_callback_v3& out, unsigned, abort_callback& a) override {
+        const pfc::string8 at = path;
+        if (at.contains("closed")) throw exception_io_data("the server is closed");
+        const bool inner = at.contains("More");
+        for (int i = 0; i < (inner ? 1499 : 1); ++i) {
+            const pfc::string8 file = pfc::format(at, "/", i + 1, ".mp3");
+            if (!out.on_entry(this, file, stats(file), a)) return;
+        }
+        const pfc::string8 more = at + "/More";
+        if (!inner) out.on_entry(this, more, stats(more), a);
+    }
+};
+service_factory_single_t<Shelf> g_shelf;
+
 // Writes down what it hears of playback, in the folder for such files
 class Listener : public play_callback_static {
     double last_ = -1;

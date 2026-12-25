@@ -162,7 +162,8 @@ const ComponentDecoders::Component* ComponentDecoders::find(const std::string& p
         if (const auto known = schemes_.find(scheme); known != schemes_.end()) return known->second;
         const Component* found = nullptr;
         for (auto& c : components_) if (!found && worker()->plays(c.path, path)) found = &c;
-        return schemes_[scheme] = found;
+        if (found) schemes_[scheme] = found; // some know only certain addresses
+        return found;
     }
     const std::string ext = extension(path);
     for (auto& c : components_)

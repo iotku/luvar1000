@@ -158,6 +158,7 @@ private:
     struct Follower {
         std::weak_ptr<components::Host> host;
         bool known = false; // follow() was called
+        std::string listensFor; // the component, if it was started for that
         uint32_t skip = 0; // the track that an earlier worker heard of
         uint32_t commands = 0, nextKey = 1;
         std::map<uint64_t, uint32_t> keys; // of playlists, by id
@@ -171,10 +172,11 @@ private:
         std::vector<std::string> waiting; // libraries to open then
         uint32_t reported = 0;            // the track it was told of last
         int failures = 0;
+        bool renew = false;               // with the next track, as it may know of too little
         bool starting = false, stale = false; // stale: to be started once more, as something changed
     };
     HostRef makeHost(const components::Component& component, uint64_t id); // in another thread; null if we are quitting
-    void follow(uint64_t id, const HostRef& host, uint32_t skip);
+    void follow(uint64_t id, const HostRef& host, uint32_t skip, const std::string& listensFor = "");
     void openWindow(const components::Component& component, const std::string& viewer);
     void openWindow(const components::Component& component, const std::string& viewer, HostRef in); // null: in a worker of its own
     void listen(const components::Component& component);
@@ -183,6 +185,10 @@ private:
     void closeWindows();
     void obey(uint64_t from, const bridge::PlayerCommand& command);
     void followPlayback();
+    // Folders of the library that only components know. In the thread of a scan
+    std::vector<core::Track> listFolder(const std::vector<components::Offer>& offers, const std::string& address, const std::function<void(size_t)>& looking);
+    void rescanAddresses();
+    void renewDecoders();
     void tellFollowers();
     std::shared_ptr<components::Decoders> decoders() const { std::lock_guard lock(decodersMutex_); return decoders_; }
     std::string readers(const std::string& path) const; // for the library
@@ -219,6 +225,7 @@ private:
     std::map<uint64_t, Follower> followers_;
     std::atomic<uint64_t> nextFollower_{1};
     std::mutex hostsMutex_;
+    std::weak_ptr<components::Host> lister_;
     std::vector<std::weak_ptr<components::Host>> hosts_; // all, at once when they start
     QTimer tell_;
     struct { bool canSeek = false; double position = 0; std::chrono::steady_clock::time_point at; } told_; // to the followers

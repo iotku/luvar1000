@@ -49,6 +49,7 @@ payload gets an `Error` reply and the stream carries on.
 | SetPlayer | the player's state, below | – |
 | Listens | string component | Ok if the component wants to know what is played; else Error |
 | Listen | string component | Ok. From then on it hears of what SetPlayer says |
+| ListFolder | string component, string address, u32 from | FolderList: u32 total, u32 n, n × track. All tracks below the address, from that one on; ask again for the rest. A total of 0xFFFFFFFF means that the component does not know the address |
 | Plays | string component, string file or address | Ok if the component would open that, going by the name; else Error |
 | Quit | – | none; the worker exits |
 

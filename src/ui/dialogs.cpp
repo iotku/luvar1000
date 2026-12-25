@@ -17,6 +17,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QInputDialog>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QStackedWidget>
@@ -446,10 +447,12 @@ QWidget* PreferencesDialog::libraryPage() {
     for (auto& f : c_->library().folders()) list->addItem(qt(f));
     layout->addWidget(list, 1);
     auto* row = new QHBoxLayout;
-    auto *add = new QPushButton("Add..."), *remove = new QPushButton("Remove"), *scan = new QPushButton("Rescan");
+    auto *add = new QPushButton("Add..."), *network = new QPushButton("Add network location..."), *remove = new QPushButton("Remove"), *scan = new QPushButton("Rescan");
     scan->setObjectName("rescan");
     scan->setToolTip("The selected folders, or all if none is selected");
-    for (auto* b : {add, remove, scan}) row->addWidget(b);
+    network->setObjectName("network");
+    network->setToolTip("Music that an installed component reaches, such as one for a music server");
+    for (auto* b : {add, network, remove, scan}) row->addWidget(b);
     row->addStretch();
     layout->addLayout(row);
     auto* note = new QLabel(QString("%1 files").arg(library::countFiles(*c_->library().tracks())));
@@ -481,6 +484,16 @@ QWidget* PreferencesDialog::libraryPage() {
     connect(add, &QPushButton::clicked, page, [this, list] {
         const QString f = QFileDialog::getExistingDirectory(this, "Add music folder");
         if (!f.isEmpty() && list->findItems(f, Qt::MatchExactly).isEmpty()) list->addItem(f);
+    });
+    connect(network, &QPushButton::clicked, page, [this, list] {
+        QInputDialog ask(this);
+        ask.setObjectName("address");
+        ask.setWindowTitle("Add network location");
+        ask.setLabelText("Address, as the component for it describes. For foo_navidrome: navidrome://\nand any name; the server is the one in its settings.\n\nFor shares, mount them and add their folder.");
+        if (!ask.exec()) return;
+        const QString f = ask.textValue().trimmed();
+        if (!library::isAddress(std8(f))) QMessageBox::warning(this, "Media Library", "This is no address that a component could know: " + f);
+        else if (list->findItems(f, Qt::MatchExactly).isEmpty()) list->addItem(f);
     });
     connect(remove, &QPushButton::clicked, page, [list] { qDeleteAll(list->selectedItems()); });
     connect(scan, &QPushButton::clicked, c_, [this, list, note] {

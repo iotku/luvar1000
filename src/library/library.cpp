@@ -38,6 +38,13 @@ struct Stamp { int64_t modified = 0, size = 0, folder = 0; };
 bool same(const Stamp& a, const Stamp& b) { return a.modified == b.modified && a.size == b.size; }
 bool isSheet(const std::string& path) { return path.size() > 4 && core::lower(path.substr(path.size() - 4)) == ".cue"; }
 
+// Changes with anything that is known of a track, for those that have no date. before: of others at the same path
+int64_t contents(const Track& t, int64_t before) {
+    uint64_t h = uint64_t(before) ^ 14695981039346656037u;
+    for (const std::string& part : {t.tags.pack(), t.info.pack(), std::to_string(t.length)}) for (const char c : part) h = (h ^ uint8_t(c)) * 1099511628211u;
+    return int64_t(h);
+}
+
 // Finds the audio files in folders. Several at a time, as on a network nearly all of it is waiting.
 class Walk {
     struct Root { std::string path; bool complete = true, any = false; };
@@ -251,6 +258,9 @@ void Library::read() {
             t.sheet = std::exchange(t.path, packer.path(audio));
             t.size = s.integer(11);
             t.modified = s.integer(12);
+        } else if (isAddress(file)) { // what a scan compares is no size or date there
+            t.size = s.integer(11);
+            t.modified = s.integer(12);
         }
         all->push_back(std::move(t));
     }
@@ -282,7 +292,19 @@ std::shared_ptr<const Sheets> Library::sheets() const { std::lock_guard lock(mut
 
 std::vector<std::string> Library::folders() const { std::lock_guard lock(mutex_); return folders_; }
 
+bool isAddress(const std::string& folder) {
+    const size_t end = folder.find("://");
+    if (end == 0 || end == folder.npos || folder.find('/') < end) return false;
+    const std::string scheme = core::lower(folder.substr(0, end));
+    return scheme != "http" && scheme != "https";
+}
+
 static std::string normal(const std::string& path) {
+    if (isAddress(path)) {
+        std::string p = path;
+        while (p.back() == '/' && p.size() > p.find("://") + 3) p.pop_back();
+        return p;
+    }
     std::string p = fs::absolute(path).lexically_normal().string();
     while (p.size() > 1 && p.back() == '/') p.pop_back();
     return p;
@@ -290,7 +312,7 @@ static std::string normal(const std::string& path) {
 
 void Library::addFolder(const std::string& path) {
     const std::string folder = normal(path);
-    if (!fs::is_directory(folder)) throw Error(folder + " is not a folder");
+    if (!isAddress(folder) && !fs::is_directory(folder)) throw Error(folder + " is not a folder");
     std::lock_guard lock(database_);
     Statement(db_, "INSERT OR IGNORE INTO folders VALUES (?)").run(folder);
     readFolders();
@@ -361,17 +383,35 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
     const auto roots = folders();
     std::vector<std::string> looked = roots; // where files that are not found are gone
     if (!options.all) std::erase_if(looked, [&](auto& r) { return std::find(options.folders.begin(), options.folders.end(), r) == options.folders.end(); });
-    Walk walk(looked, cancel, options.looking);
+    std::vector<std::string> local, addresses;
+    for (auto& r : looked) (isAddress(r) ? addresses : local).push_back(r);
+    Walk walk(local, cancel, options.looking);
     result.errors = std::move(walk.errors);
-    const auto unreadable = walk.doubtful(); // folders whose tracks must stay
+    auto unreadable = walk.doubtful(); // folders whose tracks must stay
     std::map<std::string, Stamp>& found = walk.files;
+    std::map<std::string, std::vector<Track>> listed; // what is at the addresses
+    for (auto& root : addresses) {
+        if (stopped()) break;
+        bool any = false;
+        try {
+            if (!options.list) throw Error("no component knows it");
+            for (auto& t : options.list(root, options.looking)) {
+                const std::string path = t.path;
+                if (!inside(path, root)) continue;
+                any = true;
+                found[path] = {contents(t, found[path].modified), 0, 0};
+                listed[path].push_back(std::move(t));
+            }
+        } catch (const std::exception& e) { any = false; if (!stopped()) result.errors.push_back(root + ": " + e.what()); }
+        if (!any) unreadable.push_back(root);
+    }
     const Types types = this->types();
     const auto wanted = [&](const std::string& path) { return types.allow(path) || isSheet(path); }; // sheets are only hidden, see read()
     std::set<std::string> missing; // of the single files
     if (!options.all)
         for (auto& path : options.files) {
             struct stat s{};
-            if (!within(path, roots) || !isAudioFile(path)) continue;
+            if (!within(path, roots) || isAddress(path) || !isAudioFile(path)) continue;
             if (stat(path.c_str(), &s) == 0) found[path] = {int64_t(s.st_mtime), int64_t(s.st_size), 0};
             else if (errno == ENOENT) missing.insert(path);
         }
@@ -419,7 +459,7 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
     for (size_t i = 0; i < count; ++i)
         readers.emplace_back([&] {
             for (size_t n; !stopped() && (n = next++) < work.size();) {
-                try { reads[n].tracks = reader(work[n].first); if (reads[n].tracks.empty()) reads[n].error = "no tracks"; }
+                try { const auto l = listed.find(work[n].first); reads[n].tracks = l != listed.end() ? std::move(l->second) : reader(work[n].first); if (reads[n].tracks.empty()) reads[n].error = "no tracks"; }
                 catch (const std::exception& e) { reads[n].error = e.what(); }
                 catch (...) { reads[n].error = "unknown error"; }
                 if (!reads[n].error.empty()) reads[n].readable = isReadable(work[n].first);

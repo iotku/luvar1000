@@ -173,6 +173,24 @@ int main(int argc, char** argv) {
                 if (r.str().find("foo_fake") != std::string::npos) send(Msg::Ok, h.id, {}); else sendError(h.id, "no");
                 break;
             case Msg::Listen: listening = true; send(Msg::Ok, h.id, {}); break;
+            case Msg::ListFolder: { // two parts
+                r.str();
+                const std::string address = r.str();
+                const uint32_t from = r.u32();
+                if (address.rfind("fake://shelf", 0)) { w.u32(kEnd); w.u32(0); send(Msg::FolderList, h.id, w.data); break; }
+                const char* down = std::getenv("LUVAR_FAKE_DOWN");
+                if (down && access(down, F_OK) == 0) { sendError(h.id, "server is down"); break; }
+                w.u32(3);
+                w.u32(from ? 1 : 2);
+                for (uint32_t i = from; i < (from ? 3u : 2u); ++i) {
+                    TrackData t;
+                    t.path = address + "/Artist/" + std::to_string(i + 1) + ".mp3";
+                    t.known = true; t.length = 7; t.trackGain = -3; t.tags = {{"TITLE", "Song " + std::to_string(i + 1)}, {"ARTIST", "Afar"}, {"ALBUM", "Shelf"}};
+                    put(w, t);
+                }
+                send(Msg::FolderList, h.id, w.data);
+                break;
+            }
             case Msg::Plays:
                 r.str();
                 if (r.str().rfind("fake://", 0) == 0) send(Msg::Ok, h.id, {}); else sendError(h.id, "not ours");

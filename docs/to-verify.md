@@ -159,10 +159,13 @@ bypasses the desktop volume.
 - [ ] Cancel in Preferences brings the old sound back; OK keeps it after a restart
 - [ ] Quitting while a component's window is open
 - [ ] Files that only a component plays (.dsf, .miniusf) appear in the library
-- [ ] After `tools/build-worker.sh`: a component with a library of its own, such as foo_navidrome. It has
-      only been tried with a test component so far, not with this one:
-  - [ ] Preferences > Components names the library, and it is in the *Library* menu
-  - [ ] Its window shows your server's albums, and searching there works
+- [ ] After `tools/build-worker.sh`: a component with a library of its own, such as foo_navidrome. Where not
+      ticked, it has only been tried with a test component:
+  - [x] It is in the *Library* menu, and its window shows the server's music (2026-12-24)
+  - [ ] Searching in that window
+  - [ ] Preferences > Media Library > Add network location, `navidrome://home`: after the scan the server's
+        songs are in the album list, clicking there does not wait, and they play and scrobble.
+        How long does the scan take, and does a song added on the server appear after a rescan?
   - [ ] Playing or adding an album puts it into a playlist with titles and lengths, and it plays
   - [ ] Seeking, the next track without a gap, and the playlist after a restart
   - [ ] With scrobbling on in the component's settings: the server shows a song as now playing, and counts

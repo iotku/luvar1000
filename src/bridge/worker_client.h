@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <sys/types.h>
 #include <thread>
 #include <utility>
@@ -106,6 +107,10 @@ public:
     bool listens(const std::string& component);
     void listen(const std::string& component); // from now on it is told
     void setPlayer(const PlayerState& state); // does not wait for the worker
+
+    // All tracks in a folder that only the component knows, such as "scheme://name"; none if it does not know it.
+    // May take minutes. progress(done) comes from this thread.
+    std::optional<std::vector<TrackData>> listFolder(const std::string& component, const std::string& address, const std::function<void(size_t)>& progress = {});
 
     // Decoding. file is a Windows path (see toWinePath) or an address; subsong counts from 0.
     bool plays(const std::string& component, const std::string& file); // goes by the name only

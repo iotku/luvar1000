@@ -282,6 +282,18 @@ int main(int argc, char** argv) {
     viewing(opt, dll);
     pass("library in a window: playlists, playing, questions, work in the background");
 
+    { // A folder that only the component knows
+        WorkerClient w(opt);
+        size_t parts = 0;
+        const auto all = w.listFolder(dll, "fixture://box", [&](size_t) { ++parts; });
+        CHECK(all && all->size() == 1500 && parts == 2);
+        CHECK(all->front().path == "fixture://box/1.mp3" && all->front().length == 7 && all->back().path == "fixture://box/More/1499.mp3");
+        CHECK(all->back().tags == (Fields{{"title", "box/More/1499.mp3"}}));
+        CHECK(!w.listFolder(dll, "other://box") && !w.listFolder(dll, "Z:\\tmp"));
+        CHECK_THROWS(w.listFolder(dll, "fixture://closed"), WorkerError);
+        CHECK(w.listFolder(dll, "fixture://box")->size() == 1500);
+    }
+    pass("a component's folder is listed with everything in it");
     listening(opt, dll);
     pass("a component hears what is played, once");
 

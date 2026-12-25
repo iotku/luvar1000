@@ -438,6 +438,23 @@ void WorkerClient::listen(const std::string& component) {
     call(Msg::Listen, w.data, Msg::Ok, opt_.callTimeout);
 }
 
+std::optional<std::vector<TrackData>> WorkerClient::listFolder(const std::string& component, const std::string& address, const std::function<void(size_t)>& progress) {
+    std::vector<TrackData> out;
+    for (;;) {
+        Writer w;
+        w.str(component); w.str(address); w.u32(uint32_t(out.size()));
+        const Bytes b = call(Msg::ListFolder, w.data, Msg::FolderList, kNoTimeout);
+        Reader r(b);
+        const uint32_t total = r.u32();
+        if (total == kEnd) return {};
+        const uint32_t n = r.count(12);
+        for (uint32_t i = 0; i < n; ++i) get(r, out.emplace_back());
+        r.end();
+        if (progress) progress(out.size());
+        if (!n || out.size() >= total) return out;
+    }
+}
+
 bool WorkerClient::plays(const std::string& component, const std::string& file) {
     Writer w;
     w.str(component); w.str(file);

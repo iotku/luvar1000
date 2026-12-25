@@ -29,6 +29,8 @@ struct ScanOptions {
     std::vector<std::string> folders, files;
     // Names what would read a file. Those that could not be read are tried again once they or this change.
     std::function<std::string(const std::string& path)> readers;
+    // The tracks in a folder that is an address, see isAddress(). Those are read by who lists them. Throws if it cannot.
+    std::function<std::vector<core::Track>(const std::string& folder, const std::function<void(size_t)>& looking)> list;
     std::function<void(size_t)> looking;     // files found so far, from several threads
     std::function<void()> partly;            // tracks() has some of the new ones, during a long scan
 };
@@ -46,7 +48,7 @@ public:
     static std::string defaultPath(); // <APP_NAME>/library.db in the user's data directory
 
     std::vector<std::string> folders() const;
-    void addFolder(const std::string& path);
+    void addFolder(const std::string& path); // or an address, such as "scheme://name"
     void removeFolder(const std::string& path); // tracks() lacks its tracks at once; the database, from the next scan on
 
     // Only files that match one of the first patterns and none of the second, such as "*.cue;*.ogg".
@@ -83,6 +85,8 @@ private:
     bool hidden_ = false; // the database has tracks that are in no folder, or of a type that is left out
     std::shared_ptr<const Sheets> sheets_ = std::make_shared<const Sheets>();
 };
+
+bool isAddress(const std::string& folder); // rather than a folder of the system; not one on the web
 
 // Whether a folder is on another computer. Changes made there are not noticed. mounts: as in /proc/self/mounts
 bool onNetwork(const std::string& path);

@@ -370,10 +370,10 @@ void Controller::scan(const Scope& scope) {
     thisScan_ = scope;
     rememberScan();
     const bool watch = std::exchange(watch_, false) && automatic();
-    later([this, scope, watch, version = watchVersion_] {
+    later([this, scope, watch, version = watchVersion_, offers = offers_] {
         if (watch) { // before the scan, so that nothing falls between
             std::vector<std::string> local; // the system does not tell of changes that others make on a network
-            for (auto& f : library_.folders()) if (!library::onNetwork(f)) local.push_back(f);
+            for (auto& f : library_.folders()) if (!library::isAddress(f) && !library::onNetwork(f)) local.push_back(f);
             std::shared_ptr<library::Watcher> watcher;
             QString problem;
             try {
@@ -396,6 +396,7 @@ void Controller::scan(const Scope& scope) {
         options.folders = scope.folders;
         options.files = scope.files;
         options.readers = [this](const std::string& path) { return readers(path); };
+        options.list = [&](const std::string& address, const std::function<void(size_t)>& looking) { return listFolder(offers, address, looking); };
         options.looking = [&](size_t found) { if (due()) QMetaObject::invokeMethod(this, [this, found] { emit scanProgress(found, 0); }); };
         options.partly = [this] { QMetaObject::invokeMethod(this, [this] { emit libraryGrew(); }); };
         library::ScanResult r;
@@ -415,6 +416,11 @@ void Controller::scan(const Scope& scope) {
             if (r.errors.size() > kShown) report(QString("Skipped %1 more files").arg(r.errors.size() - kShown));
             emit scanProgress(0, 0);
             if (r.added || r.updated || r.removed || r.returned) {
+                const auto folders = library_.folders();
+                if (std::any_of(folders.begin(), folders.end(), library::isAddress)) { // components noted what they listed; those that run have older notes
+                    renewDecoders();
+                    for (auto& [component, l] : listeners_) l.renew = true;
+                }
                 refreshLists();
                 emit libraryChanged();
                 edited();
@@ -513,8 +519,15 @@ void Controller::examineComponents() {
     });
 }
 
+void Controller::renewDecoders() {
+    auto fresh = std::make_shared<components::Decoders>(offers_);
+    { std::lock_guard lock(decodersMutex_); std::swap(decoders_, fresh); }
+    if (fresh) componentPool_.start([old = std::move(fresh)]() mutable { old.reset(); }); // may take a while
+}
+
 void Controller::useOffers(std::vector<components::Offer> offers) {
-    offers_ = std::move(offers);
+    std::vector<std::string> had;
+    for (auto& o : std::exchange(offers_, std::move(offers))) had.push_back(o.component.path);
     auto fresh = std::make_shared<components::Decoders>(offers_);
     const auto before = decoders() ? decoders()->extensions() : std::vector<std::string>{};
     const auto now = fresh->extensions();
@@ -529,6 +542,8 @@ void Controller::useOffers(std::vector<components::Offer> offers) {
     listenAll();
     emit componentsChanged();
     emit dspsChanged();
+    const bool more = std::any_of(offers_.begin(), offers_.end(), [&](auto& o) { return !o.decoders.empty() && std::find(had.begin(), had.end(), o.component.path) == had.end(); });
+    if (!first && more && now == before && automatic()) rescanAddresses(); // it may know them
     if (!first && now != before && automatic() && !library_.folders().empty()) QMetaObject::invokeMethod(this, [this] { rescan(); }, Qt::QueuedConnection);
 }
 

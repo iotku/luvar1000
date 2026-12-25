@@ -46,6 +46,18 @@ line, or be in playlist files.
 - A station cannot be sought in. After a long pause, it goes on where it was and then skips ahead.
 - MP3, AAC, Ogg (Vorbis, Opus, FLAC) and HLS. Certificates of `https://` servers are not checked.
 
+## Music servers in the library
+
+If a component gives access to a server as a folder, its music can be in the library like that of any
+other folder: in the album list, filters, searches and autoplaylists. The list is kept here, so
+looking through it does not wait for the server. For foo_navidrome:
+
+1. Set the server in the component's own settings (*Preferences > Components*).
+2. *Preferences > Media Library > Add network location...*: `navidrome://` and any name, such as `navidrome://home`.
+
+The list is fetched with each scan: at the start if *Autoscan* is on, and by *Rescan folders*. While the
+server cannot be reached, everything stays as it was.
+
 ## Large libraries
 
 The window opens first and the library is read after that. During a long scan, what has been found

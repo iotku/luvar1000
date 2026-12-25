@@ -42,7 +42,43 @@ static void put(const std::string& path, const std::string& text, time_t when = 
     CHECK(utimes(path.c_str(), times) == 0);
 }
 
+// A folder that only a component knows
+static void addresses() {
+    Library l(":memory:");
+    l.addFolder("afar://box//");
+    CHECK(l.folders() == std::vector<std::string>{"afar://box"});
+    for (const char* bad : {"http://host/x", "HTTPS://host", "afar", "a/b://c"}) try { l.addFolder(bad); CHECK(false); } catch (const Error&) {}
+    std::vector<core::Track> there(2);
+    there[0].path = "afar://box/A/1";
+    there[1].path = "afar://box/A/2.mp3";
+    there[1].tags = core::Fields::List{{"title", "Two"}};
+    there[1].length = 9;
+    ScanOptions o;
+    bool down = false;
+    o.list = [&](const std::string& folder, const std::function<void(size_t)>&) { CHECK(folder == "afar://box"); if (down) throw Error("down"); return there; };
+    const auto scan = [&] { return l.scan([](const std::string&) -> std::vector<core::Track> { CHECK(false); return {}; }, {}, nullptr, o); };
+    CHECK(scan().added == 2 && l.tracks()->size() == 2 && l.tracks()->at(1).values("title")[0] == "Two" && l.tracks()->at(1).length == 9);
+    CHECK(l.tracks()->at(1).size == -1 && l.tracks()->at(1).modified == 0);
+    CHECK(scan().unchanged == 2);
+    there[1].tags = core::Fields::List{{"title", "New"}};
+    { const auto r = scan(); CHECK(r.updated == 1 && r.unchanged == 1 && l.tracks()->at(1).values("title")[0] == "New"); }
+    down = true;
+    { const auto r = scan(); CHECK(r.errors.size() == 1 && !r.removed && l.tracks()->size() == 2); }
+    o.all = false;
+    o.files = {"afar://box/A/1"}; // no file that could be missing
+    CHECK(!scan().removed);
+    o.all = true;
+    down = false;
+    const auto all = std::exchange(there, {});
+    CHECK(!scan().removed && l.tracks()->size() == 2); // rather a problem there
+    there = {all[1]};
+    CHECK(scan().removed == 1 && l.tracks()->size() == 1);
+    l.removeFolder("afar://box");
+    CHECK(l.tracks()->empty() && scan().removed == 1);
+}
+
 int main() {
+    addresses();
     char dir[] = "/tmp/luvar-library-XXXXXX";
     CHECK(mkdtemp(dir));
     const std::string root = fs::canonical(dir), music = root + "/music", drive = root + "/drive", db = root + "/data/library.db";
