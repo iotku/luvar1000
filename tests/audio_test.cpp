@@ -11,6 +11,7 @@
 #include <random>
 #include <sstream>
 
+namespace bridge = lv::bridge;
 using namespace lv::audio;
 using namespace std::chrono_literals;
 using Samples = std::vector<double>;
@@ -147,13 +148,136 @@ static void gapless() {
     CHECK(r->samples == all && r->opened.size() == 1 && r->drains == 1);
 }
 
+// Stands in for the DSPs. May hold back some of the sound, as those do that look ahead
+struct Amplifier : bridge::Processor {
+    explicit Amplifier(double g = 1, size_t held = 0) : gain(g), hold(held) {}
+    std::atomic<double> gain;
+    const size_t hold; // samples
+    std::atomic<int> resets{0}, ends{0}, flushes{0};
+    bridge::Chunk kept;
+    bridge::ProcessResult process(const std::vector<bridge::Chunk>& in, uint32_t flags) override {
+        ends += (flags & bridge::kEndOfTrack) != 0;
+        flushes += (flags & bridge::kFlush) != 0;
+        bridge::ProcessResult r{0, {}};
+        for (auto c : in) {
+            for (auto& s : c.samples) s *= gain;
+            c.samples.insert(c.samples.begin(), kept.samples.begin(), kept.samples.end());
+            kept = c;
+            const size_t out = c.samples.size() - std::min(hold, c.samples.size());
+            kept.samples.erase(kept.samples.begin(), kept.samples.begin() + long(out));
+            c.samples.resize(out);
+            if (out) r.chunks.push_back(std::move(c));
+        }
+        if ((flags & bridge::kFlush) && !kept.samples.empty()) r.chunks.push_back(std::exchange(kept, {}));
+        if (!kept.samples.empty()) r.latency = double(kept.frames()) / kept.rate;
+        return r;
+    }
+    void reset() override { ++resets; kept = {}; }
+};
+
+static void dsps() {
+    const Samples a = noise(44100 * 2 * 2, 16, 1), b = noise(30000 * 2, 16, 2);
+    const std::vector<Track> queue{{wav("a.wav", a, 44100, 2, 16), 0}, {wav("b.wav", b, 44100, 2, 16), 0}};
+    for (const bool adjusting : {false, true}) { // all of it arrives, in order
+        auto r = std::make_shared<Record>();
+        auto chain = std::make_shared<Amplifier>();
+        Player p(openNative, std::make_unique<Recorder>(r), chain);
+        p.setAdjusting(adjusting);
+        p.play(queue);
+        p.wait();
+        Samples all = a;
+        all.insert(all.end(), b.begin(), b.end());
+        std::lock_guard l(r->mutex);
+        CHECK(r->samples == all && r->opened.size() == 1 && r->drains == 1);
+        CHECK(chain->resets == 1 && chain->ends == 2 && chain->flushes == 1);
+    }
+    // A change is heard once what was processed before it has been played
+    const std::vector<Track> steady{{wav("steady.wav", Samples(44100 * 2 * 8, 0.5), 44100, 2, 16), 0}};
+    auto r = std::make_shared<Record>();
+    auto chain = std::make_shared<Amplifier>();
+    Player p(openNative, std::make_unique<Recorder>(r, 1), chain);
+    p.play(steady);
+    const auto last = [&] { std::lock_guard l(r->mutex); return r->samples.empty() ? 0.0 : r->samples.back(); };
+    const auto change = [&](double gain) {
+        const double from = p.status().position;
+        chain->gain = gain;
+        eventually([&] { return last() == 0.5 * gain; });
+        return p.status().position - from;
+    };
+    eventually([&] { return p.status().position > 0.3 && p.status().buffered > 1.7; });
+    p.setAdjusting(true);
+    eventually([&] { return p.status().position > 2.6; });
+    CHECK(p.status().buffered > 1.5); // decoded, though not processed
+    const double soon = change(0.5);
+    p.setAdjusting(false);
+    eventually([&] { return p.status().position > 3.8; });
+    const double late = change(0.25);
+    if (soon >= 0.6 || late <= 1.2) std::printf("heard after %.2f and %.2f s\n", soon, late);
+    CHECK(soon < 0.6 && late > 1.2);
+    CHECK(chain->resets == 1 && r->drops <= 1); // without starting again
+}
+
+// Other DSPs or another ReplayGain take over from what is not heard yet: nothing is lost, repeated or read again
+static void changingDsps() {
+    const std::vector<Samples> parts{noise(50000 * 2, 16, 1), noise(3000 * 2, 16, 2), noise(60000 * 2, 16, 3)};
+    Samples all;
+    std::vector<Track> queue;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        queue.push_back({wav("part" + std::to_string(i) + ".wav", parts[i], 44100, 2, 16), 0});
+        all.insert(all.end(), parts[i].begin(), parts[i].end());
+    }
+    for (const size_t hold : {0, 700, 9000}) {
+        auto r = std::make_shared<Record>();
+        std::atomic<int> opened{0};
+        Player p([&](const Track& t) { ++opened; return openNative(t); }, std::make_unique<Recorder>(r, 2), std::make_shared<Amplifier>(1, hold));
+        p.play(queue);
+        int changes = 0;
+        for (; p.status().state != Player::State::Stopped; ++changes) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(7 + changes * 13 % 40));
+            if (changes % 4 == 3) p.setReplayGain({ReplayGainMode::Use::Track, 0, changes % 8 == 3 ? -20 * std::log10(2.0) : 0});
+            else if (changes % 4 == 2) p.setChain(nullptr);
+            else p.setChain(std::make_shared<Amplifier>(changes % 3 ? 1 : 0.5, hold));
+        }
+        std::lock_guard l(r->mutex);
+        CHECK(changes > 10 && opened == 3 && r->drops <= 2 && r->opened.size() == 1);
+        CHECK(r->samples.size() == all.size());
+        for (size_t i = 0; i < all.size(); ++i) {
+            bool fits = false;
+            for (const double g : {1.0, 0.5, 0.25}) fits |= std::fabs(r->samples[i] - all[i] * g) < 1e-9;
+            if (!fits) std::printf("holding %zu: sample %zu\n", hold, i);
+            CHECK(fits);
+        }
+    }
+    // From a server, which is slow to open and has much decoded ahead
+    auto r = std::make_shared<Record>();
+    const std::string file = wav("far.wav", Samples(44100 * 2 * 20, 0.5), 44100, 2, 16);
+    std::atomic<int> opened{0};
+    Player p([&](const Track&) { ++opened; std::this_thread::sleep_for(500ms); return openNative({file}); }, std::make_unique<Recorder>(r, 1), nullptr);
+    p.play({{"fake://far", 0}});
+    eventually([&] { return p.status().buffered > 9; });
+    const auto heardAfter = [&](double level, auto change) {
+        const auto from = std::chrono::steady_clock::now();
+        change();
+        eventually([&] { std::lock_guard l(r->mutex); return !r->samples.empty() && std::fabs(r->samples.back() - level) < 1e-9; });
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count();
+    };
+    auto chain = std::make_shared<Amplifier>(0.5);
+    CHECK(heardAfter(0.25, [&] { p.setChain(chain); }) < 0.3);
+    p.setAdjusting(true);
+    eventually([&] { return p.status().position > 3; });
+    const double soon = heardAfter(0.125, [&] { chain->gain = 0.25; });
+    if (soon >= 0.6) std::printf("heard after %.2f s\n", soon);
+    CHECK(soon < 0.6 && p.status().buffered > 8 && opened == 1);
+}
+
 static void controls() {
     const Samples a = noise(44100 * 2 * 3, 16, 1), b = noise(44100 * 2, 16, 2);
     const std::vector<Track> queue{{wav("a.wav", a, 44100, 2, 16), 0}, {wav("b.wav", b, 44100, 2, 16), 0}};
-    for (bool canPause : {true, false}) {
+    for (int which = 0; which < 4; ++which) {
+        const bool canPause = which % 2 == 0, withDsps = which >= 2;
         auto r = std::make_shared<Record>();
         const auto written = [&] { std::lock_guard l(r->mutex); return r->samples.size(); };
-        Player p(openNative, std::make_unique<Recorder>(r, 2, canPause));
+        Player p(openNative, std::make_unique<Recorder>(r, 2, canPause), withDsps ? std::make_shared<Amplifier>() : nullptr);
         p.play(queue);
         eventually([&] { return p.status().position > 0.3; });
         p.pause(true);
@@ -404,7 +528,7 @@ static void usb() {
     CHECK(bits("S32_LE", 4, 48000) == 0 && bits("S32_LE", 2, 96000) == 0 && bits("S24_3LE", 2, 44100) == 0); // capture only; not offered
 }
 
-static void next() { // tracks given one at a time still join
+static void next(bool withDsps) { // tracks given one at a time still join
     std::vector<Track> tracks;
     Samples all;
     for (unsigned i = 0; i < 7; ++i) {
@@ -415,7 +539,7 @@ static void next() { // tracks given one at a time still join
     const Track missing{g_dir + "/none.wav"};
     std::vector<Track> order{tracks[0], tracks[1], missing, tracks[3], tracks[4], tracks[5], tracks[6]};
     auto r = std::make_shared<Record>();
-    Player p(openNative, std::make_unique<Recorder>(r, 5));
+    Player p(openNative, std::make_unique<Recorder>(r, 5), withDsps ? std::make_shared<Amplifier>() : nullptr);
     CHECK(!p.setNext(tracks[1]));
     p.play({order[0]}, 0, 0, true);
     CHECK(p.setNext(tracks[2]) && p.setNext(std::nullopt) && p.setNext(order[1])); // the last word counts
@@ -510,6 +634,8 @@ int main(int argc, char** argv) {
     else if (t == "files") files();
     else if (t == "gapless") gapless();
     else if (t == "controls") controls();
+    else if (t == "dsps") dsps();
+    else if (t == "changing-dsps") changingDsps();
     else if (t == "formats") formats();
     else if (t == "errors") errors();
     else if (t == "broken-outputs") brokenOutputs();
@@ -518,7 +644,7 @@ int main(int argc, char** argv) {
     else if (t == "cue") cue();
     else if (t == "resampling") resampling();
     else if (t == "usb") usb();
-    else if (t == "next") next();
+    else if (t == "next") { next(false); next(true); }
     else if (t == "volume") volume();
     else if (t == "ogg") ogg();
     else return 2;

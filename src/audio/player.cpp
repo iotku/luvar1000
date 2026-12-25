@@ -9,6 +9,7 @@ namespace lv::audio {
 Player::Player(Open open, std::unique_ptr<Output> output, std::shared_ptr<bridge::Processor> chain)
     : open_(std::move(open)), output_(std::move(output)), chain_(std::move(chain)) {
     decoder_ = std::thread([this] { decodeLoop(); });
+    processor_ = std::thread([this] { processLoop(); });
     writer_ = std::thread([this] { outputLoop(); });
 }
 
@@ -16,14 +17,19 @@ Player::~Player() {
     { std::lock_guard lock(mutex_); quit_ = true; }
     changed_.notify_all();
     decoder_.join();
+    processor_.join();
     writer_.join();
 }
 
 void Player::jump(size_t track, double position) {
     ++epoch_;
+    ++batch_;
     status_.waiting = false;
     buffer_.clear();
-    buffered_ = 0;
+    raw_.clear();
+    done_.clear();
+    given_.reset();
+    buffered_ = rawBuffered_ = 0;
     heard_.clear();
     tap_.samples.clear();
     flush_ = true;
@@ -31,12 +37,12 @@ void Player::jump(size_t track, double position) {
     fill_ = streams(track) ? kFirstFill : 0;
     if (track >= queue_.size()) {
         jump_.reset();
-        decoded_ = true;
+        ended_ = decoded_ = true;
         status_.state = State::Stopped;
         status_.position = 0;
     } else {
         jump_ = Jump{track, std::max(0.0, position)};
-        decoded_ = false;
+        ended_ = decoded_ = false;
         status_.track = track;
         status_.position = jump_->position;
         status_.decoding = track;
@@ -56,7 +62,7 @@ void Player::play(std::vector<Track> queue, size_t first, double start, bool mor
 }
 bool Player::setNext(const std::optional<Track>& next) {
     std::lock_guard lock(mutex_);
-    if (status_.state == State::Stopped || decoded_ || (status_.decoding > status_.track && !status_.waiting)) return false;
+    if (status_.state == State::Stopped || ended_ || (status_.decoding > status_.track && !status_.waiting)) return false;
     queue_.resize(status_.decoding + 1);
     if (next) queue_.push_back(*next);
     more_ = next.has_value();
@@ -81,19 +87,20 @@ void Player::pause(bool on) {
 void Player::setGain(double decibels) { std::lock_guard lock(mutex_); gain_ = decibels == 0 ? 1 : std::pow(10, decibels / 20); outputScales_ = output_->setGain(gain_); }
 void Player::setChain(std::shared_ptr<bridge::Processor> chain) {
     std::lock_guard lock(mutex_);
-    std::swap(chain_, chain); // the old one goes after the lock, unless the decode thread still has it
-    if (status_.state != State::Stopped) jump(status_.track, status_.position);
+    std::swap(chain_, chain); // the old one goes after the lock, unless the DSP thread still has it
+    processAgain();
 }
+void Player::setAdjusting(bool on) { std::lock_guard lock(mutex_); adjusting_ = on; changed_.notify_all(); }
 void Player::setReplayGain(const ReplayGainMode& mode) {
     std::lock_guard lock(mutex_);
     replayGain_ = mode;
-    if (status_.state != State::Stopped) jump(status_.track, status_.position); // what is buffered has the old gain
+    processAgain();
 }
 
 Player::Status Player::status() const {
     std::lock_guard lock(mutex_);
     Status s = status_;
-    s.buffered = buffered_;
+    s.buffered = buffered_ + rawBuffered_;
     s.buffering = s.state == State::Playing && fill_ > 0;
     if (auto i = infos_.find(s.track); i != infos_.end()) s.info = i->second;
     return s;
@@ -126,14 +133,44 @@ void Player::wait() {
 
 void Player::fail(const std::string& message) { std::lock_guard lock(mutex_); status_.errors.push_back(message); }
 
-void Player::push(std::unique_lock<std::mutex>& lock, uint64_t epoch, Item item) {
-    const double most = streams(item.track) ? kStreamBuffer : kBuffer;
-    changed_.wait(lock, [&] { return quit_ || epoch != epoch_ || buffered_ < std::max(most, fill_ + 1); });
-    if (quit_ || epoch != epoch_) return;
-    const double length = item.block.seconds();
-    buffered_ += length;
-    item.position -= length; // it came with the end
-    buffer_.push_back(std::move(item));
+// Where what is left of a track begins; given: see given_. A chain may hold back the end of a track until the next.
+static double leftFrom(size_t track, double end, size_t givenTrack, double given) {
+    if (track == givenTrack) return given;
+    if (track > givenTrack) return -HUGE_VAL;
+    return track + 1 == givenTrack && given < 0 ? end + given : HUGE_VAL;
+}
+
+void Player::forget() {
+    while (given_ && !done_.empty()) {
+        const Raw& r = done_.front();
+        const bool tail = r.track + 1 == given_->track && given_->position < 0; // kept until all of it is given
+        if ((r.flags & bridge::kFlush) || tail || r.track > given_->track || (r.track == given_->track && r.position > given_->position)) return;
+        done_.pop_front();
+    }
+}
+
+void Player::processAgain() {
+    if (status_.state == State::Stopped || (decoded_ && buffer_.empty())) return;
+    ++batch_; // the DSP thread may be busy with the last of done_
+    std::map<size_t, double> ends;
+    for (auto& d : done_) ends[d.track] = d.position;
+    for (; !done_.empty(); done_.pop_back()) {
+        Raw& r = done_.back();
+        const double from = given_ ? leftFrom(r.track, ends[r.track], given_->track, given_->position) : -HUGE_VAL;
+        if (r.flags ? !(r.flags & bridge::kFlush) && r.position < from : r.position <= from) continue;
+        if (r.block.frames()) {
+            const double skip = from - (r.position - r.block.seconds());
+            if (skip > 0) {
+                const auto frames = std::min(r.block.frames(), size_t(std::llround(skip * r.block.format.rate)));
+                r.block.samples.erase(r.block.samples.begin(), r.block.samples.begin() + long(frames * r.block.format.channels));
+            }
+        }
+        raw_.push_front(std::move(r));
+    }
+    buffer_.clear();
+    buffered_ = rawBuffered_ = 0;
+    for (auto& r : raw_) if (r.block.frames()) rawBuffered_ += r.block.seconds();
+    decoded_ = false;
     changed_.notify_all();
 }
 
@@ -145,33 +182,22 @@ void Player::decodeLoop() {
         Jump at = *jump_;
         jump_.reset();
         const uint64_t epoch = epoch_;
-        const auto chain = chain_; // changing it jumps
         const auto current = [&] { return !quit_ && epoch == epoch_; };
 
         // Audio for the device, and how far into the track it reaches.
-        bool scaled = false; // by ReplayGain, in the current track
         std::shared_ptr<const Fields> song;
-        const auto deliver = [&](Block b, size_t track, double end) {
-            if (!b.frames()) return;
+        const auto deliver = [&](Block b, uint32_t flags, size_t track, double end, const ReplayGain& gain) {
+            if (!b.frames() && !flags) return;
             lock.lock();
-            push(lock, epoch, {std::move(b), track, end, scaled, song});
+            changed_.wait(lock, [&] { return !current() || flags || rawBuffered_ + buffered_ < ahead(track); });
+            if (current()) {
+                rawBuffered_ += b.frames() ? b.seconds() : 0;
+                raw_.push_back({std::move(b), flags, track, end, gain, song});
+                changed_.notify_all();
+            }
             lock.unlock();
         };
-        const auto processed = [&](std::vector<bridge::Chunk> in, uint32_t flags, size_t track, double position) {
-            auto r = chain->process(in, flags);
-            double end = position - r.latency; // before zero: still the previous track's audio
-            double later = 0;
-            for (auto& c : r.chunks) later += c.rate ? double(c.frames()) / c.rate : 0;
-            for (auto& c : r.chunks) {
-                Block b{{c.rate, c.channels, c.channelMask, 0, false}, std::move(c.samples)};
-                later -= b.seconds();
-                deliver(std::move(b), track, end - later);
-            }
-        };
 
-        lock.unlock();
-        if (chain) chain->reset();
-        lock.lock();
         size_t lastTrack = at.track;
         double lastEnd = 0;
         for (size_t track = at.track;; ++track) {
@@ -186,12 +212,10 @@ void Player::decodeLoop() {
             Track which = queue_[track];
             which.cancelled = [this, epoch] { std::lock_guard l(mutex_); return quit_ || epoch != epoch_; };
             song.reset();
-            const ReplayGainMode mode = replayGain_;
             lock.unlock();
             try {
                 auto source = isAddress(which.path) ? open_(which) : cutToTrack(open_(which), which);
-                const double scale = source->info().format.dop ? 1 : mode.scale(source->info().gain);
-                scaled = scale != 1;
+                const ReplayGain gain = source->info().gain;
                 double position = 0;
                 if (track == at.track && at.position > 0 && source->info().canSeek) {
                     position = source->info().length > 0 ? std::min(at.position, source->info().length) : at.position;
@@ -204,32 +228,78 @@ void Player::decodeLoop() {
                     if (!source->read(b)) break;
                     position += b.seconds();
                     song = source->song();
-                    if (scaled) {
-                        for (double& s : b.samples) s *= scale;
-                        b.format.bits = 0;
-                    }
-                    if (chain && !b.format.dop) processed({{b.format.rate, b.format.channels, b.format.mask, std::move(b.samples)}}, 0, track, position);
-                    else deliver(std::move(b), track, position);
+                    deliver(std::move(b), 0, track, position, gain);
                     b = {};
                 }
                 lastTrack = track;
                 lastEnd = position;
-                if (chain && !source->info().format.dop) processed({}, bridge::kEndOfTrack, track, position);
+                if (!source->info().format.dop) deliver({}, bridge::kEndOfTrack, track, position, gain);
             } catch (const std::exception& e) {
                 std::lock_guard l(mutex_);
                 if (current()) status_.errors.push_back(which.path + ": " + e.what());
             }
             lock.lock();
         }
-        if (chain && current()) {
-            lock.unlock();
-            processed({}, bridge::kFlush, lastTrack, lastEnd);
-            lock.lock();
-        }
         if (current()) {
-            decoded_ = true;
+            ended_ = true;
+            raw_.push_back({{}, bridge::kFlush, lastTrack, lastEnd, {}, song});
             changed_.notify_all();
         }
+    }
+}
+
+void Player::processLoop() {
+    uint64_t ready = 0; // the batch that the chain was made ready for
+    std::unique_lock lock(mutex_);
+    while (!quit_) {
+        changed_.wait(lock, [this] { return quit_ || !raw_.empty(); });
+        if (quit_) return;
+        const uint64_t batch = batch_;
+        auto chain = chain_; // the same for the whole batch
+        done_.push_back(std::move(raw_.front()));
+        raw_.pop_front();
+        Raw raw = done_.back(); // a copy, as it may be needed again
+        const double length = raw.block.frames() ? raw.block.seconds() : 0;
+        const double scale = raw.block.format.dop ? 1 : replayGain_.scale(raw.gain);
+        lock.unlock();
+
+        const auto deliver = [&](Block b, double end) {
+            if (!b.frames()) return;
+            const double seconds = b.seconds();
+            lock.lock();
+            changed_.wait(lock, [&] { return quit_ || batch != batch_ || buffered_ < (adjusting_ && chain ? kAdjusting : kBuffer); });
+            if (!quit_ && batch == batch_) {
+                buffered_ += seconds;
+                buffer_.push_back({std::move(b), raw.track, end - seconds, scale != 1, raw.song});
+                changed_.notify_all();
+            }
+            lock.unlock();
+        };
+        if (scale != 1) {
+            for (double& s : raw.block.samples) s *= scale;
+            raw.block.format.bits = 0;
+        }
+        if (!chain || raw.block.format.dop) deliver(std::move(raw.block), raw.position);
+        else try {
+            if (std::exchange(ready, batch) != batch) chain->reset();
+            std::vector<bridge::Chunk> in;
+            if (length > 0) in.push_back({raw.block.format.rate, raw.block.format.channels, raw.block.format.mask, std::move(raw.block.samples)});
+            auto r = chain->process(in, raw.flags);
+            const double end = raw.position - r.latency; // before zero: still the previous track's audio
+            double later = 0;
+            for (auto& c : r.chunks) later += c.rate ? double(c.frames()) / c.rate : 0;
+            for (auto& c : r.chunks) {
+                Block b{{c.rate, c.channels, c.channelMask, 0, false}, std::move(c.samples)};
+                later -= b.seconds();
+                deliver(std::move(b), end - later);
+            }
+        } catch (const std::exception& e) { fail(e.what()); }
+        chain.reset(); // which may wait for its worker
+        lock.lock();
+        if (batch != batch_) continue;
+        rawBuffered_ = raw_.empty() ? 0 : std::max(0.0, rawBuffered_ - length);
+        if (raw.flags & bridge::kFlush) decoded_ = true;
+        changed_.notify_all();
     }
 }
 
@@ -309,13 +379,13 @@ void Player::outputLoop() {
                 }
                 continue;
             }
-            if (!decoded_ && !status_.waiting && streams(status_.decoding)) fill_ = std::max(fill_, holding ? kRefill : kFirstFill);
+            if (!decoded_ && !status_.waiting && raw_.empty() && streams(status_.decoding)) fill_ = std::max(fill_, holding ? kRefill : kFirstFill);
             changed_.wait(lock, [this] { return quit_ || flush_ || !buffer_.empty() || (decoded_ && status_.state == State::Playing) || status_.state == State::Paused; });
             continue;
         }
 
         if (fill_ > 0) { // rather than a little sound at a time
-            const auto enough = [this] { return decoded_ || status_.waiting || buffered_ >= fill_; };
+            const auto enough = [this] { return decoded_ || status_.waiting || buffered_ + rawBuffered_ >= fill_; };
             changed_.wait(lock, [&] { return quit_ || flush_ || status_.state == State::Paused || enough(); });
             if (quit_ || flush_ || status_.state == State::Paused) continue;
             fill_ = 0;
@@ -333,6 +403,8 @@ void Player::outputLoop() {
         }
         const double length = item.block.seconds(), gain = gain_;
         buffered_ = buffer_.empty() ? 0 : std::max(0.0, buffered_ - length);
+        given_ = Jump{item.track, item.position + length};
+        forget();
         const bool outputScales = outputScales_;
         const uint64_t epoch = epoch_;
         lock.unlock();

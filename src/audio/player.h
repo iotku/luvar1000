@@ -1,6 +1,7 @@
 // Plays a queue of tracks without gaps.
 //
-//   decode thread   source -> DSP chain -> buffer; may be slow (Wine, disk)
+//   decode thread   source -> what waits to be processed; may be slow (disk, network)
+//   DSP thread      that -> ReplayGain -> DSP chain -> buffer; may be slow (Wine)
 //   output thread   buffer -> device; never decodes
 #pragma once
 #include "bridge/chain_host.h"
@@ -49,8 +50,11 @@ public:
     void seek(double seconds);  // within the track being heard
     void skipTo(size_t track);  // past the end stops
     void setGain(double decibels); // 0 leaves samples untouched; never applied to DoP
-    void setReplayGain(const ReplayGainMode& mode); // applied before the DSPs; never to DoP
+    void setReplayGain(const ReplayGainMode& mode); // applied before the DSPs; never to DoP. Heard at once
     void setChain(std::shared_ptr<bridge::Processor> chain); // null for none; heard at once
+    // While settings of the DSPs may change: processes only shortly ahead, so that they are heard soon.
+    // Otherwise more is ready, in case Wine is held up.
+    void setAdjusting(bool on);
     Status status() const;
     // For visualisations: the latest frames that reached the ear, before the volume. Zeros where there are none.
     struct Sound { uint32_t rate = 0, channels = 0, mask = 0; std::vector<float> samples; }; // interleaved
@@ -60,18 +64,23 @@ public:
 
 private:
     struct Item { Block block; size_t track; double position; bool replayGain; std::shared_ptr<const Fields> song; }; // position at the block's start
+    struct Raw { Block block; uint32_t flags; size_t track; double position; ReplayGain gain; std::shared_ptr<const Fields> song; }; // position at the block's end. Flags for the DSPs come without a block
     struct Heard { size_t track; double end, length; std::shared_ptr<const Fields> song; }; // written to the device, newest last
     struct Jump { size_t track; double position; };
 
     void decodeLoop();
+    void processLoop();
     void outputLoop();
     void jump(size_t track, double position); // with mutex_ held
-    void push(std::unique_lock<std::mutex>& lock, uint64_t epoch, Item item);
+    void processAgain();                    // what is not heard yet, without the source; with mutex_ held
+    void forget();                          // of done_, what is heard
+    double ahead(size_t track) const { return std::max(streams(track) ? kStreamBuffer : kBuffer, fill_ + 1); }
     bool streams(size_t track) const { return track < queue_.size() && isAddress(queue_[track].path); }
     void updatePosition();
     void fail(const std::string& message);
 
     static constexpr double kBuffer = 2.0; // seconds decoded ahead
+    static constexpr double kAdjusting = 0.3; // of that, through the DSPs while their settings may change
     static constexpr double kStreamBuffer = 10.0; // the same, from a server
     static constexpr double kFirstFill = 1.0, kRefill = 3.0; // of that, before it is heard, and after it ran out
     static constexpr size_t kSlice = 2048; // frames per device write, so commands act quickly
@@ -87,12 +96,18 @@ private:
     std::map<size_t, TrackInfo> infos_;
     std::deque<Item> buffer_;
     double buffered_ = 0;
+    std::deque<Raw> raw_, done_; // to be processed; processed, but not all of it given to the device
+    std::optional<Jump> given_;  // how far the device was given audio, in this epoch
+    uint64_t batch_ = 0;         // changes with every jump and whenever audio is processed again
+    double rawBuffered_ = 0;
+    bool adjusting_ = false;
     double fill_ = 0; // seconds to gather before going on
     std::deque<Heard> heard_;
     std::optional<Jump> jump_;
     uint64_t epoch_ = 0;     // changes with every jump; older audio is discarded
     bool flush_ = false;     // the device holds audio from an older epoch
-    bool decoded_ = true;    // nothing more will be buffered in this epoch
+    bool ended_ = true;      // the decode thread is done with this epoch
+    bool decoded_ = true;    // and nothing more will be buffered in it
     bool quit_ = false;
     bool more_ = false;
     double gain_ = 1;
@@ -100,7 +115,7 @@ private:
     ReplayGainMode replayGain_;
     Status status_;
     struct { std::deque<float> samples; uint32_t rate = 0, channels = 0, mask = 0; double late = 0; std::chrono::steady_clock::time_point at; } tap_; // written lately, and how late it was heard then
-    std::thread decoder_, writer_;
+    std::thread decoder_, processor_, writer_;
 };
 
 } // namespace lv::audio

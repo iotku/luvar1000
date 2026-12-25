@@ -658,6 +658,7 @@ void Controller::startChain() {
     for (size_t i = 0; i < dsps_.size(); ++i) if (!dsps_[i].component.path.empty()) { usable.push_back(dsps_[i]); where.push_back(i); }
     if (configuring_ && chain_) chain_->kill(); // its windows belong to what is replaced
     configuring_ = 0;
+    if (player_) player_->setAdjusting(false);
     const auto use = [this, where](std::shared_ptr<components::Chain> chain) {
         chainStarting_ = false;
         inChain_ = where;
@@ -686,6 +687,7 @@ void Controller::configureDsp(size_t index) {
     if (chainStarting_ || !chain_ || at == inChain_.end()) return report("The DSPs are not ready yet");
     const size_t n = size_t(at - inChain_.begin());
     ++configuring_;
+    if (player_) player_->setAdjusting(true);
     windowPool_.start([this, chain = chain_, index, n]() mutable {
         std::optional<bridge::Bytes> preset;
         QString problem;
@@ -698,6 +700,7 @@ void Controller::configureDsp(size_t index) {
         QMetaObject::invokeMethod(this, [this, which, index, raised, preset, problem] {
             if (chain_.get() != which) return;
             --configuring_;
+            if (player_) player_->setAdjusting(configuring_ > 0);
             if (raised) return;
             if (!preset) return report("Cannot configure the DSP: " + problem);
             dsps_[index].preset = *preset; // the chain has it already
@@ -729,6 +732,7 @@ audio::Player* Controller::player() {
         player_ = std::make_unique<audio::Player>([this](const audio::Track& t) { return openTrack(t); }, std::move(output), chain_);
         errors_ = 0;
         player_->setGain(volume_);
+        player_->setAdjusting(configuring_ > 0);
         applyReplayGain();
     }
     return player_.get();

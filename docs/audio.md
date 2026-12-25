@@ -1,9 +1,15 @@
 # Audio engine
 
 ```
-Source (FFmpeg or component) -> DSP chain -> 2 s buffer -> Output (ALSA, PipeWire, JACK)
-        decode thread                                    output thread
+Source (FFmpeg or component) -> decoded sound -> ReplayGain, DSP chain -> processed sound -> Output (ALSA, PipeWire, JACK)
+        decode thread                                  DSP thread                            output thread
 ```
+
+- Together the two buffers hold 2 s, or 10 s from a server. While a DSP's window is open only 0.3 s of that is
+  processed, so that a change is heard after those and what the device holds (0.4 s with `hw:`). Otherwise up to
+  2 s are, as Wine may be held up.
+- Other DSPs, or another ReplayGain, process again what is not heard yet. The source is not read or opened again,
+  and the device does not stop.
 
 - Samples are `double` everywhere. That holds 32-bit integers exactly, so a file that no DSP,
   volume or conversion touches reaches the device bit for bit. `Format::bits` records the integer
