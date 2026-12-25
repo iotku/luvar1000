@@ -240,6 +240,12 @@ static void changingDsps() {
         }
         std::lock_guard l(r->mutex);
         CHECK(changes > 10 && opened == 3 && r->drops <= 2 && r->opened.size() == 1);
+        if (r->samples.size() != all.size()) {
+            size_t i = 0;
+            const auto fits = [&](size_t at) { for (const double g : {1.0, 0.5, 0.25}) if (std::fabs(r->samples[at] - all[at] * g) < 1e-9) return true; return false; };
+            while (i < std::min(r->samples.size(), all.size()) && fits(i)) ++i;
+            std::printf("holding %zu: %zu samples instead of %zu, from %zu on\n", hold, r->samples.size(), all.size(), i);
+        }
         CHECK(r->samples.size() == all.size());
         for (size_t i = 0; i < all.size(); ++i) {
             bool fits = false;
@@ -247,6 +253,24 @@ static void changingDsps() {
             if (!fits) std::printf("holding %zu: sample %zu\n", hold, i);
             CHECK(fits);
         }
+    }
+    // While what comes from a server is waited for
+    {
+        auto r = std::make_shared<Record>();
+        struct Slow : Source {
+            std::unique_ptr<Source> s;
+            const TrackInfo& info() const override { return s->info(); }
+            bool read(Block& b) override { std::this_thread::sleep_for(20ms); return s->read(b); }
+            void seek(double to) override { s->seek(to); }
+        };
+        const std::string file = queue[0].path;
+        Player p([&](const Track&) { auto s = std::make_unique<Slow>(); s->s = openNative({file}); return s; }, std::make_unique<Recorder>(r, 1), nullptr);
+        p.play({{"fake://slow", 0}, {"fake://slow", 0}});
+        while (p.status().state != Player::State::Stopped) { p.setChain(std::make_shared<Amplifier>()); std::this_thread::sleep_for(3ms); }
+        Samples twice = parts[0];
+        twice.insert(twice.end(), parts[0].begin(), parts[0].end());
+        std::lock_guard l(r->mutex);
+        CHECK(r->samples == twice);
     }
     // From a server, which is slow to open and has much decoded ahead
     auto r = std::make_shared<Record>();

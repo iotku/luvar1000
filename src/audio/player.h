@@ -63,8 +63,8 @@ public:
     void wait(); // until stopped
 
 private:
-    struct Item { Block block; size_t track; double position; bool replayGain; std::shared_ptr<const Fields> song; }; // position at the block's start
-    struct Raw { Block block; uint32_t flags; size_t track; double position; ReplayGain gain; std::shared_ptr<const Fields> song; }; // position at the block's end. Flags for the DSPs come without a block
+    struct Item { Block block; size_t track; double position; bool replayGain; std::shared_ptr<const Fields> song; double clock; }; // both at the block's start; clock: see Raw
+    struct Raw { Block block; uint32_t flags; size_t track; double position; ReplayGain gain; std::shared_ptr<const Fields> song; double clock; }; // position in the track and seconds since the last jump, at the block's end. Flags for the DSPs come without a block
     struct Heard { size_t track; double end, length; std::shared_ptr<const Fields> song; }; // written to the device, newest last
     struct Jump { size_t track; double position; };
 
@@ -97,7 +97,7 @@ private:
     std::deque<Item> buffer_;
     double buffered_ = 0;
     std::deque<Raw> raw_, done_; // to be processed; processed, but not all of it given to the device
-    std::optional<Jump> given_;  // how far the device was given audio, in this epoch
+    double given_ = 0;           // how far the device was given audio, by the clock in Raw
     uint64_t batch_ = 0;         // changes with every jump and whenever audio is processed again
     double rawBuffered_ = 0;
     bool adjusting_ = false;
