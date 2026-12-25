@@ -1,10 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <defs>
-    <linearGradient id="night" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b4a6f"/><stop offset="1" stop-color="#14202f"/></linearGradient>
-    <linearGradient id="glow" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd58a"/><stop offset="1" stop-color="#f08a4b"/></linearGradient>
-    <mask id="crescent"><rect width="128" height="128" fill="#fff"/><circle cx="76" cy="54" r="33" fill="#000"/></mask>
-  </defs>
-  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#night)"/>
-  <circle cx="60" cy="68" r="38" fill="url(#glow)" mask="url(#crescent)"/>
-  <g fill="#dfe9f5"><rect x="60" y="48" width="8" height="18" rx="4"/><rect x="73" y="34" width="8" height="32" rx="4"/><rect x="86" y="42" width="8" height="24" rx="4"/></g>
+  <!-- A luvar, listening. Drawn for this program -->
+  <defs><linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#25c2a8"/><stop offset="1" stop-color="#0f7f8f"/></linearGradient></defs>
+  <!-- the headband, which the head covers at the far side -->
+  <path d="M54 60 C49 31 61 11 83 11 C99 11 109 23 111 44" fill="none" stroke="#0c2230" stroke-width="15"/>
+  <path d="M54 60 C49 31 61 11 83 11 C99 11 109 23 111 44" fill="none" stroke="#ff5470" stroke-width="6"/>
+  <g stroke="#0c2230" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M30 70 C19 60 9 42 5 18 C23 26 34 42 39 60 Z M30 70 C19 80 9 98 5 122 C23 114 34 98 39 80 Z" fill="#ffb03a"/>
+    <path d="M44 94 C48 108 60 119 78 123 C75 116 75 110 77 103 Z" fill="#ffb03a"/>
+    <path d="M26 70 C36 44 58 28 86 28 C110 28 123 44 123 64 C123 77 118 83 117 90 C115 102 102 110 84 110 C57 110 36 97 26 70 Z" fill="url(#body)"/>
+    <path d="M104 96 C109 97 113 95 116 92" fill="none"/>
+  </g>
+  <!-- the near side again: half of the first curve above -->
+  <path d="M54 60 C51.5 45.5 53.25 33.25 58.375 24.625" fill="none" stroke="#0c2230" stroke-width="15"/>
+  <path d="M54 60 C51.5 45.5 53.25 33.25 58.375 24.625" fill="none" stroke="#ff5470" stroke-width="6"/>
+  <rect x="42" y="52" width="24" height="36" rx="11" fill="#ff5470" stroke="#0c2230" stroke-width="5"/>
+  <path d="M54 63 V77" stroke="#0c2230" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="94" cy="62" r="20" fill="#0c2230"/>
+  <circle cx="94" cy="62" r="12.600" fill="none" stroke="#7ee7d6" stroke-width="1.700"/>
+  <circle cx="94" cy="62" r="8.800" fill="#e9ff70"/>
+  <ellipse cx="95" cy="62" rx="2.900" ry="6.100" fill="#0c2230"/>
 </svg>

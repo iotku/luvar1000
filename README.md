@@ -1,3 +1,5 @@
+<img src="packaging/icon.svg" width="112" align="right" alt="A teal fish with headphones">
+
 # luvar1000
 
 A native Linux music player for people who miss foobar2000: the same things in the same places,

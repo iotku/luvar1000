@@ -115,6 +115,7 @@ bypasses the desktop volume.
 - [ ] Preferences > Keyboard Shortcuts: give "Playback / Play or pause" a key such as Ctrl+Alt+P, tick "In all programs" and
       apply. The desktop may ask; then the key works in another program, the last column shows it, and it still works
       after a restart without another question. Also "View / Show or hide the window", and in the Flatpak
+- [ ] The fish with headphones is the icon of the window, in the task bar, the menu and the notification area, and is clear enough there
 - [ ] The icon in the notification area: a click hides the window and brings it back, a middle click pauses, its menu works
 - [ ] Preferences > Display > Default User Interface > Background and Notifications: with "Close hides" music plays on, and
       File > Exit ends it. With "Show only when hidden" the icon comes and goes with the window. An own icon is shown
