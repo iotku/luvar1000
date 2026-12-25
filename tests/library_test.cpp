@@ -110,8 +110,9 @@ int main() {
         std::atomic<bool> stop{false};
         std::atomic<int> count{0};
         const Reader slow = [&](const std::string& path) {
-            if (++count == 20) stop = true;
-            if (stop) throw std::runtime_error("stopped");
+            const int n = ++count; // not stop itself, which may change while one of the first 19 gets here
+            if (n == 20) stop = true;
+            if (n >= 20) throw std::runtime_error("stopped");
             return fake(path);
         };
         const auto first = s.scan(slow, {}, &stop);
