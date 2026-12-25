@@ -104,6 +104,7 @@ bypasses the desktop volume.
 - [ ] The album list's filter with the whole Navidrome library: does it follow the typing now, and is it back at once when cleared?
 - [ ] While a song from Navidrome plays, change something in a DSP's window: it is heard within a second. Adding, removing
       and reordering DSPs does not interrupt the music
+- [ ] The oscilloscope moves smoothly on the whole screen
 - [ ] Seeking and pausing while playing
 - [ ] File > Open... replaces the playlist and plays at once, also while something plays; Edit > Undo brings the old
       one back. Add files... and Add folder... only add

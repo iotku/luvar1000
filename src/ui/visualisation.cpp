@@ -3,6 +3,7 @@
 #include "spectrum.h"
 
 #include <QCursor>
+#include <QElapsedTimer>
 #include <QKeyEvent>
 #include <QPainter>
 #include <QScreen>
@@ -31,7 +32,7 @@ Visualisation::Visualisation(const char* id, Controller* controller, QWidget* pa
 }
 void Visualisation::showEvent(QShowEvent*) { restart(); }
 void Visualisation::hideEvent(QHideEvent*) { timer_.stop(); }
-void Visualisation::restart() { if (isVisible()) timer_.start(); }
+void Visualisation::restart() { if (isVisible() && !covered_) timer_.start(); }
 
 Visualisation* Visualisation::showFullScreen() {
     Visualisation* v = make(objectName(), c_, window()); // on top of that window, and closed with it
@@ -48,6 +49,9 @@ Visualisation* Visualisation::showFullScreen() {
     v->setScreen(screen());
     v->setGeometry(screen()->geometry());
     v->QWidget::showFullScreen();
+    covered_ = true;
+    timer_.stop();
+    connect(v, &QObject::destroyed, this, [this] { covered_ = false; restart(); });
     v->activateWindow();
     v->setFocus();
     return v;
@@ -73,6 +77,12 @@ void Visualisation::keyPressEvent(QKeyEvent* e) {
     else QWidget::keyPressEvent(e);
 }
 
+void Visualisation::pace(double ms) {
+    const int now = timer_.interval(), next = ms < 5 ? 16 : ms > 9 ? 33 : now;
+    if (next == now) return;
+    timer_.setTimerType(next < 20 ? Qt::PreciseTimer : Qt::CoarseTimer);
+    timer_.setInterval(next);
+}
 double Visualisation::unit() const { return full_ ? std::max(1.0, height() / 500.0) : 1; }
 QFont Visualisation::small() const {
     QFont f = font();
@@ -100,6 +110,70 @@ size_t steadyStart(const audio::Player::Sound& s, size_t count) {
     return last;
 }
 
+void drawWave(QImage& onto, int top, int height, const std::vector<float>& values, double thick, QColor colour) {
+    constexpr size_t kBlock = 16;
+    constexpr int kParts = 4, kFull = 256 / kParts; // each column of pixels is made of that many, each as opaque as this
+    if (values.size() < 2 || height <= 0) return;
+    const size_t width = size_t(onto.width()), count = width * kParts;
+    const double middle = height / 2.0, tall = height * 0.48, apart = double(count) / double(values.size() - 1), radius = std::max(0.5, thick / 2) * kParts;
+    const auto y = [&](size_t i) { return middle - std::clamp(double(values[i]), -1.0, 1.0) * tall; };
+    // The highest and lowest point of the line itself in each part
+    std::vector<double> high(count, HUGE_VAL), low(count, -HUGE_VAL);
+    const auto add = [&](size_t k, double v) { high[k] = std::min(high[k], v); low[k] = std::max(low[k], v); };
+    for (size_t i = 0; i < values.size(); ++i) add(std::min(count - 1, size_t(double(i) * apart)), y(i));
+    for (size_t k = 0; k <= count; ++k) { // where one part meets the next
+        const double at = std::min(double(k) / apart, double(values.size() - 1));
+        const size_t i = std::min(size_t(at), values.size() - 2);
+        const double v = y(i) + (y(i + 1) - y(i)) * (at - double(i));
+        if (k) add(k - 1, v);
+        if (k < count) add(k, v);
+    }
+    // The pen reaches this far above and below, by the distance to its middle
+    std::vector<double> pen;
+    for (double d = 0.25; d <= radius; ++d) pen.push_back(std::sqrt(radius * radius - d * d) / kParts);
+    // How much more opaque each pixel is than the one above
+    const size_t across = (width + kBlock - 1) / kBlock * kBlock;
+    std::vector<int16_t> more(across * size_t(height + 2));
+    int first = height, last = -1;
+    for (size_t k = 0; k < count; ++k) {
+        double a = high[k] - pen[0], b = low[k] + pen[0];
+        for (size_t d = 1; d < pen.size(); ++d) {
+            if (k >= d) { a = std::min(a, high[k - d] - pen[d]); b = std::max(b, low[k - d] + pen[d]); }
+            if (k + d < count) { a = std::min(a, high[k + d] - pen[d]); b = std::max(b, low[k + d] + pen[d]); }
+        }
+        a = std::clamp(a, 0.0, double(height));
+        b = std::clamp(b, 0.0, double(height));
+        const int from = int(a), to = int(b), above = int(std::lround((from + 1 - a) * kFull)), below = int(std::lround((b - to) * kFull));
+        const auto change = [&](int row, int by) { int16_t& m = more[size_t(row) * across + k / kParts]; m = int16_t(m + by); };
+        change(from, above);
+        change(from + 1, kFull - above);
+        change(to, below - kFull);
+        change(to + 1, -below);
+        first = std::min(first, from);
+        last = std::max(last, std::min(height - 1, to));
+    }
+    std::vector<int16_t> opaque(across);
+    const uint32_t pixel = colour.rgb(), redBlue = pixel & 0xFF00FF, green = pixel & 0xFF00;
+    for (int row = first; row <= last; ++row) {
+        auto* line = reinterpret_cast<uint32_t*>(onto.scanLine(top + row));
+        const int16_t* by = &more[size_t(row) * across];
+        for (size_t x = 0; x < width; x += kBlock) { // in blocks, which compilers turn into vector instructions
+            int16_t* o = &opaque[x];
+            int any = 0;
+            for (size_t i = 0; i < kBlock; ++i) { o[i] = int16_t(o[i] + by[x + i]); any |= o[i]; }
+            if (!any) continue;
+            uint32_t mixed[kBlock] = {};
+            const size_t here = std::min(kBlock, width - x);
+            std::copy(line + x, line + x + here, mixed);
+            for (size_t i = 0; i < kBlock; ++i) {
+                const uint32_t part = uint32_t(o[i]), p = mixed[i];
+                mixed[i] = 0xFF000000 | (((p & 0xFF00FF) * (256 - part) + redBlue * part) >> 8 & 0xFF00FF) | (((p & 0xFF00) * (256 - part) + green * part) >> 8 & 0xFF00);
+            }
+            std::copy(mixed, mixed + here, line + x);
+        }
+    }
+}
+
 Oscilloscope::Oscilloscope(Controller* controller, QWidget* parent) : Visualisation("oscilloscope", controller, parent) { setMinimumSize(60, 40); }
 
 bool Oscilloscope::step() {
@@ -117,27 +191,27 @@ bool Oscilloscope::step() {
 }
 
 void Oscilloscope::paintEvent(QPaintEvent*) {
-    QPainter p(this);
-    p.fillRect(rect(), palette().color(QPalette::Base));
+    QElapsedTimer clock;
+    clock.start();
+    const double scale = devicePixelRatioF();
+    const QSize size(int(std::ceil(width() * scale)), int(std::ceil(height() * scale)));
+    if (picture_.size() != size) picture_ = QImage(size, QImage::Format_RGB32);
+    picture_.setDevicePixelRatio(1);
+    picture_.fill(palette().color(QPalette::Base));
     QColor faint = palette().color(QPalette::Text);
     faint.setAlpha(45);
-    const size_t count = std::max<size_t>(1, lines_.size());
-    const double lane = double(height()) / double(count);
-    for (size_t c = 0; c < count; ++c) {
-        const double middle = (double(c) + 0.5) * lane, tall = lane * 0.48;
-        p.setRenderHint(QPainter::Antialiasing, false);
-        p.setPen(faint);
-        p.drawLine(QPointF(0, middle), QPointF(width(), middle));
-        if (c) p.drawLine(QPointF(0, double(c) * lane), QPointF(width(), double(c) * lane));
-        if (lines_.empty() || lines_[c].size() < 2) continue;
-        QPolygonF line;
-        const auto& v = lines_[c];
-        for (size_t i = 0; i < v.size(); ++i)
-            line.append(QPointF(double(i) * width() / double(v.size() - 1), middle - std::clamp(double(v[i]), -1.0, 1.0) * tall));
-        p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(QPen(accent(), 1.3 * unit(), Qt::SolidLine, Qt::FlatCap, Qt::BevelJoin));
-        p.drawPolyline(line);
+    const int count = std::max(1, int(lines_.size()));
+    for (int c = 0; c < count; ++c) {
+        const int top = size.height() * c / count, tall = size.height() * (c + 1) / count - top, thin = std::max(1, int(scale));
+        QPainter p(&picture_);
+        p.fillRect(0, top + (tall - thin) / 2, size.width(), thin, faint);
+        if (c) p.fillRect(0, top, size.width(), thin, faint);
+        p.end();
+        if (!lines_.empty()) drawWave(picture_, top, tall, lines_[size_t(c)], 1.3 * unit() * scale, accent());
     }
+    picture_.setDevicePixelRatio(scale);
+    QPainter(this).drawImage(0, 0, picture_);
+    pace(double(clock.nsecsElapsed()) / 1e6);
 }
 
 // VU meter

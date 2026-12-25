@@ -2,6 +2,7 @@
 #pragma once
 #include "controller.h"
 
+#include <QImage>
 #include <QWidget>
 
 namespace lv::ui {
@@ -22,6 +23,7 @@ protected:
     Visualisation(const char* id, Controller* controller, QWidget* parent);
     virtual bool step() = 0;   // to the next picture; false once nothing moves any more
     QFont small() const;       // for scales: grows with a full screen
+    void pace(double ms);      // how long drawing took: 60 pictures a second if that is little, otherwise 30
     double unit() const;       // a pixel, or more on a full screen
     QColor accent() const;     // the highlight colour, bright enough for thin lines
     bool playing() const { return c_->state() == Controller::State::Playing; }
@@ -35,6 +37,7 @@ protected:
 private:
     void restart();
     QTimer timer_, resting_;
+    bool covered_ = false; // by the one on the whole screen
     QPointF mouse_; // where it was last, on the screen
     bool full_ = false;
 };
@@ -52,8 +55,12 @@ protected:
 
 private:
     std::vector<std::vector<float>> lines_;
+    QImage picture_;
 };
 
+// Draws a line through values, evenly spaced from left to right and at most 1, into the rows of a 32-bit image from
+// top on. As with a round pen that is thick wide, but many times faster than Qt where the line is steep.
+void drawWave(QImage& onto, int top, int height, const std::vector<float>& values, double thick, QColor colour);
 // Where to start drawing count frames, so that a steady tone stands still: at a rise through zero.
 size_t steadyStart(const audio::Player::Sound& sound, size_t count);
 

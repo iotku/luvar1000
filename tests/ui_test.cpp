@@ -1006,6 +1006,29 @@ static void visualisation() {
     CHECK(steadyStart({}, 5) == 0 && steadyStart(sine, 30000) == 0 && measure({}).empty());
     CHECK(channelNames(6, 0x3f) == QStringList({"L", "R", "C", "LFE", "BL", "BR"}) && channelNames(2, 0) == QStringList({"L", "R"}) && channelNames(1, 4) == QStringList({"M"}) && channelNames(3, 0).size() == 3);
 
+    // The waveform looks as Qt draws it with a round pen, however steep it is
+    std::vector<float> steep(300);
+    for (size_t i = 0; i < steep.size(); ++i) steep[i] = i < 150 ? float(std::sin(double(i) / 12)) : float(double(i * 7919 % 200) / 100 - 1);
+    for (const double thick : {1.3, 6.0}) for (const int width : {150, 900}) {
+        QImage ours(width, 220, QImage::Format_RGB32), qt = ours;
+        ours.fill(Qt::black);
+        qt.fill(Qt::black);
+        drawWave(ours, 10, 200, steep, thick, Qt::white);
+        QPolygonF line;
+        for (size_t i = 0; i < steep.size(); ++i) line.append(QPointF(double(i) * width / 299, 110 - 96 * double(steep[i])));
+        {
+            QPainter p(&qt);
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setPen(QPen(Qt::white, thick, Qt::SolidLine, Qt::FlatCap, Qt::RoundJoin));
+            p.drawPolyline(line);
+        }
+        double off = 0, all = 0;
+        for (int y = 0; y < 220; ++y) for (int x = 0; x < width; ++x) { off += std::abs(qGreen(ours.pixel(x, y)) - qGreen(qt.pixel(x, y))); all += qGreen(qt.pixel(x, y)); }
+        const double most = thick < 2 ? 0.1 : 0.03;
+        if (off >= most * all) std::printf("%d wide, %.1f thick: %.1f %% off\n", width, thick, 100 * off / all);
+        CHECK(all > 0 && off < most * all);
+    }
+
     // Each kind works as a panel, and fills the screen from a double-click to the next, or to Escape
     c->addFiles({wav("long.wav", 60)}, c->active(), 0);
     CHECK(until([&] { return count(*c) == 1; }));
@@ -1022,6 +1045,13 @@ static void visualisation() {
         click(v);
         CHECK(full() && full()->objectName() == kind.id && full()->isFullScreen() && full()->size() == w.screen()->size());
         until([] { return false; }, 100);
+        struct Paints : QObject { int count = 0; bool eventFilter(QObject*, QEvent* e) override { count += e->type() == QEvent::Paint; return false; } } behind, front;
+        v->installEventFilter(&behind);
+        full()->installEventFilter(&front);
+        until([] { return false; }, 100);
+        behind.count = 0; // what was due already
+        if (!until([&] { return front.count >= 5; }) || behind.count) std::printf("%s: painted %d, behind it %d\n", kind.id, front.count, behind.count);
+        CHECK(until([&] { return front.count >= 5; }) && behind.count == 0); // only what can be seen is drawn
         if (kind.id == std::string("spectrum")) { // the cursor hides only while the mouse rests
             const auto shape = [&] { return full()->cursor().shape(); };
             const auto move = [&](double x) {
@@ -1039,7 +1069,7 @@ static void visualisation() {
             CHECK(shape() == Qt::BlankCursor);
         }
         click(full());
-        CHECK(until([&] { return !full(); }));
+        CHECK(until([&] { return !full(); }) && until([&] { return behind.count >= 5; }));
         click(v);
         QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
         QApplication::sendEvent(full(), &escape);
@@ -2128,6 +2158,54 @@ int main(int argc, char** argv) {
             settle();
             CHECK(until([&] { return old.expired(); }, 20000)); // nothing holds on to it
             now(("scan again, " + std::to_string(round)).c_str());
+        }
+    }
+    else if (t == "frames") { // how long each picture of the visualisations takes to draw, with loud music
+        auto c = open();
+        for (const uint32_t rate : {44100u, 192000u}) {
+            const std::string file = path("loud" + std::to_string(rate) + ".wav");
+            std::vector<int16_t> samples(size_t(rate) * 2 * 20);
+            uint32_t seed = 1;
+            double low[2] = {};
+            for (size_t i = 0; i < samples.size(); ++i) { // about as much treble as in rock
+                seed = seed * 1664525 + 1013904223;
+                low[i % 2] += (double(int32_t(seed)) / 2147483648.0 - low[i % 2]) * 0.4 * 44100 / rate;
+                samples[i] = int16_t(std::clamp(low[i % 2] * 1.6 + 0.3 * std::sin(double(i / 2) * 2 * M_PI * 80 / rate), -1.0, 1.0) * 32000);
+            }
+            std::ofstream f(file, std::ios::binary);
+            const auto u32 = [&](uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+            const uint32_t bytes = uint32_t(samples.size() * 2);
+            f << "RIFF"; u32(36 + bytes); f << "WAVEfmt "; u32(16); u32(1 | 2 << 16); u32(rate); u32(rate * 4); u32(4 | 16 << 16); f << "data"; u32(bytes);
+            f.write(reinterpret_cast<const char*>(samples.data()), bytes);
+            f.close();
+            const auto before = count(*c);
+            c->addFiles({QString::fromStdString(file)}, c->active(), 0);
+            CHECK(until([&] { return count(*c) > before; }));
+            c->playItem(c->active(), 0);
+            until([] { return false; }, 700);
+            for (auto& kind : Visualisation::kinds()) for (const QSize size : {QSize(400, 200), QSize(1920, 1080), QSize(2560, 1440), QSize(3840, 2160)}) {
+                const std::unique_ptr<Visualisation> panel(Visualisation::make(kind.id, c.get()));
+                panel->show();
+                Visualisation* v = size.width() > 1000 ? panel->showFullScreen() : panel.get();
+                QImage image(size, QImage::Format_RGB32);
+                double sum = 0, most = 0;
+                const int rounds = 12;
+                for (int i = 0; i < rounds; ++i) {
+                    until([] { return false; }, 40);
+                    v->resize(size);
+                    CHECK(v->size() == size);
+                    QElapsedTimer clock;
+                    clock.start();
+                    v->render(&image);
+                    const double ms = double(clock.nsecsElapsed()) / 1e6;
+                    sum += ms;
+                    most = std::max(most, ms);
+                }
+                std::printf("%6u Hz %-13s %4dx%-4d %7.1f ms, at most %.1f\n", rate, kind.id, size.width(), size.height(), sum / rounds, most);
+                std::fflush(stdout);
+                if (argc > 2) image.save(QString("%1/%2-%3-%4.png").arg(argv[2], kind.id).arg(size.width()).arg(rate));
+            }
+            c->stop();
         }
     }
     else if (t == "filter") { // ui-test filter COUNT: how long after typing the album list shows it, with tags as a server gives them
