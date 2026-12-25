@@ -225,6 +225,12 @@ The queue goes first. Then, with *Playback > Playback follows cursor*, the track
 current one began, also in another playlist. Otherwise the playback order decides. *Cursor follows playback* moves the
 cursor to each track that begins. Both are also in *Preferences > Playback*.
 
+## Always on top
+
+*View > Always on top* keeps the window above others, also after a restart. Under Wayland only the desktop can do that. KDE
+Plasma does it for the player (through a script for KWin); a test does this with a real KWin 6. The Flatpak may not ask for
+it, as such a script could do anything. There, and on other Wayland desktops, the entry says where the desktop has it.
+
 ## Console
 
 *View > Console* lists problems, and what goes on: which track plays, how it is decoded and put out and whether that is

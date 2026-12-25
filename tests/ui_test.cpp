@@ -18,56 +18,59 @@
 #include "ui/places.h"
 #include "ui/playlist_view.h"
 #include "ui/shortcuts.h"
+#include "ui/on_top.h"
 #include "ui/spectrum.h"
 #include "ui/visualisation.h"
 
-#include <QCheckBox>
-#include <QColorDialog>
-#include <QFontDialog>
-#include <QRadioButton>
-#include <QSpinBox>
-#include <QComboBox>
-#include <QClipboard>
-#include <QDialogButtonBox>
 #include <QApplication>
-#include <QScrollBar>
-#include <QMouseEvent>
-#include <QHeaderView>
+#include <QCheckBox>
+#include <QClipboard>
+#include <QColorDialog>
+#include <QComboBox>
 #include <QContextMenuEvent>
+#include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusContext>
-#include <QDBusVirtualObject>
-#include <QDBusArgument>
+#include <QDBusInterface>
 #include <QDBusMessage>
 #include <QDBusMetaType>
-#include <QDBusPendingCall>
 #include <QDBusObjectPath>
+#include <QDBusPendingCall>
 #include <QDBusVariant>
+#include <QDBusVirtualObject>
+#include <QDialogButtonBox>
 #include <QElapsedTimer>
-#include <QProcess>
-#include <QUrl>
-#include <QWindow>
-#include <QFileDialog>
 #include <QFile>
+#include <QFileDialog>
+#include <QFontDialog>
+#include <QHeaderView>
 #include <QJsonArray>
-#include <QListWidget>
-#include <QMenu>
-#include <QPainter>
-#include <QPushButton>
-#include <QSplitter>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QProcess>
+#include <QPushButton>
+#include <QRadioButton>
+#include <QScrollBar>
 #include <QSlider>
+#include <QSpinBox>
+#include <QSplitter>
+#include <QStandardPaths>
 #include <QStatusBar>
-#include <QToolButton>
-#include <QTabBar>
-#include <QToolBar>
-#include <QTableWidget>
 #include <QStyleFactory>
+#include <QTabBar>
+#include <QTableWidget>
 #include <QTemporaryDir>
+#include <QToolBar>
+#include <QToolButton>
+#include <QUrl>
+#include <QWindow>
 
 #include <arpa/inet.h>
 #include <cmath>
@@ -1128,6 +1131,104 @@ static int mpris() {
 }
 
 // The part of the desktop that shows such icons, in a process of its own, as Qt waits for its answers
+class Teller : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "test.Teller")
+public:
+    QStringList told;
+public slots:
+    Q_SCRIPTABLE void tell(const QString& what) { told.append(what); }
+};
+
+// With a real KWin that shows nothing. This program is started again as its client
+static int onTopClient(const char* passed) {
+    CHECK(QGuiApplication::platformName().startsWith("wayland"));
+    Teller teller;
+    auto bus = QDBusConnection::sessionBus();
+    CHECK(bus.registerObject("/teller", &teller, QDBusConnection::ExportScriptableSlots) && bus.registerService("test.Teller"));
+    int asked = 0;
+    const auto above = [&] { // what KWin says of each of our windows
+        teller.told.clear();
+        QFile f(qt(path("ask" + std::to_string(++asked) + ".js")));
+        CHECK(f.open(QIODevice::WriteOnly));
+        f.write(QString("var l = (workspace.windowList ? workspace.windowList() : workspace.clientList()).filter(w => w.pid === %1 && w.normalWindow).map(w => w.caption + '=' + w.keepAbove).sort();"
+                        "callDBus('test.Teller', '/teller', 'test.Teller', 'tell', l.join(' '));").arg(QCoreApplication::applicationPid()).toUtf8());
+        f.close();
+        QDBusInterface kwin("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting");
+        kwin.call("loadScript", f.fileName(), QString::number(asked));
+        kwin.call("start");
+        until([&] { return !teller.told.isEmpty(); });
+        kwin.call("unloadScript", QString::number(asked));
+        return teller.told.value(0);
+    };
+    {
+        auto c = open();
+        MainWindow w(c.get());
+        w.show();
+        const auto title = [&] { return w.windowTitle(); };
+        CHECK(until([&] { return above() == title() + "=false"; }));
+        auto* a = action(w, "View", "Always on top");
+        a->trigger();
+        CHECK(until([&] { return above() == title() + "=true"; }) && a->isChecked() && c->settings().value("always_on_top").toBool());
+        w.hide();
+        CHECK(until([&] { return above().isEmpty(); }));
+        w.show(); // a new window for KWin
+        CHECK(until([&] { return above() == title() + "=true"; }));
+        a->trigger();
+        CHECK(until([&] { return above() == title() + "=false"; }) && !c->settings().value("always_on_top").toBool());
+        w.hide();
+        w.show();
+        until([] { return false; }, 300);
+        CHECK(until([&] { return above() == title() + "=false"; }));
+        a->trigger();
+        CHECK(until([&] { return above() == title() + "=true"; }));
+    }
+    CHECK(until([&] { return above().isEmpty(); }));
+    auto c = open(); // as at the next start
+    MainWindow w(c.get());
+    w.show();
+    CHECK(action(w, "View", "Always on top")->isChecked() && until([&] { return above() == w.windowTitle() + "=true"; }));
+    CHECK(QFile(passed).open(QIODevice::WriteOnly));
+    return 0;
+}
+static int onTop() {
+    {
+        auto c = open();
+        MainWindow w(c.get());
+        w.show();
+        auto* a = action(w, "View", "Always on top");
+        const auto flag = [&] { return bool(w.windowHandle()->flags() & Qt::WindowStaysOnTopHint); };
+        CHECK(!flag() && !a->isChecked());
+        a->trigger();
+        CHECK(flag() && w.isVisible());
+        w.hide();
+        w.show();
+        CHECK(flag());
+    }
+    {
+        auto c = open();
+        MainWindow w(c.get());
+        w.show();
+        CHECK(w.windowHandle()->flags() & Qt::WindowStaysOnTopHint);
+        action(w, "View", "Always on top")->trigger();
+        CHECK(!(w.windowHandle()->flags() & Qt::WindowStaysOnTopHint) && !c->settings().value("always_on_top").toBool());
+    }
+    if (QStandardPaths::findExecutable("kwin_wayland").isEmpty()) return 0;
+    QProcess daemon, kwin;
+    if (startBus(daemon).isEmpty()) return 0;
+    auto e = QProcessEnvironment::systemEnvironment();
+    for (auto* folder : {"XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"}) e.insert(folder, g_dir->path()); // it keeps nothing
+    e.insert("QT_QPA_PLATFORM", "wayland");
+    e.remove("DISPLAY");
+    kwin.setProcessEnvironment(e);
+    kwin.setProcessChannelMode(QProcess::ForwardedChannels);
+    kwin.start("kwin_wayland", {"--virtual", "--no-lockscreen", "--socket", "luvar-test", "--exit-with-session", QCoreApplication::applicationFilePath() + " on_top_client " + qt(path("client-ok"))});
+    if (!kwin.waitForStarted()) return 0; // not allowed in some containers
+    CHECK(kwin.waitForFinished(50000));
+    CHECK(QFile::exists(qt(path("client-ok"))));
+    return 0;
+}
+
 class Watcher : public QObject {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.kde.StatusNotifierWatcher")
@@ -2820,7 +2921,7 @@ int main(int argc, char** argv) {
     // The same on every desktop: its plugins would bring its looks, and connect to its bus before a test has one of its own
     if (!QByteArray(argv[1]).contains("picture")) {
         for (auto* name : {"XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "KDE_FULL_SESSION", "KDE_SESSION_VERSION", "GNOME_DESKTOP_SESSION_ID", "QT_QPA_PLATFORMTHEME", "QT_STYLE_OVERRIDE"}) qunsetenv(name);
-        if (QByteArray(argv[1]) != "tray_watcher") qputenv("DBUS_SESSION_BUS_ADDRESS", "disabled:");
+        if (QByteArray(argv[1]) != "tray_watcher" && QByteArray(argv[1]) != "on_top_client") qputenv("DBUS_SESSION_BUS_ADDRESS", "disabled:");
     }
     QApplication app(argc, argv);
     QTemporaryDir dir;
@@ -2837,6 +2938,8 @@ int main(int argc, char** argv) {
     else if (t == "foreign_playlist") foreignPlaylist();
     else if (t == "look") looks();
     else if (t == "global_keys") return globalKeys();
+    else if (t == "on_top") return onTop();
+    else if (t == "on_top_client") return onTopClient(argv[2]);
     else if (t == "menus") menus(argv[2]);
     else if (t == "arrows") arrows();
     else if (t == "radio") radio();

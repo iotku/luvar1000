@@ -8,6 +8,7 @@
 #include "global_keys.h"
 #include "playlist_view.h"
 #include "shortcuts.h"
+#include "on_top.h"
 #include "spectrum.h"
 #include "tray.h"
 
@@ -327,6 +328,9 @@ void MainWindow::makeMenus() {
     add(edit, "Remove dea&d items", "", [this] { removeWhere([](const core::Track& t) { return !audio::isAddress(t.path) && !QFileInfo::exists(qt(t.path)); }); });
 
     QMenu* view = menus_->addMenu("&View");
+    alwaysOnTop_ = add(view, "Always on &top", "", [this] { keepOnTop(alwaysOnTop_->isChecked(), true); });
+    alwaysOnTop_->setCheckable(true);
+    alwaysOnTop_->setChecked(c_->settings().value("always_on_top", false).toBool());
     add(view, "&Console", "", &MainWindow::showConsole);
     QMenu* layout = view->addMenu("&Layout");
     editLayout_ = add(layout, "Enable layout editing mode", "", [this] {
@@ -541,6 +545,22 @@ void MainWindow::showPreferences(const QString& page) {
         showTitle();
     });
     d->show();
+}
+
+void MainWindow::showEvent(QShowEvent* e) {
+    QMainWindow::showEvent(e);
+    if (!std::exchange(wasShown_, true) && alwaysOnTop_->isChecked()) keepOnTop(true, false);
+}
+
+void MainWindow::keepOnTop(bool on, bool asked) {
+    if (!onTop_) onTop_ = new OnTop(this);
+    onTop_->set(on, [this, on, asked](bool worked) {
+        if (worked) return c_->settings().setValue("always_on_top", on);
+        c_->log("The desktop does not keep the window on top for the player");
+        alwaysOnTop_->setChecked(false);
+        if (asked) QMessageBox::information(this, "Always on top", "Under Wayland, only the desktop can keep a window on top, and this one does not do it for programs.\n\n"
+            "Its own menu for windows may have it: right-click the title bar, or press Alt+F3 in KDE Plasma or Alt+Space in GNOME.");
+    });
 }
 
 void MainWindow::showConsole() {

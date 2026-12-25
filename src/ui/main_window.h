@@ -16,6 +16,7 @@ namespace lv::ui {
 
 class GlobalKeys;
 class LayoutView;
+class OnTop;
 class PreferencesDialog;
 class TrackView;
 class Tray;
@@ -48,7 +49,8 @@ signals:
 protected:
     void closeEvent(QCloseEvent* e) override;
     void changeEvent(QEvent* e) override;
-    void showEvent(QShowEvent* e) override { wasShown_ = true; QMainWindow::showEvent(e); }
+    void showEvent(QShowEvent* e) override;
+    void keepOnTop(bool on, bool asked);
 
 private:
     void makeMenus();
@@ -73,6 +75,7 @@ private:
     Tray* tray_ = nullptr;
     bool wasShown_ = false;
     GlobalKeys* globalKeys_ = nullptr;
+    OnTop* onTop_ = nullptr;
     double loud_ = -20; // the volume before it was muted
     bool quitting_ = false;
     QPointer<QMessageBox> failure_; // of the output
@@ -84,7 +87,7 @@ private:
     QPointer<PreferencesDialog> preferences_; // while it is open
     std::vector<QAction*> orders_, buttons_;
     QList<QAction*> viewers_; // libraries that components show
-    QAction *stopAfter_, *followCursor_, *follow_, *undo_, *redo_, *editLayout_;
+    QAction *alwaysOnTop_, *stopAfter_, *followCursor_, *follow_, *undo_, *redo_, *editLayout_;
     core::TitleFormat titleFormat_, statusFormat_;
     void loadFormats();
 };
