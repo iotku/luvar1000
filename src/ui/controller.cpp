@@ -1,4 +1,5 @@
 #include "controller.h"
+#include "core/moved_files.h"
 #include "core/text.h"
 #include "places.h"
 #include "audio/cue.h"
@@ -60,7 +61,7 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     connect(&fill_, &QTimer::timeout, this, &Controller::fill);
     readPool_.setMaxThreadCount(8);
     std::vector<Unread> left; // from last time
-    for (auto& p : lists_.all()) for (auto& i : p.items) if (i.track->info.empty() && !i.track->modified && !audio::isAddress(i.track->path)) left.push_back({i.track, true});
+    for (auto& p : lists_.all()) for (auto& i : p.items) if (i.track->info.empty() && !i.track->modified && !audio::isAddress(i.track->path)) left.push_back({i.track, true, i.track->subsong > 0});
     read(left);
 }
 
@@ -117,7 +118,7 @@ void Controller::edited() {
 QString Controller::fileTypes() {
     QStringList all;
     for (auto& e : library::audioExtensions()) all.append("*." + qt(e));
-    return "Audio and playlists (" + all.join(' ') + " *.m3u *.m3u8 *.pls);;All files (*)";
+    return "Audio and playlists (" + all.join(' ') + " *.m3u *.m3u8 *.pls *.fpl);;All files (*)";
 }
 
 void Controller::addFiles(const QStringList& paths, uint64_t list, size_t at) {
@@ -161,24 +162,35 @@ void Controller::find(const QStringList& paths, std::function<void(const std::ve
         std::vector<Unread> unread;
         std::set<const Track*> chosen; // by a playlist file, which knows what it wants
         QStringList problems;
-        const auto placeholder = [&](Track t, bool keep) {
+        std::map<std::string, std::vector<Track>> sheets; // as each of their tracks may be listed
+        const auto placeholder = [&](Track t, bool keep, bool one) {
             tracks.push_back(std::make_shared<const Track>(std::move(t)));
-            unread.push_back({tracks.back(), keep});
+            unread.push_back({tracks.back(), keep, one});
         };
-        const auto addFile = [&](const std::string& path, const Track* listed) { // listed: what a playlist file says of it
+        // listed: what a playlist file says of it. one: that is one track, even if there are several in the file
+        const auto addFile = [&](const std::string& path, const Track* listed, bool one = false) {
+            const auto wanted = [&](const std::vector<const Track*>& all) { return one ? core::choose(all, *listed) : nullptr; };
             const std::string extension = core::lower(fs::path(path).extension().string());
             if (const auto [from, to] = where.equal_range(path); from != to) {
                 std::vector<size_t> all;
                 for (auto i = from; i != to; ++i) all.push_back(i->second);
                 std::sort(all.begin(), all.end());
-                for (const size_t i : all) tracks.push_back({known, &(*known)[i]});
+                std::vector<const Track*> inFile;
+                for (const size_t i : all) inFile.push_back(&(*known)[i]);
+                if (const Track* t = wanted(inFile)) inFile = {t};
+                for (const Track* t : inFile) tracks.push_back({known, t});
             } else if (extension == ".cue") {
-                for (auto& t : readTracks(path)) tracks.push_back(std::make_shared<const Track>(std::move(t)));
+                auto i = sheets.find(path);
+                if (i == sheets.end()) i = sheets.emplace(path, readTracks(path)).first;
+                std::vector<const Track*> inFile;
+                for (auto& t : i->second) inFile.push_back(&t);
+                if (const Track* t = wanted(inFile)) inFile = {t};
+                for (const Track* t : inFile) tracks.push_back(std::make_shared<const Track>(*t));
             } else {
                 Track t = listed ? *listed : Track{};
                 t.path = path;
                 if (audio::isStream(path) && t.has("title")) return tracks.push_back(std::make_shared<const Track>(std::move(t))); // a long list of stations is not to connect to all
-                placeholder(std::move(t), listed);
+                placeholder(std::move(t), listed, one);
             }
         };
         const std::function<void(const std::string&)> addFolder = [&](const std::string& path) {
@@ -198,10 +210,21 @@ void Controller::find(const QStringList& paths, std::function<void(const std::ve
                 catch (const std::exception& e) { problems.append(qt(e.what())); }
             }
         };
-        const auto addAll = [&](const std::vector<Track>& listed) {
+        const auto exists = [](const std::string& p) { std::error_code error; return fs::exists(p, error); };
+        const auto addAll = [&](const std::vector<Track>& listed, const std::string& from = {}) { // from: the playlist file, if it is one
             const size_t first = tracks.size();
+            const bool each = core::lower(fs::path(from).extension().string()) == ".fpl"; // lists the tracks of a file one by one
+            std::optional<core::MovedFiles> moved;
             for (auto& t : listed) {
-                try { addFile(t.path, &t); }
+                if (quit_) return;
+                try {
+                    std::string path = t.path;
+                    if (!from.empty() && !where.count(path) && (core::isWindowsPath(path) || (path[0] == '/' && !exists(path)))) {
+                        if (!moved) moved.emplace(*known, fs::absolute(from).parent_path().lexically_normal().string(), exists);
+                        if (const std::string here = moved->find(t); !here.empty()) path = here;
+                    }
+                    addFile(path, &t, each);
+                }
                 catch (const std::exception&) { tracks.push_back(std::make_shared<const Track>(t)); } // shown even if missing
             }
             for (size_t i = first; i < tracks.size(); ++i) chosen.insert(tracks[i].get());
@@ -229,7 +252,7 @@ void Controller::find(const QStringList& paths, std::function<void(const std::ve
                 const auto status = fs::status(path);
                 if (!fs::exists(status)) throw std::runtime_error("There is no file " + path);
                 if (fs::is_directory(status)) addFolder(path);
-                else if (extension == ".m3u" || extension == ".m3u8" || extension == ".pls") addAll(core::readPlaylistFile(path));
+                else if (extension == ".m3u" || extension == ".m3u8" || extension == ".pls" || extension == ".fpl") addAll(core::readPlaylistFile(path), path);
                 else addFile(path, nullptr);
             } catch (const std::exception& e) { problems.append(qt(e.what())); }
         }
@@ -255,7 +278,13 @@ void Controller::read(const std::vector<Unread>& tracks) {
             if (quit_) return;
             std::vector<TrackRef> found;
             QString problem;
-            try { for (auto& t : readTracks(u.track->path)) found.push_back(std::make_shared<const Track>(std::move(t))); }
+            try {
+                const auto all = readTracks(u.track->path);
+                std::vector<const Track*> inFile;
+                for (auto& t : all) inFile.push_back(&t);
+                if (const Track* t = u.one ? core::choose(inFile, *u.track) : nullptr) inFile = {t};
+                for (const Track* t : inFile) found.push_back(std::make_shared<const Track>(*t));
+            }
             catch (const std::exception& e) { problem = qt(e.what()); }
             if (found.empty() && u.keep) {
                 Track t = *u.track;

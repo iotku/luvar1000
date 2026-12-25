@@ -157,7 +157,7 @@ private:
     void report(const QString& text);
     audio::Player* player();
     void later(std::function<void()> work); // in another thread
-    struct Unread { core::TrackRef track; bool keep; }; // keep: stays even if it cannot be read
+    struct Unread { core::TrackRef track; bool keep, one = false; }; // keep: stays even if it cannot be read. one: not all that is in the file
     void find(const QStringList& paths, std::function<void(const std::vector<core::TrackRef>&, const std::vector<Unread>&)> found); // if there are any
     void read(const std::vector<Unread>& tracks);
     void fill();

@@ -216,3 +216,5 @@ bypasses the desktop volume.
 - [ ] Right-click > ReplayGain > "Scan selection as albums (by tags)" on a copied album: the values look right, "Update
       file tags" saves them, and with ReplayGain on (Preferences > Playback) albums are about equally loud
 - [ ] What feels out of place compared with the original: menus, keys, columns
+- [ ] File > Load playlist... with an `.fpl` saved by the original, best by version 2: the same tracks in the same order,
+      and files that have a different path here are found if they are in the library

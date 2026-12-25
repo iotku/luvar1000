@@ -278,7 +278,7 @@ void MainWindow::makeMenus() {
     file->addSeparator();
     add(file, "&New playlist", "Ctrl+N", [this] { const uint64_t list = c_->lists().create("New playlist"); c_->edited(); c_->setActive(list); });
     add(file, "&Load playlist...", "", [this] {
-        const QStringList paths = QFileDialog::getOpenFileNames(this, "Load playlist", {}, "Playlists (*.m3u *.m3u8 *.pls)");
+        const QStringList paths = QFileDialog::getOpenFileNames(this, "Load playlist", {}, "Playlists (*.m3u *.m3u8 *.pls *.fpl)");
         for (auto& p : paths) {
             const uint64_t list = c_->lists().create(std8(QFileInfo(p).completeBaseName()));
             c_->edited();

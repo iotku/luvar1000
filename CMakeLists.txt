@@ -32,7 +32,8 @@ target_link_libraries(bridge PUBLIC Threads::Threads)
 
 # Titles, searches and what the player knows about tracks. Needs only the standard library.
 add_library(core STATIC src/core/text.cpp src/core/fields.cpp src/core/track_fields.cpp src/core/titleformat.cpp src/core/query.cpp
-                        src/core/playlists.cpp src/core/playlist_files.cpp src/core/file_names.cpp)
+                        src/core/playlists.cpp src/core/playlist_files.cpp src/core/fpl.cpp src/core/moved_files.cpp
+                        src/core/file_names.cpp)
 target_include_directories(core PUBLIC src)
 target_link_libraries(core PRIVATE Threads::Threads)
 
@@ -153,7 +154,7 @@ if(AUDIO AND UI AND NOT SANITIZE_THREAD)
   add_executable(ui-test tests/ui_test.cpp)
   target_link_libraries(ui-test PRIVATE ui)
   set_target_properties(ui-test PROPERTIES AUTOMOC ON)
-  foreach(t menus arrows radio unread playlists opening filtering playback output_failure folders toolbar counts same_album_list library layout panels groups visualisation components quiet_decoder files gain places shortcuts mpris tray)
+  foreach(t menus arrows radio unread foreign_playlist playlists opening filtering playback output_failure folders toolbar counts same_album_list library layout panels groups visualisation components quiet_decoder files gain places shortcuts mpris tray)
     add_test(NAME ui.${t} COMMAND ui-test ${t} ${CMAKE_SOURCE_DIR}/docs/parity/menus.yaml $<TARGET_FILE:fake-worker>)
     set_tests_properties(ui.${t} PROPERTIES TIMEOUT 60 ENVIRONMENT
       "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")
@@ -171,7 +172,7 @@ if(AUDIO AND UI AND NOT SANITIZE_THREAD)
 endif()
 add_executable(core-test tests/core_test.cpp)
 target_link_libraries(core-test PRIVATE core)
-foreach(t text titleformat query playlists playback playlist_files file_names fields)
+foreach(t text titleformat query playlists playback playlist_files fpl moved_files file_names fields)
   add_test(NAME core.${t} COMMAND core-test ${t})
   set_tests_properties(core.${t} PROPERTIES TIMEOUT 60)
 endforeach()

@@ -202,8 +202,8 @@ Menus are compared with `parity/menus.yaml` by a test. Published screenshots con
 menus, button order, default columns, window title and status bar. The entries inside the menus and
 most shortcuts are **not** confirmed yet.
 
-Missing: some visualisations, some preferences pages, shortcuts that work while
-another program has the focus, and `.fpl` playlists.
+Missing: some visualisations, some preferences pages, and shortcuts that work while
+another program has the focus.
 
 ## Structure
 

@@ -1,3 +1,4 @@
+#include "moved_files.h"
 #include "playlists.h"
 #include "text.h"
 
@@ -28,9 +29,11 @@ std::string resolve(std::string entry, const fs::path& folder) {
                 i += 2;
             } else out += entry[i];
         }
+        if (out.size() > 1 && out[0] == '/' && isWindowsPath(std::string_view(out).substr(1))) out.erase(0, 1); // file:///C:/
         return out;
     }
     if (entry.find("://") != entry.npos) return entry;
+    if (isWindowsPath(entry)) return entry;
     const auto full = [&](const std::string& p) { return (folder / p).lexically_normal().string(); };
     std::error_code error;
     if (entry.find('\\') != entry.npos && !fs::exists(full(entry), error)) {
@@ -90,9 +93,14 @@ static std::vector<Track> parse(std::istream& in, bool pls, const std::function<
 std::vector<Track> readPlaylistFile(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) throw std::runtime_error("cannot open " + path);
+    const std::string extension = lower(fs::path(path).extension().string());
+    if (extension == ".fpl") {
+        const std::string all(std::istreambuf_iterator<char>(in), {});
+        try { return parseFpl(all); } catch (const std::runtime_error& e) { throw std::runtime_error(path + ": " + e.what()); }
+    }
     std::error_code error;
     const fs::path folder = fs::absolute(path, error).parent_path();
-    return parse(in, path.size() > 4 && lower(path.substr(path.size() - 4)) == ".pls", [&](const std::string& entry) { return resolve(entry, folder); });
+    return parse(in, extension == ".pls", [&](const std::string& entry) { return resolve(entry, folder); });
 }
 
 std::vector<Track> readWebPlaylist(const std::string& text, const std::string& address) {

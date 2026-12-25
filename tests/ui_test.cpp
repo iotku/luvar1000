@@ -221,6 +221,37 @@ static void unread() {
     CHECK(until([&] { return !c->unread(); }) && c->lists().find(c->active())->items[1].track->length == 5);
 }
 
+// A playlist made on Windows, whose files are here in other places
+static void foreignPlaylist() {
+    CHECK(QDir(g_dir->path()).mkpath("lists/Disc") && QDir(g_dir->path()).mkpath("music/Ann"));
+    wav("music/Ann/known.wav", 2);
+    wav("lists/Disc/disc.wav", 3);
+    const auto write = [](const char* name, const std::string& text) { QFile f(qt(path(name))); CHECK(f.open(QIODevice::WriteOnly) && f.write(text.data(), qint64(text.size())) == qint64(text.size())); };
+    write("lists/Disc/disc.cue", "FILE \"disc.wav\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"A\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"B\"\n    INDEX 01 00:01:00\n");
+    const auto number = [](size_t v) { std::string s; for (int i = 0; i < 4; ++i) s += char(v >> 8 * i); return s; };
+    std::string texts, tracks;
+    size_t count = 0;
+    for (auto& [file, subsong] : std::vector<std::pair<std::string, size_t>>{{"D:\\Disc\\disc.cue", 2}, {"C:\\Music\\ann\\Known.wav", 0}, {"D:\\gone\\x.wav", 0}, {"D:\\Disc\\disc.cue", 1}, {"D:\\Disc\\disc.wav", 0}}) {
+        tracks += number(0) + number(texts.size()) + number(subsong);
+        texts += "file://" + file + '\0';
+        ++count;
+    }
+    write("lists/old.fpl", "\xE1\xA0\x9C\x91\xF8\x3C\x77\x42\x85\x2C\x3B\xCC\x14\x01\xD3\xF2" + number(texts.size()) + texts + number(count) + tracks);
+    write("lists/bad.fpl", "nothing");
+    auto c = open();
+    MainWindow w(c.get());
+    c->library().addFolder(path("music"));
+    c->rescan();
+    CHECK(until([&] { return !c->scanning(); }) && c->library().tracks()->size() == 1);
+    c->addFiles({qt(path("lists/old.fpl")), qt(path("lists/bad.fpl"))}, c->active(), 0);
+    CHECK(until([&] { return count == 5 && ::count(*c) == 5 && !c->unread(); }));
+    const auto& items = c->lists().find(c->active())->items;
+    CHECK(items[0].track->values("title")[0] == "B" && items[3].track->values("title")[0] == "A" && items[0].track->sheet == path("lists/Disc/disc.cue"));
+    CHECK(items[1].track->path == path("music/Ann/known.wav") && items[2].track->path == "D:\\gone\\x.wav");
+    CHECK(items[4].track->path == path("lists/Disc/disc.wav") && items[4].track->length == 3);
+    CHECK(c->messages().size() == 1 && c->messages()[0].contains("bad.fpl"));
+}
+
 // A cue sheet's tracks stand for the file they play from, and count as one
 static void counts() {
     CHECK(QDir(g_dir->path()).mkpath("music/disc"));
@@ -2039,6 +2070,7 @@ int main(int argc, char** argv) {
         qputenv("LUVAR_WINEPREFIX", QByteArray::fromStdString(path("wine")));
     }
     if (t == "unread") unread();
+    else if (t == "foreign_playlist") foreignPlaylist();
     else if (t == "menus") menus(argv[2]);
     else if (t == "arrows") arrows();
     else if (t == "radio") radio();

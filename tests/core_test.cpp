@@ -1,11 +1,14 @@
 #include "check.h"
 #include "core/file_names.h"
+#include "core/moved_files.h"
 #include "core/playlists.h"
 #include "core/text.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -385,6 +388,107 @@ static void playlistFiles() {
     fs::remove_all(d);
 }
 
+// Playlists as the format's description has them, see fpl.cpp
+struct Fpl {
+    std::string texts, tracks;
+    uint32_t count = 0;
+    static std::string number(uint64_t v, int bytes = 4) { std::string s; for (int i = 0; i < bytes; ++i) s += char(v >> 8 * i); return s; }
+    uint32_t text(const std::string& s) { const size_t at = texts.size(); texts += s + '\0'; return uint32_t(at); }
+    using Tags = std::vector<std::pair<std::string, std::vector<std::string>>>;
+    void add(const std::string& path, uint32_t subsong = 0) { tracks += number(0) + number(text(path)) + number(subsong); ++count; }
+    void add(const std::string& path, uint32_t subsong, double length, int64_t size, const Tags& tags, const Tags& info = {}, uint32_t flags = 1) {
+        uint64_t bits;
+        std::memcpy(&bits, &length, 8);
+        tracks += number(flags) + number(text(path)) + number(subsong) + number(uint64_t(size), 8) + number(0, 8) + number(bits, 8) + std::string(16, '\1');
+        std::string names, values, facts;
+        uint32_t n = 0;
+        for (auto& [name, all] : tags) {
+            names += number(n) + number(text(name));
+            for (auto& v : all) { values += number(text(v)); ++n; }
+        }
+        names += number(n);
+        for (auto& [name, all] : info) facts += number(text(name)) + number(text(all[0]));
+        const std::string words = number(tags.size()) + number(info.size()) + number((names.size() + values.size()) / 4) + names + values + facts;
+        tracks += number(words.size() / 4) + words + std::string(flags & 4 ? 64 : 0, '\2');
+        ++count;
+    }
+    std::string file() const { return "\xE1\xA0\x9C\x91\xF8\x3C\x77\x42\x85\x2C\x3B\xCC\x14\x01\xD3\xF2" + number(texts.size()) + texts + number(count) + tracks; }
+};
+
+static void fpl() {
+    Fpl f;
+    f.add("file://C:\\M\\100% %20.flac", 2, 61.5, 5000, {{"Title", {"One"}}, {"ARTIST", {"A", "B"}}, {"comment", {"c", "c"}}, {"empty", {}}, {"cuesheet", {"x"}}}, {{"codec", {"FLAC"}}});
+    f.add("http://host/live", 0, -1, -1, {{"title", {"Radio"}}}, {}, 0x55);
+    f.add("file:///home/x/a.mp3");
+    f.add("file://nas\\m\\b.mp3", 0, std::nan(""), -1, {});
+    f.add("");
+    const std::string all = f.file();
+    const auto t = parseFpl(all);
+    CHECK(t.size() == 4 && t[0].path == "C:\\M\\100% %20.flac" && t[0].subsong == 2 && t[0].length == 61.5 && t[0].size == 5000);
+    CHECK(t[0].tags.list() == (Fields::List{{"title", "One"}, {"artist", "A"}, {"artist", "B"}, {"comment", "c"}}) && t[0].information("codec") == "FLAC");
+    CHECK(t[1].path == "http://host/live" && t[1].length == 0 && t[1].size == -1 && t[1].values("title")[0] == "Radio");
+    CHECK(t[2].path == "/home/x/a.mp3" && t[2].tags.empty() && t[3].path == "\\\\nas\\m\\b.mp3" && t[3].length == 0);
+    // Cut off anywhere, or with anything changed, it is refused or read as something else, without harm
+    for (size_t n = 0; n < all.size(); ++n) CHECK_THROWS(parseFpl(std::string_view(all).substr(0, n)), std::runtime_error);
+    std::mt19937 random(1);
+    for (int i = 0; i < 100000; ++i) {
+        std::string bad = all;
+        for (int n = 0; n <= i % 3; ++n) bad[16 + random() % (bad.size() - 16)] = char(i % 2 ? random() : 255);
+        try { parseFpl(bad); } catch (const std::runtime_error&) {}
+    }
+    CHECK_THROWS(parseFpl("\x82\x68\xd0\xe3\x4b\x87\xe3\x43\x98\x25\x4e\x42\x02\x0a\xf5\x43 of 0.8"), std::runtime_error);
+    char name[] = "/tmp/luvar-fpl-XXXXXX";
+    CHECK(mkdtemp(name));
+    const std::string file = name + "/a.FPL"s;
+    std::ofstream(file, std::ios::binary) << all;
+    CHECK(readPlaylistFile(file).size() == 4);
+    std::ofstream(file, std::ios::binary) << "no";
+    CHECK_THROWS(readPlaylistFile(file), std::runtime_error);
+    std::ofstream(name + "/a.m3u"s) << "C:\\M\\x.mp3\nfile:///D:/M/a%20b.mp3\n";
+    const auto m = readPlaylistFile(name + "/a.m3u"s);
+    CHECK(m.size() == 2 && m[0].path == "C:\\M\\x.mp3" && m[1].path == "D:/M/a b.mp3");
+    std::filesystem::remove_all(name);
+}
+
+static void movedFiles() {
+    const auto track = [](const std::string& path, double length = 0, int64_t size = -1) { Track t; t.path = path; t.length = length; t.size = size; return t; };
+    std::vector<Track> library = {track("/m/Ann/One/01 Song.flac", 100, 10), track("/m/Ann/Two/01 Song.flac", 200, 20), track("/m/Bob/CD1/a.mp3", 50, 5), track("/m/Cid/CD1/a.mp3", 50, 6),
+                                  track("/m/Dan/One/01 song.flac", 100, 11), track("/m/new/unique.ogg", 70, 7)};
+    std::set<std::string> files;
+    int asked = 0;
+    MovedFiles f(library, "/lists/mine", [&](const std::string& p) { ++asked; return files.count(p) > 0; });
+    CHECK(f.find(track("C:\\Music\\ANN\\one\\01 SONG.flac")) == "/m/Ann/One/01 Song.flac");
+    CHECK(f.find(track("C:\\Music\\X\\Two\\01 Song.flac", 200.4)) == "/m/Ann/Two/01 Song.flac");
+    CHECK(f.find(track("C:\\Music\\X\\Two\\01 Song.flac", 300)).empty()); // another recording
+    CHECK(f.find(track("C:\\X\\One\\01 Song.flac", 100)).empty() && f.find(track("C:\\X\\One\\01 Song.flac", 100, 11)) == "/m/Dan/One/01 song.flac");
+    CHECK(f.find(track("\\\\nas\\CD1\\a.mp3")).empty() && f.find(track("/Users/x/Cid/CD1/a.mp3")) == "/m/Cid/CD1/a.mp3");
+    CHECK(f.find(track("D:\\old\\unique.ogg")).empty() && f.find(track("D:\\old\\unique.ogg", 0, 7)) == "/m/new/unique.ogg");
+    CHECK(f.find(track("")).empty() && f.find(track("C:\\")).empty());
+    // Beside the playlist, and above it
+    files = {"/lists/mine/Album/1.mp3", "/lists/mine/Album/2.mp3", "/lists/mine/z.mp3", "/music/Eve/3.mp3", "/y.mp3"};
+    CHECK(f.find(track("E:\\All\\Album\\1.mp3")) == "/lists/mine/Album/1.mp3");
+    asked = 0;
+    CHECK(f.find(track("E:\\All\\Album\\2.mp3")) == "/lists/mine/Album/2.mp3" && asked == 1);
+    CHECK(f.find(track("E:\\q\\z.mp3")) == "/lists/mine/z.mp3" && f.find(track("E:\\q\\y.mp3")).empty());
+    CHECK(f.find(track("F:\\music\\Eve\\3.mp3")) == "/music/Eve/3.mp3");
+    CHECK(f.find(track("G:\\gone\\1.mp3")).empty());
+    asked = 0;
+    for (int i = 0; i < 1000; ++i) f.find(track("G:\\gone\\n" + std::to_string(i) + ".mp3"));
+    CHECK(asked == 0); // not a thousand questions to a slow disk
+
+    // Which track of a file
+    std::vector<Track> in(3, track("/m/x.sid", 0));
+    std::vector<const Track*> all;
+    for (uint32_t i = 0; i < 3; ++i) { in[i].subsong = i; in[i].length = 10 + 10 * i; in[i].tags = {{"title", "T" + std::to_string(i)}}; all.push_back(&in[i]); }
+    Track want = track("C:\\x.sid");
+    CHECK(choose(all, want) == all[0] && (want.subsong = 1, choose(all, want) == all[1]) && (want.tags = {{"title", "T0"}}, choose(all, want) == all[0]));
+    want.tags = {}; want.subsong = 9;
+    CHECK(!choose(all, want) && choose({all[2]}, want) == all[2]);
+    for (uint32_t i = 0; i < 3; ++i) { in[i].subsong = 0; in[i].start = i; in[i].end = i + 1; in[i].tags = {{"tracknumber", "0" + std::to_string(i + 1)}}; in[i].length = 1; }
+    want.subsong = 3;
+    CHECK(choose(all, want) == all[2] && (want.subsong = 0, !choose(all, want)));
+}
+
 static void fields() {
     const Fields::List all = {{"artist", "A"}, {"artist", ""}, {"", "no name"}, {"my own", "x"}, {"\x80 raw", "\xFF"}, {"\x01", "1"}, {"title", "Caf\u00e9"}};
     const Fields f = all;
@@ -443,6 +547,8 @@ int main(int argc, char** argv) {
     else if (t == "playlists") playlists();
     else if (t == "playback") playback();
     else if (t == "playlist_files") playlistFiles();
+    else if (t == "fpl") fpl();
+    else if (t == "moved_files") movedFiles();
     else if (t == "file_names") fileNames();
     else if (t == "fields") fields();
     else return 2;

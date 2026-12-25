@@ -104,8 +104,10 @@ private:
     uint64_t shuffleSeed_ = random_();
 };
 
-// .m3u, .m3u8 and .pls. Entries hold only what the file says: the path and perhaps title and length.
+// .m3u, .m3u8, .pls and .fpl. Entries hold only what the file says: the path and perhaps title and length, and in .fpl
+// all tags. Paths of Windows stay as they are, for MovedFiles.
 std::vector<Track> readPlaylistFile(const std::string& path);                 // throws std::runtime_error
+std::vector<Track> parseFpl(std::string_view data);                           // throws std::runtime_error
 std::vector<Track> readWebPlaylist(const std::string& text, const std::string& address); // only what is on the web, too
 void writePlaylistFile(const std::string& path, const std::vector<Item>& items); // .m3u8, relative to its folder where possible
 
