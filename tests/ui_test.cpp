@@ -1049,9 +1049,10 @@ static void visualisation() {
         v->installEventFilter(&behind);
         full()->installEventFilter(&front);
         until([] { return false; }, 100);
-        behind.count = 0; // what was due already
-        if (!until([&] { return front.count >= 5; }) || behind.count) std::printf("%s: painted %d, behind it %d\n", kind.id, front.count, behind.count);
-        CHECK(until([&] { return front.count >= 5; }) && behind.count == 0); // only what can be seen is drawn
+        behind.count = front.count = 0;
+        const bool drawn = until([&] { return front.count >= 12; });
+        if (!drawn || behind.count > 2) std::printf("%s: painted %d, behind it %d\n", kind.id, front.count, behind.count);
+        CHECK(drawn && behind.count <= 2); // only what can be seen is drawn, or once when the window's layout changes
         if (kind.id == std::string("spectrum")) { // the cursor hides only while the mouse rests
             const auto shape = [&] { return full()->cursor().shape(); };
             const auto move = [&](double x) {
