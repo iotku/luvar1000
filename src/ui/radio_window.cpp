@@ -131,7 +131,7 @@ RadioWindow::RadioWindow(Controller* controller, QWidget* parent)
         for (int i = 0; i < int(std::size(widths)); ++i) list->setColumnWidth(i, widths[i]);
         connect(list, &QTreeWidget::itemActivated, this, &RadioWindow::play);
         connect(list, &QWidget::customContextMenuRequested, this, [this, list](const QPoint& at) { menu(list, at); });
-        connect(list, &QTreeWidget::itemSelectionChanged, this, [this] { for (auto* b : {play_, add_, remove_}) b->setEnabled(!chosen().empty()); });
+        connect(list, &QTreeWidget::itemSelectionChanged, this, [this] { ready(); });
     }
     auto* source = new QLabel("<a href=\"https://www.radio-browser.info\">Powered by radio-browser</a>");
     source->setOpenExternalLinks(true);
@@ -148,7 +148,7 @@ RadioWindow::RadioWindow(Controller* controller, QWidget* parent)
     connect(add_, &QPushButton::clicked, this, &RadioWindow::addToPlaylist);
     connect(remove_, &QPushButton::clicked, this, &RadioWindow::forget);
     connect(new QShortcut(QKeySequence::Delete, known_, nullptr, nullptr, Qt::WidgetShortcut), &QShortcut::activated, this, &RadioWindow::forget);
-    connect(tabs_, &QTabWidget::currentChanged, this, [this](int i) { remove_->setVisible(i == 1); for (auto* b : {play_, add_, remove_}) b->setEnabled(!chosen().empty()); });
+    connect(tabs_, &QTabWidget::currentChanged, this, [this](int i) { remove_->setVisible(i == 1); ready(); });
     typed_.setSingleShot(true);
     typed_.setInterval(600); // the server need not hear of every letter
     connect(&typed_, &QTimer::timeout, this, &RadioWindow::search);
@@ -199,6 +199,10 @@ void RadioWindow::show(QTreeWidget* list, const std::vector<Station>& stations) 
     list->scrollToTop();
 }
 
+void RadioWindow::ready() { // not chosen(), as this is also called while rows are going away
+    const bool any = !(tabs_->currentIndex() ? known_ : found_)->selectedItems().isEmpty();
+    for (auto* b : {play_, add_, remove_}) b->setEnabled(any);
+}
 std::vector<Station> RadioWindow::chosen() const {
     std::vector<Station> out;
     const auto* list = tabs_->currentIndex() ? known_ : found_;
@@ -257,7 +261,9 @@ void RadioWindow::forget() {
     auto left = known();
     std::erase_if(left, [&](auto& k) { return std::any_of(gone.begin(), gone.end(), [&](auto& s) { return s.address == k.address; }); });
     setKnown(left);
-    qDeleteAll(known_->selectedItems());
+    const auto rows = known_->selectedItems();
+    known_->clearSelection();
+    qDeleteAll(rows);
 }
 
 void RadioWindow::menu(QTreeWidget* list, const QPoint& at) {

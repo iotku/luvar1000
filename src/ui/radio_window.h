@@ -38,6 +38,7 @@ private:
     void search();
     void show(QTreeWidget* list, const std::vector<Station>& stations);
     std::vector<Station> chosen() const; // in the visible list
+    void ready(); // the buttons, for what is selected
     void play();
     void addToPlaylist();
     void forget();
