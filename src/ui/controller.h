@@ -56,6 +56,8 @@ public:
     using TagChanges = std::map<std::string, std::vector<std::string>>;
     void writeTags(const std::vector<core::Track>& tracks, const TagChanges& changes);
     // The same step by step, for work with a progress window: the first from any thread, giving the file's tracks as they are now
+    // Changes the file of a track, and reads it again. Throws
+    std::vector<core::Track> changeNow(const core::Track& track, const std::function<void(const std::string& path)>& change) const;
     std::vector<core::Track> writeTagsNow(const core::Track& track, const TagChanges& changes) const; // throws
     void tagsWritten(const std::vector<core::Track>& fresh);
 

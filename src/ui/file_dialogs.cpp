@@ -1,7 +1,10 @@
 #include "file_dialogs.h"
+#include "advanced.h"
 #include "convert/batch.h"
 #include "steady.h"
 
+#include <QApplication>
+#include <QThreadPool>
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
@@ -335,14 +338,15 @@ GainDialog::GainDialog(Controller* controller, std::vector<convert::ScannedTrack
     update->setFocus();
 }
 
-static ProgressDialog* writeGain(Controller* c, std::vector<std::pair<core::Track, library::TagChanges>> work, const QString& title, QWidget* parent) {
+using Work = std::vector<std::pair<core::Track, std::function<void(const std::string& path)>>>;
+static ProgressDialog* changeFiles(Controller* c, Work work, const QString& title, QWidget* parent) {
     const auto fresh = std::make_shared<std::vector<core::Track>>();
     auto* p = new ProgressDialog(title, parent);
     p->run([p, c, fresh, work = std::move(work)] {
         size_t done = 0;
-        for (auto& [track, changes] : work) {
+        for (auto& [track, change] : work) {
             if (*p->cancelled()) return;
-            try { for (auto& t : c->writeTagsNow(track, changes)) fresh->push_back(std::move(t)); }
+            try { for (auto& t : c->changeNow(track, change)) fresh->push_back(std::move(t)); }
             catch (const std::exception& e) { p->problem(qt(e.what())); }
             p->step(++done, work.size(), qt(track.path));
         }
@@ -354,17 +358,19 @@ static ProgressDialog* writeGain(Controller* c, std::vector<std::pair<core::Trac
     return p;
 }
 
+static auto writing(library::TagChanges changes) { return [changes = std::move(changes)](const std::string& path) { library::writeTags(path, changes); }; }
+
 ProgressDialog* GainDialog::save() {
-    std::vector<std::pair<core::Track, library::TagChanges>> work;
-    for (auto& t : tracks_) work.emplace_back(t.track, convert::gainTags(t));
-    return writeGain(c_, std::move(work), "Saving ReplayGain", parentWidget());
+    Work work;
+    for (auto& t : tracks_) work.emplace_back(t.track, writing(convert::gainTags(t)));
+    return changeFiles(c_, std::move(work), "Saving ReplayGain", parentWidget());
 }
 
 ProgressDialog* removeReplayGain(Controller* c, const Tracks& tracks, QWidget* parent) {
-    std::vector<std::pair<core::Track, library::TagChanges>> work;
+    Work work;
     std::set<std::string> files;
-    for (auto& t : tracks) if (convert::hasGain(*t) && files.insert(t->path).second) work.emplace_back(*t, convert::noGainTags());
-    return work.empty() ? nullptr : writeGain(c, std::move(work), "Removing ReplayGain", parent);
+    for (auto& t : tracks) if (convert::hasGain(*t) && files.insert(t->path).second) work.emplace_back(*t, writing(convert::noGainTags()));
+    return work.empty() ? nullptr : changeFiles(c, std::move(work), "Removing ReplayGain", parent);
 }
 
 void addGainActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent) {
@@ -374,6 +380,88 @@ void addGainActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* p
     menu->addSeparator();
     menu->addAction("Remove ReplayGain information from files", c, [=] { removeReplayGain(c, tracks, parent); })
         ->setEnabled(std::any_of(tracks.begin(), tracks.end(), [](auto& t) { return convert::hasGain(*t); }));
+}
+
+// MP3 tag types
+
+bool TagTypesDialog::suits(const core::Track& t) {
+    return !audio::isAddress(t.path) && t.sheet.empty() && qt(t.path).endsWith(".mp3", Qt::CaseInsensitive);
+}
+
+TagTypesDialog::TagTypesDialog(Controller* controller, const Tracks& tracks, QWidget* parent)
+    : QDialog(parent), c_(controller), id3v1_(new QCheckBox("ID3v1")), id3v2_(new QCheckBox("ID3v2")), ape_(new QCheckBox("APEv2")), version_(new QComboBox), note_(new QLabel) {
+    setAttribute(Qt::WA_DeleteOnClose);
+    setObjectName("tag_types");
+    std::set<std::string> files;
+    for (auto& t : tracks) if (suits(*t) && files.insert(t->path).second) tracks_.push_back(t);
+    setWindowTitle(tracks_.size() == 1 ? "MP3 tag types" : QString("MP3 tag types of %1 files").arg(tracks_.size()));
+    version_->addItem("ID3v2.4", 4);
+    version_->addItem("ID3v2.3, for older programs and devices", 3);
+    const int usual = advanced(c_->settings(), "mp3_tags").toInt();
+    id3v1_->setChecked(usual == 0 || usual == 3);
+    id3v2_->setChecked(usual < 2);
+    ape_->setChecked(usual >= 2);
+    version_->setCurrentIndex(advanced(c_->settings(), "mp3_old_id3v2").toBool());
+    id3v1_->setObjectName("id3v1");
+    id3v2_->setObjectName("id3v2");
+    ape_->setObjectName("ape");
+    version_->setObjectName("version");
+    note_->setWordWrap(true);
+    note_->setTextFormat(Qt::PlainText);
+    auto* about = new QLabel("All tags are put into the chosen kinds. Others are removed.");
+    about->setWordWrap(true);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+    run_ = buttons->addButton("Update files", QDialogButtonBox::AcceptRole);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, this, [this] { start(); accept(); });
+    auto* newer = new QHBoxLayout;
+    newer->addWidget(id3v2_);
+    newer->addWidget(version_, 1);
+    auto* layout = new QVBoxLayout(this);
+    layout->addWidget(about);
+    layout->addLayout(newer);
+    layout->addWidget(id3v1_);
+    layout->addWidget(ape_);
+    layout->addWidget(note_);
+    layout->addStretch(1);
+    layout->addWidget(buttons);
+    for (auto* box : {id3v1_, id3v2_, ape_}) {
+        connect(box, &QCheckBox::clicked, this, [this] { touched_ = true; });
+        connect(box, &QCheckBox::toggled, this, &TagTypesDialog::check);
+    }
+    connect(version_, &QComboBox::activated, this, [this] { touched_ = true; });
+    check();
+    if (tracks_.size() != 1) return;
+    QThreadPool::globalInstance()->start([path = tracks_[0]->path.str(), self = QPointer(this)] { // what it has now
+        library::Mp3Tags has;
+        try { has = library::mp3Tags(path); } catch (const std::exception&) { return; } // said when it is changed
+        QMetaObject::invokeMethod(qApp, [has, self] {
+            if (!self || self->touched_ || !has.kinds) return;
+            self->id3v1_->setChecked(has.kinds & library::kId3v1);
+            self->id3v2_->setChecked(has.kinds & library::kId3v2);
+            self->ape_->setChecked(has.kinds & library::kApe);
+            if (has.kinds & library::kId3v2) self->version_->setCurrentIndex(has.version == 3);
+        });
+    });
+}
+
+void TagTypesDialog::check() {
+    const bool two = id3v2_->isChecked(), ape = ape_->isChecked(), one = id3v1_->isChecked();
+    version_->setEnabled(two);
+    run_->setEnabled((one || two || ape) && !tracks_.empty());
+    note_->setText(one && !two && !ape ? "ID3v1 holds only title, artist, album, year, comment, track and genre, and cuts long ones. The rest is lost, pictures too." : "");
+}
+
+ProgressDialog* TagTypesDialog::start() {
+    const library::Mp3Tags want{(id3v1_->isChecked() ? library::kId3v1 : 0u) | (id3v2_->isChecked() ? library::kId3v2 : 0u) | (ape_->isChecked() ? library::kApe : 0u), version_->currentData().toInt()};
+    Work work;
+    for (auto& t : tracks_) work.emplace_back(*t, [want](const std::string& path) { library::setMp3Tags(path, want); });
+    return changeFiles(c_, std::move(work), "MP3 tag types", parentWidget());
+}
+
+void addTaggingActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent) {
+    menu->addAction("MP3 tag types...", c, [=] { (new TagTypesDialog(c, tracks, parent))->show(); })
+        ->setEnabled(std::any_of(tracks.begin(), tracks.end(), [](auto& t) { return TagTypesDialog::suits(*t); }));
 }
 
 // File operations

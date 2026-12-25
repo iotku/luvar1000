@@ -9,6 +9,8 @@
 #include <taglib/attachedpictureframe.h>
 #include <taglib/fileref.h>
 #include <taglib/flacfile.h>
+#include <taglib/id3v1genres.h>
+#include <taglib/id3v1tag.h>
 #include <taglib/id3v2framefactory.h>
 #include <taglib/id3v2header.h>
 #include <taglib/id3v2tag.h>
@@ -28,6 +30,7 @@
 #include <taglib/wavpackfile.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
@@ -187,9 +190,89 @@ bool setOther(TagLib::File* f, const std::string& name, const std::vector<std::s
 struct Pair { const char *number, *total; };
 constexpr Pair kPairs[] = {{"tracknumber", "totaltracks"}, {"discnumber", "totaldiscs"}};
 
+// MP3
+
+using Mp3 = TagLib::MPEG::File;
+static_assert(unsigned(Mp3::ID3v1) == kId3v1 && unsigned(Mp3::ID3v2) == kId3v2 && unsigned(Mp3::APE) == kApe);
+std::atomic<Mp3Tags> newTags{Mp3Tags{kId3v2 | kId3v1, 4}};
+
+Mp3Tags tagsOf(Mp3& f) { // that are in the file
+    Mp3Tags t{(f.hasID3v1Tag() ? kId3v1 : 0u) | (f.hasID3v2Tag() ? kId3v2 : 0u) | (f.hasAPETag() ? kApe : 0u), newTags.load().version};
+    if (t.kinds & kId3v2) t.version = f.ID3v2Tag()->header()->majorVersion() < 4 ? 3 : 4;
+    return t;
+}
+
+// A text that came with ID3v2.4, though many programs write it to ID3v2.3, too. TagLib would leave it
+// out there, so it learns the name only when that is written.
+class LaterText : public TagLib::ID3v2::TextIdentificationFrame {
+    const TagLib::ByteVector name_;
+
+public:
+    LaterText(const TagLib::ByteVector& name, const TagLib::StringList& text) : TextIdentificationFrame("XLVR", TagLib::String::UTF16), name_(name) { setText(text); }
+
+protected:
+    TagLib::ByteVector renderFields() const override { header()->setFrameID(name_); return TextIdentificationFrame::renderFields(); }
+};
+
+bool write(Mp3& f, Mp3Tags t) { return f.save(int(t.kinds), Mp3::StripOthers, t.version == 3 ? TagLib::ID3v2::v3 : TagLib::ID3v2::v4, Mp3::DoNotDuplicate); }
+
+bool sameFields(const TagLib::PropertyMap& a, const TagLib::PropertyMap& b) { // whatever else is there, unlike ==
+    if (a.size() != b.size()) return false;
+    for (auto& [key, values] : a) if (const auto i = b.find(key); i == b.end() || i->second != values) return false;
+    return true;
+}
+
+// ID3v2.3 cannot hold everything. What would be lost makes it ID3v2.4, or an error if it must not.
+// Closes the file, as only then all of it is written.
+void save(TagLib::FileRef& ref, const std::string& file, const std::string& shown, Mp3Tags t, bool must) {
+    Mp3& f = *dynamic_cast<Mp3*>(ref.file());
+    const auto failed = [&] { return Error("cannot write tags to " + shown); };
+    if (!(t.kinds & kId3v2) || t.version != 3) { if (!write(f, t)) throw failed(); return; }
+    auto* tag = f.ID3v2Tag(true);
+    const TagLib::PropertyMap all = tag->properties();
+    bool fits = true;
+    for (const char* name : {"ASPI", "EQU2", "RVA2", "SEEK", "SIGN"}) fits &= tag->frameList(name).isEmpty();
+    if (fits) {
+        for (const char* name : {"TDRL", "TDTG", "TMOO", "TPRO", "TSOA", "TSOP", "TSOT", "TSST"}) {
+            std::vector<TagLib::StringList> texts;
+            const auto frames = tag->frameList(name);
+            for (auto* frame : frames) if (auto* x = dynamic_cast<TagLib::ID3v2::TextIdentificationFrame*>(frame)) texts.push_back(x->fieldList());
+            if (!texts.empty()) tag->removeFrames(name);
+            for (auto& text : texts) tag->addFrame(new LaterText(name, text)); // which owns it
+        }
+        if (!write(f, t)) throw failed();
+        ref = TagLib::FileRef();
+        Mp3 again(file.c_str(), false);
+        if (sameFields(again.ID3v2Tag(true)->properties(), all)) return;
+        if (!must) { // another try, with all of it
+            again.ID3v2Tag()->setProperties(all);
+            t.version = 4;
+            if (!write(again, t)) throw failed();
+            return;
+        }
+    }
+    if (must) throw Error("ID3v2.3 cannot hold all tags of " + shown);
+    t.version = 4;
+    if (!write(f, t)) throw failed();
+}
+
+// If ID3v1 has room for all of it
+bool fitsOldest(const TagLib::PropertyMap& p) {
+    for (auto& [key, values] : p) {
+        if (values.size() != 1) return false;
+        const TagLib::String v = values.front();
+        const std::string name = key.to8Bit(true);
+        if (name == "TRACKNUMBER") { bool number = false; const int n = v.toInt(&number); if (!number || n < 1 || n > 255) return false; }
+        else if (name == "GENRE") { if (TagLib::ID3v1::genreIndex(v) == 255) return false; }
+        else if (const size_t room = name == "TITLE" || name == "ARTIST" || name == "ALBUM" ? 30 : name == "COMMENT" ? 28 : name == "DATE" ? 4 : 0; !v.isLatin1() || v.size() > room) return false;
+    }
+    return true;
+}
+
 std::string firstOf(const std::vector<std::string>& v) { return v.empty() ? "" : v[0]; }
 
-void edit(const std::string& file, const std::string& shown, TagChanges changes) {
+// fresh: the file is new, and what tags it has are those of the program that made it
+void edit(const std::string& file, const std::string& shown, TagChanges changes, bool fresh) {
     prepare();
     TagLib::FileRef ref(file.c_str(), false);
     if (ref.isNull()) throw Error("cannot write tags to this kind of file: " + shown);
@@ -222,13 +305,31 @@ void edit(const std::string& file, const std::string& shown, TagChanges changes)
         set(p, pair.number, {n});
         set(p, pair.total, {t});
     }
-    const TagLib::PropertyMap refused = ref.file()->setProperties(p);
+    auto* mp3 = dynamic_cast<Mp3*>(ref.file());
+    Mp3Tags kept;
+    TagLib::PropertyMap refused;
+    if (mp3) {
+        kept = tagsOf(*mp3);
+        if (fresh || !kept.kinds) kept = newTags;
+        if (kept.kinds == kId3v1 && !fitsOldest(p)) kept.kinds |= kId3v2;
+        if (kept.kinds & kId3v2) refused = mp3->ID3v2Tag(true)->setProperties(p);
+        if (kept.kinds & kId3v1) mp3->ID3v1Tag(true)->setProperties(p);
+        if ((kept.kinds & kApe) && !(kept.kinds & kId3v2)) refused = mp3->APETag(true)->setProperties(p);
+        else if (kept.kinds & kApe) { // may hold only a few, such as the gain, and others than ID3v2 has. Those that it shares change
+            TagLib::PropertyMap q = mp3->APETag(true)->properties();
+            auto also = changes;
+            for (auto& pair : kPairs) if (also.count(pair.number) || also.count(pair.total)) also[pair.number], also[pair.total];
+            for (auto& [name, values] : also) if (!get(q, name).empty()) set(q, name, get(p, name));
+            mp3->APETag()->setProperties(q);
+        }
+    } else refused = ref.file()->setProperties(p);
     for (auto& [name, values] : changes) {
         const auto names = aliases(name);
         const bool other = std::any_of(names.begin(), names.end(), [&](auto& a) { return refused.contains(str(a)); });
         if (!setOther(ref.file(), name, other ? values : std::vector<std::string>{}) && other) throw Error("this kind of file cannot hold \"" + name + "\": " + shown);
     }
-    if (!ref.save()) throw Error("cannot write tags to " + shown);
+    if (mp3) save(ref, file, shown, kept, false);
+    else if (!ref.save()) throw Error("cannot write tags to " + shown);
 }
 
 } // namespace
@@ -264,17 +365,15 @@ std::optional<Tags> readTags(const std::string& path) {
     return out;
 }
 
-void writeTags(const std::string& path, const TagChanges& changes, bool direct) {
-    for (auto& [name, values] : changes)
-        if (name.empty() || core::lower(name) != name) throw Error("not a field name: \"" + name + "\"");
-    if (direct) { edit(path, path, changes); return; }
+// Changes a copy, which then takes the place of the file
+static void replace(const std::string& path, const std::function<void(const std::string& file)>& change) {
     std::error_code error;
     const std::string real = fs::canonical(path, error); // through links
     struct stat s{};
     if (error || stat(real.c_str(), &s)) throw Error("cannot open " + path);
     if (!S_ISREG(s.st_mode)) throw Error("not a file: " + path);
     if (access(real.c_str(), W_OK)) throw Error("cannot write to " + path + ": " + std::strerror(errno));
-    if (s.st_nlink > 1) { edit(real, path, changes); return; } // a copy would part it from its other names
+    if (s.st_nlink > 1) { change(real); return; } // a copy would part it from its other names
 
     const fs::path p(real);
     const std::string extension = p.extension();
@@ -285,7 +384,7 @@ void writeTags(const std::string& path, const TagChanges& changes, bool direct) 
     try {
         fs::copy_file(real, copy, fs::copy_options::overwrite_existing, error);
         if (error) throw Error("cannot copy " + path + ": " + error.message());
-        edit(copy, path, changes);
+        change(copy);
         if (chown(copy.c_str(), s.st_uid, s.st_gid)) {} // only possible, and needed, for root
         const int fd = open(copy.c_str(), O_RDONLY | O_CLOEXEC);
         const bool stored = fd >= 0 && fchmod(fd, s.st_mode & 07777) == 0 && fsync(fd) == 0;
@@ -297,12 +396,19 @@ void writeTags(const std::string& path, const TagChanges& changes, bool direct) 
     }
 }
 
+void writeTags(const std::string& path, const TagChanges& changes, bool direct) {
+    for (auto& [name, values] : changes)
+        if (name.empty() || core::lower(name) != name) throw Error("not a field name: \"" + name + "\"");
+    if (direct) edit(path, path, changes, true);
+    else replace(path, [&](const std::string& file) { edit(file, path, changes, false); });
+}
+
 namespace {
 
 using Picture = TagLib::FLAC::Picture; // also ID3v2's kinds of picture, by the same numbers
 
 TagLib::ID3v2::Tag* id3(TagLib::File* f) {
-    if (auto* x = dynamic_cast<TagLib::MPEG::File*>(f)) return x->ID3v2Tag(true);
+    if (auto* x = dynamic_cast<Mp3*>(f)) return x->ID3v2Tag(true);
     if (auto* x = dynamic_cast<TagLib::RIFF::WAV::File*>(f)) return x->ID3v2Tag();
     if (auto* x = dynamic_cast<TagLib::RIFF::AIFF::File*>(f)) return x->tag();
     return nullptr;
@@ -311,6 +417,7 @@ TagLib::APE::Tag* ape(TagLib::File* f, bool create) {
     if (auto* x = dynamic_cast<TagLib::WavPack::File*>(f)) return x->APETag(create);
     if (auto* x = dynamic_cast<TagLib::APE::File*>(f)) return x->APETag(create);
     if (auto* x = dynamic_cast<TagLib::MPC::File*>(f)) return x->APETag(create);
+    if (auto* x = dynamic_cast<Mp3*>(f)) return x->APETag(create);
     return nullptr;
 }
 TagLib::Ogg::XiphComment* xiph(TagLib::File* f) {
@@ -344,7 +451,7 @@ std::vector<std::unique_ptr<Picture>> pictures(TagLib::File* f) {
         const auto covers = x->tag()->item("covr").toCoverArtList();
         for (auto& c : covers) out.push_back(picture(c.data(), Picture::FrontCover, {}));
     }
-    if (auto* t = ape(f, false))
+    if (auto* t = out.empty() ? ape(f, false) : nullptr)
         for (const char* key : {"COVER ART (FRONT)", "COVER ART (BACK)"}) {
             const auto item = t->itemListMap().find(key);
             if (item == t->itemListMap().end()) continue;
@@ -353,6 +460,23 @@ std::vector<std::unique_ptr<Picture>> pictures(TagLib::File* f) {
             if (zero >= 0) out.push_back(picture(data.mid(unsigned(zero) + 1), key[11] == 'F' ? Picture::FrontCover : Picture::BackCover, {}));
         }
     return out;
+}
+
+void add(TagLib::ID3v2::Tag& t, const Picture& p) {
+    auto* frame = new TagLib::ID3v2::AttachedPictureFrame;
+    frame->setPicture(p.data());
+    frame->setType(TagLib::ID3v2::AttachedPictureFrame::Type(p.type()));
+    frame->setDescription(p.description());
+    frame->setMimeType(p.mimeType());
+    t.addFrame(frame); // takes it over
+}
+void add(TagLib::APE::Tag& t, const Picture& p, bool only) {
+    const bool back = p.type() == Picture::BackCover;
+    if (p.type() != Picture::FrontCover && !back && !only) return; // no agreed name
+    TagLib::ByteVector data(p.mimeType() == "image/png" ? "cover.png" : "cover.jpg");
+    data.append('\0');
+    data.append(p.data());
+    t.setData(back ? "Cover Art (Back)" : "Cover Art (Front)", data);
 }
 
 } // namespace
@@ -375,32 +499,66 @@ void copyPictures(const std::string& from, const std::string& to) {
     TagLib::FileRef out(to.c_str(), false);
     if (out.isNull()) throw Error("cannot write to " + to);
     TagLib::File* f = out.file();
+    auto* mp3 = dynamic_cast<Mp3*>(f);
+    Mp3Tags kept = mp3 ? tagsOf(*mp3) : Mp3Tags{};
+    if (!kept.kinds) kept = newTags;
     TagLib::MP4::CoverArtList covers;
     for (auto& p : all) {
         const std::string mime = p->mimeType().to8Bit(true);
         if (auto* x = dynamic_cast<TagLib::FLAC::File*>(f)) x->addPicture(new Picture(p->render())); // takes it over
         else if (auto* c = xiph(f)) c->addPicture(new Picture(p->render()));
-        else if (auto* t = id3(f)) {
-            auto* frame = new TagLib::ID3v2::AttachedPictureFrame;
-            frame->setPicture(p->data());
-            frame->setType(TagLib::ID3v2::AttachedPictureFrame::Type(p->type()));
-            frame->setDescription(p->description());
-            frame->setMimeType(p->mimeType());
-            t->addFrame(frame); // takes it over
-        } else if (dynamic_cast<TagLib::MP4::File*>(f)) {
+        else if (auto* t = mp3 && !(kept.kinds & kId3v2) ? nullptr : id3(f)) add(*t, *p);
+        else if (dynamic_cast<TagLib::MP4::File*>(f)) {
             using Art = TagLib::MP4::CoverArt;
             covers.append(Art(mime == "image/png" ? Art::PNG : mime == "image/gif" ? Art::GIF : mime == "image/bmp" ? Art::BMP : Art::JPEG, p->data()));
-        } else if (auto* a = ape(f, true)) {
-            if (p->type() != Picture::FrontCover && p->type() != Picture::BackCover && all.size() > 1) continue; // no agreed name
-            const bool back = p->type() == Picture::BackCover;
-            TagLib::ByteVector data(mime == "image/png" ? "cover.png" : "cover.jpg");
-            data.append('\0');
-            data.append(p->data());
-            a->setData(back ? "Cover Art (Back)" : "Cover Art (Front)", data);
-        }
+        } else if (auto* a = mp3 && !(kept.kinds & kApe) ? nullptr : ape(f, true)) add(*a, *p, all.size() == 1);
     }
     if (auto* x = dynamic_cast<TagLib::MP4::File*>(f)) x->tag()->setItem("covr", covers);
-    if (!out.save()) throw Error("cannot write to " + to);
+    if (mp3) save(out, to, to, kept, false);
+    else if (!out.save()) throw Error("cannot write to " + to);
+}
+
+void setNewTags(Mp3Tags style) { newTags = style; }
+
+Mp3Tags mp3Tags(const std::string& path) {
+    prepare();
+    Mp3 f(path.c_str(), false);
+    if (!f.isValid()) throw Error("not an MP3 file: " + path);
+    return tagsOf(f);
+}
+
+void setMp3Tags(const std::string& path, Mp3Tags want) {
+    if (!want.kinds) throw Error("no kind of tag was chosen");
+    prepare();
+    replace(path, [&](const std::string& file) {
+        TagLib::FileRef ref(file.c_str(), false);
+        auto* f = dynamic_cast<Mp3*>(ref.file());
+        if (!f) throw Error("not an MP3 file: " + path);
+        const Mp3Tags had = tagsOf(*f);
+        if (!had.kinds) return; // nothing to put there
+        // Each form may hold what the others do not
+        TagLib::PropertyMap all;
+        std::vector<TagLib::PropertyMap> from;
+        if (had.kinds & kId3v2) from.push_back(f->ID3v2Tag()->properties());
+        if (had.kinds & kApe) from.push_back(f->APETag()->properties());
+        if (had.kinds & kId3v1) from.push_back(f->ID3v1Tag()->properties());
+        for (auto& p : from) {
+            std::vector<std::pair<TagLib::String, TagLib::StringList>> more;
+            for (auto& [key, values] : p) if (get(all, ourName(key.to8Bit(true))).empty()) more.emplace_back(key, values);
+            for (auto& [key, values] : more) all.insert(key, values);
+        }
+        const auto shown = pictures(f);
+        if (want.kinds & kId3v2) {
+            f->ID3v2Tag(true)->setProperties(all);
+            if (f->ID3v2Tag()->frameList("APIC").isEmpty()) for (auto& p : shown) add(*f->ID3v2Tag(), *p);
+        }
+        if (want.kinds & kApe) {
+            f->APETag(true)->setProperties(all);
+            if (!(had.kinds & kApe)) for (auto& p : shown) add(*f->APETag(), *p, shown.size() == 1);
+        }
+        if (want.kinds & kId3v1) f->ID3v1Tag(true)->setProperties(all);
+        save(ref, file, path, want, true);
+    });
 }
 
 } // namespace lv::library

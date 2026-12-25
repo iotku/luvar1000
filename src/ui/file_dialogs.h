@@ -91,6 +91,27 @@ private:
 ProgressDialog* removeReplayGain(Controller* c, const Tracks& tracks, QWidget* parent); // null if there is none
 void addGainActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent);
 
+// The forms that the tags of MP3 files have
+class TagTypesDialog : public QDialog {
+    Q_OBJECT
+
+public:
+    TagTypesDialog(Controller* controller, const Tracks& tracks, QWidget* parent);
+    static bool suits(const core::Track& track); // by its name
+    ProgressDialog* start();
+
+private:
+    void check();
+    Controller* c_;
+    Tracks tracks_; // one for each file
+    QCheckBox *id3v1_, *id3v2_, *ape_;
+    QComboBox* version_;
+    QLabel* note_;
+    QPushButton* run_;
+    bool touched_ = false;
+};
+void addTaggingActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent);
+
 class FileOperationsDialog : public QDialog {
     Q_OBJECT
 

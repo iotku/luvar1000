@@ -59,6 +59,10 @@ that are not named, and pictures, stay as they are.
   This needs room for one more copy of the file. A file with several hard links is changed directly.
 - `tracknumber` and `totaltracks` are separate fields even where the file stores `3/12`.
 - Tested with FLAC, MP3, Ogg Vorbis, Opus, M4A, WAV, AIFF, WavPack, TTA and WMA.
+- MP3 files keep the kinds of tags that they have, and an edit reaches all of them. Files without any get ID3v2.4 and ID3v1.
+  ID3v2.3 stays ID3v2.3 unless it cannot hold a value, such as a date of only year and month: then the tag becomes
+  ID3v2.4. Of APE tags beside ID3v2, only fields that they already have are changed.
+- `luvar-library mp3-tags FILE...` shows the kinds, `luvar-library mp3-tags id3v2.3+id3v1 FILE...` puts the tags into these.
 - WMA holds a single title, artist, copyright and comment, so several values are joined with `; `.
 - TTA files with APE tags are refused, because TagLib cannot see those tags.
 

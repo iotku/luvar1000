@@ -2,6 +2,7 @@
 #pragma once
 #include <QSettings>
 #include <QString>
+#include <QStringList>
 #include <QVariant>
 #include <QWidget>
 
@@ -19,6 +20,7 @@ struct AdvancedOption {
     double lowest = 0, highest = 0;  // of a number
     const char* unit = "";
     const char* about = "";
+    QStringList choices = {}; // of which the number is one
 };
 std::span<const AdvancedOption> advancedOptions();
 QVariant advanced(const QSettings& settings, const char* key); // as it is set, within its limits

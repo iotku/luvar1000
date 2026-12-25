@@ -105,8 +105,8 @@ keeps the theme's. The playlist, the album list, the playlist tabs and everythin
 
 ## Advanced options
 
-*Preferences > Advanced* lists what few people need: how much is read ahead, how long to wait for servers, and which
-files are covers. Click a value to change it. What differs from the default is bold.
+*Preferences > Advanced* lists what few people need: how much is read ahead, how long to wait for servers, which
+files are covers, and which kinds of tags new MP3 files get. Click a value to change it. What differs from the default is bold.
 
 ## Layout
 
@@ -210,6 +210,12 @@ Tracks of a cue sheet are left out, as they have no tags of their own. *Preferen
 is applied.
 
 `luvar-library replaygain` does the same on the command line.
+
+## Tagging
+
+*Alt+Return* on tracks edits their tags. What an MP3 file already has, ID3v1, ID3v2.3, ID3v2.4 or APEv2, it keeps. *Preferences >
+Advanced > Tagging* is for files without tags. A right-click on tracks > *Tagging > MP3 tag types...* puts the tags of files into other
+kinds and removes the rest; pictures go along. `luvar-library mp3-tags` does the same on the command line.
 
 ## Keyboard shortcuts
 

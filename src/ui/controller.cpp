@@ -480,12 +480,15 @@ void Controller::scan(const Scope& scope) {
     });
 }
 
-std::vector<Track> Controller::writeTagsNow(const Track& t, const TagChanges& changes) const {
+std::vector<Track> Controller::changeNow(const Track& t, const std::function<void(const std::string&)>& change) const {
     if (!t.sheet.empty() || t.start > 0 || t.end > 0) throw library::Error("tags of cue sheet tracks cannot be edited: " + t.path);
-    library::writeTags(t.path, changes);
+    change(t.path);
     auto fresh = readTracks(t.path);
     for (auto& f : fresh) f.added = t.added;
     return fresh;
+}
+std::vector<Track> Controller::writeTagsNow(const Track& t, const TagChanges& changes) const {
+    return changeNow(t, [&](const std::string& path) { library::writeTags(path, changes); });
 }
 void Controller::tagsWritten(const std::vector<Track>& fresh) {
     if (fresh.empty()) return;
@@ -682,6 +685,8 @@ void Controller::applyAdvanced() {
     applyNetwork();
     if (player_) player_->setAhead(advanced(*settings_, "ahead_files").toDouble(), advanced(*settings_, "ahead_servers").toDouble());
     if (setArtworkFiles(advanced(*settings_, "cover_names").toString(), advanced(*settings_, "cover_files_first").toBool())) emit artworkChanged();
+    constexpr unsigned kinds[] = {library::kId3v2 | library::kId3v1, library::kId3v2, library::kApe, library::kApe | library::kId3v1};
+    library::setNewTags({kinds[advanced(*settings_, "mp3_tags").toInt()], advanced(*settings_, "mp3_old_id3v2").toBool() ? 3 : 4});
 }
 
 // DSPs

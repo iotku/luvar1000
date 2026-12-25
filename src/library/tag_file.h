@@ -15,6 +15,19 @@ using TagChanges = std::map<std::string, std::vector<std::string>>;
 // direct: change the file itself, for one that is still being made.
 void writeTags(const std::string& path, const TagChanges& changes, bool direct = false);
 
+// The tags of an MP3 file may have several forms, also at once. Editing keeps those that are there.
+enum TagKind : unsigned { kId3v1 = 1, kId3v2 = 2, kApe = 4 };
+struct Mp3Tags {
+    unsigned kinds = 0; // of TagKind
+    int version = 4;    // of ID3v2: 3 or 4
+    bool operator==(const Mp3Tags&) const = default;
+};
+void setNewTags(Mp3Tags style); // for files that have none yet. At first ID3v2.4 and ID3v1
+Mp3Tags mp3Tags(const std::string& path);
+// Puts all tags into these forms, and removes the others. Of ID3v1 alone, only what fits stays. Throws
+// Error, leaving the file as it was, also if ID3v2.3 cannot hold something.
+void setMp3Tags(const std::string& path, Mp3Tags want);
+
 struct PictureData { std::string bytes; bool front = false; };
 std::vector<PictureData> readPictures(const std::string& path);
 

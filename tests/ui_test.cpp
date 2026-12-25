@@ -431,6 +431,97 @@ static void advancedPage() {
         c->settings().remove("advanced/patience");
     }
 }
+static void tagging() {
+    const auto mp3 = [](const char* name) { // silence
+        const QString file = qt(path(name));
+        QFile f(file);
+        QByteArray frame("\xFF\xFB\x90\x00", 4);
+        frame.resize(417, '\0');
+        CHECK(f.open(QIODevice::WriteOnly) && f.write(frame.repeated(40)) == 40 * 417);
+        return file;
+    };
+    const QString a = mp3("a.mp3"), b = mp3("b.mp3"), other = wav("c.wav", 1);
+    using library::kId3v1, library::kId3v2, library::kApe, library::Mp3Tags;
+    const auto has = [](const QString& f) { return library::mp3Tags(f.toStdString()); };
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    c->addFiles({a, b, other}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 3; }));
+    const auto track = [&](size_t i) { return c->lists().find(c->active())->items[i].track; };
+    const auto finish = [&](ProgressDialog* p) { CHECK(p); p->setAttribute(Qt::WA_DeleteOnClose, false); CHECK(until([&] { return p->finished(); })); const QString s = p->problems(); delete p; return s; };
+
+    // The options are for files without tags
+    {
+        PreferencesDialog p(c.get(), &w);
+        p.setAttribute(Qt::WA_DeleteOnClose, false);
+        p.showPage("Advanced");
+        p.show();
+        auto* tree = p.findChild<QTreeWidget*>("advanced");
+        const auto item = [&](const char* name) { const auto found = tree->findItems(name, Qt::MatchStartsWith | Qt::MatchRecursive); CHECK(found.size() == 1); return found[0]; };
+        CHECK(item("Kinds of tags")->text(1) == "ID3v2 + ID3v1");
+        emit tree->itemClicked(item("Kinds of tags"), 1);
+        QPointer<QComboBox> box = tree->viewport()->findChild<QComboBox*>();
+        CHECK(box && box->count() == 4 && box->currentIndex() == 0);
+        box->setCurrentIndex(1);
+        emit box->activated(1);
+        CHECK(item("Kinds of tags")->text(1) == "ID3v2" && until([&] { return !box; }));
+        item("Write ID3v2.3")->setCheckState(0, Qt::Checked);
+        p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+    }
+    library::writeTags(a.toStdString(), {{"title", {"One"}}, {"mood", {"Calm"}}});
+    CHECK(has(a) == (Mp3Tags{kId3v2, 3}));
+    for (const char* key : {"advanced/mp3_tags", "advanced/mp3_old_id3v2"}) c->settings().remove(key);
+    c->applyAdvanced();
+    library::writeTags(b.toStdString(), {{"title", {"Two"}}});
+    CHECK(has(b) == (Mp3Tags{kId3v2 | kId3v1, 4}));
+
+    // The menu
+    const auto offered = [&](std::vector<size_t> which) {
+        std::vector<core::TrackRef> t;
+        for (auto i : which) t.push_back(track(i));
+        QMenu menu;
+        addTaggingActions(&menu, c.get(), t, &w);
+        CHECK(menu.actions().size() == 1);
+        return menu.actions()[0]->isEnabled();
+    };
+    CHECK(offered({0}) && offered({0, 2}) && !offered({2}));
+
+    // One file: shows what it has
+    const auto box = [](TagTypesDialog* d, const char* name) { return d->findChild<QCheckBox*>(name); };
+    {
+        TagTypesDialog d(c.get(), {track(0)}, &w);
+        d.setAttribute(Qt::WA_DeleteOnClose, false);
+        d.show();
+        auto* version = d.findChild<QComboBox*>("version");
+        CHECK(until([&] { return !box(&d, "id3v1")->isChecked(); }) && box(&d, "id3v2")->isChecked() && !box(&d, "ape")->isChecked() && version->currentData() == 3);
+        auto* run = d.findChild<QDialogButtonBox*>()->buttons()[0];
+        for (auto* button : d.findChild<QDialogButtonBox*>()->buttons()) if (button->text().contains("Update")) run = button;
+        CHECK(run->isEnabled());
+        box(&d, "id3v2")->click();
+        CHECK(!run->isEnabled() && !version->isEnabled());
+        box(&d, "ape")->click();
+        CHECK(run->isEnabled());
+        CHECK(finish(d.start()).isEmpty());
+        CHECK(has(a).kinds == kApe && until([&] { return track(0)->values("mood") == std::vector<std::string>{"Calm"}; }) && track(0)->values("title") == std::vector<std::string>{"One"});
+    }
+    { // Several, of which one is not an MP3 file and one is there twice
+        TagTypesDialog d(c.get(), {track(0), track(1), track(2), track(1)}, &w);
+        d.setAttribute(Qt::WA_DeleteOnClose, false);
+        CHECK(d.windowTitle().contains("2 files") && box(&d, "id3v2")->isChecked() && box(&d, "id3v1")->isChecked());
+        box(&d, "id3v1")->click();
+        CHECK(finish(d.start()).isEmpty());
+        CHECK(has(a) == (Mp3Tags{kId3v2, 4}) && has(b) == (Mp3Tags{kId3v2, 4}));
+    }
+    { // A file that is not what its name says
+        QFile f(b);
+        CHECK(f.open(QIODevice::WriteOnly) && f.write("words") == 5);
+        f.close();
+        TagTypesDialog d(c.get(), {track(1)}, &w);
+        d.setAttribute(Qt::WA_DeleteOnClose, false);
+        CHECK(finish(d.start()).contains("b.mp3"));
+    }
+}
 static void network() {
     Radio station;
     auto c = open();
@@ -2566,6 +2657,7 @@ int main(int argc, char** argv) {
     if (t == "unread") unread();
     else if (t == "network") network();
     else if (t == "advanced") advancedPage();
+    else if (t == "tagging") tagging();
     else if (t == "foreign_playlist") foreignPlaylist();
     else if (t == "look") looks();
     else if (t == "global_keys") return globalKeys();
@@ -2668,6 +2760,12 @@ int main(int argc, char** argv) {
         move.setAttribute(Qt::WA_DeleteOnClose, false);
         move.show();
         CHECK(move.grab().save(QString(argv[2]) + "/copy.png"));
+        all.assign(1, std::make_shared<core::Track>());
+        std::const_pointer_cast<core::Track>(all[0])->path = "/tmp/a.mp3";
+        TagTypesDialog types(c.get(), all, &w);
+        types.setAttribute(Qt::WA_DeleteOnClose, false);
+        types.show();
+        CHECK(types.grab().save(QString(argv[2]) + "/tag_types.png"));
         p.showPage("Output");
         CHECK(p.grab().save(QString(argv[2]) + "/output.png"));
     }

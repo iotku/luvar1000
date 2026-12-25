@@ -76,6 +76,87 @@ def format_test(d, ext):
     check(f"{ext}: same pictures", pictures(path) == had, pictures(path))
     check(f"{ext}: same permissions", stat.S_IMODE(path.stat().st_mode) == 0o640)
 
+def tone(path, *more):
+    ffmpeg("-f", "lavfi", "-i", "sine=d=0.5", *more, path)
+    return path
+
+def kinds(path):
+    return run(TOOL, "mp3-tags", str(path)).stdout.split("\t")[0]
+
+def raw_kinds(path):  # as others see them
+    data = path.read_bytes()
+    return "+".join(filter(None, ["id3v1" if data[-128:-125] == b"TAG" and data[-131:-120] != b"APETAGEX\xd0\x07\0" else "", f"id3v2.{data[3]}" if data[:3] == b"ID3" else "", "ape" if b"APETAGEX" in data else ""]))
+
+def seen(path, name):  # by FFmpeg
+    return run("ffprobe", "-v", "error", "-show_entries", f"format_tags={name}", "-of", "default=nk=1:nw=1", str(path)).stdout.strip()
+
+def mp3_test(d):
+    folder = d / "mp3"
+    folder.mkdir()
+    old = ["-id3v2_version", "3", "-metadata", "title=Old", "-metadata", "artist=Someone", "-metadata", "genre=Rock", "-metadata", "date=2001-05-03"]
+    a = tone(folder / "a.mp3", *old)
+    check("mp3: made as 2.3", kinds(a) == raw_kinds(a) == "id3v2.3", raw_kinds(a))
+    run(TOOL, "tag", "title=Jóga 中", "artist=One", "artist=Two", "mood=Calm", "artistsortorder=Someone, A", "totaltracks=9", "tracknumber=2", str(a))
+    want = {"title": ["Jóga 中"], "artist": ["One", "Two"], "mood": ["Calm"], "artistsortorder": ["Someone, A"], "genre": ["Rock"], "date": ["2001-05-03"], "tracknumber": ["2"], "totaltracks": ["9"]}
+    has = lambda p: {k: v for k, v in tags(p).items() if k in want}
+    check("mp3: an edit keeps ID3v2.3 and adds no other kind", raw_kinds(a) == "id3v2.3", raw_kinds(a))
+    check("mp3: 2.3 holds what came with 2.4, too", has(a) == want, tags(a))
+    check("mp3: others read it", (seen(a, "title"), seen(a, "TSOP") or seen(a, "artist-sort")) == ("Jóga 中", "Someone, A"), seen(a, "artist-sort"))
+    run(TOOL, "tag", "album=Again", str(a))
+    check("mp3: also after another edit", raw_kinds(a) == "id3v2.3" and has(a) == want, tags(a))
+    # From one form to another
+    for form in ("ape", "id3v2.4+id3v1", "ape+id3v1", "id3v2.3", "id3v2.4", "id3v2.3+id3v1+ape"):
+        run(TOOL, "mp3-tags", form, str(a))
+        check(f"mp3: into {form}", sorted(raw_kinds(a).split("+")) == sorted(form.split("+")) == sorted(kinds(a).split("+")), raw_kinds(a))
+        check(f"mp3: all of it in {form}", has(a) == want and tags(a)["album"] == ["Again"], tags(a))
+    # An edit reaches all of them
+    run(TOOL, "tag", "title=Everywhere", str(a))
+    for form in ("id3v1", "ape"):
+        b = folder / f"{form}.mp3"
+        b.write_bytes(a.read_bytes())
+        data = b.read_bytes()
+        check(f"mp3: edited in {form}", {"id3v1": data[-125:-95].rstrip(b"\0") == b"Everywhere", "ape": data.count(b"Everywhere") >= 1 and "Jóga".encode() not in data[data.index(b"APETAGEX"):]}[form])
+    # What only APE tags have stays there
+    c = tone(folder / "c.mp3", *old)
+    run(TOOL, "mp3-tags", "ape", str(c))
+    run(TOOL, "tag", "replaygain_track_gain=-1.00 dB", "title=", "artist=", "genre=", "date=", str(c))
+    ape = c.read_bytes()
+    ape = ape[ape.index(b"APETAGEX"):]
+    e = tone(folder / "e.mp3", *old)
+    e.write_bytes(e.read_bytes() + ape)
+    run(TOOL, "tag", "title=New", str(e))
+    check("mp3: gain in APE tags stays", raw_kinds(e) == "id3v2.3+ape" and b"-1.00 dB" in e.read_bytes() and e.read_bytes().count(b"APETAGEX") == ape.count(b"APETAGEX"), raw_kinds(e))
+    run(TOOL, "mp3-tags", "id3v2.4", str(e))
+    check("mp3: and moves along", tags(e).get("replaygain_track_gain") == ["-1.00 dB"] and tags(e)["title"] == ["New"], tags(e))
+    # ID3v1 alone, while there is room
+    v1 = tone(folder / "v1.mp3", "-id3v2_version", "3", "-metadata", "title=Short")
+    run(TOOL, "mp3-tags", "id3v1", str(v1))
+    run(TOOL, "tag", "artist=Me", "genre=Rock", "tracknumber=7", str(v1))
+    check("mp3: ID3v1 stays alone", raw_kinds(v1) == "id3v1" and tags(v1) == {"title": ["Short"], "artist": ["Me"], "genre": ["Rock"], "tracknumber": ["7"]}, tags(v1))
+    run(TOOL, "tag", "artist=A name that is longer than ID3v1 allows", str(v1))
+    check("mp3: ID3v2 comes where it is needed", raw_kinds(v1) == "id3v1+id3v2.4" and tags(v1)["artist"] == ["A name that is longer than ID3v1 allows"], tags(v1))
+    # What ID3v2.3 cannot hold
+    m = tone(folder / "m.mp3", *old)
+    run(TOOL, "tag", "date=2001-05", str(m))
+    check("mp3: nothing is lost for the sake of 2.3", raw_kinds(m) == "id3v2.4" and tags(m)["date"] == ["2001-05"] and tags(m)["title"] == ["Old"], tags(m))
+    content = m.read_bytes()
+    r = run(TOOL, "mp3-tags", "id3v2.3", str(m), ok=False)
+    check("mp3: refused rather than cut", r.returncode == 1 and "2.3" in r.stderr and m.read_bytes() == content, r)
+    # Pictures go along
+    p = tone(folder / "p.mp3", "-i", d / "cover.png", "-map", "0:a", "-map", "1:v", "-c:v", "copy", "-disposition:v", "attached_pic", *old)
+    before = audio(p)
+    picture = (d / "cover.png").read_bytes()
+    for form in ("ape", "id3v2.3", "id3v2.4"):
+        run(TOOL, "mp3-tags", form, str(p))
+        check(f"mp3: picture in {form}", p.read_bytes().count(picture) == 1)
+    check("mp3: one picture, same sound", len(pictures(p)) == 1 and audio(p) == before, pictures(p))
+    n = tone(folder / "n.mp3", "-id3v2_version", "0", "-map_metadata", "-1")
+    check("mp3: none", kinds(n) == "none", kinds(n))
+    run(TOOL, "tag", "title=First", str(n))
+    check("mp3: tags for a file without", raw_kinds(n) == "id3v1+id3v2.4", raw_kinds(n))
+    r = run(TOOL, "mp3-tags", "ape", str(d / "cover.png"), ok=False)
+    check("mp3: other files are refused", r.returncode == 1)
+
 def safety_test(d):
     folder = d / "safety"
     folder.mkdir()
@@ -119,7 +200,7 @@ with tempfile.TemporaryDirectory() as t:
     ffmpeg("-f", "lavfi", "-i", "color=red:s=16x16", "-frames:v", "1", d / "cover.png")
     with ThreadPoolExecutor(4) as pool:
         jobs = [pool.submit(format_test, d, e) for e in ("flac", "mp3", "ogg", "opus", "m4a", "wav", "aiff", "wv", "tta", "wma")]
-        jobs += [pool.submit(safety_test, d), pool.submit(cue_test, d)]
+        jobs += [pool.submit(safety_test, d), pool.submit(cue_test, d), pool.submit(mp3_test, d)]
         for j in jobs:
             try:
                 j.result()

@@ -2,6 +2,7 @@
 #include "controller.h"
 #include "steady.h"
 
+#include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QHeaderView>
 #include <QLineEdit>
@@ -39,6 +40,13 @@ public:
         if (i.column() != 1 || !n.isValid()) return nullptr;
         const auto& o = advancedOptions()[n.toUInt()];
         const auto number = [&](auto* box) { using T = decltype(box->value()); box->setRange(T(o.lowest), T(o.highest)); box->setSuffix(QString(" ") + o.unit); return box; };
+        if (!o.choices.isEmpty()) {
+            auto* box = new QComboBox(parent);
+            box->addItems(o.choices);
+            auto* self = const_cast<Editor*>(this); // a choice is final at once
+            connect(box, &QComboBox::activated, self, [self, box] { emit self->commitData(box); emit self->closeEditor(box); });
+            return box;
+        }
         if (o.standard.typeId() == QMetaType::Bool) return nullptr;
         if (o.standard.typeId() == QMetaType::Int) return number(new QSpinBox(parent));
         if (o.standard.typeId() == QMetaType::Double) { auto* b = number(new QDoubleSpinBox(parent)); b->setDecimals(1); return b; }
@@ -48,12 +56,14 @@ public:
         const QVariant v = i.data(kValue);
         if (auto* b = qobject_cast<QSpinBox*>(w)) b->setValue(v.toInt());
         else if (auto* d = qobject_cast<QDoubleSpinBox*>(w)) d->setValue(v.toDouble());
+        else if (auto* c = qobject_cast<QComboBox*>(w)) c->setCurrentIndex(v.toInt());
         else if (auto* e = qobject_cast<QLineEdit*>(w)) e->setText(v.toString());
     }
     void setModelData(QWidget* w, QAbstractItemModel* m, const QModelIndex& i) const override {
         QVariant v;
         if (auto* b = qobject_cast<QSpinBox*>(w)) { b->interpretText(); v = b->value(); }
         else if (auto* d = qobject_cast<QDoubleSpinBox*>(w)) { d->interpretText(); v = d->value(); }
+        else if (auto* c = qobject_cast<QComboBox*>(w)) v = c->currentIndex();
         else if (auto* e = qobject_cast<QLineEdit*>(w)) v = e->text();
         m->setData(i, v, kValue);
     }
@@ -63,6 +73,7 @@ void write(QTreeWidgetItem* i) { // what its value looks like
     const auto& o = advancedOptions()[i->data(0, kIndex).toUInt()];
     const QVariant v = i->data(1, kValue);
     if (o.standard.typeId() == QMetaType::Bool) i->setCheckState(0, v.toBool() ? Qt::Checked : Qt::Unchecked);
+    else if (!o.choices.isEmpty()) i->setText(1, o.choices.value(v.toInt()));
     else i->setText(1, (v.toString() + " " + o.unit).trimmed());
     QFont f = i->treeWidget()->font();
     f.setBold(v != o.standard);
@@ -79,6 +90,9 @@ std::span<const AdvancedOption> advancedOptions() {
         {"Networking", "Wait for a server that does not answer", "patience", 15, 3, 120, "s"},
         {"Playback / Read ahead", "Files", "ahead_files", 2.0, 1, 30, "s", "More helps with slow disks and network shares, and takes memory"},
         {"Playback / Read ahead", "Stations and music servers", "ahead_servers", 10.0, 4, 60, "s", "More helps with slow connections"},
+        {"Tagging / MP3", "Kinds of tags for files that have none", "mp3_tags", 0, 0, 3, "", "Files that have tags keep their kinds. Tagging > MP3 tag types, in the menu of a track, changes them",
+         {"ID3v2 + ID3v1", "ID3v2", "APEv2", "APEv2 + ID3v1"}},
+        {"Tagging / MP3", "Write ID3v2.3 to them, for older programs and devices", "mp3_old_id3v2", false, 0, 0, "", "Otherwise ID3v2.4. What the older one cannot hold is still written as the newer"},
     };
     return all;
 }

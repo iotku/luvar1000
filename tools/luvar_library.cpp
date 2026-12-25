@@ -7,6 +7,8 @@
 #include "library/tag_file.h"
 #include "library/watcher.h"
 
+#include <algorithm>
+#include <sstream>
 #include <csignal>
 #include <cstdio>
 #include <ctime>
@@ -34,6 +36,8 @@ int usage(int code) {
                "       like along, --portable avoids characters Windows does not allow.\n"
                "  tags FILE...               show the tags in files\n"
                "  tag NAME=VALUE... FILE...  change them; repeat a name for several values, NAME= removes it\n"
+               "  mp3-tags [KINDS] FILE...   put the tags of MP3 files into these forms, joined with +:\n"
+               "       id3v1, id3v2.3, id3v2.4, ape. With files only, show which they have\n"
                "  replaygain [--album | --albums] [--write] FILE...   measure the loudness; --album: all files\n"
                "       are one album, --albums: by their tags. --write saves it in the tags\n", code ? stderr : stdout);
     return code;
@@ -69,6 +73,33 @@ int main(int argc, char** argv) try {
             for (auto& [name, value] : *tags) std::printf("%s=%s\n", name.c_str(), value.c_str());
         }
         return 0;
+    }
+    if (command == "mp3-tags") {
+        const std::pair<const char*, library::Mp3Tags> names[] = {{"id3v1", {library::kId3v1, 4}}, {"id3v2.3", {library::kId3v2, 3}}, {"id3v2.4", {library::kId3v2, 4}}, {"ape", {library::kApe, 4}}};
+        library::Mp3Tags want;
+        bool all = !a.empty();
+        if (all) {
+            std::istringstream list(a[0]);
+            for (std::string part; std::getline(list, part, '+');) {
+                const auto n = std::find_if(std::begin(names), std::end(names), [&](auto& x) { return part == x.first; });
+                if (n == std::end(names)) { all = false; break; }
+                want.kinds |= n->second.kinds;
+                want.version = std::min(want.version, n->second.version);
+            }
+        }
+        if (all) a.erase(a.begin());
+        if (a.empty()) return usage(2);
+        int failed = 0;
+        for (auto& f : a) {
+            try {
+                if (all) { library::setMp3Tags(f, want); continue; }
+                const auto has = library::mp3Tags(f);
+                std::string text;
+                for (auto& [name, t] : names) if ((has.kinds & t.kinds) && (t.kinds != library::kId3v2 || t.version == has.version)) text += (text.empty() ? "" : "+") + std::string(name);
+                std::printf("%s\t%s\n", text.empty() ? "none" : text.c_str(), f.c_str());
+            } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); failed = 1; }
+        }
+        return failed;
     }
     if (command == "replaygain") {
         auto albums = convert::Albums::None;
