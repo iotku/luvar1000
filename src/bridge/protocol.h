@@ -1,4 +1,4 @@
-// Bridge protocol v5. Compiled by both the native client and the Wine worker,
+// Bridge protocol. Compiled by both the native client and the Wine worker,
 // so it must stay plain C++17 with no platform headers. See docs/bridge-protocol.md.
 #pragma once
 #include <cmath>
@@ -17,7 +17,7 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 8;
+constexpr uint32_t kVersion = 9;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
@@ -26,9 +26,9 @@ enum class Msg : uint32_t {
     Hello = 1, ListDsps, SetChain, Process, Reset, GetPreset, SetPreset, Configure, Quit,
     ListInputs = 20, OpenInput, ReadInput, SeekInput, CloseInput,
     ListSettings = 30, OpenSettings, RaiseWindow,
-    ListViewers = 40, OpenViewer, SetPlayer, Plays, CloseWindow, Listens, Listen, ListFolder,
+    ListViewers = 40, OpenViewer, SetPlayer, Plays, CloseWindow, Listens, Listen, ListFolder, FindArtwork,
     ShowPage = 60, PageInput, ApplyPages, ResetPage, SetColours,
-    Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed, ViewerList, FolderList, PageShown,
+    Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed, ViewerList, FolderList, PageShown, Artwork,
     PresetChanged = 200, Command, Picture, Choices, Copied,
 };
 

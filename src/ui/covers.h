@@ -7,9 +7,14 @@
 #include <QPixmap>
 #include <QThreadPool>
 
+#include <atomic>
+#include <functional>
+
 namespace lv::ui {
 
-QImage findArtwork(const core::Track& track); // slow; null if there is none
+// Slow; null if there is none. With components, also for what only those know, which may wait for a server
+// until unwanted() says so.
+QImage findArtwork(const core::Track& track, const components::Decoders* components = nullptr, const std::function<bool()>& unwanted = {});
 
 // Scaled covers for painting. What is not there yet is loaded in the background, one at a time and
 // the most recently wanted first, so that scrolling past many albums does not leave a backlog.
@@ -17,9 +22,10 @@ class Covers : public QObject {
     Q_OBJECT
 
 public:
-    explicit Covers(QObject* parent = nullptr);
+    explicit Covers(Controller* controller, QObject* parent = nullptr);
+    ~Covers() override { gone_ = true; }
     void begin() { wanted_.clear(); } // of a repaint: forget what was wanted before
-    void clear() { cache_.clear(); }
+    void clear() { cache_.clear(); outdated_ = !loading_.isEmpty(); }
     const QPixmap* get(const core::TrackRef& track, int size); // null for now; empty if it has none
 
 signals:
@@ -28,9 +34,12 @@ signals:
 private:
     struct Wanted { QString key; core::TrackRef track; int size; };
     void next();
+    Controller* c_;
     QCache<QString, QPixmap> cache_{24000}; // kilobytes
     std::vector<Wanted> wanted_;
     QString loading_; // its key
+    bool outdated_ = false; // what is being loaded
+    std::atomic<bool> gone_{false};
     QThreadPool pool_; // last, so that it finishes before the rest goes
 };
 

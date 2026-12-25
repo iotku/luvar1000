@@ -8,11 +8,13 @@
 //   reader  reads frames and hands them out
 //   audio   Process and Reset; the only thread that touches the DSP instances
 //   decode  opens and reads files; the only thread that touches the decoders
+//   artwork asks for covers, which may wait for a server
 //   main    message pump, component loading, dialogs, everything else
 // The main thread only edits the chain configuration. The audio thread picks the
 // change up at the next block, so a dialog never stalls playback.
 
 #include <SDK/foobar2000.h>
+#include <SDK/album_art.h>
 #include <SDK/dsp.h>
 #include <SDK/dsp_manager.h>
 #include <SDK/file_info_impl.h>
@@ -226,6 +228,7 @@ struct Component {
     Settings settings;
     Viewers viewers;
     std::vector<play_callback_static::ptr> listeners;
+    std::vector<album_art_extractor::ptr> pictures;
 };
 std::map<std::string, Component> g_components;
 
@@ -285,6 +288,7 @@ const Component& component(const std::string& path) {
     collect(c.viewers.panels);
     collect(c.viewers.windows);
     collect(c.listeners);
+    collect(c.pictures);
     auto& panels = c.viewers.panels;
     panels.erase(std::remove_if(panels.begin(), panels.end(), [](auto& p) { return p->get_subclass() != ui_element_subclass_media_library_viewers; }), panels.end());
     auto& windows = c.viewers.windows;
@@ -490,6 +494,8 @@ void configure(uint32_t id, uint32_t stage) {
 
 struct DecodeJob { Request request; std::vector<input_entry::ptr> inputs; }; // inputs: OpenInput only
 Queue<DecodeJob> g_decodeQueue;
+struct ArtworkJob { Request request; std::vector<album_art_extractor::ptr> from; };
+Queue<ArtworkJob> g_artworkQueue;
 
 void handleOnMain(const Request& q) {
     Reader r(q.payload);
@@ -712,6 +718,9 @@ void handleOnMain(const Request& q) {
     case Msg::OpenInput: // components load on this thread, files open on the decode thread
         g_decodeQueue.push({q, component(r.str()).inputs});
         return;
+    case Msg::FindArtwork:
+        g_artworkQueue.push({q, component(r.str()).pictures});
+        return;
     default:
         throw RequestError("unknown request");
     }
@@ -723,6 +732,52 @@ template <class F> void guarded(const Request& q, F f) {
     try { f(q); }
     catch (std::exception const& e) { sendError(q.id, e.what()); }
     catch (...) { sendError(q.id, "component threw an unknown exception"); }
+}
+
+// ---- Artwork thread ----
+
+class TimeLimit : public abort_callback {
+    HANDLE over_ = CreateWaitableTimerW(nullptr, TRUE, nullptr); // stays signalled
+
+public:
+    explicit TimeLimit(int seconds) {
+        LARGE_INTEGER t;
+        t.QuadPart = -10'000'000LL * seconds;
+        SetWaitableTimer(over_, &t, 0, nullptr, nullptr, FALSE);
+    }
+    ~TimeLimit() { CloseHandle(over_); }
+    bool is_aborting() const override { return WaitForSingleObject(over_, 0) == WAIT_OBJECT_0; }
+    abort_callback_event get_abort_event() const override { return over_; }
+};
+
+void artworkThread() {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    for (;;) {
+        ArtworkJob job = g_artworkQueue.pop();
+        guarded(job.request, [&](const Request& q) {
+            Reader r(q.payload);
+            r.str(); // the component, already loaded
+            const std::string address = r.str();
+            r.end();
+            pfc::string8 path;
+            filesystem::g_get_canonical_path(address.c_str(), path);
+            const auto extension = pfc::string_extension(path);
+            Bytes picture;
+            for (auto& e : job.from) {
+                if (!e->is_our_path(path, extension)) continue;
+                try {
+                    TimeLimit limit(15);
+                    const album_art_data_ptr found = e->open(nullptr, path, limit)->query(album_art_ids::cover_front, limit);
+                    const auto bytes = static_cast<const uint8_t*>(found->data());
+                    if (found->size() < kMaxPayload - 4) picture.assign(bytes, bytes + found->size());
+                } catch (exception_album_art_not_found const&) {}
+                break;
+            }
+            Writer w;
+            w.blob(picture);
+            send(Msg::Artwork, q.id, w.data);
+        });
+    }
 }
 
 // ---- Decode thread ----
@@ -1034,6 +1089,7 @@ int main() {
 
     std::thread(audioThread).detach();
     std::thread(decodeThread).detach();
+    std::thread(artworkThread).detach();
     std::thread(readerThread).detach();
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {

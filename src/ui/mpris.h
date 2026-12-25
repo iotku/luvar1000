@@ -9,6 +9,8 @@
 #include <QTemporaryDir>
 #include <QVariantMap>
 
+#include <atomic>
+
 class QMainWindow;
 
 namespace lv::ui {
@@ -104,6 +106,7 @@ private:
     std::string path_;
     QString cover_; // its file
     QTemporaryDir covers_;
+    std::atomic<bool> gone_{false};
     QVariantMap told_;
     double last_ = 0; // position, when clock_ started
     bool running_ = false;

@@ -1253,6 +1253,20 @@ static void componentPages() {
         c->playItem(c->active(), items);
         CHECK(until([&] { return c->track() && c->track()->path == "fake://shelf/Artist/2.mp3" && c->state() == Controller::State::Playing; }));
         CHECK(until([&] { const auto h = heard(); return h.size() > 1 && h[h.size() - 2] == "fake://shelf/Artist/2.mp3|Song 2|7|0"; }));
+        { // Its cover comes from the component too, also for what is not played, and once that is there
+            QImage green(700, 600, QImage::Format_RGB32);
+            green.fill(Qt::green);
+            CHECK(green.save(qt(path("afar.png"))));
+            setenv("LUVAR_FAKE_COVER", path("afar.png").c_str(), 1); // for workers that start from now on
+            ArtworkPanel art(c.get());
+            Covers covers(c.get());
+            const core::TrackRef track = c->track();
+            emit c->componentsChanged();
+            c->examineComponents();
+            CHECK(until([&] { return !c->examining(); }));
+            CHECK(until([&] { return art.image().size() == QSize(700, 600); }) || (art.image().width() > 0 && art.image().width() < 700));
+            CHECK(until([&] { const auto* p = covers.get(track, 70); return p && p->size() == QSize(70, 60); }));
+        }
         c->stop();
         { std::ofstream(path("down")) << "x"; } // what is there stays while the server cannot be reached
         c->rescan();

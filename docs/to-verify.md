@@ -183,6 +183,8 @@ bypasses the desktop volume.
         and what is below it, Media Library > Navidrome, Advanced > Tools > Navidrome), and work in place
   - [ ] Preferences > Media Library > Library viewers lists it. Activate opens its window; Add to Media
         Library selects your network location, or adds one if there is none
+  - [ ] After `tools/build-worker.sh`: covers of the server's songs in the artwork panel, beside albums in the playlist,
+        and in the desktop's player widget. Music plays on while many of them load
   - [ ] Playing something from Media Library > Navidrome, which shows the browser in the settings window
   - [ ] Playing or adding an album puts it into a playlist with titles and lengths, and it plays
   - [ ] Seeking, the next track without a gap, and the playlist after a restart

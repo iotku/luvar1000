@@ -7,6 +7,8 @@
 #include <QTabBar>
 #include <QTableWidget>
 
+#include <atomic>
+
 class QMenu;
 
 namespace lv::ui {
@@ -50,6 +52,7 @@ class ArtworkPanel : public QWidget {
 
 public:
     explicit ArtworkPanel(Controller* controller, QWidget* parent = nullptr);
+    ~ArtworkPanel() override { gone_ = true; }
     const QImage& image() const { return image_; }
 
 protected:
@@ -64,6 +67,8 @@ private:
     QSize room_;
     bool reduced_ = false;
     QPixmap scaled_;
+    std::atomic<bool> gone_{false};
+    unsigned wanted_ = 0; // counts up with each picture
     QThreadPool pool_;   // last, so that it finishes before the rest goes
 };
 

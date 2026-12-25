@@ -239,7 +239,7 @@ bool TrackModel::dropMimeData(const QMimeData* m, Qt::DropAction action, int row
 
 // View
 
-TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent) : Steady(parent), c_(controller), model_(new TrackModel(controller, this)), playlist_(playlist) {
+TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent) : Steady(parent), c_(controller), model_(new TrackModel(controller, this)), playlist_(playlist), covers_(controller) {
     setObjectName(playlist ? "playlist" : "results");
     setModel(model_);
     setRootIsDecorated(false);
@@ -281,6 +281,7 @@ TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent) : S
     resized_.setInterval(150);
     connect(&resized_, &QTimer::timeout, this, &TrackView::showStyle);
     connect(c_, &Controller::libraryChanged, &covers_, &Covers::clear); // files may have changed
+    connect(c_, &Controller::componentsChanged, this, [this] { covers_.clear(); viewport()->update(); }); // they may know more now
     connect(&covers_, &Covers::ready, this, &TrackView::coverKnown);
     connect(header(), &QHeaderView::sectionClicked, this, [this](int i) {
         if (!playlist_ || i == model_->coverColumn()) return;

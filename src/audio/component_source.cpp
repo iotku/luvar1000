@@ -205,4 +205,17 @@ TrackInfo ComponentDecoders::about(const Track& track) {
     return source ? source->info() : describe(opened);
 }
 
+bridge::Bytes ComponentDecoders::artwork(const std::string& address, const std::function<bool()>& unwanted) {
+    std::shared_ptr<bridge::WorkerClient> from;
+    std::string component;
+    {
+        std::lock_guard lock(mutex_);
+        const Component* c = find(address);
+        if (!c) return {};
+        component = c->path;
+        from = worker();
+    }
+    return from->findArtwork(component, address, unwanted);
+}
+
 } // namespace lv::audio

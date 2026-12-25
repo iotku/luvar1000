@@ -250,6 +250,24 @@ int main(int argc, char** argv) {
                 send(Msg::FolderList, h.id, w.data);
                 break;
             }
+            case Msg::FindArtwork: { // the picture in a file; for a song whose name has "late" only with the next request
+                static uint32_t late = 0;
+                r.str();
+                const std::string address = r.str();
+                r.end();
+                if (late) { w.u32(0); send(Msg::Artwork, std::exchange(late, 0), w.data); w.data.clear(); }
+                if (address.find("late") != std::string::npos) { late = h.id; break; }
+                if (address.find("broken") != std::string::npos) { sendError(h.id, "server is down"); break; }
+                Bytes picture;
+                const char* name = std::getenv("LUVAR_FAKE_COVER");
+                if (FILE* f = name && address.find("/Artist/") != std::string::npos ? std::fopen(name, "rb") : nullptr) {
+                    for (int b; (b = std::fgetc(f)) != EOF;) picture.push_back(uint8_t(b));
+                    std::fclose(f);
+                }
+                w.blob(picture);
+                send(Msg::Artwork, h.id, w.data);
+                break;
+            }
             case Msg::Plays:
                 r.str();
                 if (r.str().rfind("fake://", 0) == 0) send(Msg::Ok, h.id, {}); else sendError(h.id, "not ours");

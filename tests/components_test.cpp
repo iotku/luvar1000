@@ -162,6 +162,7 @@ static void chain() {
 
 static void decoders() {
     const auto offers = examine({{"foo_input", "/c/foo_input.dll", true}});
+    setenv("LUVAR_FAKE_COVER", file("cover", "a picture").c_str(), 1);
     Decoders d(offers);
     CHECK(d.handles("/music/a.FAKE") && !d.handles("/music/a.flac") && !d.handles("/music.fake/a") && d.extensions() == std::vector<std::string>{"fake"});
     const auto tracks = d.read(file("song.fake", "12345"));
@@ -176,6 +177,13 @@ static void decoders() {
     try { d.open({"fake://elsewhere/not/there.wav"}, false); CHECK(false); }
     catch (const audio::Error& e) { CHECK(std::string(e.what()).find("/not/there") == std::string::npos); }
     CHECK_THROWS(d.open({"fake://elsewhereconcat:x"}, false), audio::Error);
+    // Covers. What nobody waits for any more is answered later, which harms nobody
+    const auto cover = [&](const char* address, const std::function<bool()>& unwanted = {}) { const auto b = d.artwork(address, unwanted); return std::string(b.begin(), b.end()); };
+    CHECK(cover("fake://shelf/Artist/1.mp3") == "a picture" && cover("fake://shelf").empty() && cover("fake://broken").empty());
+    CHECK(cover("other://x").empty() && cover("http://host/Artist/a.fake").empty() && cover("/Artist/a.fake").empty() && Decoders({}).artwork("fake://x/Artist/").empty());
+    int asked = 0;
+    CHECK(cover("fake://late/Artist/1", [&] { return ++asked == 3; }).empty() && asked == 3);
+    CHECK(cover("fake://shelf/Artist/2.mp3") == "a picture" && d.read("fake://x").size() == 1);
     const auto listeners = examine({{"foo_fake", "/c/foo_fake.dll", true}});
     CHECK(!offers[0].listens && listeners[0].listens);
     CHECK(offers[0].viewers == std::vector<std::string>{"Fake library"});

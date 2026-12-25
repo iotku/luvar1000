@@ -1,4 +1,4 @@
-# Bridge protocol, version 8
+# Bridge protocol, version 9
 
 Framed messages over the worker's stdin (requests) and stdout (replies, events).
 stderr is free-form diagnostics. The single source of truth for constants is
@@ -8,7 +8,8 @@ Version 1 is the protocol of the MIT-licensed `foobar-dsp-host`, from which the
 worker is derived. Later versions are not compatible with it. Version 3 added decoding,
 version 4 the settings of components, version 5 windows that show a library,
 version 6 the places of preferences pages,
-version 7 pages inside the player's own window, version 8 its colours.
+version 7 pages inside the player's own window, version 8 its colours,
+version 9 covers.
 
 ## Frame
 
@@ -57,6 +58,7 @@ payload gets an `Error` reply and the stream carries on.
 | Listens | string component | Ok if the component wants to know what is played; else Error |
 | Listen | string component | Ok. From then on it hears of what SetPlayer says |
 | ListFolder | string component, string address, u32 from | FolderList: u32 total, u32 n, n × track. All tracks below the address, from that one on; ask again for the rest. A total of 0xFFFFFFFF means that the component does not know the address |
+| FindArtwork | string component, string address | Artwork: blob, the bytes of a picture, empty if the track has none. The worker asks for one at a time, apart from everything else, and gives up after 15 seconds |
 | Plays | string component, string file or address | Ok if the component would open that, going by the name; else Error |
 | Quit | – | none; the worker exits |
 

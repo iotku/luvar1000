@@ -103,7 +103,7 @@ meanwhile; splitters and tabs do. *Undo layout change* takes back any of it.
 | Tabs | Holds any number of others, one shown at a time. |
 | Playlist tabs | One tab per playlist, around one other element. |
 | Playlist view, playlist manager, album list | |
-| Artwork | Embedded pictures, else cover, front, folder or album (.jpg, .png, .gif, .bmp) next to the file. |
+| Artwork | Embedded pictures, else cover, front, folder or album (.jpg, .png, .gif, .bmp) next to the file. For tracks of a music server, what its component provides. |
 | Selection properties | Tags and details. This and artwork prefer the selection, or the playing track if so set; right-click them. |
 | Spectrum | What is being heard, 50 Hz to 20 kHz, 0 to -60 dB, with falling peaks. |
 | Oscilloscope | The waveform, 25 ms of it, one line per channel. |

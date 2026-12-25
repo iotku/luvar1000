@@ -77,6 +77,8 @@ public:
     ComponentDecoders(bridge::WorkerOptions options, std::vector<std::string> paths);
     bool handles(const std::string& path);
     std::unique_ptr<Source> open(const Track& track, bool dsd); // dsd: keep DSD as DoP
+    // The cover of an address, as the bytes of a picture, or empty; see WorkerClient. Does not hold up open()
+    bridge::Bytes artwork(const std::string& address, const std::function<bool()>& unwanted);
     TrackInfo about(const Track& track); // without connecting to what the component leaves to the player
 
 private:

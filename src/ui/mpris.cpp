@@ -39,11 +39,12 @@ MprisPlayer::MprisPlayer(QObject* parent, Controller* controller) : QDBusAbstrac
         // The length, and whether one can seek, are known a little later than the track
         if (canSeek() != told_["CanSeek"].toBool() || metadata().value("mpris:length") != told_["Metadata"].toMap().value("mpris:length")) tell();
     });
+    connect(c_, &Controller::componentsChanged, this, [this] { if (cover_.isEmpty()) { path_.clear(); findCover(); } }); // they may know more now
     clock_.start();
     findCover();
     tell();
 }
-MprisPlayer::~MprisPlayer() { pool_.clear(); }
+MprisPlayer::~MprisPlayer() { gone_ = true; pool_.clear(); }
 
 QString MprisPlayer::playbackStatus() const {
     if (!c_->track()) return "Stopped";
@@ -129,9 +130,9 @@ void MprisPlayer::findCover() {
     path_ = t ? t->path : "";
     cover_.clear();
     pool_.clear(); // of those that have not begun
-    if (!t || audio::isAddress(t->path) || !covers_.isValid()) return;
-    pool_.start([this, t, file = covers_.filePath(QString::number(track_) + ".jpg")] {
-        QImage i = findArtwork(*t);
+    if (!t || !covers_.isValid()) return;
+    pool_.start([this, t, components = c_->decoders(), file = covers_.filePath(QString::number(track_) + ".jpg")] {
+        QImage i = findArtwork(*t, components.get(), [this] { return bool(gone_); });
         if (i.isNull()) return;
         if (i.width() > 512 || i.height() > 512) i = i.scaled(512, 512, Qt::KeepAspectRatio, Qt::SmoothTransformation);
         if (!i.save(file, "JPG", 90)) return;

@@ -134,6 +134,7 @@ ArtworkPanel::ArtworkPanel(Controller* controller, QWidget* parent) : QWidget(pa
     connect(c_, &Controller::trackChanged, this, &ArtworkPanel::load);
     connect(c_, &Controller::selectionChanged, this, &ArtworkPanel::load);
     connect(c_, &Controller::styleChanged, this, &ArtworkPanel::load);
+    connect(c_, &Controller::componentsChanged, this, [this] { if (image_.isNull()) { path_.clear(); load(); } }); // they may know more now
     load();
 }
 void ArtworkPanel::load() {
@@ -147,12 +148,12 @@ void ArtworkPanel::load() {
     path_ = path;
     if (path.empty()) { image_ = {}; scaled_ = {}; return update(); }
     pool_.clear(); // those not begun are no longer wanted
-    pool_.start([this, path, t, room] {
-        QImage image = findArtwork(*t);
+    pool_.start([this, path, t, room, mine = ++wanted_, components = c_->decoders()] {
+        QImage image = findArtwork(*t, components.get(), [this] { return bool(gone_); });
         const bool reduced = image.width() > room.width() || image.height() > room.height(); // large ones take tens of megabytes
         if (reduced) image = image.scaled(room, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        QMetaObject::invokeMethod(this, [this, path, image, reduced] {
-            if (path != path_) return;
+        QMetaObject::invokeMethod(this, [this, path, image, reduced, mine] {
+            if (path != path_ || mine != wanted_) return;
             reduced_ = reduced;
             image_ = image;
             scaled_ = {};

@@ -271,6 +271,12 @@ audio::ComponentDecoders* Decoders::find(const std::string& path) const {
 }
 std::unique_ptr<audio::Source> Decoders::open(const audio::Track& track, bool dsd) { return find(track.path)->open(track, dsd); }
 
+bridge::Bytes Decoders::artwork(const std::string& address, const std::function<bool()>& unwanted) const {
+    if (!audio::isAddress(address) || audio::isStream(address)) return {};
+    try { return find(address)->artwork(address, unwanted); }
+    catch (const std::exception&) { return {}; }
+}
+
 static void describe(core::Track& t, const bridge::Fields& tech, const bridge::Fields& theirs) {
     core::Fields::List about, tags;
     for (auto& [name, value] : tech)

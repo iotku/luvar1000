@@ -1,6 +1,8 @@
 // A real component with small, predictable DSPs, one per behaviour the bridge must handle,
 // a decoder for a trivial file format, and a library of tracks that are elsewhere.
 #include <SDK/foobar2000.h>
+#include <SDK/album_art.h>
+#include <SDK/album_art_helpers.h>
 #include <SDK/component.h>
 #include <SDK/advconfig_impl.h>
 #include <SDK/cfg_var.h>
@@ -351,6 +353,27 @@ public:
     void remove_tags(abort_callback&) { throw exception_tagging_unsupported(); }
 };
 input_singletrack_factory_t<Redirect, input_entry::flag_redirect> g_redirect;
+
+// Their covers: the bytes are the rest of the address
+class Cover : public album_art_extractor_instance {
+    std::string rest_;
+
+public:
+    explicit Cover(const char* rest) : rest_(rest) {}
+    album_art_data_ptr query(const GUID& what, abort_callback& a) override {
+        if (what != album_art_ids::cover_front || rest_.rfind("none", 0) == 0) throw exception_album_art_not_found();
+        if (rest_.rfind("slow", 0) == 0) { a.sleep(60); a.check(); }
+        if (rest_.rfind("broken", 0) == 0) throw exception_io_data("broken");
+        return album_art_data_impl::g_create(rest_.data(), rest_.size());
+    }
+};
+class Covers : public album_art_extractor_v2 {
+public:
+    bool is_our_path(const char* path, const char*) override { return !pfc::strcmp_partial(path, "fixture://"); }
+    album_art_extractor_instance_ptr open(file_ptr, const char* path, abort_callback&) override { return fb2k::service_new<Cover>(path + 10); }
+    GUID get_guid() override { return id(101); }
+};
+service_factory_single_t<Covers> g_covers;
 
 // A library that is shown in a window, and there does what a user might: plays two of its tracks in a new
 // playlist, seeks, works in the background, and closes. Each step has a reason to wait.

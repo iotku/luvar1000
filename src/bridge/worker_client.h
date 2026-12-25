@@ -10,6 +10,7 @@
 #include <mutex>
 #include <optional>
 #include <sys/types.h>
+#include <set>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -132,6 +133,10 @@ public:
     // May take minutes. progress(done) comes from this thread.
     std::optional<std::vector<TrackData>> listFolder(const std::string& component, const std::string& address, const std::function<void(size_t)>& progress = {});
 
+    // The front cover of a track that only the component knows, as the bytes of a picture; empty if it has none.
+    // This may wait for a server. Once unwanted() says so, it returns empty, and the worker goes on as before.
+    Bytes findArtwork(const std::string& component, const std::string& address, const std::function<bool()>& unwanted = {});
+
     // Decoding. file is a Windows path (see toWinePath) or an address; subsong counts from 0.
     bool plays(const std::string& component, const std::string& file); // goes by the name only
     InputList listInputs(const std::string& component);
@@ -157,7 +162,7 @@ private:
     void fail(const std::string& why);
     void shutdown();
     std::string write(Msg type, uint32_t id, const Bytes& payload); // what went wrong, if so
-    Bytes call(Msg type, const Bytes& payload, Msg expected, std::chrono::milliseconds timeout);
+    Bytes call(Msg type, const Bytes& payload, Msg expected, std::chrono::milliseconds timeout, const std::function<bool()>& unwanted = {});
 
     WorkerOptions opt_;
     PresetCallback onPreset_;
@@ -171,6 +176,7 @@ private:
     std::mutex writeMutex_;
     mutable std::mutex mutex_; // guards everything below
     std::map<uint32_t, Pending*> pending_;
+    std::set<uint32_t> unwanted_; // requests that nobody waits for any more
     uint32_t nextId_ = 1;
     std::string dead_; // reason; empty while the worker is usable
 };

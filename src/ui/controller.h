@@ -64,6 +64,7 @@ public:
     void examineComponents();
     void installComponents(const QStringList& files);
     void removeComponent(const QString& name);
+    std::shared_ptr<components::Decoders> decoders() const { std::lock_guard lock(decodersMutex_); return decoders_; } // null until componentsChanged()
     std::function<std::unique_ptr<audio::Source>(const audio::Track&)> opener() const; // for converting; usable from any thread
 
     // DSPs, in order. One whose component is gone stays, without a path.
@@ -199,7 +200,6 @@ private:
     void rescanAddresses();
     void renewDecoders();
     void tellFollowers();
-    std::shared_ptr<components::Decoders> decoders() const { std::lock_guard lock(decodersMutex_); return decoders_; }
     std::string readers(const std::string& path) const; // for the library
     void loadLibrary();
     void scan(const Scope& scope);

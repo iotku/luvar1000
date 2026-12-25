@@ -390,6 +390,18 @@ int main(int argc, char** argv) {
         CHECK(w.listFolder(dll, "fixture://box")->size() == 1500);
     }
     pass("a component's folder is listed with everything in it");
+    { // Covers. One that takes long holds up neither files nor whoever does not want it any more
+        WorkerClient w(opt);
+        const auto cover = [&](const char* address, const std::function<bool()>& unwanted = {}) { const Bytes b = w.findArtwork(dll, address, unwanted); return std::string(b.begin(), b.end()); };
+        CHECK(cover("fixture://web/a?b=c d") == "web/a?b=c d" && cover("fixture://none").empty() && cover("other://x").empty());
+        CHECK_THROWS(cover("fixture://broken"), WorkerError);
+        const auto start = std::chrono::steady_clock::now();
+        const auto taken = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); };
+        CHECK(cover("fixture://slow", [&] { return taken() > 0.2; }).empty() && taken() < 5);
+        CHECK(w.openInput(dll, "fixture://local/nothing").subsongs == 1 && taken() < 5);
+        CHECK(cover("fixture://next") == "next" && taken() > 5 && taken() < 20); // once the worker has given up on the slow one
+    }
+    pass("covers of what only a component knows");
     listening(opt, dll);
     pass("a component hears what is played, once");
 

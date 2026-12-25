@@ -248,6 +248,7 @@ void WorkerClient::readLoop() {
                 continue;
             }
             std::lock_guard lock(mutex_);
+            if (unwanted_.erase(h.id)) continue;
             auto it = pending_.find(h.id);
             if (it == pending_.end()) throw WorkerGone("reply to an unknown request");
             it->second->reply = std::make_unique<Reply>(Reply{Msg(h.type), std::move(payload)});
@@ -314,14 +315,14 @@ std::string WorkerClient::write(Msg type, uint32_t id, const Bytes& payload) {
     return "";
 }
 
-Bytes WorkerClient::call(Msg type, const Bytes& payload, Msg expected, std::chrono::milliseconds timeout) {
+Bytes WorkerClient::call(Msg type, const Bytes& payload, Msg expected, std::chrono::milliseconds timeout, const std::function<bool()>& unwanted) {
     const auto deadline = timeout == kNoTimeout ? Clock::time_point::max() : Clock::now() + timeout;
     Pending pending;
     uint32_t id;
     {
         std::lock_guard lock(mutex_);
         if (!dead_.empty()) throw WorkerGone(dead_);
-        do id = nextId_++; while (id == 0 || pending_.count(id));
+        do id = nextId_++; while (id == 0 || pending_.count(id) || unwanted_.count(id));
         pending_[id] = &pending;
     }
 
@@ -335,18 +336,22 @@ Bytes WorkerClient::call(Msg type, const Bytes& payload, Msg expected, std::chro
     }
     if (!writeError.empty()) fail(writeError);
 
-    bool timedOut = false;
+    bool timedOut = false, dropped = false;
     std::unique_ptr<Reply> reply;
     std::string dead;
     {
         std::unique_lock lock(mutex_);
         auto ready = [&] { return pending.reply || !dead_.empty(); };
-        if (timeout == kNoTimeout) pending.cv.wait(lock, ready);
+        if (unwanted) {
+            while (!dropped && !pending.cv.wait_for(lock, std::chrono::milliseconds(50), ready)) dropped = unwanted();
+            if (dropped) unwanted_.insert(id);
+        } else if (timeout == kNoTimeout) pending.cv.wait(lock, ready);
         else timedOut = !pending.cv.wait_until(lock, deadline, ready);
         pending_.erase(id);
         reply = std::move(pending.reply);
         dead = dead_;
     }
+    if (dropped) return {};
     if (timedOut) {
         fail("worker did not answer in time");
         throw WorkerGone("worker did not answer in time");
@@ -510,6 +515,18 @@ std::optional<std::vector<TrackData>> WorkerClient::listFolder(const std::string
         if (progress) progress(out.size());
         if (!n || out.size() >= total) return out;
     }
+}
+
+Bytes WorkerClient::findArtwork(const std::string& component, const std::string& address, const std::function<bool()>& unwanted) {
+    Writer w;
+    w.str(component); w.str(address);
+    const auto end = Clock::now() + std::chrono::seconds(20); // the worker gives up before
+    const Bytes b = call(Msg::FindArtwork, w.data, Msg::Artwork, kNoTimeout, [&] { return Clock::now() > end || (unwanted && unwanted()); });
+    if (b.empty()) return {};
+    Reader r(b);
+    Bytes picture = r.blob();
+    r.end();
+    return picture;
 }
 
 bool WorkerClient::plays(const std::string& component, const std::string& file) {
