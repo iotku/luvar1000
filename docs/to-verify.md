@@ -16,8 +16,9 @@ bypasses the desktop volume.
 
 ## Direct output (`-d hw:CARD=X,DEV=0`)
 
-- [ ] The Flatpak: installs from the file, starts from the menu with its icon, opens music from the
+- [x] The Flatpak: installs from the file, starts from the menu with its icon, opens music from the
       file manager and from a network share, and runs components (the first one takes longer)
+      (2026-12-24)
 - [ ] The Flatpak plays bit-perfectly on the real device, and PipeWire lets go of it
 - [ ] The status says `32-bit container (24 used)` on a 24-bit interface.
 - [ ] A 96 or 192 kHz file plays and is called bit-perfect. If the interface shows its rate, it follows.
@@ -25,8 +26,8 @@ bypasses the desktop volume.
 - [ ] Desktop sound and recording come back after the player exits.
 - [ ] While a program records through ALSA directly (not the sound server) at 48 kHz, a 44.1 kHz file
       plays resampled and the status names that program.
-- [ ] With JACK chosen and no server running, or the interface unplugged while playing: a message appears,
-      the track stays paused, and "Try again" goes on once the output is back.
+- [x] With JACK chosen and no server running, or the interface unplugged while playing: a message appears,
+      the track stays paused, and "Try again" goes on once the output is back. (2026-12-24)
 - [ ] No clicks at the start, the end, pause, seek, or between tracks of different rates.
 - [ ] `dropouts` stays absent for a whole album while the computer is busy.
 - [ ] With a DAC that supports DoP: `--dsd` makes it show DSD, without noise at track changes.
@@ -83,16 +84,16 @@ bypasses the desktop volume.
 
 ## Interface (`build/luvar1000`)
 
-- [ ] Under Plasma, View > Visualisations no longer runs into its arrow
-- [ ] It starts under your desktop (Wayland or X11), and text and icons look right
-- [ ] Preferences > Media Library: add your music folder; the album list fills
-- [ ] With the large library: choosing layouts in Quick setup is quick, and the album list stays filled
+- [x] Under Plasma, View > Visualisations no longer runs into its arrow (2026-12-24)
+- [x] It starts under your desktop (Wayland or X11), and text and icons look right (2026-12-24)
+- [x] Preferences > Media Library: add your music folder; the album list fills (2026-12-24)
+- [x] With the large library: choosing layouts in Quick setup is quick, and the album list stays filled (2026-12-24)
 - [ ] Preferences > Media Library > Exclude: `*.cue`. Albums with a cue sheet show as their audio files,
       and clearing it brings the sheets back
 - [ ] Removing a large music folder in the preferences empties the album list as soon as you press Apply
 - [ ] The number next to "All Music" is that of your music files, `.cue` files not included
-- [ ] With the library on the NAS: the window opens at once, also right after a reboot, and stays usable
-      while a scan runs. Note how long adding the folder and a later start take until the scan ends
+- [x] With the library on the NAS: the window opens at once, also right after a reboot, and stays usable
+      while a scan runs. Note how long adding the folder and a later start take until the scan ends (2026-12-24; times not noted)
 - [ ] A second scan of it reads nothing again: the status bar only says "looking for files"
 - [ ] Closing the program during the first scan of the NAS, then starting it again: it goes on with the rest
 - [ ] Preferences > Media Library: Rescan takes the selected folders, or all after clicking beside them
@@ -112,7 +113,7 @@ bypasses the desktop volume.
 - [ ] The spectrum moves in time with the music, through PipeWire and with `hw:`
 - [ ] Preferences > Output lists your devices with their full names
 - [ ] The toolbar's parts are in one row, menus included, and can be dragged around
-- [ ] Making the window as narrow as it goes, or tiling it: all playback buttons stay
+- [x] Making the window as narrow as it goes, or tiling it: all playback buttons stay (2026-12-24)
 - [ ] Dragging tracks, dropping files from your file manager, dragging from the album list
 - [ ] After quitting and starting again, playlists and window size are as before
 - [ ] Editing tags in Properties (on a copy)
@@ -149,8 +150,8 @@ bypasses the desktop volume.
 - [ ] With a component's window hidden behind another one, or minimized, press its button again: it
       comes to the front. The same for Preferences and for the windows of DSPs
 - [ ] Settings... on a second component opens that one's window beside the first
-- [ ] DSP Manager: add one while music plays. It is heard within a moment; `…` opens its window, and
-      changes there are heard while it is open
+- [x] DSP Manager: add one while music plays. It is heard within a moment; `…` opens its window, and
+      changes there are heard while it is open (2026-12-24)
 - [ ] After `tools/build-worker.sh`: drop-down lists in Graphic Equalizer's window show all their
       lines, and the windows of other components still look right
 - [ ] Cancel in Preferences brings the old sound back; OK keeps it after a restart

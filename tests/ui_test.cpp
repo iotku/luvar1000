@@ -514,8 +514,10 @@ static void playback() {
     c->previous();
     CHECK(title() == "a");
 
-    // A file that is gone is skipped and reported
+    // A file that is gone is skipped and reported. Stopped first, as the next file is opened ahead of time
+    c->stop();
     QFile::remove(qt(path("b.wav")));
+    c->playItem(c->active(), 0);
     CHECK(until([&] { return title() == "c"; }) && c->messages().size() == 1 && c->messages()[0].contains("b.wav"));
     w.findChild<QSlider*>("volume")->setValue(500);
     CHECK(std::fabs(c->volume() + 15.05) < 0.01 && until([&] { return !c->status().bitPerfect; }));
