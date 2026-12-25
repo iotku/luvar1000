@@ -9,12 +9,12 @@ namespace lv::core {
 
 std::vector<std::string> Track::values(std::string_view tag) const {
     std::vector<std::string> out;
-    for (auto& [name, value] : tags) if (name == tag) out.push_back(value);
+    for (auto& [name, value] : tags) if (name == tag) out.emplace_back(value);
     return out;
 }
-const std::string* Track::information(std::string_view name) const {
-    for (auto& [n, value] : info) if (n == name) return &value;
-    return nullptr;
+std::optional<std::string_view> Track::information(std::string_view name) const {
+    for (auto& [n, value] : info) if (n == name) return value;
+    return std::nullopt;
 }
 bool Track::has(std::string_view tag) const {
     for (auto& [name, value] : tags) if (name == tag) return true;
@@ -52,7 +52,7 @@ Value joined(const Track& t, std::string_view name) {
     bool any = false;
     for (auto& [n, value] : t.tags) {
         if (n != name) continue;
-        out += (any ? ", " : "") + value;
+        (out += any ? ", " : "") += value;
         any = true;
     }
     return any ? yes(out) : kMissing;
@@ -64,8 +64,8 @@ Value first(const Track& t, std::initializer_list<const char*> names) {
 }
 
 Value information(const Track& t, std::string_view name) {
-    const std::string* s = t.information(name);
-    return s ? yes(*s) : kMissing;
+    const auto s = t.information(name);
+    return s ? yes(std::string(*s)) : kMissing;
 }
 
 std::string natural(int64_t bytes) {
@@ -134,7 +134,7 @@ Value trackField(const Track& t, std::string_view name) {
         return t.length > 0 ? yes(text) : kMissing;
     }
     if (name == "length_samples") {
-        const std::string* rate = t.information("samplerate");
+        const auto rate = t.information("samplerate");
         return rate && t.length > 0 ? yes(std::to_string(std::llround(t.length * double(toInteger(*rate))))) : kMissing;
     }
 

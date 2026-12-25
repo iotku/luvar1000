@@ -18,7 +18,7 @@
 
 namespace lv::ui {
 
-inline QString qt(const std::string& s) { return QString::fromUtf8(s.data(), qsizetype(s.size())); }
+inline QString qt(std::string_view s) { return QString::fromUtf8(s.data(), qsizetype(s.size())); }
 inline std::string std8(const QString& s) { return s.toUtf8().toStdString(); }
 
 class Controller : public QObject {
@@ -40,6 +40,8 @@ public:
     // Library
     library::Library& library() { return library_; }
     struct Scope { bool all = true; std::vector<std::string> folders, files; }; // all, or only these
+    void refreshLists();   // from the library
+    void giveBackMemory(); // that is free, to the system
     void rescan() { rescan(Scope{}); }
     void rescan(const Scope& scope);
     bool scanning() const { return scanning_ || nextScan_; }

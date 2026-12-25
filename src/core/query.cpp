@@ -201,7 +201,7 @@ bool test(const Node& n, const Track& t, int64_t now) {
         Value v = n.format->evaluate(t);
         if (v.truth) values.push_back(std::move(v.text));
     } else if (n.field == "*") {
-        for (auto& [name, value] : t.tags) values.push_back(value);
+        for (auto& [name, value] : t.tags) values.emplace_back(value);
     } else {
         values = t.values(n.field);
         if (values.empty()) if (Value v = trackField(t, n.field); v.truth) values.push_back(std::move(v.text));

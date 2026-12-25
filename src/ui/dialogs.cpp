@@ -47,7 +47,7 @@ QString joined(const core::Track& t, const std::string& name) {
 std::vector<Property> metadata(const std::vector<core::TrackRef>& tracks) {
     std::vector<std::string> names(std::begin(kCommon), std::end(kCommon));
     std::set<std::string> known(names.begin(), names.end());
-    for (auto& t : tracks) for (auto& [name, value] : t->tags) if (known.insert(name).second) names.push_back(name);
+    for (auto& t : tracks) for (auto& [name, value] : t->tags) if (known.insert(std::string(name)).second) names.emplace_back(name);
     std::vector<Property> out;
     for (auto& name : names) {
         const QString value = joined(*tracks[0], name);

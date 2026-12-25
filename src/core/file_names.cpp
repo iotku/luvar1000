@@ -8,8 +8,11 @@ namespace lv::core {
 
 std::string fileName(const TitleFormat& pattern, const Track& track, bool portable) {
     Track safe = track;
-    for (auto* fields : {&safe.tags, &safe.info})
-        for (auto& [name, value] : *fields) std::replace(value.begin(), value.end(), '/', '-');
+    for (auto* fields : {&safe.tags, &safe.info}) {
+        Fields::List all = *fields;
+        for (auto& [name, value] : all) std::replace(value.begin(), value.end(), '/', '-');
+        *fields = all;
+    }
     const std::string text = pattern(safe) + "/";
     std::string out;
     bool named = false;

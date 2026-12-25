@@ -31,7 +31,7 @@ target_compile_definitions(bridge PUBLIC APP_NAME="${APP_NAME}")
 target_link_libraries(bridge PUBLIC Threads::Threads)
 
 # Titles, searches and what the player knows about tracks. Needs only the standard library.
-add_library(core STATIC src/core/text.cpp src/core/track_fields.cpp src/core/titleformat.cpp src/core/query.cpp
+add_library(core STATIC src/core/text.cpp src/core/fields.cpp src/core/track_fields.cpp src/core/titleformat.cpp src/core/query.cpp
                         src/core/playlists.cpp src/core/playlist_files.cpp src/core/file_names.cpp)
 target_include_directories(core PUBLIC src)
 
@@ -153,10 +153,13 @@ if(AUDIO AND UI AND NOT SANITIZE_THREAD)
     set_tests_properties(ui.${t} PROPERTIES TIMEOUT 60 ENVIRONMENT
       "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")
   endforeach()
+  add_test(NAME ui.memory COMMAND ui-test memory 2000) # scans again and again: nothing may hold on to an old library
+  set_tests_properties(ui.memory PROPERTIES TIMEOUT 120 ENVIRONMENT
+    "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")
 endif()
 add_executable(core-test tests/core_test.cpp)
 target_link_libraries(core-test PRIVATE core)
-foreach(t text titleformat query playlists playback playlist_files file_names)
+foreach(t text titleformat query playlists playback playlist_files file_names fields)
   add_test(NAME core.${t} COMMAND core-test ${t})
   set_tests_properties(core.${t} PROPERTIES TIMEOUT 60)
 endforeach()

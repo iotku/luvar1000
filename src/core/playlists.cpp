@@ -9,6 +9,7 @@
 namespace lv::core {
 namespace {
 
+constexpr size_t kUndoEntries = 1000000; // in all steps of a playlist, 24 bytes each
 constexpr size_t kUndo = 100, kPlayed = 1000, kRemoved = 20;
 
 uint64_t mix(uint64_t x) { // splitmix64
@@ -114,7 +115,9 @@ bool Playlists::change(uint64_t list, std::vector<Item> items) {
     History& h = history_[list];
     h.redo.clear();
     h.undo.push_back(p->items);
-    if (h.undo.size() > kUndo) h.undo.erase(h.undo.begin());
+    size_t entries = 0;
+    for (auto& step : h.undo) entries += step.size();
+    while (h.undo.size() > kUndo || (entries > kUndoEntries && h.undo.size() > 1)) { entries -= h.undo.front().size(); h.undo.erase(h.undo.begin()); }
     replace(*p, std::move(items));
     return true;
 }
@@ -210,22 +213,35 @@ void Playlists::setQuery(uint64_t list, const std::string& query, bool keepSorte
     history_.erase(list);
 }
 
-void Playlists::refresh(const std::shared_ptr<const std::vector<Track>>& library, int64_t now) {
+void Playlists::refresh(const std::shared_ptr<const std::vector<Track>>& library, int64_t now, const std::vector<TrackRef*>& others) {
     std::unordered_map<std::string, size_t> known;
     for (size_t i = 0; i < library->size(); ++i) known.emplace(identity((*library)[i]), i);
     const auto ref = [&](size_t i) { return TrackRef(library, &(*library)[i]); };
     const auto same = [](const Track& a, const Track& b) {
         return a.tags == b.tags && a.info == b.info && a.length == b.length && a.size == b.size && a.modified == b.modified && a.added == b.added && a.end == b.end;
     };
+    std::unordered_map<const Track*, std::pair<TrackRef, bool>> renewed; // by what they were, and whether they differ
+    std::vector<TrackRef> held;                                          // keeps those keys from being used again
+    const auto renew = [&](TrackRef& track) {
+        if (!track) return false;
+        const auto [at, fresh] = renewed.try_emplace(track.get());
+        if (fresh) {
+            held.push_back(track);
+            const auto k = known.find(identity(*track));
+            if (k != known.end()) at->second = {ref(k->second), !same(*track, (*library)[k->second])};
+            else at->second = {track->added ? std::make_shared<const Track>(*track) : track, false}; // files outside the library are fine
+        }
+        track = at->second.first;
+        return at->second.second;
+    };
+    for (auto& [p, at] : removed_) for (auto& item : p.items) renew(item.track);
+    for (auto& [id, h] : history_) for (auto* steps : {&h.undo, &h.redo}) for (auto& items : *steps) for (auto& item : items) renew(item.track);
+    for (auto& q : queue_) renew(q.track);
+    for (auto* track : others) renew(*track);
     for (auto& p : lists_) {
         if (!p.automatic()) {
             bool changed = false;
-            for (auto& item : p.items) {
-                const auto k = known.find(identity(*item.track));
-                if (k == known.end()) continue; // files outside the library are fine
-                changed |= !same(*item.track, (*library)[k->second]);
-                item.track = ref(k->second);
-            }
+            for (auto& item : p.items) changed |= renew(item.track);
             if (changed) p.revision = nextRevision_++;
             continue;
         }

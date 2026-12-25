@@ -198,6 +198,7 @@ void AlbumList::show(Built built) {
     top_ = std::move(built.top);
     files_ = std::move(built.files);
     fill(tree_->invisibleRootItem(), top_);
+    c_->giveBackMemory();
     if (!c_->libraryLoaded()) tree_->topLevelItem(0)->setText(0, "Loading...");
     tree_->topLevelItem(0)->setExpanded(true);
     const std::function<void(QTreeWidgetItem*, const QString&)> restore = [&](QTreeWidgetItem* item, const QString& path) {

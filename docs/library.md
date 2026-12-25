@@ -8,6 +8,12 @@ or changed, on several threads. Results are stored every 200 files or 5 seconds,
 stopped, so the next one reads only the rest. If the player is closed during a scan, it goes on at the
 next start, even with *Autoscan* off. Searches run in memory on a snapshot that a scan does not disturb.
 
+The snapshot holds every track, so its size decides how much memory the player takes: about 1.5 KB for a
+track with 17 tags, or 90 MB in all with 50,000 of them. A track's tags are packed into one piece of
+memory (`core::Fields`), which a new snapshot shares with the old one where nothing changed. Whatever
+refers to a track refers to its whole snapshot, so after a scan everything that keeps tracks (playlists,
+their undo steps, the queue, the selection) must move to the new one; `Playlists::refresh()` does that.
+
 - Hidden files and folders are skipped. Links are followed, each folder once.
 - If a library folder is missing, empty or partly unreadable, none of its tracks are removed. It is
   probably a drive that is not connected.

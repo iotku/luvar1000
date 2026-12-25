@@ -1,6 +1,7 @@
 // Drives the real windows without a screen, playing into silence.
 #include "check.h"
 #include "ui/album_list.h"
+#include "ui/covers.h"
 #include "ui/dialogs.h"
 #include "ui/layout.h"
 #include "ui/main_window.h"
@@ -37,6 +38,9 @@
 #include <QTemporaryDir>
 
 #include <cmath>
+#include <filesystem>
+#include <thread>
+#include <fstream>
 
 using namespace lv;
 using namespace lv::ui;
@@ -1190,6 +1194,79 @@ int main(int argc, char** argv) {
             until([] { return false; }, 1500); // the album list
             std::printf("  scanned after %lld ms (reading from %lld), %zu tracks, %lld messages, longest hang %lld ms\n", done, first, c->library().tracks()->size(), (long long)c->messages().size(), worst);
             std::fflush(stdout);
+        }
+    }
+    else if (t == "memory") { // ui-test memory COUNT: what a library of that size takes
+        const int n = QString(argv[2]).toInt();
+        const auto now = [](const char* what) {
+            std::ifstream f("/proc/self/status");
+            long rss = 0, peak = 0;
+            for (std::string l; std::getline(f, l);) { if (l.rfind("RssAnon:", 0) == 0) rss = std::atol(l.c_str() + 8); if (l.rfind("VmHWM:", 0) == 0) peak = std::atol(l.c_str() + 6); }
+            std::printf("%-44s %5ld MB, highest %5ld MB\n", what, rss / 1024, peak / 1024);
+            std::fflush(stdout);
+        };
+        for (int i = 0; i < n; ++i) {
+            const std::string folder = "large/Some Artist " + std::to_string(i / 120) + "/2001 - An Album Title " + std::to_string(i / 12);
+            if (i % 12 == 0) CHECK(QDir(g_dir->path()).mkpath(qt(folder)));
+            CHECK(QFile(qt(path(folder + "/" + std::to_string(i % 12 + 1) + " - A Song With Some Title " + std::to_string(i) + ".flac"))).open(QIODevice::WriteOnly));
+        }
+        std::atomic<int> round{0};
+        const library::Reader reader = [&](const std::string& p) {
+            const std::string name = p.substr(p.rfind('/') + 1), a = p.substr(0, p.rfind('/'));
+            const int i = std::atoi(name.substr(name.rfind(' ') + 1).c_str());
+            const std::string artist = "Some Artist " + std::to_string(i / 120), album = "An Album Title " + std::to_string(i / 12);
+            core::Track t;
+            t.path = p;
+            t.length = 200;
+            t.tags = {{"artist", artist}, {"album artist", artist}, {"album", album}, {"title", "A Song With Some Title " + std::to_string(i)}, {"tracknumber", std::to_string(i % 12 + 1)}, {"totaltracks", "12"}, {"discnumber", "1"}, {"date", "2001-05-14"}, {"genre", "Alternative Rock"}, {"comment", "Exact Audio Copy, round " + std::to_string(round)},
+                      {"label", "Some Record Label"}, {"catalognumber", "ABC-12345"}, {"musicbrainz_trackid", "0a8f3c1e-56d8-4b44-9d5a-0c1e2f3a4b5c"}, {"musicbrainz_albumid", "1b8f3c1e-56d8-4b44-9d5a-0c1e2f3a4b5c"}, {"musicbrainz_artistid", "2c8f3c1e-56d8-4b44-9d5a-0c1e2f3a4b5c"}, {"encoder", "reference libFLAC 1.3.2 20170101"}, {"isrc", "USABC0112345"}};
+            t.info = {{"codec", "FLAC"}, {"encoding", "lossless"}, {"bitrate", std::to_string(900 + i % 100)}, {"samplerate", "44100"}, {"channels", "2"}, {"bitspersample", "16"}, {"replaygain_track_gain", "-7.25 dB"}, {"replaygain_track_peak", "0.988312"}, {"replaygain_album_gain", "-7.90 dB"}, {"replaygain_album_peak", "1.000000"}};
+            return std::vector{t};
+        };
+        { auto c = open(); } // sets up memory as the program does
+        now("empty");
+        if (argc > 3) { // and a folder: real files, read again and again
+            std::vector<std::string> files;
+            for (auto& e : std::filesystem::recursive_directory_iterator(argv[3])) if (library::isAudioFile(e.path().string())) files.push_back(e.path().string());
+            for (int again = 1; again <= 5; ++again) {
+                std::atomic<size_t> next{0};
+                std::vector<std::thread> threads;
+                for (int i = 0; i < 8; ++i) threads.emplace_back([&] { for (size_t k; (k = next++) < files.size() * 5;) { library::readTracks(files[k % files.size()]); if (k % 5 == 0) findArtwork(library::readTracks(files[k % files.size()])[0]); } });
+                for (auto& t : threads) t.join();
+                now(("real files read, " + std::to_string(again)).c_str());
+            }
+            { auto c = open(); c->giveBackMemory(); }
+            now("free memory given back");
+            return 0;
+        }
+        auto c = open();
+        MainWindow w(c.get());
+        w.show();
+        QApplication::processEvents();
+        now("program started");
+        c->library().addFolder(path("large"));
+        c->library().scan(reader);
+        now("library scanned");
+        const auto settle = [&] { emit c->libraryChanged(); until([] { return false; }, 1500); };
+        settle();
+        now("album list filled");
+        albums(w)->tree()->selectAll();
+        albums(w)->sendToCurrent();
+        until([] { return false; }, 500);
+        now("all in a playlist");
+        for (round = 1; round <= 8; ++round) { // every tenth file changes, as after tagging
+            for (int i = 0; i < n; i += 10) {
+                const std::string folder = "large/Some Artist " + std::to_string(i / 120) + "/2001 - An Album Title " + std::to_string(i / 12);
+                std::filesystem::last_write_time(path(folder + "/" + std::to_string(i % 12 + 1) + " - A Song With Some Title " + std::to_string(i) + ".flac"), std::filesystem::file_time_type::clock::now() + std::chrono::seconds(round * 10));
+            }
+            c->lists().erase(c->active(), {0}); // can be undone
+            const std::weak_ptr<const std::vector<core::Track>> old = c->library().tracks();
+            c->library().scan(reader);
+            c->refreshLists();
+            c->edited();
+            settle();
+            CHECK(old.expired()); // nothing holds on to it
+            now(("scan again, " + std::to_string(round)).c_str());
         }
     }
     else if (t == "speed") { // ui-test speed COUNT

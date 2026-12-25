@@ -17,7 +17,8 @@ core::Track wholeFile(const std::string& path, std::string* sheet) {
     t.length = i.length;
     struct stat s{};
     if (stat(path.c_str(), &s) == 0) { t.size = int64_t(s.st_size); t.modified = int64_t(s.st_mtime); }
-    const auto info = [&](const char* name, const std::string& value) { if (!value.empty() && value != "0") t.info.emplace_back(name, value); };
+    core::Fields::List about;
+    const auto info = [&](const char* name, const std::string& value) { if (!value.empty() && value != "0") about.emplace_back(name, value); };
     std::string codec = i.codec;
     for (char& c : codec) c = char(toupper(uint8_t(c)));
     if (codec.rfind("PCM_", 0) == 0) codec = "PCM";
@@ -29,14 +30,18 @@ core::Track wholeFile(const std::string& path, std::string* sheet) {
     info("encoding", i.format.bits || codec == "PCM" || codec == "DSD" ? "lossless" : "lossy");
     if (i.length > 0 && t.size > 0) info("bitrate", std::to_string(std::llround(double(t.size) * 8 / i.length / 1000)));
 
+    t.info = about;
+
     // TagLib keeps several values of a field apart; FFmpeg knows more formats.
-    if (auto tags = readTags(path); tags && !tags->empty()) t.tags = std::move(*tags);
-    else t.tags = i.tags;
-    std::erase_if(t.tags, [&](auto& tag) {
+    core::Fields::List tags;
+    if (auto found = readTags(path); found && !found->empty()) tags = std::move(*found);
+    else tags = i.tags;
+    std::erase_if(tags, [&](auto& tag) {
         if (tag.first != "cuesheet") return false;
         if (sheet) *sheet = tag.second;
         return true;
     });
+    t.tags = tags;
     return t;
 }
 
@@ -48,12 +53,14 @@ bool cut(core::Track& t, const audio::Track& part) {
     else if (part.end > 0) t.length = part.end - part.start;
     if (t.length <= 0) return false;
     // What the file says of itself as one track does not hold for its parts.
-    std::erase_if(t.tags, [&](auto& tag) {
+    core::Fields::List tags = t.tags;
+    std::erase_if(tags, [&](auto& tag) {
         for (const char* n : {"title", "tracknumber", "replaygain_track_gain", "replaygain_track_peak"}) if (tag.first == n) return true;
         for (auto& ours : part.tags) if (ours.first == tag.first) return true;
         return false;
     });
-    t.tags.insert(t.tags.end(), part.tags.begin(), part.tags.end());
+    tags.insert(tags.end(), part.tags.begin(), part.tags.end());
+    t.tags = tags;
     return true;
 }
 

@@ -112,6 +112,12 @@ bypasses the desktop volume.
 - [ ] After quitting and starting again, playlists and window size are as before
 - [ ] Editing tags in Properties (on a copy)
 
+## Memory
+
+- [ ] With your whole library: memory in the system monitor after the start, after a rescan, and after an
+      evening of listening. Around 100 to 200 MB is expected, and it should not keep growing. Wine's own
+      processes, if components are installed, are listed separately
+
 ## Network shares
 
 - [x] Files from the NAS can be added and play (2026-12-24)

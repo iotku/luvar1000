@@ -105,6 +105,7 @@ void TrackModel::arrange() {
     rows_.clear();
     rowOf_.clear();
     if ((pattern_.isEmpty() && !coverRows_) || items_.empty()) { known_.clear(); return; }
+    if (titles_.size() > 2 * items_.size() + 1000) { known_.clear(); titles_.clear(); } // mostly of tracks that are gone
     // Titles are worked out once for each track, as a long playlist would otherwise be slow to edit.
     std::unordered_map<const core::Track*, uint32_t> known;
     known.reserve(items_.size());

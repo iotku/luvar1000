@@ -21,7 +21,7 @@ void copyTags(const core::Track& track, const std::string& file, bool changed, s
     for (auto& [name, value] : track.tags) {
         if (name == "encoder" || name == "cuesheet") continue;             // about the old file
         if (changed && name.rfind("replaygain_", 0) == 0) continue;        // no longer true
-        tags[name].push_back(value);
+        tags[std::string(name)].emplace_back(value);
     }
     if (tags.empty()) return;
     try { library::writeTags(file, tags, true); return; }

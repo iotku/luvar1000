@@ -13,6 +13,7 @@
 #include <set>
 #include <unistd.h>
 
+using namespace std::string_literals;
 using namespace lv::core;
 
 static bool g_failed = false;
@@ -233,6 +234,28 @@ static void playlists() {
     CHECK(titles(p, b) == "abec"); // kept in place, new ones after
     p.setQuery(b, "", false);
     CHECK(p.insert(b, 0, letters("x")) && titles(p, b) == "xabec");
+
+    // Nothing holds on to a library that was replaced
+    {
+        Playlists q(1);
+        const auto l = q.create("L"), gone = q.create("G");
+        auto old = std::make_shared<std::vector<Track>>();
+        for (const char* t : {"a", "b", "c"}) { old->push_back(*track(t)); old->back().added = 5; }
+        const std::weak_ptr<std::vector<Track>> watched = old;
+        const auto from = [&](size_t i) { return TrackRef(old, &(*old)[i]); };
+        q.insert(l, 0, {from(0), from(1), from(2)});
+        q.insert(gone, 0, {from(1)});
+        q.remove(gone);
+        CHECK(q.enqueue(l, 1) && q.erase(l, {0, 2}));
+        TrackRef kept = from(2), none;
+        auto now = std::make_shared<std::vector<Track>>(old->begin(), old->begin() + 2);
+        (*now)[1].tags.emplace_back("genre", "g");
+        q.refresh(now, 0, {&kept, &none});
+        old.reset();
+        CHECK(watched.expired() && name(kept) == "c" && !none && q.queue()[0].track->has("genre"));
+        CHECK(q.undo(l) && titles(q, l) == "abc" && q.find(l)->items[1].track.get() == &(*now)[1] && q.find(l)->items[2].track == kept);
+        CHECK(q.restore() == gone && q.find(gone)->items[0].track->has("genre"));
+    }
 }
 
 static void playback() {
@@ -351,6 +374,23 @@ static void playlistFiles() {
     fs::remove_all(d);
 }
 
+static void fields() {
+    const Fields::List all = {{"artist", "A"}, {"artist", ""}, {"", "no name"}, {"my own", "x"}, {"\x80 raw", "\xFF"}, {"\x01", "1"}, {"title", "Caf\u00e9"}};
+    const Fields f = all;
+    CHECK(f.list() == all && Fields::unpack(f.pack()) == f && Fields::unpack(f.pack()).list() == all);
+    CHECK(f.pack().substr(0, 9) == std::string("artist\0A\0", 9)); // as databases made before have it
+    CHECK(Fields().empty() && Fields().list().empty() && Fields(Fields::List{}).empty() && Fields::unpack("").empty() && Fields() == Fields::unpack("cut off"));
+    CHECK(Fields({{"a\0b"s, "c\0d"s}}).list() == (Fields::List{{"a", "c"}}));
+    CHECK(Fields::unpack("a\0b\0c"s).list() == (Fields::List{{"a", "b"}}));
+    Fields copy = f, other;
+    copy.emplace_back("genre", "g");
+    CHECK(f.list() == all && copy.list().size() == all.size() + 1 && copy != f);
+    other = copy;
+    copy = std::move(other);
+    copy = *&copy;
+    CHECK(copy.list().back().second == "g" && other.empty());
+}
+
 static void fileNames() {
     Track t;
     t.path = "/m/x.flac";
@@ -377,6 +417,7 @@ int main(int argc, char** argv) {
     else if (t == "playback") playback();
     else if (t == "playlist_files") playlistFiles();
     else if (t == "file_names") fileNames();
+    else if (t == "fields") fields();
     else return 2;
     return g_failed;
 }

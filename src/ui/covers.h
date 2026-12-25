@@ -28,7 +28,7 @@ signals:
 private:
     struct Wanted { QString key; core::TrackRef track; int size; };
     void next();
-    QCache<QString, QPixmap> cache_{200000}; // kilobytes
+    QCache<QString, QPixmap> cache_{40000}; // kilobytes
     std::vector<Wanted> wanted_;
     QString loading_; // its key
     QThreadPool pool_; // last, so that it finishes before the rest goes

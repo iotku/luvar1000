@@ -43,8 +43,8 @@ std::vector<Playlist> PlaylistStore::load() {
             t.size = items.integer(6);
             t.modified = items.integer(7);
             t.added = items.integer(8);
-            t.tags = unpack(items.text(9));
-            t.info = unpack(items.text(10));
+            t.tags = core::Fields::unpack(items.text(9));
+            t.info = core::Fields::unpack(items.text(10));
             t.sheet = items.text(11);
             p.items.push_back({uint64_t(items.integer(0)), std::make_shared<const Track>(std::move(t))});
         }
@@ -74,7 +74,7 @@ void PlaylistStore::save(const std::vector<Playlist>& lists) {
         int64_t at = 0;
         for (const Item& i : p.items) {
             const Track& x = *i.track;
-            item.run(id, at++, int64_t(i.id), x.path, int64_t(x.subsong), x.start, x.end, x.length, x.size, x.modified, x.added, pack(x.tags), pack(x.info), x.sheet);
+            item.run(id, at++, int64_t(i.id), x.path, int64_t(x.subsong), x.start, x.end, x.length, x.size, x.modified, x.added, x.tags.pack(), x.info.pack(), x.sheet);
         }
     }
     t.commit();

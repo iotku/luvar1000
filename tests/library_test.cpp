@@ -241,7 +241,7 @@ int main() {
         l2.scan([&](const std::string& path) {
             auto out = fake(path);
             if (path.ends_with(".cue")) for (auto& t : out) { t.sheet = path; t.path = m + "/in/sheet/s.flac"; }
-            for (auto& t : out) t.tags = {{"title", t.tags[0].second}, {"artist", "A"}};
+            for (auto& t : out) t.tags = {{"title", t.values("title")[0]}, {"artist", "A"}};
             return out;
         });
         const auto all = l2.tracks();

@@ -4,6 +4,7 @@
 #include "audio/cue.h"
 #include "library/tag_file.h"
 
+#include <malloc.h>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QElapsedTimer>
@@ -27,6 +28,9 @@ using core::Value;
 
 Controller::Controller(const std::string& libraryPath, const std::string& playlistsPath, QSettings* settings)
     : settings_(settings), library_(libraryPath, false), store_(playlistsPath), componentStore_((fs::path(libraryPath).parent_path() / "components").string()), run_(std::to_string(QDateTime::currentMSecsSinceEpoch())) {
+#ifdef __GLIBC__
+    mallopt(M_ARENA_MAX, 4); // each thread would get its own store of memory, most of it unused
+#endif
     lists_.load(store_.load());
     if (lists_.all().empty()) lists_.create("Default");
     active_ = settings_->value("playlist").toULongLong();
@@ -247,12 +251,26 @@ void Controller::loadLibrary() {
         QMetaObject::invokeMethod(this, [this, problem] {
             if (!problem.isEmpty()) report("Cannot read the library: " + problem);
             loaded_ = true;
-            if (problem.isEmpty()) lists_.refresh(library_.tracks(), int64_t(time(nullptr)));
+            if (problem.isEmpty()) refreshLists();
             emit libraryGrew();
             emit listsChanged();
             if (nextScan_) scan(*std::exchange(nextScan_, {}));
         });
     });
+}
+
+void Controller::refreshLists() {
+    std::vector<TrackRef*> ours{&track_, &choice_.track};
+    if (pending_) ours.push_back(&pending_->first);
+    for (auto& t : selection_) ours.push_back(&t);
+    lists_.refresh(library_.tracks(), int64_t(time(nullptr)), ours);
+    giveBackMemory();
+}
+
+void Controller::giveBackMemory() {
+#ifdef __GLIBC__
+    later([] { malloc_trim(0); }); // otherwise what a scan took stays with the program
+#endif
 }
 
 void Controller::watchFolders() {
@@ -338,10 +356,11 @@ void Controller::scan(const Scope& scope) {
             if (r.errors.size() > kShown) report(QString("Skipped %1 more files").arg(r.errors.size() - kShown));
             emit scanProgress(0, 0);
             if (r.added || r.updated || r.removed) {
-                lists_.refresh(library_.tracks(), int64_t(time(nullptr)));
+                refreshLists();
                 emit libraryChanged();
                 edited();
             }
+            giveBackMemory();
             if (nextScan_) scan(*std::exchange(nextScan_, {}));
         });
     });

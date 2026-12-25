@@ -257,10 +257,13 @@ std::vector<core::Track> Decoders::read(const std::string& path) {
         t.subsong = i;
         t.length = info.length;
         if (there) { t.size = int64_t(s.st_size); t.modified = int64_t(s.st_mtime); }
+        core::Fields::List about, tags;
         for (auto& [name, value] : info.tech)
             for (const char* known : {"codec", "codec_profile", "bitrate", "samplerate", "channels", "bitspersample", "encoding"})
-                if (core::lower(name) == known && !value.empty()) t.info.emplace_back(known, value);
-        for (auto& [name, value] : info.tags) t.tags.emplace_back(core::lower(name), value);
+                if (core::lower(name) == known && !value.empty()) about.emplace_back(known, value);
+        for (auto& [name, value] : info.tags) tags.emplace_back(core::lower(name), value);
+        t.info = about;
+        t.tags = tags;
         out.push_back(std::move(t));
     }
     return out;

@@ -52,7 +52,8 @@ public:
     // An empty query makes it an ordinary playlist again, keeping its contents. Throws QueryError.
     void setQuery(uint64_t list, const std::string& query, bool keepSorted);
     // Updates tracks from the library, and the contents of autoplaylists.
-    void refresh(const std::shared_ptr<const std::vector<Track>>& library, int64_t now);
+    // others: tracks kept elsewhere. No entry holds on to the library as it was, which would keep all of it in memory.
+    void refresh(const std::shared_ptr<const std::vector<Track>>& library, int64_t now, const std::vector<TrackRef*>& others = {});
 
     void update(const std::vector<Track>& tracks); // the same tracks, read again
     // Entries that were added before their files were read become what is in those: one track or several, or

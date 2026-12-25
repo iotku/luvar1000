@@ -363,7 +363,7 @@ const std::unordered_map<std::string, Function>& functions() {
         }}},
         {"meta_num", {1, 1, F { const auto n = meta(c, a).size(); return result((long long)n, n > 0); }}},
         {"meta_test", {1, many, F { for (auto& n : a) if (!c.track.has(lower(run(n, c).text))) return truth(false); return {"1", true}; }}},
-        {"info", {1, 1, F { const std::string* s = c.track.information(lower(text(c, a, 0))); return s ? Value{*s, true} : Value{}; }}},
+        {"info", {1, 1, F { const auto s = c.track.information(lower(text(c, a, 0))); return s ? Value{std::string(*s), true} : Value{}; }}},
 
         // Variables
         {"put", {2, 2, F { Value v = run(a[1], c); c.variables[text(c, a, 0)] = v.text; return v; }}},
