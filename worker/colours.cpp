@@ -60,6 +60,9 @@ void useColours(const lv::bridge::Colours& colours) {
     }
     if (!which.empty()) SetSysColors(int(which.size()), which.data(), what.data()); // the style has brought its own
     used = {GetSysColor(COLOR_WINDOW), GetSysColor(COLOR_WINDOWTEXT)};
+    // Wine's lists and trees go by a copy of the colours, which only such a window brings up to date. There may be none yet
+    static const HWND tree = CreateWindowExW(0, WC_TREEVIEWW, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr); // never shown
+    SendMessageW(tree, WM_SYSCOLORCHANGE, 0, 0);
     EnumThreadWindows(GetCurrentThreadId(), [](HWND top, LPARAM before) -> BOOL {
         const auto tell = [](HWND w, LPARAM before) -> BOOL {
             SendMessageW(w, WM_THEMECHANGED, 0, 0);

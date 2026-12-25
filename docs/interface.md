@@ -159,7 +159,7 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
   plays the file, and the console says so once for each kind of file.
 - *Preferences > Media Library > Library viewers* lists the libraries that components show, such as a browser for
   a music server, and *Activate* opens one. They are in the *Library* menu, too. Each opens in a
-  window of its own, in the light colours of Windows. What is chosen there goes into ordinary playlists. The
+  window of its own, in the colours of the player. What is chosen there goes into ordinary playlists. The
   component finds the track, and the built-in decoder plays it from the server, so DSPs, ReplayGain
   and seeking work as usual. If the component's settings change, its open library opens anew.
 - Such tracks are not files: converting, moving and editing tags are not available for them. Pictures

@@ -198,12 +198,33 @@ static void mirroring(const WorkerOptions& opt, const std::string& dll) {
     const auto colour = [&](uint32_t x, uint32_t y) { std::lock_guard lock(mutex); return shown[size_t(y) * width + x] & 0xFFFFFF; };
     w.showPage(dll, uint32_t(pages.size()) - 1, 300, 200);
     CHECK(wait([&] { return width >= 300 && height >= 200 && width != 400; }));
-    for (const bool dark : {true, false, true, false}) {
+    const auto use = [](bool dark) {
         const uint32_t list = dark ? 0x181818 : 0xFFFFF0, face = dark ? 0x202020 : 0xF0F0E0, text = dark ? 0xE0E0E0 : 0x101010;
         setColours({dark, {{5, list}, {8, text}, {15, face}, {18, text}, {20, face}, {22, face}, {16, text}, {21, text}, {17, text}}});
+        return std::pair{list, face};
+    };
+    for (const bool dark : {true, false, true, false}) {
+        const auto [list, face] = use(dark);
         CHECK(wait([&] { return (shown[size_t(150) * width + 100] & 0xFFFFFF) == list; }));
         settled();
         CHECK((colour(100, 3) == face) == dark); // the head of the list is a picture unless it is dark
+    }
+    { // A list that is made only after the colours have changed
+        std::vector<uint32_t> late;
+        uint32_t across = 0;
+        PageCallbacks its;
+        its.picture = [&](PagePicture p) {
+            std::lock_guard lock(mutex);
+            if (p.w == p.width && p.h == p.height) { late.assign(size_t(p.w) * p.h, 0); across = p.w; }
+            for (uint32_t y = 0; y < p.h && late.size() == size_t(p.width) * p.height; ++y) std::memcpy(&late[size_t(p.y + y) * p.width + p.x], p.pixels.data() + size_t(y) * p.w * 4, size_t(p.w) * 4);
+            changed.notify_all();
+        };
+        WorkerClient other(opt, {}, {}, its);
+        other.listSettings(dll);
+        const uint32_t list = use(true).first;
+        other.showPage(dll, uint32_t(pages.size()) - 1, 300, 200);
+        CHECK(wait([&] { return across && (late[size_t(150) * across + 100] & 0xFFFFFF) == list; }));
+        use(false);
     }
     // Other pages, and back: what was typed is still there
     w.showPage(dll, 0, 200, 100);

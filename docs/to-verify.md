@@ -118,6 +118,7 @@ bypasses the desktop volume.
 - [ ] The icon in the notification area: a click hides the window and brings it back, a middle click pauses, its menu works
 - [ ] Preferences > Display > Default User Interface > Background and Notifications: with "Close hides" music plays on, and
       File > Exit ends it. With "Show only when hidden" the icon comes and goes with the window. An own icon is shown
+- [ ] Library > Navidrome opens in dark colours with a dark theme, and changes with the theme while it is open
 - [ ] The same page: messages on song change, with the cover, and on pause and volume. Also in the Flatpak
 - [ ] Stations and Navidrome over https:// still play, now that certificates are checked. If one is refused, the console says why, and
       Preferences > Networking can turn the check off. Also in the Flatpak
