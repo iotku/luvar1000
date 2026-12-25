@@ -193,21 +193,25 @@ static void decoders() {
     CHECK(!two[0].listens && two[1].listens);
     two[0].extensions = {"else"};
     auto shared = std::make_unique<Decoders>(two, start);
-    CHECK(shared->host(two[1].component) == started[0] && shared->artwork("fake://shelf/Artist/1.mp3").size() == 9);
+    const auto isHost = [&](const Decoders& d, bool newest = false) { // in two steps: host() may add to started
+        const auto host = d.host(two[1].component);
+        return !started.empty() && host == (newest ? started.back() : started.front());
+    };
+    CHECK(isHost(*shared) && shared->artwork("fake://shelf/Artist/1.mp3").size() == 9);
     CHECK(shared->read(file("song.fake", "12345")).size() == 3 && started.size() == 1);
     auto next = std::make_unique<Decoders>(two, start, shared.get());
     shared.reset();
-    CHECK(next->read(file("song.fake", "12345")).size() == 3 && next->host(two[1].component) == started[0] && started.size() == 1);
+    CHECK(next->read(file("song.fake", "12345")).size() == 3 && isHost(*next) && started.size() == 1);
     CHECK_THROWS(next->host(two[0].component), audio::Error);
     next->renew(two[0].component.path);
-    CHECK(next->host(two[1].component) == started[0]);
+    CHECK(isHost(*next));
     next->renew(two[1].component.path);
-    CHECK(next->host(two[1].component) == started.back() && started.size() == 2);
+    CHECK(isHost(*next, true) && started.size() == 2);
     CHECK(next->read(file("song.fake", "12345")).size() == 3 && started.size() == 2);
     started[0].reset(); // nothing else holds on to the old one
     const auto gone = started.back()->pid();
     started.back()->kill(); // after a crash there is a new one for both
-    CHECK(next->read(file("song.fake", "12345")).size() == 3 && started.size() >= 3 && next->host(two[1].component) == started.back() && started.back()->pid() != gone);
+    CHECK(next->read(file("song.fake", "12345")).size() == 3 && started.size() >= 3 && isHost(*next, true) && started.back()->pid() != gone);
     const auto count = started.size();
     started.clear();
     next = std::make_unique<Decoders>(two, start); // none is started without need
