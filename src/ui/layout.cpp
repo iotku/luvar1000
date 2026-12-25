@@ -142,6 +142,14 @@ const std::vector<Preset>& presets() {
     return all;
 }
 
+bool sameLayout(QJsonObject a, QJsonObject b) {
+    for (auto* key : {"sizes", "current"}) { a.remove(key); b.remove(key); }
+    const QJsonArray in = a["children"].toArray(), other = b["children"].toArray();
+    a.remove("children");
+    b.remove("children");
+    return a == b && std::equal(in.begin(), in.end(), other.begin(), other.end(), [](const QJsonValue& x, const QJsonValue& y) { return sameLayout(x.toObject(), y.toObject()); });
+}
+
 QByteArray writeLayout(const QJsonObject& root) { return QJsonDocument(QJsonObject{{"version", 1}, {"layout", root}}).toJson(); }
 QJsonObject readLayout(const QByteArray& text) {
     const QJsonObject o = QJsonDocument::fromJson(text).object();

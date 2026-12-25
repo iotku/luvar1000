@@ -275,15 +275,31 @@ QuickSetup::QuickSetup(Controller* c, LayoutView* view, QWidget* parent) : QDial
     all->addLayout(row);
     all->addWidget(buttons);
     resize(600, 330);
+    // What there is now is chosen, and stays until something else is. Without a choice, a list would take its first entry
+    // as soon as it has the focus. Coming back to it brings back its sizes, too
     const QJsonObject old = view->layout();
-    connect(layouts, &QListWidget::currentRowChanged, view, [view](int i) { if (i >= 0) view->setLayout(presets()[size_t(i)].layout); });
+    const std::vector<Column> columns = loadColumns(c->settings());
+    const QString group = c->settings().value("playlist_group").toString();
+    const auto choose = [](QListWidget* list, int which, const char* own) {
+        if (which == list->count()) list->addItem(own);
+        list->setCurrentRow(which);
+        return which;
+    };
+    const int layout = choose(layouts, int(std::find_if(presets().begin(), presets().end(), [&](auto& p) { return sameLayout(p.layout, old); }) - presets().begin()), "Your current layout");
+    const int style = choose(styles, int(std::find_if(playlistStyles().begin(), playlistStyles().end(), [&](auto& s) {
+        return s.group == group && std::equal(s.columns.begin(), s.columns.end(), columns.begin(), columns.end(), [](auto& a, auto& b) { return a.title == b.title && a.format == b.format; });
+    }) - playlistStyles().begin()), "Your current playlist layout");
+    connect(layouts, &QListWidget::currentRowChanged, view, [=](int i) { if (i >= 0) view->setLayout(i == layout ? old : presets()[size_t(i)].layout); });
     connect(colours, &QListWidget::currentRowChanged, this, [names](int i) { applyColours(names.value(i)); });
-    connect(styles, &QListWidget::currentRowChanged, c, [c](int i) { if (i >= 0) setPlaylistStyle(c, playlistStyles()[size_t(i)].columns, playlistStyles()[size_t(i)].group); });
+    connect(styles, &QListWidget::currentRowChanged, c, [=](int i) {
+        if (i == style) setPlaylistStyle(c, columns, group);
+        else if (i >= 0) setPlaylistStyle(c, playlistStyles()[size_t(i)].columns, playlistStyles()[size_t(i)].group);
+    });
     connect(buttons, &QDialogButtonBox::accepted, this, [this, c, colours, names] { c->settings().setValue("colours", names.value(colours->currentRow())); accept(); });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(this, &QDialog::rejected, view, [view, old, before, layouts, styles, c, columns = loadColumns(c->settings()), group = c->settings().value("playlist_group").toString()] {
-        if (styles->currentRow() >= 0) setPlaylistStyle(c, columns, group);
-        if (layouts->currentRow() >= 0) view->setLayout(old);
+    connect(this, &QDialog::rejected, view, [=] {
+        if (styles->currentRow() != style) setPlaylistStyle(c, columns, group);
+        if (layouts->currentRow() != layout) view->setLayout(old);
         applyColours(before);
     });
 }

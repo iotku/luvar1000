@@ -591,6 +591,29 @@ static void media() {
         CHECK(devices->columnWidth(0) >= devices->fontMetrics().horizontalAdvance(devices->topLevelItem(i)->text(0)));
 }
 
+static void discs() { // " CD1" only if there are more
+    auto c = open();
+    const auto shown = [&](std::vector<std::pair<std::string, std::string>> tags) {
+        core::Track t;
+        t.path = "/x.flac";
+        t.tags = {{"artist", "A"}, {"album", "B"}};
+        for (auto& [name, value] : tags) t.tags.emplace_back(name, value);
+        return core::TitleFormat(std8(loadColumns(c->settings())[1].format))(t);
+    };
+    const auto all = [&] {
+        CHECK(shown({}) == "A - [B]" && shown({{"discnumber", "1"}}) == "A - [B]" && shown({{"discnumber", "1"}, {"totaldiscs", "1"}}) == "A - [B]");
+        CHECK(shown({{"discnumber", "1"}, {"totaldiscs", "2"}}) == "A - [B CD1]" && shown({{"discnumber", "2"}}) == "A - [B CD2]" && shown({{"discnumber", "1/3"}}) == "A - [B CD1]");
+    };
+    all();
+    auto columns = defaultColumns(); // saved by an earlier version
+    columns[1].format = "[%album artist% - ]['['%album%[ CD%discnumber%]']']";
+    saveColumns(c->settings(), columns);
+    all();
+    columns[1].format = "%album%[ CD%discnumber%]"; // the user's own stays
+    saveColumns(c->settings(), columns);
+    CHECK(shown({{"discnumber", "1"}}) == "B CD1");
+}
+
 static void groups() {
     auto c = open();
     MainWindow w(c.get());
@@ -1389,9 +1412,20 @@ static void layout() {
         CHECK(click() == 1);
 
         // Quick setup: cancelling brings everything back
+        const QJsonObject asItWas = l->layout();
         auto* q = new QuickSetup(c.get(), l, &w);
         q->show();
         const QString before = now();
+        // Until something is chosen, all stays as it is, also as the lists get the focus
+        const auto untouched = [&](int layout, int style) {
+            auto *layouts = q->findChild<QListWidget*>("layouts"), *styles = q->findChild<QListWidget*>("styles");
+            const auto all = l->layout();
+            q->activateWindow();
+            for (auto* list : {styles, q->findChild<QListWidget*>("colours"), layouts}) { list->setFocus(); QFocusEvent e(QEvent::FocusIn, Qt::TabFocusReason); QApplication::sendEvent(list, &e); QApplication::processEvents(); }
+            CHECK(layouts->currentRow() == layout && styles->currentRow() == style && l->layout() == all);
+        };
+        const int own = int(presets().size());
+        untouched(0, 1);
         for (int i = 0; i < int(presets().size()); ++i) {
             q->findChild<QListWidget*>("layouts")->setCurrentRow(i);
             QApplication::processEvents();
@@ -1401,6 +1435,35 @@ static void layout() {
         CHECK(QApplication::palette().color(QPalette::Base) == QColor("#181818"));
         q->reject();
         CHECK(now() == before && QApplication::palette().color(QPalette::Base) != QColor("#181818"));
+        // One of those on offer is found again, and keeps its sizes
+        q = new QuickSetup(c.get(), l, &w);
+        q->show();
+        q->findChild<QListWidget*>("layouts")->setCurrentRow(3);
+        q->findChild<QListWidget*>("styles")->setCurrentRow(2);
+        q->accept();
+        l->findChild<QSplitter*>()->setSizes({500, 600});
+        QApplication::processEvents();
+        q = new QuickSetup(c.get(), l, &w);
+        q->show();
+        untouched(3, 2);
+        CHECK(q->findChild<QListWidget*>("layouts")->count() == own);
+        const auto sizes = l->findChild<QSplitter*>()->sizes();
+        q->findChild<QListWidget*>("layouts")->setCurrentRow(0);
+        q->findChild<QListWidget*>("layouts")->setCurrentRow(3);
+        QApplication::processEvents();
+        CHECK(std::abs(l->findChild<QSplitter*>()->sizes()[0] - sizes[0]) < 5);
+        q->accept();
+        l->replace({0}, "artwork"); // now it is none of them
+        QApplication::processEvents();
+        setPlaylistStyle(c.get(), defaultColumns(), "%album%");
+        q = new QuickSetup(c.get(), l, &w);
+        q->show();
+        untouched(own, int(playlistStyles().size()));
+        CHECK(q->findChild<QListWidget*>("layouts")->currentItem()->text() == "Your current layout");
+        q->accept();
+        setPlaylistStyle(c.get(), defaultColumns(), "");
+        l->setLayout(readLayout(writeLayout(asItWas)));
+        QApplication::processEvents();
 
         l->findChild<QSplitter*>()->setSizes({400, 700});
         QApplication::processEvents();
@@ -1504,7 +1567,7 @@ int main(int argc, char** argv) {
     else if (t == "library") media();
     else if (t == "layout") layout();
     else if (t == "panels") panels();
-    else if (t == "groups") groups();
+    else if (t == "groups") { discs(); groups(); }
     else if (t == "components") componentPages();
     else if (t == "files") { files(); quitWhileMoving(); }
     else if (t == "shortcuts") shortcuts();

@@ -102,6 +102,8 @@ bypasses the desktop volume.
       the status bar says "bit-perfect" at full volume
 - [ ] The volume follows the slider while dragging it, without crackling, through PipeWire and with `hw:`
 - [ ] Seeking and pausing while playing
+- [ ] View > Layout > Quick setup opens with your present layout selected and changes nothing by itself
+- [ ] Tracks added from Navidrome: no "CD1" after the album unless there are several discs
 - [ ] View > Layout: Quick setup, then layout editing mode; right-click to replace, add and remove things
 - [ ] Artwork shows for files with embedded pictures and for folders with cover.jpg
 - [ ] Right-click the playlist's column headers: "Group by album" and "Album cover" on your own albums.

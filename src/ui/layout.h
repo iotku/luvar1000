@@ -19,6 +19,7 @@ class AlbumList;
 
 struct Preset { QString name; QJsonObject layout; };
 const std::vector<Preset>& presets(); // the first is the default
+bool sameLayout(QJsonObject a, QJsonObject b); // but for sizes, and which tab is shown
 
 class LayoutView : public QWidget {
     Q_OBJECT

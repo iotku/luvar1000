@@ -20,6 +20,8 @@ struct Column { QString title, format; int width; bool right = false; };
 std::vector<Column> loadColumns(QSettings& settings);
 void saveColumns(QSettings& settings, const std::vector<Column>& columns);
 const std::vector<Column>& defaultColumns();
+// Which disc of the album, as " CD2". Many files with only one say that they are on disc 1, which is not worth a word
+#define LV_DISC "$if($or($greater(%discnumber%,1),$greater(%totaldiscs%,1)), CD%discnumber%)"
 constexpr char kCover[] = "%album_cover%"; // as a column's whole pattern: the cover of each album, beside its tracks
 constexpr char kAlbumHeader[] = "[%album artist% - ]['['%date%']' ]%album%[ '('%codec%[ / %codec_profile%]')']";
 // Columns and grouping together, as offered by the quick setup

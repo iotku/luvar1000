@@ -39,7 +39,7 @@ namespace lv::ui {
 
 namespace {
 constexpr const char* kOrders[] = {"Default", "Repeat (playlist)", "Repeat (track)", "Random", "Shuffle (tracks)", "Shuffle (albums)", "Shuffle (folders)"};
-constexpr char kTitle[] = "[%artist% - ]['['%album%[ CD%discnumber%][ #%tracknumber%]']' ]%title%[ // %track artist%]";
+constexpr char kTitle[] = "[%artist% - ]['['%album%" LV_DISC "[ #%tracknumber%]']' ]%title%[ // %track artist%]";
 constexpr char kStatus[] = "$if(%ispaused%,Paused | ,)%codec% | %bitrate% kbps | %samplerate% Hz | %channels% | %playback_time%[ / %length%]";
 
 // Jumps to where it is clicked, instead of moving a page at a time. A thin line, or a wedge for loudness.

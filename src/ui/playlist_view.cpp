@@ -25,7 +25,7 @@ namespace { constexpr char kRows[] = "application/x-luvar-rows"; constexpr int k
 const std::vector<Column>& defaultColumns() {
     static const std::vector<Column> all = {
         {"Playing", "$if(%isplaying%,$if(%ispaused%,▮▮,▶))[ '['%queue_indexes%']']", 60},
-        {"Artist/album", "[%album artist% - ]['['%album%[ CD%discnumber%]']']", 260},
+        {"Artist/album", "[%album artist% - ]['['%album%" LV_DISC "']']", 260},
         {"Track no", "[%tracknumber%]", 70, true},
         {"Title / track artist", "%title%[ // %track artist%]", 300},
         {"Duration", "[%length%]", 70, true}};
@@ -36,7 +36,7 @@ const std::vector<PlaylistStyle>& playlistStyles() {
         auto covers = defaultColumns(), apart = defaultColumns();
         covers.push_back({"Album cover", kCover, 200});
         apart.erase(apart.begin() + 1);
-        apart.insert(apart.begin() + 1, {{"Artist", "[%album artist%]", 170}, {"Album", "[%album%][ CD%discnumber%]", 200}});
+        apart.insert(apart.begin() + 1, {{"Artist", "[%album artist%]", 170}, {"Album", "[%album%]" LV_DISC, 200}});
         return std::vector<PlaylistStyle>{{"Album art in playlist", covers, kAlbumHeader}, {"Default playlist", defaultColumns(), ""},
                                           {"Group by albums", defaultColumns(), kAlbumHeader}, {"Separate album & artist columns", apart, ""}};
     }();
@@ -55,6 +55,8 @@ std::vector<Column> loadColumns(QSettings& s) {
         out.push_back({s.value("title").toString(), s.value("format").toString(), std::max(20, s.value("width", 100).toInt()), s.value("right").toBool()});
     }
     s.endArray();
+    // As they were before
+    for (auto& c : out) if (c.format == "[%album artist% - ]['['%album%[ CD%discnumber%]']']" || c.format == "[%album%][ CD%discnumber%]") c.format.replace("[ CD%discnumber%]", LV_DISC);
     return out.empty() ? defaultColumns() : out;
 }
 void saveColumns(QSettings& s, const std::vector<Column>& columns) {
