@@ -17,6 +17,11 @@ Whatever refers to a track refers to its whole snapshot, so after a scan everyth
 (playlists, their undo steps, the queue, the selection) must move to the new one;
 `Playlists::refresh()` does that.
 
+Components take memory in their own processes, `luvar-worker64.exe` and `luvar-worker32.exe`, 20 to 30 MB each before
+they do anything. foo_navidrome keeps a list of the server's songs (about 1 MB for 1000) and up to 48 MB of covers. So a
+component that wants to know what is played has one worker for that, its library's window, decoding and covers. Decoders
+share one, which starts with the first file that needs it. Preferences and scans use workers that end with them.
+
 - Hidden files and folders are skipped. Links are followed, each folder once.
 - If a library folder is missing, empty or partly unreadable, none of its tracks are removed. It is
   probably a drive that is not connected.

@@ -230,7 +230,14 @@ struct Component {
     std::vector<play_callback_static::ptr> listeners;
     std::vector<album_art_extractor::ptr> pictures;
 };
-std::map<std::string, Component> g_components;
+std::map<std::string, Component> g_components; // they stay, so only looking for them and adding needs the mutex
+std::mutex g_componentsMutex;
+
+const Component* loaded(const std::string& path) {
+    std::lock_guard<std::mutex> lock(g_componentsMutex);
+    const auto known = g_components.find(path);
+    return known == g_components.end() ? nullptr : &known->second;
+}
 
 // How addresses of a component's own folders begin. It cannot be asked for that, but whether it knows one:
 // that of foo_server would be "server://".
@@ -246,8 +253,7 @@ std::string folderOf(const std::string& path) {
 }
 
 const Component& component(const std::string& path) {
-    auto known = g_components.find(path);
-    if (known != g_components.end()) return known->second;
+    if (const auto known = loaded(path)) return *known;
 
     pfc::stringcvt::string_wide_from_utf8 wide(path.c_str());
     HMODULE dll = LoadLibraryExW(wide, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
@@ -298,6 +304,7 @@ const Component& component(const std::string& path) {
         service_ptr_t<preferences_page_v4> v4;
         return p->get_parent_guid() == preferences_page::guid_hidden || (p->service_query_t(v4) && v4->is_hidden());
     }), pages.end());
+    std::lock_guard<std::mutex> lock(g_componentsMutex);
     return g_components[path] = std::move(c);
 }
 
@@ -496,6 +503,15 @@ struct DecodeJob { Request request; std::vector<input_entry::ptr> inputs; }; // 
 Queue<DecodeJob> g_decodeQueue;
 struct ArtworkJob { Request request; std::vector<album_art_extractor::ptr> from; };
 Queue<ArtworkJob> g_artworkQueue;
+// Requests about files, if their component is loaded
+bool toOwnThread(const Request& q) {
+    if (q.type != Msg::OpenInput && q.type != Msg::ListFolder && q.type != Msg::FindArtwork) return false;
+    const Component* c = nullptr;
+    try { c = loaded(Reader(q.payload).str()); } catch (ProtocolError const&) {} // the main thread will complain
+    if (!c) return false;
+    if (q.type == Msg::FindArtwork) g_artworkQueue.push({q, c->pictures}); else g_decodeQueue.push({q, c->inputs});
+    return true;
+}
 
 void handleOnMain(const Request& q) {
     Reader r(q.payload);
@@ -716,10 +732,12 @@ void handleOnMain(const Request& q) {
     }
     case Msg::ListFolder:
     case Msg::OpenInput: // components load on this thread, files open on the decode thread
-        g_decodeQueue.push({q, component(r.str()).inputs});
+        component(r.str());
+        toOwnThread(q);
         return;
     case Msg::FindArtwork:
-        g_artworkQueue.push({q, component(r.str()).pictures});
+        component(r.str());
+        toOwnThread(q);
         return;
     default:
         throw RequestError("unknown request");
@@ -1012,6 +1030,7 @@ void readerThread() {
         if (q->type == Msg::Quit) break;
         if (q->type == Msg::Process || q->type == Msg::Reset) {
             g_audioQueue.push(std::move(*q));
+        } else if (toOwnThread(*q)) { // this thread and the main one, which a window may keep busy, have no part in it
         } else if (q->type == Msg::ReadInput || q->type == Msg::SeekInput || q->type == Msg::CloseInput) {
             g_decodeQueue.push({std::move(*q), {}});
         } else if (PostMessageW(g_window, WM_REQUEST, 0, (LPARAM)q.get())) {

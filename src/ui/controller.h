@@ -176,7 +176,8 @@ private:
         std::set<uint64_t> unsure;         // told, but perhaps ignored
     };
     // A component that wants to know what is played has a worker as long as we run, from the first track on.
-    // It also shows the component's library, so that there is only one that talks to a server.
+    // It also shows the component's library and plays with it, see Decoders, so that there is only one that
+    // talks to a server and knows what is there. A mere decoder is only started for the files that it plays.
     struct Listener {
         HostRef host;                     // null while it starts
         std::vector<std::string> waiting; // libraries to open then
@@ -185,12 +186,12 @@ private:
         bool renew = false;               // with the next track, as it may know of too little
         bool starting = false, stale = false; // stale: to be started once more, as something changed
     };
-    HostRef makeHost(const components::Component& component, uint64_t id, bridge::PageCallbacks pages = {}); // in another thread; null if we are quitting
+    HostRef makeHost(const components::Component& component, bridge::PageCallbacks pages = {}); // in another thread; null if we are quitting
     void follow(uint64_t id, const HostRef& host, uint32_t skip, const std::string& listensFor = "");
     void openWindow(const components::Component& component, const std::string& viewer, uint32_t page = bridge::kEnd); // page: of the preferences
     void openWindow(const components::Component& component, const std::string& viewer, HostRef in, uint32_t page = 0); // null: in a worker of its own
     void listen(const components::Component& component);
-    void listenAll();                                // those that are missing
+    void listenAll();                                // those that are missing, once track_ is known
     void restartListeners(const std::string& path = ""); // of this component, or all
     void closeWindows();
     void obey(uint64_t from, const bridge::PlayerCommand& command);
@@ -199,6 +200,7 @@ private:
     std::vector<core::Track> listFolder(const std::vector<components::Offer>& offers, const std::string& address, const std::function<void(size_t)>& looking);
     void rescanAddresses();
     void renewDecoders();
+    std::shared_ptr<components::Decoders> makeDecoders(const components::Decoders* before);
     void tellFollowers();
     std::string readers(const std::string& path) const; // for the library
     void loadLibrary();

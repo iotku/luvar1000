@@ -524,8 +524,11 @@ void Controller::examineComponents() {
     });
 }
 
+std::shared_ptr<components::Decoders> Controller::makeDecoders(const components::Decoders* before) {
+    return std::make_shared<components::Decoders>(offers_, [this](const components::Component& c) { return makeHost(c); }, before);
+}
 void Controller::renewDecoders() {
-    auto fresh = std::make_shared<components::Decoders>(offers_);
+    auto fresh = makeDecoders(nullptr);
     { std::lock_guard lock(decodersMutex_); std::swap(decoders_, fresh); }
     if (fresh) componentPool_.start([old = std::move(fresh)]() mutable { old.reset(); }); // may take a while
 }
@@ -533,7 +536,7 @@ void Controller::renewDecoders() {
 void Controller::useOffers(std::vector<components::Offer> offers) {
     std::vector<std::string> had;
     for (auto& o : std::exchange(offers_, std::move(offers))) had.push_back(o.component.path);
-    auto fresh = std::make_shared<components::Decoders>(offers_);
+    auto fresh = makeDecoders(decoders().get());
     const auto before = decoders() ? decoders()->extensions() : std::vector<std::string>{};
     const auto now = fresh->extensions();
     const bool first = !decoders();
@@ -751,8 +754,8 @@ void Controller::start(const TrackRef& track, double position) {
     errors_ = 0;
     queued_ = 0;
     playing_ = true;
-    listenAll();
     track_ = track;
+    listenAll();
     status_ = p->status();
     hear();
     chooseNext();
@@ -806,9 +809,9 @@ void Controller::tick() {
         if (std::exchange(stopAfter_, false)) { emit optionsChanged(); return ended(); } // it was asked for too late to prevent this
         queued_ = at;
         ++started_;
-        listenAll();
         lists_.advance(choice_);
         track_ = choice_.track;
+        listenAll();
         hear();
         chooseNext();
         emit trackChanged();

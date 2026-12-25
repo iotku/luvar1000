@@ -41,10 +41,12 @@ void Controller::openWindow(const components::Component& component, const std::s
     listen(component);
 }
 
-Controller::HostRef Controller::makeHost(const components::Component& component, uint64_t id, bridge::PageCallbacks pages) {
+Controller::HostRef Controller::makeHost(const components::Component& component, bridge::PageCallbacks pages) {
+    const uint64_t id = nextFollower_++;
     auto host = std::make_shared<components::Host>(component, [this, id](bridge::PlayerCommand command) {
         QMetaObject::invokeMethod(this, [this, id, command = std::move(command)] { obey(id, command); });
     }, std::move(pages));
+    host->id = id;
     std::lock_guard lock(hostsMutex_);
     if (quit_) return nullptr;
     std::erase_if(hosts_, [](auto& h) { return h.expired(); });
@@ -60,9 +62,8 @@ void Controller::openWindow(const components::Component& component, const std::s
         QString problem;
         try {
             if (!host) {
-                const uint64_t id = nextFollower_++;
-                if (!(host = makeHost(component, id))) return;
-                QMetaObject::invokeMethod(this, [this, key, id, w = std::weak_ptr(host)] {
+                if (!(host = makeHost(component))) return;
+                QMetaObject::invokeMethod(this, [this, key, id = host->id, w = std::weak_ptr(host)] {
                     windows_[key].host = w;
                     if (const auto host = w.lock()) follow(id, host, 0); // pages of preferences can show a library, too
                 });
@@ -115,12 +116,11 @@ void Controller::openPages(const components::Component& component, bridge::PageC
     componentPool_.start([this, component, here = std::move(here), ready = std::move(ready)] {
         HostRef host;
         QString problem;
-        const uint64_t id = nextFollower_++;
         try {
-            if (!(host = makeHost(component, id, here))) return;
+            if (!(host = makeHost(component, here))) return;
         } catch (const std::exception& e) { problem = qt(e.what()); }
-        QMetaObject::invokeMethod(this, [this, id, problem, ready, host = std::move(host)] {
-            if (host) follow(id, host, 0);
+        QMetaObject::invokeMethod(this, [this, problem, ready, host = std::move(host)] {
+            if (host) follow(host->id, host, 0);
             ready(host, problem);
         });
     });
@@ -136,11 +136,18 @@ void Controller::closePages(HostRef host, std::shared_ptr<QThreadPool> work, boo
 
 // Components that are told what is played
 
+static std::string fileExtension(const std::string& path) {
+    const size_t dot = path.rfind('.');
+    return dot == path.npos ? "" : path.substr(dot + 1);
+}
 void Controller::listenAll() {
     if (!playing_) return;
     for (auto& o : offers_) {
         if (!o.listens) continue;
         Listener& l = listeners_[o.component.path];
+        const bool decoderOnly = !o.decoders.empty() && o.viewers.empty() && o.folder.empty();
+        const auto itsOwn = [&] { return track_ && !audio::isAddress(track_->path) && std::find(o.extensions.begin(), o.extensions.end(), std8(qt(fileExtension(track_->path)).toLower())) != o.extensions.end(); };
+        if (decoderOnly && !l.host && !itsOwn()) continue;
         if (std::exchange(l.renew, false) && l.host) componentPool_.start([old = std::exchange(l.host, nullptr)]() mutable { old.reset(); });
         if (l.host && l.host->alive()) continue;
         if (l.host) { // it crashed
@@ -154,15 +161,14 @@ void Controller::listenAll() {
 void Controller::listen(const components::Component& component) {
     Listener& now = listeners_[component.path];
     if (std::exchange(now.starting, true)) return;
-    componentPool_.start([this, component] {
+    componentPool_.start([this, component, decoders = decoders()] {
         HostRef host;
         QString problem;
-        const uint64_t id = nextFollower_++;
         try {
-            if (!(host = makeHost(component, id))) return;
+            host = decoders->host(component);
             host->listen();
         } catch (const std::exception& e) { problem = qt(e.what()); host.reset(); }
-        QMetaObject::invokeMethod(this, [this, component, id, problem, host = std::move(host)] {
+        QMetaObject::invokeMethod(this, [this, component, problem, host = std::move(host)] {
             Listener& l = listeners_[component.path];
             l.starting = false;
             if (std::exchange(l.stale, false)) {
@@ -172,7 +178,7 @@ void Controller::listen(const components::Component& component) {
             const auto waiting = std::exchange(l.waiting, {});
             if (host) {
                 l.host = host;
-                follow(id, host, l.reported, component.path);
+                follow(host->id, host, l.reported, component.path);
             } else {
                 l.failures = 3; // it would be no better with the next track
                 report(qt(component.name) + " cannot be told what is played: " + problem);
@@ -183,6 +189,10 @@ void Controller::listen(const components::Component& component) {
 }
 
 void Controller::restartListeners(const std::string& path) {
+    if (const auto d = decoders()) {
+        d->renew(path);
+        componentPool_.start([d] { d->tidy(); });
+    }
     for (auto& [component, l] : listeners_) {
         if (!path.empty() && component != path) continue;
         l.failures = 0;
@@ -210,6 +220,12 @@ void Controller::closeWindows() {
         }
     if (!windows_.empty() && !windowPool_.waitForDone(3000)) for (auto& h : all) h->kill();
     listeners_.clear();
+    {
+        auto none = std::make_shared<components::Decoders>(std::vector<components::Offer>{});
+        std::lock_guard lock(decodersMutex_);
+        std::swap(decoders_, none);
+        componentPool_.start([old = std::move(none)]() mutable { old.reset(); });
+    }
     for (auto& h : all) componentPool_.start([old = std::move(h)]() mutable { old.reset(); }); // each ends its worker
 }
 
@@ -220,7 +236,7 @@ std::vector<core::Track> Controller::listFolder(const std::vector<components::Of
     for (auto& o : offers) {
         if (o.decoders.empty()) continue;
         try {
-            const HostRef host = makeHost(o.component, nextFollower_++);
+            const HostRef host = makeHost(o.component);
             if (!host) break;
             {
                 std::lock_guard lock(hostsMutex_);

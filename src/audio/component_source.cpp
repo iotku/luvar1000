@@ -137,11 +137,14 @@ public:
 } // namespace
 
 ComponentDecoders::ComponentDecoders(bridge::WorkerOptions options, std::vector<std::string> paths)
-    : options_(std::move(options)), paths_(std::move(paths)) {}
+    : ComponentDecoders([options = std::move(options), last = std::shared_ptr<bridge::WorkerClient>()]() mutable {
+          if (!last || !last->alive()) last = std::make_shared<bridge::WorkerClient>(options);
+          return last;
+      }, std::move(paths)) {}
+ComponentDecoders::ComponentDecoders(Start start, std::vector<std::string> paths) : start_(std::move(start)), paths_(std::move(paths)) {}
 
 std::shared_ptr<bridge::WorkerClient> ComponentDecoders::worker() {
-    if (!worker_ || !worker_->alive()) worker_ = std::make_shared<bridge::WorkerClient>(options_);
-    return worker_;
+    return worker_ = start_();
 }
 
 const ComponentDecoders::Component* ComponentDecoders::find(const std::string& path) {

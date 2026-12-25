@@ -211,7 +211,9 @@ int main(int argc, char** argv) {
                 for (auto& [which, colour] : c.system) if (which == 15 && c.dark) noteInput("dark" + std::to_string(colour));
                 break;
             }
-            case Msg::ListViewers: w.u32(1); w.str("Fake library"); w.str("fake://"); send(Msg::ViewerList, h.id, w.data); break;
+            case Msg::ListViewers:
+                if (r.str().find("plain") != std::string::npos) { w.u32(0); w.str(""); send(Msg::ViewerList, h.id, w.data); break; }
+                w.u32(1); w.str("Fake library"); w.str("fake://"); send(Msg::ViewerList, h.id, w.data); break;
             case Msg::OpenViewer:
                 r.str(); r.str(); r.str(); r.end();
                 viewerId = h.id;

@@ -5,6 +5,11 @@
 #include "bridge/chain_host.h"
 #include "core/track.h"
 
+#include <utility>
+#include <mutex>
+#include <memory>
+#include <functional>
+#include <atomic>
 #include <optional>
 #include <map>
 
@@ -46,7 +51,7 @@ struct Offer {
     std::vector<std::string> extensions; // that these play, in lower case
     std::string problem;                 // why it cannot be used, if so
 };
-// A worker for one component, to show its windows and to tell it what is played.
+// A worker for one component, to show its windows, to tell it what is played, and to decode with it.
 class Host {
 public:
     // What the user does in a library may add to playlists or play something. onCommand is told, in any thread.
@@ -66,7 +71,10 @@ public:
     void close() { worker_.closeWindow(); }       // it, as the user does, so what it remembers is kept
     void kill() { worker_.kill(); }               // an open window then throws
     bool alive() const { return worker_.alive(); }
+    pid_t pid() const { return worker_.pid(); }
+    uint64_t id = 0; // for whoever makes it
 private:
+    friend class Decoders;
     const Component component_;
     bridge::WorkerClient worker_;
 };
@@ -101,9 +109,13 @@ private:
 };
 
 // Plays files through the decoders in offers. Thread-safe.
+// Components can take a lot of memory, such as for a list of all the songs on a server. So one that also
+// listens has a single worker for everything but preferences: that of host(). The others share one.
 class Decoders {
 public:
-    explicit Decoders(const std::vector<Offer>& offers);
+    using Start = std::function<std::shared_ptr<Host>(const Component&)>; // throws, or null if there is to be none any more
+    // before: those that this replaces; workers of components that listen are kept
+    explicit Decoders(const std::vector<Offer>& offers, Start start = {}, const Decoders* before = nullptr);
     ~Decoders();
     bool handles(const std::string& path) const; // without starting anything; also all addresses but those on the web, which open() may refuse
     bool plays(const std::string& path) const;   // asks the components, which may take a while
@@ -113,11 +125,24 @@ public:
     // The cover of an address that only a component knows, as the bytes of a picture; empty if there is none or
     // unwanted() says that it is not needed any more. This may wait for a server
     bridge::Bytes artwork(const std::string& address, const std::function<bool()>& unwanted = {}) const;
+    std::shared_ptr<Host> host(const Component& component) const; // of one that listens; starts it if need be
+    // host() of this component, or all, is another one from now on. The old one ends when nobody uses it, but not before
+    // tidy() or host(), which may take a while.
+    void renew(const std::string& component = "") const;
+    void tidy() const;
 
 private:
+    struct Own { // the worker of a component that listens
+        std::mutex mutex;
+        std::shared_ptr<Host> host;
+        std::atomic<bool> old{false}; // host is
+        std::shared_ptr<Host> get(const Component& component, const Start& start);
+    };
     audio::ComponentDecoders* find(const std::string& path) const; // for an address, this may start a worker
     std::map<std::string, audio::ComponentDecoders*> by_; // extension
-    std::unique_ptr<audio::ComponentDecoders> wide_, narrow_;
+    std::vector<std::pair<std::string, std::unique_ptr<audio::ComponentDecoders>>> all_; // with the beginning of addresses that they are known for
+    std::map<std::string, std::shared_ptr<Own>> own_; // by component
+    const Start start_;
 };
 
 } // namespace lv::components

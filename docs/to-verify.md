@@ -128,6 +128,8 @@ bypasses the desktop volume.
 - [x] Far less than the 1 GB it was: 323 MB with a large library (2026-12-24)
 - [ ] Less again since tracks are packed: after the start, after a rescan, and after an evening of
       listening. It should not keep growing. Wine's own processes are listed separately
+- [ ] After `tools/build-worker.sh`: with only foo_navidrome in use, a single luvar-worker64.exe while playing, instead of
+      two large and two small ones. Another while Preferences shows a component's page. How much does it take?
 - [ ] The artwork panel stays sharp when it is made larger
 
 ## Network shares

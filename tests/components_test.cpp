@@ -186,6 +186,32 @@ static void decoders() {
     CHECK(cover("fake://shelf/Artist/2.mp3") == "a picture" && d.read("fake://x").size() == 1);
     const auto listeners = examine({{"foo_fake", "/c/foo_fake.dll", true}});
     CHECK(!offers[0].listens && listeners[0].listens);
+    // One that listens has a single worker for all of that, also when the decoders are made again
+    std::vector<std::shared_ptr<Host>> started;
+    const auto start = [&](const Component& c) { started.push_back(std::make_shared<Host>(c)); return started.back(); };
+    auto two = examine({{"other", "/c/other.dll", true}, {"foo_fake", "/c/foo_fake.dll", true}});
+    CHECK(!two[0].listens && two[1].listens);
+    two[0].extensions = {"else"};
+    auto shared = std::make_unique<Decoders>(two, start);
+    CHECK(shared->host(two[1].component) == started[0] && shared->artwork("fake://shelf/Artist/1.mp3").size() == 9);
+    CHECK(shared->read(file("song.fake", "12345")).size() == 3 && started.size() == 1);
+    auto next = std::make_unique<Decoders>(two, start, shared.get());
+    shared.reset();
+    CHECK(next->read(file("song.fake", "12345")).size() == 3 && next->host(two[1].component) == started[0] && started.size() == 1);
+    CHECK_THROWS(next->host(two[0].component), audio::Error);
+    next->renew(two[0].component.path);
+    CHECK(next->host(two[1].component) == started[0]);
+    next->renew(two[1].component.path);
+    CHECK(next->host(two[1].component) == started.back() && started.size() == 2);
+    CHECK(next->read(file("song.fake", "12345")).size() == 3 && started.size() == 2);
+    started[0].reset(); // nothing else holds on to the old one
+    const auto gone = started.back()->pid();
+    started.back()->kill(); // after a crash there is a new one for both
+    CHECK(next->read(file("song.fake", "12345")).size() == 3 && started.size() >= 3 && next->host(two[1].component) == started.back() && started.back()->pid() != gone);
+    const auto count = started.size();
+    started.clear();
+    next = std::make_unique<Decoders>(two, start); // none is started without need
+    CHECK(next->handles("/a.fake") && started.empty() && count >= 3);
     CHECK(offers[0].viewers == std::vector<std::string>{"Fake library"});
 }
 

@@ -238,16 +238,51 @@ std::string Chain::lastError() const {
 
 // Decoders
 
-Decoders::Decoders(const std::vector<Offer>& offers) {
+std::shared_ptr<Host> Decoders::Own::get(const Component& component, const Start& start) {
+    std::lock_guard lock(mutex);
+    if (old.exchange(false)) host.reset();
+    if (!host || !host->alive()) host = start(component);
+    if (!host) throw audio::Error("the program is ending");
+    return host;
+}
+
+Decoders::Decoders(const std::vector<Offer>& offers, Start start, const Decoders* before) : start_(std::move(start)) {
+    const auto add = [&](std::unique_ptr<audio::ComponentDecoders> decoders, const std::string& folder) { all_.emplace_back(folder, std::move(decoders)); return all_.back().second.get(); };
     for (const bool wide : {true, false}) {
-        std::vector<std::string> paths;
-        for (auto& o : offers) if (o.component.wide == wide && !o.decoders.empty()) paths.push_back(o.component.path);
-        if (paths.empty()) continue;
-        try {
-            auto& to = wide ? wide_ : narrow_;
-            to = std::make_unique<audio::ComponentDecoders>(workerOptions(wide), paths);
-            for (auto& o : offers) if (o.component.wide == wide) for (auto& e : o.extensions) by_.emplace(e, to.get());
-        } catch (const std::exception&) {} // no worker any more
+        const auto alone = [&](const Offer& o) { return start_ && o.listens; };
+        std::vector<std::string> together;
+        for (auto& o : offers) if (o.component.wide == wide && !o.decoders.empty() && !alone(o)) together.push_back(o.component.path);
+        audio::ComponentDecoders* shared = nullptr;
+        if (!together.empty()) try { shared = add(std::make_unique<audio::ComponentDecoders>(workerOptions(wide), together), ""); } catch (const std::exception&) {} // no worker any more
+        for (auto& o : offers) {
+            if (o.component.wide != wide) continue;
+            audio::ComponentDecoders* to = shared;
+            if (alone(o)) {
+                auto& own = own_[o.component.path];
+                if (before) if (const auto old = before->own_.find(o.component.path); old != before->own_.end()) own = old->second;
+                if (!own) own = std::make_shared<Own>();
+                if (o.decoders.empty()) continue;
+                to = add(std::make_unique<audio::ComponentDecoders>([own, start = start_, component = o.component] {
+                    const auto host = own->get(component, start);
+                    return std::shared_ptr<bridge::WorkerClient>(host, &host->worker_);
+                }, std::vector{o.component.path}), o.folder);
+            }
+            if (to && !o.decoders.empty()) for (auto& e : o.extensions) by_.emplace(e, to);
+        }
+    }
+}
+std::shared_ptr<Host> Decoders::host(const Component& component) const {
+    const auto own = own_.find(component.path);
+    if (own == own_.end()) throw audio::Error(component.name + " is not installed any more");
+    return own->second->get(component, start_);
+}
+void Decoders::renew(const std::string& component) const {
+    for (auto& [path, own] : own_) if (component.empty() || path == component) own->old = true;
+}
+void Decoders::tidy() const {
+    for (auto& [path, own] : own_) {
+        std::lock_guard lock(own->mutex);
+        if (own->old.exchange(false)) own->host.reset();
     }
 }
 Decoders::~Decoders() = default;
@@ -265,7 +300,9 @@ std::vector<std::string> Decoders::extensions() const {
 }
 audio::ComponentDecoders* Decoders::find(const std::string& path) const {
     if (audio::isAddress(path)) {
-        for (auto* d : {wide_.get(), narrow_.get()}) if (d && d->handles(path)) return d;
+        // First whoever is known for it, so that no others start
+        for (const bool known : {true, false})
+            for (auto& [folder, d] : all_) if ((!folder.empty() && core::lower(path).starts_with(core::lower(folder))) == known && d->handles(path)) return d.get();
     } else if (const auto found = by_.find(extensionOf(path)); found != by_.end()) return found->second;
     throw audio::Error("no component plays " + path);
 }

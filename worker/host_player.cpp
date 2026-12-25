@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cstring>
 #include <map>
+#include <set>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -54,7 +55,7 @@ using Info = metadb_info_container::ptr;
 
 class Track : public metadb_handle {
     const playable_location_impl location_;
-    mutable std::mutex mutex_;
+    static std::mutex mutex_; // of all, as there may be a hundred thousand
     Info info_;
 
 public:
@@ -83,9 +84,20 @@ public:
     void format_title_from_external_info_nonlocking(const file_info&, Hook*, pfc::string_base& out, const Script&, Filter*) override { out.reset(); }
 };
 
+std::mutex Track::mutex_;
+
 class Database : public metadb {
+    struct Before {
+        using is_transparent = void;
+        static const playable_location& of(const playable_location& l) { return l; }
+        static const playable_location& of(const metadb_handle_ptr& t) { return t->get_location(); }
+        template <class A, class B> bool operator()(const A& a, const B& b) const {
+            const int c = strcmp(of(a).get_path(), of(b).get_path());
+            return c ? c < 0 : of(a).get_subsong() < of(b).get_subsong();
+        }
+    };
     std::mutex mutex_;
-    std::map<std::pair<std::string, uint32_t>, metadb_handle_ptr> tracks_;
+    std::set<metadb_handle_ptr, Before> tracks_;
 
     void database_lock() override {}
     void database_unlock() override {}
@@ -94,9 +106,9 @@ public:
     // Components compare handles by address, so a location always gets the same one.
     void handle_create(metadb_handle_ptr& out, const playable_location& l) override {
         std::lock_guard<std::mutex> lock(mutex_);
-        auto& track = tracks_[{l.get_path(), l.get_subsong()}];
-        if (track.is_empty()) track = new service_impl_t<Track>(l);
-        out = track;
+        auto at = tracks_.find(l);
+        if (at == tracks_.end()) at = tracks_.insert(metadb_handle_ptr(new service_impl_t<Track>(l))).first;
+        out = *at;
     }
 };
 

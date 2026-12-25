@@ -74,7 +74,9 @@ std::string fetchPlaylist(const std::string& address, std::function<bool()> canc
 // Decoder components, tried in order for the file types they claim. Thread-safe.
 class ComponentDecoders {
 public:
+    using Start = std::function<std::shared_ptr<bridge::WorkerClient>()>;
     ComponentDecoders(bridge::WorkerOptions options, std::vector<std::string> paths);
+    ComponentDecoders(Start start, std::vector<std::string> paths); // start: the one to use now, which may do more than this
     bool handles(const std::string& path);
     std::unique_ptr<Source> open(const Track& track, bool dsd); // dsd: keep DSD as DoP
     // The cover of an address, as the bytes of a picture, or empty; see WorkerClient. Does not hold up open()
@@ -87,7 +89,7 @@ private:
     const Component* find(const std::string& path);
     std::unique_ptr<Source> tryOpen(const Track& track, bool dsd, bridge::OpenedInput& opened); // null if it is to be opened elsewhere
 
-    const bridge::WorkerOptions options_;
+    const Start start_;
     const std::vector<std::string> paths_;
     std::mutex mutex_;
     std::shared_ptr<bridge::WorkerClient> worker_;

@@ -600,6 +600,30 @@ static void media() {
         CHECK(devices->columnWidth(0) >= devices->fontMetrics().horizontalAdvance(devices->topLevelItem(i)->text(0)));
 }
 
+static void writeDll(const char* name) { // as much of a 64-bit library as is looked at
+    std::string dll = "MZ";
+    dll.resize(0x3C);
+    dll += std::string("\x40\0\0\0PE\0\0\x64\x86", 10) + std::string(100, 'x');
+    std::ofstream(path(name), std::ios::binary) << dll;
+}
+
+// A decoder that wants to know what is played is not started before one of its own files is
+static void quietDecoder() {
+    writeDll("foo_fake_plain.dll");
+    { std::ofstream(path("song.fake")) << "12345"; }
+    setenv("LUVAR_FAKE_LOG", path("heard").c_str(), 1);
+    auto c = open();
+    c->installComponents({qt(path("foo_fake_plain.dll"))});
+    CHECK(until([&] { return !c->examining() && c->offers().size() == 1; }) && c->offers()[0].listens && c->offers()[0].viewers.empty());
+    c->addFiles({wav("a.wav", 30), qt(path("song.fake"))}, c->active(), 0);
+    CHECK(until([&] { return count(*c) >= 2 && !c->unread(); }));
+    c->playItem(c->active(), 0);
+    until([] { return false; }, 700);
+    CHECK(c->state() == State::Playing && !QFile::exists(qt(path("heard"))));
+    c->playItem(c->active(), 1);
+    CHECK(until([&] { return QFile::exists(qt(path("heard"))); }));
+}
+
 struct Heard : QObject { // from the player
     Q_OBJECT
 public:
@@ -938,12 +962,12 @@ static void visualisation() {
 static void componentPages() {
     setenv("LUVAR_FAKE_LOG", path("heard").c_str(), 1);
     setenv("LUVAR_FAKE_FILE", path("tone.wav").c_str(), 1);
-    std::string dll = "MZ"; // as much of a 64-bit library as is looked at
-    dll.resize(0x3C);
-    dll += std::string("\x40\0\0\0PE\0\0\x64\x86", 10) + std::string(100, 'x');
+    QImage green(700, 600, QImage::Format_RGB32);
+    green.fill(Qt::green);
+    CHECK(green.save(qt(path("afar.png"))));
+    setenv("LUVAR_FAKE_COVER", path("afar.png").c_str(), 1);
+    writeDll("foo_fake.dll");
     QFile f(qt(path("foo_fake.dll")));
-    CHECK(f.open(QIODevice::WriteOnly) && f.write(dll.data(), qint64(dll.size())) > 0);
-    f.close();
     const auto level = [](Controller& c) { uint32_t rate; const auto v = c.heard(50, rate); return v[0] == v[49] ? double(std::lround(double(v[0]) * 32768 * 100)) / 100 : -1; };
     {
         auto c = open();
@@ -1253,17 +1277,10 @@ static void componentPages() {
         c->playItem(c->active(), items);
         CHECK(until([&] { return c->track() && c->track()->path == "fake://shelf/Artist/2.mp3" && c->state() == Controller::State::Playing; }));
         CHECK(until([&] { const auto h = heard(); return h.size() > 1 && h[h.size() - 2] == "fake://shelf/Artist/2.mp3|Song 2|7|0"; }));
-        { // Its cover comes from the component too, also for what is not played, and once that is there
-            QImage green(700, 600, QImage::Format_RGB32);
-            green.fill(Qt::green);
-            CHECK(green.save(qt(path("afar.png"))));
-            setenv("LUVAR_FAKE_COVER", path("afar.png").c_str(), 1); // for workers that start from now on
+        { // Its cover comes from the component too
             ArtworkPanel art(c.get());
             Covers covers(c.get());
             const core::TrackRef track = c->track();
-            emit c->componentsChanged();
-            c->examineComponents();
-            CHECK(until([&] { return !c->examining(); }));
             CHECK(until([&] { return art.image().size() == QSize(700, 600); }) || (art.image().width() > 0 && art.image().width() < 700));
             CHECK(until([&] { const auto* p = covers.get(track, 70); return p && p->size() == QSize(70, 60); }));
         }
@@ -1693,7 +1710,7 @@ int main(int argc, char** argv) {
     QTemporaryDir dir;
     g_dir = &dir;
     const std::string t = argv[1];
-    if (argc == 4 && t == "components") { // the stand-in for Wine and its worker
+    if (argc == 4 && (t == "components" || t == "quiet_decoder")) { // the stand-in for Wine and its worker
         qputenv("LUVAR_WORKER", QByteArray(argv[3]) + " gain");
         qputenv("LUVAR_WINEPREFIX", QByteArray::fromStdString(path("wine")));
     }
@@ -1711,6 +1728,7 @@ int main(int argc, char** argv) {
     else if (t == "library") media();
     else if (t == "layout") layout();
     else if (t == "panels") panels();
+    else if (t == "quiet_decoder") quietDecoder();
     else if (t == "mpris") return mpris();
     else if (t == "groups") { discs(); groups(); }
     else if (t == "components") componentPages();
