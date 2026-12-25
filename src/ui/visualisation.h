@@ -16,6 +16,7 @@ public:
 
     Visualisation* showFullScreen(); // a second one like this, until a double-click or Escape
     bool isFull() const { return full_; }
+    static constexpr int kCursorMs = 3000; // on a full screen it hides when the mouse rests that long
 
 protected:
     Visualisation(const char* id, Controller* controller, QWidget* parent);
@@ -24,6 +25,7 @@ protected:
     double unit() const;       // a pixel, or more on a full screen
     QColor accent() const;     // the highlight colour, bright enough for thin lines
     bool playing() const { return c_->state() == Controller::State::Playing; }
+    bool event(QEvent* e) override;
     void showEvent(QShowEvent* e) override;
     void hideEvent(QHideEvent* e) override;
     void mouseDoubleClickEvent(QMouseEvent* e) override;
@@ -32,7 +34,8 @@ protected:
 
 private:
     void restart();
-    QTimer timer_;
+    QTimer timer_, resting_;
+    QPointF mouse_; // where it was last, on the screen
     bool full_ = false;
 };
 

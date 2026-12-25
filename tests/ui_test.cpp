@@ -746,6 +746,22 @@ static void visualisation() {
         click(v);
         CHECK(full() && full()->objectName() == kind.id && full()->isFullScreen() && full()->size() == w.screen()->size());
         until([] { return false; }, 100);
+        if (kind.id == std::string("spectrum")) { // the cursor hides only while the mouse rests
+            const auto shape = [&] { return full()->cursor().shape(); };
+            const auto move = [&](double x) {
+                QMouseEvent e(QEvent::MouseMove, QPointF(x, 50), full()->mapToGlobal(QPointF(x, 50)), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+                QApplication::sendEvent(full(), &e);
+            };
+            CHECK(shape() == Qt::ArrowCursor && until([&] { return shape() == Qt::BlankCursor; }, 2 * Visualisation::kCursorMs));
+            move(40);
+            CHECK(shape() == Qt::ArrowCursor);
+            until([] { return false; }, Visualisation::kCursorMs * 2 / 3);
+            move(41);
+            until([] { return false; }, Visualisation::kCursorMs * 2 / 3);
+            CHECK(shape() == Qt::ArrowCursor && until([&] { return shape() == Qt::BlankCursor; }, 2 * Visualisation::kCursorMs));
+            move(41); // not a move at all
+            CHECK(shape() == Qt::BlankCursor);
+        }
         click(full());
         CHECK(until([&] { return !full(); }));
         click(v);

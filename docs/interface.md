@@ -93,7 +93,7 @@ meanwhile; splitters and tabs do. *Undo layout change* takes back any of it.
 | Oscilloscope | The waveform, 25 ms of it, one line per channel. |
 | VU meter | Loudness of each channel over 300 ms, and the highest sample as a line that falls slowly. A full-scale sine is 0 dB in both. |
 
-A double-click shows a visualisation on the whole screen, until another double-click or Escape. That
+A double-click shows a visualisation on the whole screen, until another double-click or Escape. The cursor hides there after three seconds without a move. That
 also works in the toolbar and in the windows from *View > Visualisations*. All show the sound
 before the volume slider, and nothing for DSD sent as DoP.
 

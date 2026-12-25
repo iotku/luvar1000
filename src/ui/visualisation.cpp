@@ -2,6 +2,7 @@
 
 #include "spectrum.h"
 
+#include <QCursor>
 #include <QKeyEvent>
 #include <QPainter>
 #include <QScreen>
@@ -38,13 +39,29 @@ Visualisation* Visualisation::showFullScreen() {
     v->setWindowFlag(Qt::Window);
     v->setAttribute(Qt::WA_DeleteOnClose);
     v->setWindowTitle(QString(APP_NAME));
-    v->setCursor(Qt::BlankCursor);
+    v->setMouseTracking(true);
+    v->mouse_ = QCursor::pos();
+    v->resting_.setSingleShot(true);
+    v->resting_.setInterval(kCursorMs);
+    connect(&v->resting_, &QTimer::timeout, v, [v] { v->setCursor(Qt::BlankCursor); });
+    v->resting_.start();
     v->setScreen(screen());
     v->setGeometry(screen()->geometry());
     v->QWidget::showFullScreen();
     v->activateWindow();
     v->setFocus();
     return v;
+}
+bool Visualisation::event(QEvent* e) {
+    if (full_ && (e->type() == QEvent::MouseMove || e->type() == QEvent::MouseButtonPress)) {
+        const QPointF at = static_cast<QMouseEvent*>(e)->globalPosition();
+        if (e->type() != QEvent::MouseMove || at != mouse_) { // some systems report moves when only the picture changed
+            unsetCursor();
+            resting_.start();
+        }
+        mouse_ = at;
+    }
+    return QWidget::event(e);
 }
 void Visualisation::mouseDoubleClickEvent(QMouseEvent* e) {
     if (e->button() != Qt::LeftButton) return QWidget::mouseDoubleClickEvent(e);
