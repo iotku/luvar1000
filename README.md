@@ -7,6 +7,8 @@ bit-perfect output, and your existing Windows DSP and decoder components.
 
 - Gapless playback through ALSA, PipeWire or JACK, untouched all the way to the DAC when nothing alters the sound
 - Windows DSPs and decoders, 32-bit and 64-bit, in a separate Wine process that can crash without stopping the music
+- Your [Navidrome](https://www.navidrome.org) server in the library, beside your own files, through
+  foo_navidrome: see [below](#navidrome)
 - Library, playlists, searches, title formatting, converter and file operations
 - Layouts you can rearrange, light or dark, with playlists grouped by album if you like
 
@@ -36,6 +38,26 @@ yet, log out and in once.
 
 All versions are under [Releases](https://github.com/iotku/luvar1000/releases). `docs/flatpak.md`
 says what the sandbox allows and why.
+
+## Navidrome
+
+[foo_navidrome](https://github.com/santiagorod92/foo_navidrome), a separate project, is a Windows component for
+[Navidrome](https://www.navidrome.org) music servers. It runs here with more than playback:
+
+- The server's songs are in the album list, filters, searches and autoplaylists like local files, and
+  looking through them does not wait for the server
+- Covers from the server, in the player and in the desktop's player widget
+- Scrobbling to the server, if you turn it on in the component's settings
+- Its browser, and its settings inside Preferences, also under Wayland
+
+To set it up:
+
+1. Install the component under *Preferences > Components*.
+2. Enter your server in *Preferences > Tools > Navidrome*.
+3. In *Preferences > Media Library > Library viewers*, select its viewer, press *Add to Media Library*,
+   then *OK*.
+
+`docs/interface.md` has more on [music servers](docs/interface.md#music-servers-in-the-library).
 
 ## Source
 

@@ -1,15 +1,27 @@
 An early version. It works, but expect rough edges, and keep backups of files you move or convert with it.
 
-## New since 0.0.2
+## Your Navidrome server, as if it were a local library
 
-- Internet radio: *File > Add location...* takes stations, web playlists and files on web servers. The song a station announces is shown, and broken connections are made again. The certificates of `https://` stations are not checked.
-- *Preferences > Components > Settings...* opens the preferences of a component, such as a decoder. They are kept after a restart.
-- *Preferences > Media Library* can leave out file types, such as `*.cue`, or take only some.
-- The status bar names the decoder and PipeWire's buffer size. A click opens the settings of each.
-- The tracks of an album with a cue sheet are listed only once.
-- Each component and DSP has a settings window of its own. Asking for a window that is open, Preferences too, brings it to the front.
-- The tracks of a removed music folder disappear at once.
-- The menu of visualisations no longer runs into its arrow under Plasma.
+This version works closely with [foo_navidrome](https://github.com/santiagorod92/foo_navidrome), the Windows component for [Navidrome](https://www.navidrome.org) servers:
+
+- **The whole server is in your library.** Its songs are in the album list, filters, searches and autoplaylists beside your own files. The list is kept here, so looking through it does not wait for the server.
+- **Its own browser works too**, from the *Library* menu, and what you play or add there goes into your playlists.
+- **Covers** from the server are shown in the artwork panel, beside albums in playlists, and in your desktop's player widget.
+- **Scrobbling**: the server can be told what you listen to, if you turn that on in the component's settings.
+- **Its settings are where its instructions say**, inside Preferences and in the player's colours, also under Wayland.
+
+To set it up, install the component under *Preferences > Components*, enter your server in *Preferences > Tools > Navidrome*, then select its viewer in *Preferences > Media Library > Library viewers* and press *Add to Media Library*.
+
+None of this is made for that one component alone: others that bring a library, covers or scrobbling can use the same.
+
+## Also new since 0.0.3
+
+- Media keys work while other windows have the focus, and the desktop's player widget, the lock screen and `playerctl` show and control what is played (MPRIS).
+- The preferences of components are shown inside Preferences instead of in windows of their own, and follow light and dark colours.
+- Quick setup starts from your present layout and changes only what you pick.
+- Albums with one disc no longer have "CD1" after their name.
+- Clicking in a list no longer moves it sideways, and a full-screen visualisation hides the cursor only while the mouse rests.
+- Fixed a rare crash when several files are converted or get tags at once.
 
 If you build from source, build the workers again with `tools/build-worker.sh`.
 
