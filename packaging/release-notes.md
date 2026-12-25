@@ -8,7 +8,7 @@ With a DSP's settings open, a change is now heard within about a second, also wh
 
 The album list's filter now follows your typing, also with a whole server in the library. In our test with about 200,000 tracks:
 
-| | 0.0.4 | 0.0.6 |
+| | 0.0.4 | 0.0.5 |
 |---|---|---|
 | Filtering | 0.6 to 2.3 s | under 0.2 s |
 | Clearing the filter | 4.4 s | under 0.2 s |
@@ -21,8 +21,6 @@ The album list's filter now follows your typing, also with a whole server in the
 - **Less memory with [foo_navidrome](https://github.com/santiagorod92/foo_navidrome)** and other components that are told what is played: each now runs once, where playing and scrobbling used to load the server's list of songs twice.
 - A decoder component that wants to know what is played, such as a DSD decoder, no longer starts before you play one of its files.
 - ***File > Open...* replaces the playlist and plays at once.** Undo brings the old playlist back. *Add files...*, *Add folder...* and *Add location...* only add, as before.
-
-There is no 0.0.5 download: its build found the lost clicks above, so this version replaces it.
 
 If you build from source, build the workers again with `tools/build-worker.sh`.
 
