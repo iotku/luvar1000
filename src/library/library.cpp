@@ -186,12 +186,11 @@ void Library::load() { std::lock_guard lock(database_); read(); }
 void Library::read() {
     auto all = std::make_shared<std::vector<Track>>();
     { Statement count(db_, "SELECT count(*) FROM tracks"); if (count.step()) all->reserve(size_t(count.integer(0))); }
-    const auto before = tracks(); // what is still the same is shared with it
-    auto old = before->begin();
+    core::Packer packer;
     Statement s(db_, "SELECT path, subsong, start, finish, length, size, modified, added, tags, info, audio, audio_size, audio_modified FROM tracks ORDER BY path, number");
     while (s.step()) {
         Track t;
-        t.path = s.text(0);
+        t.path = packer.path(s.text(0));
         t.subsong = uint32_t(s.integer(1));
         t.start = s.real(2);
         t.end = s.real(3);
@@ -199,20 +198,12 @@ void Library::read() {
         t.size = s.integer(5);
         t.modified = s.integer(6);
         t.added = s.integer(7);
-        const auto key = [](const Track& x) -> const std::string& { return x.sheet.empty() ? x.path : x.sheet; };
-        while (old != before->end() && key(*old) < t.path) ++old;
-        const bool same = old != before->end() && key(*old) == t.path && old->subsong == t.subsong && old->start == t.start;
-        t.tags = core::Fields::unpack(s.text(8));
-        t.info = core::Fields::unpack(s.text(9));
-        if (std::string audio = s.text(10); !audio.empty()) {
-            t.sheet = std::exchange(t.path, std::move(audio));
+        t.tags = packer.fields(s.text(8));
+        t.info = packer.fields(s.text(9));
+        if (const std::string audio = s.text(10); !audio.empty()) {
+            t.sheet = std::exchange(t.path, packer.path(audio));
             t.size = s.integer(11);
             t.modified = s.integer(12);
-        }
-        if (same) {
-            if (t.tags == old->tags) t.tags = old->tags;
-            if (t.info == old->info) t.info = old->info;
-            ++old;
         }
         all->push_back(std::move(t));
     }
@@ -394,7 +385,7 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
             for (size_t i = 0; i < r.tracks.size(); ++i) {
                 const Track& x = r.tracks[i];
                 insert.run(path, int64_t(i), int64_t(x.subsong), x.start, x.end, x.length, stamp.size, stamp.modified, added, x.tags.pack(), x.info.pack(),
-                           x.sheet.empty() ? std::string() : x.path, x.size, x.modified);
+                           x.sheet.empty() ? std::string() : x.path.str(), x.size, x.modified);
             }
             r = {};
         }
@@ -437,7 +428,7 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
 }
 
 std::vector<uint32_t> fileNumbers(const std::vector<Track>& tracks) {
-    std::unordered_map<std::string_view, uint32_t> numbers;
+    std::unordered_map<std::string, uint32_t> numbers;
     std::vector<uint32_t> out;
     out.reserve(tracks.size());
     for (auto& t : tracks) out.push_back(numbers.emplace(t.path, uint32_t(numbers.size())).first->second);

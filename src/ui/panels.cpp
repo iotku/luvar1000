@@ -138,15 +138,22 @@ ArtworkPanel::ArtworkPanel(Controller* controller, QWidget* parent) : QWidget(pa
 }
 void ArtworkPanel::load() {
     const core::TrackRef t = c_->viewed();
-    const std::string path = t ? t->path : "";
-    if (path == path_) return;
+    const std::string path = t ? t->path.str() : "";
+    const auto step = [this](int length) { return (int(length * devicePixelRatioF()) + 256) / 256 * 256; }; // not at each step of a resize
+    const QSize room(step(width()), step(height()));
+    if (path == path_ && (!reduced_ || (room.width() <= room_.width() && room.height() <= room_.height()))) return;
+    if (path != path_) reduced_ = false;
+    room_ = room;
     path_ = path;
     if (path.empty()) { image_ = {}; scaled_ = {}; return update(); }
     pool_.clear(); // those not begun are no longer wanted
-    pool_.start([this, path, t] {
-        const QImage image = findArtwork(*t);
-        QMetaObject::invokeMethod(this, [this, path, image] {
+    pool_.start([this, path, t, room] {
+        QImage image = findArtwork(*t);
+        const bool reduced = image.width() > room.width() || image.height() > room.height(); // large ones take tens of megabytes
+        if (reduced) image = image.scaled(room, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        QMetaObject::invokeMethod(this, [this, path, image, reduced] {
             if (path != path_) return;
+            reduced_ = reduced;
             image_ = image;
             scaled_ = {};
             update();
@@ -154,6 +161,7 @@ void ArtworkPanel::load() {
     });
 }
 void ArtworkPanel::paintEvent(QPaintEvent*) {
+    load(); // again if there is more room now
     if (image_.isNull()) return;
     const double ratio = devicePixelRatioF();
     const QSize size = image_.size().scaled(QSizeF(this->size().toSizeF() * ratio).toSize(), Qt::KeepAspectRatio);

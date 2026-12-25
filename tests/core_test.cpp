@@ -389,6 +389,22 @@ static void fields() {
     copy = std::move(other);
     copy = *&copy;
     CHECK(copy.list().back().second == "g" && other.empty());
+
+    // Packed together, what an album has in common is there once
+    const auto album = [](int n) { return Fields(Fields::List{{"album", "The Same"}, {"title", "Song " + std::to_string(n)}, {"artist", "A"}, {"\x02 own", std::string(size_t(n), 'x')}}); };
+    std::vector<Fields> many;
+    std::vector<Path> paths;
+    {
+        Packer packer(300);
+        for (int n = 0; n < 200; ++n) { many.push_back(packer.fields(album(n).pack())); paths.push_back(packer.path("/m/The Same/" + std::to_string(n) + ".flac")); }
+        many.push_back(packer.fields(""));
+    }
+    for (int n = 0; n < 200; ++n) CHECK(many[size_t(n)] == album(n) && many[size_t(n)].list() == album(n).list() && paths[size_t(n)] == "/m/The Same/" + std::to_string(n) + ".flac");
+    CHECK(many.back().empty() && many[1] != many[2] && paths[1] != paths[2]);
+    const Fields last = many[199];
+    many.clear();
+    CHECK(last == album(199));
+    for (const char* p : {"", "a", "/", "/a", "a/", "a/b", "/a/b/", "//", "http://h/x"}) CHECK(Path(p) == p && Path(p).empty() == !*p && Packer().path(p).str() == p);
 }
 
 static void fileNames() {

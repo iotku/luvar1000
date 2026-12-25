@@ -19,6 +19,7 @@
 namespace lv::ui {
 
 inline QString qt(std::string_view s) { return QString::fromUtf8(s.data(), qsizetype(s.size())); }
+template <class T> requires std::is_same_v<T, core::Path> QString qt(const T& p) { return qt(std::string_view(p.str())); }
 inline std::string std8(const QString& s) { return s.toUtf8().toStdString(); }
 
 class Controller : public QObject {

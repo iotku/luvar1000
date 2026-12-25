@@ -99,9 +99,10 @@ Value total(const Track& t, std::initializer_list<const char*> names, const char
 } // namespace
 
 Value trackField(const Track& t, std::string_view name) {
-    const auto slash = t.path.rfind('/');
-    const std::string file = slash == std::string::npos ? t.path : t.path.substr(slash + 1);
-    const std::string folder = slash == std::string::npos ? "" : t.path.substr(0, slash);
+    const std::string path = t.path;
+    const auto slash = path.rfind('/');
+    const std::string file = slash == std::string::npos ? path : path.substr(slash + 1);
+    const std::string folder = slash == std::string::npos ? "" : path.substr(0, slash);
     const std::string stem = file.substr(0, file.rfind('.') == 0 ? std::string::npos : file.rfind('.'));
 
     if (name.rfind("__", 0) == 0) return information(t, name.substr(2));

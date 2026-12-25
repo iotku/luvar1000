@@ -60,7 +60,9 @@ private:
     void load();
     Controller* c_;
     std::string path_;   // of the track shown
-    QImage image_;
+    QImage image_;       // no larger than there was room for
+    QSize room_;
+    bool reduced_ = false;
     QPixmap scaled_;
     QThreadPool pool_;   // last, so that it finishes before the rest goes
 };

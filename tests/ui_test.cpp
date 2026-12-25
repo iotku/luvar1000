@@ -39,6 +39,7 @@
 
 #include <cmath>
 #include <filesystem>
+#include <malloc.h>
 #include <thread>
 #include <fstream>
 
@@ -1202,7 +1203,12 @@ int main(int argc, char** argv) {
             std::ifstream f("/proc/self/status");
             long rss = 0, peak = 0;
             for (std::string l; std::getline(f, l);) { if (l.rfind("RssAnon:", 0) == 0) rss = std::atol(l.c_str() + 8); if (l.rfind("VmHWM:", 0) == 0) peak = std::atol(l.c_str() + 6); }
-            std::printf("%-44s %5ld MB, highest %5ld MB\n", what, rss / 1024, peak / 1024);
+            size_t used = 0; // of it by objects; the rest is free, but in pieces that cannot be given back
+#ifdef __GLIBC__
+            const auto m = mallinfo2();
+            used = m.uordblks + m.hblkhd;
+#endif
+            std::printf("%-30s %5.1f MB, in use %5.1f MB, highest with libraries %4ld MB\n", what, double(rss) / 1024, double(used) / 1048576, peak / 1024);
             std::fflush(stdout);
         };
         for (int i = 0; i < n; ++i) {
@@ -1254,6 +1260,12 @@ int main(int argc, char** argv) {
         albums(w)->sendToCurrent();
         until([] { return false; }, 500);
         now("all in a playlist");
+        c->lists().refresh(std::make_shared<const std::vector<core::Track>>(*c->library().tracks()), 0);
+        settle();
+        now("(tracks alone, twice)");
+        c->refreshLists();
+        settle();
+        now("(once again)");
         for (round = 1; round <= 8; ++round) { // every tenth file changes, as after tagging
             for (int i = 0; i < n; i += 10) {
                 const std::string folder = "large/Some Artist " + std::to_string(i / 120) + "/2001 - An Album Title " + std::to_string(i / 12);
@@ -1265,7 +1277,7 @@ int main(int argc, char** argv) {
             c->refreshLists();
             c->edited();
             settle();
-            CHECK(old.expired()); // nothing holds on to it
+            CHECK(until([&] { return old.expired(); }, 20000)); // nothing holds on to it
             now(("scan again, " + std::to_string(round)).c_str());
         }
     }

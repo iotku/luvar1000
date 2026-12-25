@@ -25,21 +25,28 @@ public slots:
     void sendToNew();
 
 private:
-    struct Node { std::string name; uint32_t rank = 0; std::vector<Node> children; std::vector<uint32_t> tracks; };
+    struct Node {
+        uint32_t name = 0;                // where it starts in names
+        uint32_t child = 0, children = 0; // which nodes, one after the other
+        uint32_t track = 0, tracks = 0;   // which of the sorted tracks are inside, those of children too
+    };
     class Tree;
-    void fill(QTreeWidgetItem* item, const Node& node);
-    struct Built { std::shared_ptr<const std::vector<core::Track>> library; Node top; std::vector<uint32_t> files; };
+    QTreeWidgetItem* item(uint32_t node) const;
+    void fill(QTreeWidgetItem* parent, uint32_t node);
+    struct Built {
+        std::shared_ptr<const std::vector<core::Track>> library;
+        std::vector<Node> nodes; // the first is the whole library
+        std::vector<char> names; // each once, ended by a zero byte
+        std::vector<uint32_t> tracks, files; // sorted as in the tree; the number of each track's file
+    };
     static Built build(std::shared_ptr<const std::vector<core::Track>> library, const std::string& filter, const std::string& format, const std::vector<std::string>& folders);
     void show(Built built);
-    static void collect(const Node& node, std::vector<uint32_t>& out);
 
     Controller* c_;
     QComboBox* view_;
     QLineEdit* filter_;
     QTreeWidget* tree_;
-    std::shared_ptr<const std::vector<core::Track>> library_;
-    std::vector<uint32_t> files_; // the number of each track's file
-    Node top_; // its only child is the whole library
+    Built built_;
     uint64_t version_ = 0; // of what was asked for last
     QThreadPool pool_;     // last, so that it is waited for first
 };

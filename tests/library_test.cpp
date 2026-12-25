@@ -247,7 +247,7 @@ int main() {
         const auto all = l2.tracks();
         const int64_t added = all->at(0).added;
         std::vector<core::Track> tracks;
-        for (auto& t : *all) if (t.path.find("/in/") != std::string::npos) tracks.push_back(t);
+        for (auto& t : *all) if (t.path.str().find("/in/") != std::string::npos) tracks.push_back(t);
         const auto plan = planMoves(tracks, *all, m + "/out", core::TitleFormat("%artist%/%title%"), true);
         std::map<std::string, FileMove> by;
         for (auto& p : plan) by[fs::path(p.from).filename()] = p;

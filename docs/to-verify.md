@@ -114,9 +114,10 @@ bypasses the desktop volume.
 
 ## Memory
 
-- [ ] With your whole library: memory in the system monitor after the start, after a rescan, and after an
-      evening of listening. Around 100 to 200 MB is expected, and it should not keep growing. Wine's own
-      processes, if components are installed, are listed separately
+- [x] Far less than the 1 GB it was: 323 MB with a large library (2026-12-24)
+- [ ] Less again since tracks are packed: after the start, after a rescan, and after an evening of
+      listening. It should not keep growing. Wine's own processes are listed separately
+- [ ] The artwork panel stays sharp when it is made larger
 
 ## Network shares
 

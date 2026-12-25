@@ -38,7 +38,7 @@ std::vector<std::string> convert(const core::Track& track, const std::string& ou
                                  bridge::Processor* dsp, const std::atomic<bool>* cancel) {
     std::error_code error;
     if (fs::exists(out, error)) {
-        if (fs::equivalent(out, track.path, error)) throw Error("this would replace the original: " + out);
+        if (fs::equivalent(out, track.path.str(), error)) throw Error("this would replace the original: " + out);
         if (!settings.replace) throw Error("already exists: " + out);
     }
     const audio::Track what{track.path, track.subsong, track.start, track.end, track.tags};

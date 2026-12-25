@@ -12,8 +12,8 @@
 namespace lv::core {
 
 struct Track {
-    std::string path;
-    std::string sheet; // the .cue file this track is from, if any
+    Path path;
+    Path sheet; // the .cue file this track is from, if any
     uint32_t subsong = 0;
     double start = 0, end = 0; // part of the file in seconds, for cue sheets; end 0 means the rest
 

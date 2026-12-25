@@ -9,7 +9,7 @@
 namespace lv::core {
 namespace {
 
-constexpr size_t kUndoEntries = 1000000; // in all steps of a playlist, 24 bytes each
+constexpr size_t kUndoEntries = 500000; // in all steps of a playlist, 24 bytes each
 constexpr size_t kUndo = 100, kPlayed = 1000, kRemoved = 20;
 
 uint64_t mix(uint64_t x) { // splitmix64
@@ -31,7 +31,7 @@ bool tidy(std::vector<size_t>& which, size_t size) {
     return which.empty() || which.back() < size;
 }
 
-std::string identity(const Track& t) { return t.path + '\0' + t.sheet + '\0' + std::to_string(t.subsong) + '\0' + std::to_string(t.start); }
+std::string identity(const Track& t) { return t.path.str() + '\0' + t.sheet.str() + '\0' + std::to_string(t.subsong) + '\0' + std::to_string(t.start); }
 
 } // namespace
 
@@ -214,8 +214,17 @@ void Playlists::setQuery(uint64_t list, const std::string& query, bool keepSorte
 }
 
 void Playlists::refresh(const std::shared_ptr<const std::vector<Track>>& library, int64_t now, const std::vector<TrackRef*>& others) {
-    std::unordered_map<std::string, size_t> known;
-    for (size_t i = 0; i < library->size(); ++i) known.emplace(identity((*library)[i]), i);
+    // By hash, as the names of all tracks once more would take a lot of memory for a moment
+    std::vector<std::pair<size_t, uint32_t>> known(library->size());
+    for (size_t i = 0; i < library->size(); ++i) known[i] = {std::hash<std::string>()(identity((*library)[i])), uint32_t(i)};
+    std::sort(known.begin(), known.end());
+    const auto place = [&](const Track& t) { // SIZE_MAX if it is not in the library
+        const std::string id = identity(t);
+        const size_t key = std::hash<std::string>()(id);
+        for (auto k = std::lower_bound(known.begin(), known.end(), std::pair{key, uint32_t(0)}); k != known.end() && k->first == key; ++k)
+            if (identity((*library)[k->second]) == id) return size_t(k->second);
+        return SIZE_MAX;
+    };
     const auto ref = [&](size_t i) { return TrackRef(library, &(*library)[i]); };
     const auto same = [](const Track& a, const Track& b) {
         return a.tags == b.tags && a.info == b.info && a.length == b.length && a.size == b.size && a.modified == b.modified && a.added == b.added && a.end == b.end;
@@ -227,8 +236,7 @@ void Playlists::refresh(const std::shared_ptr<const std::vector<Track>>& library
         const auto [at, fresh] = renewed.try_emplace(track.get());
         if (fresh) {
             held.push_back(track);
-            const auto k = known.find(identity(*track));
-            if (k != known.end()) at->second = {ref(k->second), !same(*track, (*library)[k->second])};
+            if (const size_t k = place(*track); k != SIZE_MAX) at->second = {ref(k), !same(*track, (*library)[k])};
             else at->second = {track->added ? std::make_shared<const Track>(*track) : track, false}; // files outside the library are fine
         }
         track = at->second.first;
@@ -254,8 +262,8 @@ void Playlists::refresh(const std::shared_ptr<const std::vector<Track>>& library
         if (!p.keepSorted) {
             const std::unordered_set<size_t> matching(found.begin(), found.end());
             for (auto& item : p.items) {
-                const auto k = known.find(identity(*item.track));
-                if (k != known.end() && matching.count(k->second) && placed.insert(k->second).second) items.push_back({item.id, ref(k->second)});
+                const size_t k = place(*item.track);
+                if (matching.count(k) && placed.insert(k).second) items.push_back({item.id, ref(k)});
             }
         }
         for (const size_t i : found) {

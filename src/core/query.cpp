@@ -188,8 +188,9 @@ bool test(const Node& n, const Track& t, int64_t now) {
     case Kind::Not: return !test(n.children[0], t, now);
     case Kind::Words: { // each must appear somewhere
         std::vector<std::string> all;
+        const std::string path = t.path;
         for (auto& [name, value] : t.tags) all.push_back(fold(value));
-        all.push_back(fold(t.path.substr(t.path.rfind('/') + 1)));
+        all.push_back(fold(path.substr(path.rfind('/') + 1)));
         return std::all_of(n.words.begin(), n.words.end(), [&](auto& w) { return std::any_of(all.begin(), all.end(), [&](auto& v) { return contains(v, w); }); });
     }
     default: break;

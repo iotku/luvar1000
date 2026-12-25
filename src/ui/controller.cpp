@@ -29,7 +29,8 @@ using core::Value;
 Controller::Controller(const std::string& libraryPath, const std::string& playlistsPath, QSettings* settings)
     : settings_(settings), library_(libraryPath, false), store_(playlistsPath), componentStore_((fs::path(libraryPath).parent_path() / "components").string()), run_(std::to_string(QDateTime::currentMSecsSinceEpoch())) {
 #ifdef __GLIBC__
-    mallopt(M_ARENA_MAX, 4); // each thread would get its own store of memory, most of it unused
+    mallopt(M_ARENA_MAX, 2); // each thread would get its own store of memory, most of it unused
+    mallopt(M_MMAP_THRESHOLD, 128 * 1024); // large pieces, as of pictures, always go back to the system when freed
 #endif
     lists_.load(store_.load());
     if (lists_.all().empty()) lists_.create("Default");
@@ -118,7 +119,7 @@ void Controller::addFiles(const QStringList& paths, uint64_t list, size_t at) {
         // Known tracks need no reading, and the others are read after they are shown.
         const auto known = library_.tracks();
         std::unordered_multimap<std::string, size_t> where;
-        for (size_t i = 0; i < known->size(); ++i) where.emplace((*known)[i].sheet.empty() ? (*known)[i].path : (*known)[i].sheet, i);
+        for (size_t i = 0; i < known->size(); ++i) where.emplace(((*known)[i].sheet.empty() ? (*known)[i].path : (*known)[i].sheet).str(), i);
         std::vector<TrackRef> tracks;
         std::vector<Unread> unread;
         QStringList problems;
@@ -200,7 +201,7 @@ void Controller::read(const std::vector<Unread>& tracks) {
             if (found.empty() && u.keep) {
                 Track t = *u.track;
                 if (std::error_code error; library::isReadable(t.path)) { // not to be tried again at each start
-                    t.size = int64_t(fs::file_size(t.path, error));
+                    t.size = int64_t(fs::file_size(t.path.str(), error));
                     t.modified = std::max<int64_t>(1, QFileInfo(qt(t.path)).lastModified().toSecsSinceEpoch());
                 }
                 found.push_back(std::make_shared<const Track>(std::move(t)));

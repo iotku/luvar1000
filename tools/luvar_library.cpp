@@ -155,7 +155,7 @@ int main(int argc, char** argv) try {
         std::string last;
         for (const size_t i : found) {
             const core::Track& t = (*tracks)[i];
-            const std::string line = command == "play" && !t.sheet.empty() ? t.sheet : print(t);
+            const std::string line = command == "play" && !t.sheet.empty() ? t.sheet.str() : print(t);
             if (command == "play" && line == last) continue; // tracks of one cue sheet
             std::puts(line.c_str());
             last = line;

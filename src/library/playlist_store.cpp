@@ -22,6 +22,7 @@ std::string PlaylistStore::defaultPath() {
 
 std::vector<Playlist> PlaylistStore::load() {
     std::vector<Playlist> out;
+    core::Packer packer;
     saved_.clear();
     Statement lists(db_, "SELECT id, name, query, sorted FROM playlists ORDER BY place");
     Statement items(db_, "SELECT id, path, subsong, start, finish, length, size, modified, added, tags, info, sheet FROM items WHERE playlist = ? ORDER BY place");
@@ -35,7 +36,7 @@ std::vector<Playlist> PlaylistStore::load() {
         items.bind(1, int64_t(p.id));
         while (items.step()) {
             Track t;
-            t.path = items.text(1);
+            t.path = packer.path(items.text(1));
             t.subsong = uint32_t(items.integer(2));
             t.start = items.real(3);
             t.end = items.real(4);
@@ -43,9 +44,9 @@ std::vector<Playlist> PlaylistStore::load() {
             t.size = items.integer(6);
             t.modified = items.integer(7);
             t.added = items.integer(8);
-            t.tags = core::Fields::unpack(items.text(9));
-            t.info = core::Fields::unpack(items.text(10));
-            t.sheet = items.text(11);
+            t.tags = packer.fields(items.text(9));
+            t.info = packer.fields(items.text(10));
+            t.sheet = packer.path(items.text(11));
             p.items.push_back({uint64_t(items.integer(0)), std::make_shared<const Track>(std::move(t))});
         }
         items.reset();
@@ -74,7 +75,7 @@ void PlaylistStore::save(const std::vector<Playlist>& lists) {
         int64_t at = 0;
         for (const Item& i : p.items) {
             const Track& x = *i.track;
-            item.run(id, at++, int64_t(i.id), x.path, int64_t(x.subsong), x.start, x.end, x.length, x.size, x.modified, x.added, x.tags.pack(), x.info.pack(), x.sheet);
+            item.run(id, at++, int64_t(i.id), x.path.str(), int64_t(x.subsong), x.start, x.end, x.length, x.size, x.modified, x.added, x.tags.pack(), x.info.pack(), x.sheet.str());
         }
     }
     t.commit();

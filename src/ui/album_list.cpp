@@ -96,7 +96,7 @@ AlbumList::AlbumList(Controller* controller, QWidget* parent) : QWidget(parent),
     connect(c_, &Controller::libraryGrew, this, &AlbumList::rebuild);
     // Children are made when first shown: a large library has far more tracks than anyone opens.
     connect(tree_, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem* item) {
-        if (!item->childCount()) fill(item, *static_cast<const Node*>(item->data(0, Qt::UserRole).value<void*>()));
+        if (!item->childCount()) fill(item, item->data(0, Qt::UserRole).toUInt());
     });
     connect(tree_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) {
         if (item->childIndicatorPolicy() != QTreeWidgetItem::ShowIndicator) addToCurrent(); // folders open and close
@@ -132,20 +132,24 @@ AlbumList::Built AlbumList::build(std::shared_ptr<const std::vector<core::Track>
     // Each name once, then sorted, so that rows compare as numbers.
     std::unordered_map<std::string, uint32_t> ids;
     std::vector<const std::string*> names;
-    std::vector<std::pair<std::vector<uint32_t>, uint32_t>> rows; // names, and the track
+    std::vector<uint32_t> levels; // of all rows
+    struct Row { uint32_t from, count, track; };
+    std::vector<Row> rows;
     rows.reserve(which.size());
     for (const size_t i : which) {
         const core::Track& t = (*library)[i];
-        std::string text = source.empty() ? t.path : format(t);
+        const std::string path = source.empty() ? t.path.str() : "";
+        std::string text = source.empty() ? path : format(t);
         if (source.empty()) {
-            for (auto& f : folders) if (t.path.compare(0, f.size() + 1, f + "/") == 0) { text = f.substr(f.rfind('/') + 1) + t.path.substr(f.size()); break; }
+            for (auto& f : folders) if (path.compare(0, f.size() + 1, f + "/") == 0) { text = f.substr(f.rfind('/') + 1) + path.substr(f.size()); break; }
             if (t.subsong || !t.sheet.empty()) text += "/" + core::TitleFormat("[%tracknumber%. ]%title%")(t);
         }
-        std::vector<uint32_t> levels;
+        Row row{uint32_t(levels.size()), 0, uint32_t(i)};
         const auto level = [&](std::string name) {
             const auto [at, fresh] = ids.emplace(std::move(name), uint32_t(names.size()));
             if (fresh) names.push_back(&at->first);
             levels.push_back(at->second);
+            ++row.count;
         };
         const char separator = source.empty() ? '/' : '|';
         for (size_t at = 0; at <= text.size();) {
@@ -153,33 +157,51 @@ AlbumList::Built AlbumList::build(std::shared_ptr<const std::vector<core::Track>
             if (end > at) level(text.substr(at, end - at));
             at = end + 1;
         }
-        if (levels.empty()) level("?");
-        rows.push_back({std::move(levels), uint32_t(i)});
+        if (!row.count) level("?");
+        rows.push_back(row);
     }
     std::vector<uint32_t> order(names.size()), rank(names.size());
     for (uint32_t i = 0; i < order.size(); ++i) order[i] = i;
     std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return core::compareNatural(*names[a], *names[b]) < 0; });
     // Names that differ only in case or accents belong together.
     for (size_t i = 1; i < order.size(); ++i) rank[order[i]] = rank[order[i - 1]] + (core::compareNatural(*names[order[i - 1]], *names[order[i]]) != 0);
-    std::sort(rows.begin(), rows.end(), [&](auto& a, auto& b) {
-        const size_t common = std::min(a.first.size(), b.first.size());
-        for (size_t i = 0; i < common; ++i) if (rank[a.first[i]] != rank[b.first[i]]) return rank[a.first[i]] < rank[b.first[i]];
-        if (a.first.size() != b.first.size()) return a.first.size() < b.first.size();
-        return a.second < b.second;
+    std::sort(rows.begin(), rows.end(), [&](const Row& a, const Row& b) {
+        for (uint32_t i = 0; i < std::min(a.count, b.count); ++i)
+            if (const uint32_t x = rank[levels[a.from + i]], y = rank[levels[b.from + i]]; x != y) return x < y;
+        return a.count != b.count ? a.count < b.count : a.track < b.track;
     });
-    Node top;
-    top.children.push_back({"All Music", 0, {}, {}});
-    Node& root = top.children[0];
-    for (auto& [levels, track] : rows) {
-        Node* node = &root;
-        for (const uint32_t name : levels) {
-            if (node->children.empty() || node->children.back().rank != rank[name]) node->children.push_back({*names[name], rank[name], {}, {}});
-            node = &node->children.back();
+
+    Built out;
+    out.files = library::fileNumbers(*library);
+    out.library = std::move(library);
+    out.tracks.reserve(rows.size());
+    for (auto& r : rows) out.tracks.push_back(r.track);
+    const auto keep = [&](const std::string& name) { const auto at = uint32_t(out.names.size()); out.names.insert(out.names.end(), name.c_str(), name.c_str() + name.size() + 1); return at; };
+    std::vector<uint32_t> kept(names.size(), UINT32_MAX);
+    out.nodes.push_back({keep("All Music"), 0, 0, 0, uint32_t(rows.size())});
+    // Level by level, so that children follow one another
+    for (uint32_t depth = 0, n = 0; n < out.nodes.size(); ++depth) {
+        for (const auto end = uint32_t(out.nodes.size()); n < end; ++n) {
+            const Node node = out.nodes[n];
+            const auto child = uint32_t(out.nodes.size());
+            uint32_t last = 0;
+            for (uint32_t i = node.track; i < node.track + node.tracks; ++i) {
+                if (rows[i].count <= depth) continue; // directly in this one
+                const uint32_t name = levels[rows[i].from + depth];
+                if (out.nodes.size() == child || rank[name] != last) {
+                    if (kept[name] == UINT32_MAX) kept[name] = keep(*names[name]);
+                    out.nodes.push_back({kept[name], 0, 0, i, 0});
+                    last = rank[name];
+                }
+                ++out.nodes.back().tracks;
+            }
+            out.nodes[n].child = child;
+            out.nodes[n].children = uint32_t(out.nodes.size()) - child;
         }
-        node->tracks.push_back(track);
     }
-    auto files = library::fileNumbers(*library);
-    return {std::move(library), std::move(top), std::move(files)};
+    out.nodes.shrink_to_fit();
+    out.names.shrink_to_fit();
+    return out;
 }
 
 void AlbumList::show(Built built) {
@@ -193,11 +215,9 @@ void AlbumList::show(Built built) {
             }
     };
     remember(tree_->invisibleRootItem(), "");
-    tree_->clear(); // its items point into top_
-    library_ = std::move(built.library);
-    top_ = std::move(built.top);
-    files_ = std::move(built.files);
-    fill(tree_->invisibleRootItem(), top_);
+    tree_->clear(); // its items are numbers of nodes
+    built_ = std::move(built);
+    tree_->addTopLevelItem(item(0));
     c_->giveBackMemory();
     if (!c_->libraryLoaded()) tree_->topLevelItem(0)->setText(0, "Loading...");
     tree_->topLevelItem(0)->setExpanded(true);
@@ -211,28 +231,24 @@ void AlbumList::show(Built built) {
     if (!open.isEmpty()) restore(tree_->invisibleRootItem(), "");
 }
 
-void AlbumList::fill(QTreeWidgetItem* item, const Node& node) {
-    QList<QTreeWidgetItem*> items;
-    for (auto& child : node.children) {
-        std::vector<uint32_t> inside;
-        QString label = qt(child.name);
-        collect(child, inside);
-        for (auto& track : inside) track = files_[track]; // counts files, as a cue sheet lists them once more
-        std::sort(inside.begin(), inside.end());
-        const auto count = std::unique(inside.begin(), inside.end()) - inside.begin();
-        if (!child.children.empty() || count > 1) label += QString(" (%1)").arg(count);
-        auto* i = new QTreeWidgetItem({label});
-        i->setData(0, Qt::UserRole, QVariant::fromValue(static_cast<void*>(const_cast<Node*>(&child))));
-        i->setData(0, Qt::UserRole + 1, qt(child.name));
-        if (!child.children.empty()) i->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
-        items.append(i);
-    }
-    item->addChildren(items);
+QTreeWidgetItem* AlbumList::item(uint32_t n) const {
+    const Node& node = built_.nodes[n];
+    const QString name = qt(&built_.names[node.name]);
+    std::vector<uint32_t> inside; // counts files, as a cue sheet lists them once more
+    for (uint32_t i = node.track; i < node.track + node.tracks; ++i) inside.push_back(built_.files[built_.tracks[i]]);
+    std::sort(inside.begin(), inside.end());
+    const auto count = std::unique(inside.begin(), inside.end()) - inside.begin();
+    auto* i = new QTreeWidgetItem({node.children || count > 1 ? name + QString(" (%1)").arg(count) : name});
+    i->setData(0, Qt::UserRole, n);
+    i->setData(0, Qt::UserRole + 1, name);
+    if (node.children) i->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
+    return i;
 }
-
-void AlbumList::collect(const Node& node, std::vector<uint32_t>& out) {
-    out.insert(out.end(), node.tracks.begin(), node.tracks.end());
-    for (auto& c : node.children) collect(c, out);
+void AlbumList::fill(QTreeWidgetItem* parent, uint32_t n) {
+    QList<QTreeWidgetItem*> items;
+    const Node& node = built_.nodes[n];
+    for (uint32_t c = node.child; c < node.child + node.children; ++c) items.append(item(c));
+    parent->addChildren(items);
 }
 
 std::vector<core::TrackRef> AlbumList::selectedTracks() const {
@@ -240,14 +256,17 @@ std::vector<core::TrackRef> AlbumList::selectedTracks() const {
     const std::function<void(QTreeWidgetItem*)> visit = [&](QTreeWidgetItem* item) {
         for (int i = 0; i < item->childCount(); ++i) {
             auto* child = item->child(i);
-            if (child->isSelected()) collect(*static_cast<const Node*>(child->data(0, Qt::UserRole).value<void*>()), which);
+            if (child->isSelected()) {
+                const Node& node = built_.nodes[child->data(0, Qt::UserRole).toUInt()];
+                which.insert(which.end(), built_.tracks.begin() + node.track, built_.tracks.begin() + node.track + node.tracks);
+            }
             else visit(child);
         }
     };
     visit(tree_->invisibleRootItem());
     std::vector<core::TrackRef> out;
     std::unordered_set<uint32_t> seen;
-    for (const uint32_t i : which) if (seen.insert(i).second) out.push_back({library_, &(*library_)[i]});
+    for (const uint32_t i : which) if (seen.insert(i).second) out.push_back({built_.library, &(*built_.library)[i]});
     return out;
 }
 
