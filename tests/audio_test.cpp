@@ -1,4 +1,5 @@
 #include "audio/cue.h"
+#include "audio/equalizer.h"
 #include "audio/loudness.h"
 #include "audio/ogg_songs.h"
 #include "audio/player.h"
@@ -522,6 +523,84 @@ static void loudness() {
     }
 }
 
+static void equalizer() {
+    constexpr double pi = 3.14159265358979323846;
+    const auto level = [&](Equalizer& e, double frequency, uint32_t rate, uint32_t channels = 2) { // in decibels, once it is steady
+        bridge::Chunk c{rate, channels, 3, std::vector<double>(size_t(rate) * channels)};
+        for (size_t i = 0; i < rate; ++i) for (uint32_t k = 0; k < channels; ++k) c.samples[i * channels + k] = 0.01 * std::sin(2 * pi * frequency * double(i) / rate);
+        double in = 0, out = 0;
+        const auto r = e.process({c});
+        CHECK(r.latency == 0 && r.chunks.size() == 1 && r.chunks[0].samples.size() == c.samples.size());
+        for (size_t i = c.samples.size() / 2; i < c.samples.size(); ++i) { in += c.samples[i] * c.samples[i]; out += r.chunks[0].samples[i] * r.chunks[0].samples[i]; }
+        return 10 * std::log10(out / in);
+    };
+    const auto rising = [] { EqualizerBands b; for (size_t i = 0; i < b.kCount; ++i) b.gains[i] = int(i) - 8; return b; }();
+    const auto wild = [] { EqualizerBands b; for (size_t i = 0; i < b.kCount; ++i) b.gains[i] = i % 3 ? -12 : 12; return b; }();
+    const auto all = [] { EqualizerBands b; b.gains.fill(20); return b; }();
+    const auto one = [] { EqualizerBands b; b.gains[8] = -20; return b; }();
+    double worst = 0;
+    for (const uint32_t rate : {44100u, 48000u, 96000u, 192000u}) for (auto& bands : {rising, wild, all, one}) for (size_t i = 0; i < bands.kCount; ++i) {
+        Equalizer e(bands);
+        worst = std::max(worst, std::abs(level(e, bands.kFrequencies[i], rate) - bands.gains[i]));
+    }
+    std::printf("furthest from what is set: %.3f dB\n", worst);
+    CHECK(worst < 0.1);
+    { // Between the bands it stays near them, and far away nothing happens
+        Equalizer up(all), dip(one);
+        double least = 99, most = -99;
+        for (double f = 60; f < 19000; f *= 1.09) { const double l = level(up, f, 48000); least = std::min(least, l); most = std::max(most, l); }
+        std::printf("all at 20 dB: %.1f to %.1f dB\n", least, most);
+        CHECK(least > 17 && most < 23 && std::abs(level(dip, 110, 48000)) < 0.7 && std::abs(level(dip, 7000, 48000)) < 0.7);
+    }
+    { // Low rates leave out the bands they cannot have
+        Equalizer e(all);
+        CHECK(std::abs(level(e, 1200, 8000, 1) - 20) < 0.1);
+    }
+    { // Flat, it changes nothing at all; other settings fade in without a jump, and one that is as before is not one
+        const auto a = noise(48000, 24, 1);
+        Equalizer e;
+        bridge::Chunk c{48000, 2, 3, {a.begin(), a.end()}};
+        CHECK(e.process({c}).chunks[0].samples == c.samples);
+        bridge::Chunk steady{48000, 1, 4, std::vector<double>(4800, 0.1)};
+        Equalizer s;
+        s.process({steady});
+        double before = 0.1, jump = 0;
+        for (int i = 0; i < 40; ++i) {
+            EqualizerBands b;
+            b.gains[0] = b.gains[1] = i % 21;
+            s.set(b);
+            const auto r = s.process({steady});
+            for (double v : r.chunks[0].samples) { jump = std::max(jump, std::abs(v - before)); before = v; }
+        }
+        std::printf("largest step on a change: %.5f\n", jump);
+        CHECK(jump < 0.001);
+        s.set({});
+        s.process({steady});
+        CHECK(s.process({steady}).chunks[0].samples == steady.samples);
+    }
+    { // In pieces it is the same, and forgets when asked
+        Equalizer a(wild), b(wild);
+        const auto n = noise(9000, 24, 3);
+        const bridge::Chunk whole{44100, 2, 3, {n.begin(), n.end()}};
+        std::vector<double> pieces;
+        for (size_t i = 0; i < whole.samples.size(); i += 600) {
+            const auto r = b.process({{44100, 2, 3, {whole.samples.begin() + long(i), whole.samples.begin() + long(std::min(whole.samples.size(), i + 600))}}});
+            pieces.insert(pieces.end(), r.chunks[0].samples.begin(), r.chunks[0].samples.end());
+        }
+        const auto first = a.process({whole}).chunks[0].samples;
+        CHECK(first == pieces);
+        CHECK(a.process({whole}).chunks[0].samples != first);
+        a.reset();
+        CHECK(a.process({whole}).chunks[0].samples == first);
+        const auto begun = std::chrono::steady_clock::now();
+        const bridge::Chunk big{192000, 2, 3, std::vector<double>(384000 * 5, 0.1)};
+        a.process({big});
+        std::printf("5 s at 192 kHz take %.1f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count());
+    }
+    CHECK(EqualizerBands::from(wild.preset()) == wild && EqualizerBands::from({1, 2}).flat() && EqualizerBands::read(wild.text()) == wild);
+    CHECK(EqualizerBands::read("99\r\n-99 1.6" + std::string(15 * 2, ' ') + "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0").gains[2] == 2);
+    CHECK_THROWS(EqualizerBands::read("1 2 3"), std::runtime_error);
+}
 static void replaygain() {
     ReplayGain g;
     g.read({{"replaygain_track_gain", "-6.50 dB"}, {"replaygain_track_peak", "0.5"}, {"replaygain_album_gain", "+3,0 dB"}, {"replaygain_album_peak", "junk"}});
@@ -750,6 +829,7 @@ int main(int argc, char** argv) {
     else if (t == "gain") gain();
     else if (t == "replaygain") replaygain();
     else if (t == "loudness") loudness();
+    else if (t == "equalizer") equalizer();
     else if (t == "cue") cue();
     else if (t == "resampling") resampling();
     else if (t == "usb") usb();

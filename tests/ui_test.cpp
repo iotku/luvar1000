@@ -18,6 +18,7 @@
 #include "ui/places.h"
 #include "ui/playlist_view.h"
 #include "ui/shortcuts.h"
+#include "ui/equalizer_window.h"
 #include "ui/on_top.h"
 #include "ui/radio_window.h"
 #include "ui/spectrum.h"
@@ -47,6 +48,8 @@
 #include <QFontDialog>
 #include <QHeaderView>
 #include <QJsonArray>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -615,6 +618,69 @@ static void radio() {
     CHECK(until([&] { return c->messages().size() == 1; }) && c->messages()[0].contains("404"));
 }
 
+static void equalizerWindow() {
+    const QString file = QString::fromStdString(path("loud.wav"));
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    auto* entry = [&] { for (auto* m : w.findChildren<QMenu*>()) if (QString(m->title()).remove('&') == "DSP") return m->actions()[0]; return static_cast<QAction*>(nullptr); }();
+    entry->trigger();
+    QPointer<EqualizerWindow> e = w.findChild<EqualizerWindow*>();
+    CHECK(e && e->isVisible());
+    auto* enabled = e->findChild<QCheckBox*>("enabled");
+    const auto sliders = [&] { return e->findChildren<QSlider*>(); };
+    const auto button = [&](const char* text) { for (auto* b : e->findChildren<QPushButton*>()) if (b->text() == text) return b; return static_cast<QPushButton*>(nullptr); };
+    const auto saved = [&](size_t i) { return audio::EqualizerBands::from(c->readDsps(QJsonDocument::fromJson(c->settings().value("dsps").toByteArray()).array()).at(i).preset); };
+    CHECK(sliders().size() == 18 && !enabled->isChecked() && c->dsps().empty());
+    sliders()[3]->setValue(6); // kept, though not in use yet
+    enabled->click();
+    CHECK(c->dsps().size() == 1 && saved(0).gains[3] == 6 && !c->dsps()[0].component.path.empty());
+    sliders()[4]->setValue(9);
+    CHECK(saved(0).gains[4] == 9);
+    button("Auto level")->click();
+    CHECK(e->bands().gains[4] == 0 && saved(0).gains[3] == -3 && saved(0).gains[0] == -9);
+    // Another before it, moved, changed and removed elsewhere: the window follows
+    auto two = c->dsps();
+    two.insert(two.begin(), two[0]);
+    two[0].preset = audio::EqualizerBands{}.preset();
+    c->setDsps(two);
+    sliders()[0]->setValue(5);
+    CHECK(saved(0).flat() && saved(1).gains[0] == 5);
+    configureDsp(c.get(), 0, e);
+    CHECK(w.findChildren<EqualizerWindow*>().size() == 1 && e->bands().flat());
+    c->setDsps({});
+    CHECK(!enabled->isChecked());
+    // It is heard, and shown among the DSPs without any component
+    PreferencesDialog p(c.get(), nullptr);
+    p.setAttribute(Qt::WA_DeleteOnClose, false);
+    auto* available = p.findChild<QTreeWidget*>("available_dsps");
+    CHECK(available->topLevelItemCount() == 1 && available->topLevelItem(0)->text(0) == "Equalizer");
+    emit available->itemClicked(available->topLevelItem(0), 1);
+    CHECK(c->dsps().size() == 1 && enabled->isChecked());
+    audio::EqualizerBands all;
+    all.gains.fill(-20);
+    e->setBands(all);
+    const auto loud = [&] { double most = 0; uint32_t rate; for (double s : c->heard(4096, rate)) most = std::max(most, std::abs(s)); return most; };
+    { // half of full scale, 30 s of 1 kHz
+        QFile f(file);
+        CHECK(f.open(QIODevice::WriteOnly));
+        QByteArray a("RIFF\xFF\xFF\xFF\x7FWAVEfmt \x10\0\0\0\1\0\2\0\x44\xAC\0\0\x10\xB1\2\0\4\0\x10\0data", 40);
+        const quint32 size = 30 * 176400;
+        a.append(reinterpret_cast<const char*>(&size), 4);
+        for (int i = 0; i < 30 * 44100; ++i) { const auto s = qint16(16384 * std::sin(2 * M_PI * 1000 * i / 44100)); for (int k = 0; k < 2; ++k) a.append(reinterpret_cast<const char*>(&s), 2); }
+        f.write(a);
+    }
+    c->openFiles({file});
+    CHECK(until([&] { return loud() > 0; }));
+    CHECK(until([&] { return loud() > 0.03 && loud() < 0.07; }));
+    button("Zero all")->click();
+    CHECK(until([&] { return loud() > 0.4; }));
+    enabled->click();
+    CHECK(c->dsps().empty());
+    c->stop();
+    e->close();
+    CHECK(until([&] { return !e; }));
+}
 static void stations() {
     Radio server;
     CHECK(stationQuery("tag", "r&b soul").contains("tag=r%26b%20soul") && !stationQuery("tag", "").contains("tag"));
@@ -2186,14 +2252,14 @@ static void componentPages() {
         c->playItem(c->active(), 3);
         CHECK(until([&] { return level(*c) == 257 && decoder->text() == "FFmpeg"; }));
         auto *active = p.findChild<QTreeWidget*>("active_dsps"), *available = p.findChild<QTreeWidget*>("available_dsps");
-        CHECK(available->topLevelItemCount() == 1 && active->topLevelItemCount() == 0);
-        emit available->itemClicked(available->topLevelItem(0), 1);
+        CHECK(available->topLevelItemCount() == 2 && available->topLevelItem(0)->text(0) == "Equalizer" && active->topLevelItemCount() == 0);
+        emit available->itemClicked(available->topLevelItem(1), 1);
         CHECK(active->topLevelItemCount() == 1 && until([&] { return level(*c) == 128.5 && !c->status().bitPerfect; }));
         p.reject();
         CHECK(c->dsps().empty() && until([&] { return level(*c) == 257; }));
 
-        emit available->itemClicked(available->topLevelItem(0), 1);
-        emit available->itemClicked(available->topLevelItem(0), 1);
+        emit available->itemClicked(available->topLevelItem(1), 1);
+        emit available->itemClicked(available->topLevelItem(1), 1);
         CHECK(until([&] { return level(*c) == 128.5; }));
         // (the fake worker halves once, whatever it holds)
         // Its window; the fake one closes after two blocks of audio
@@ -3026,6 +3092,8 @@ int main(int argc, char** argv) {
     else if (t == "arrows") arrows();
     else if (t == "radio") radio();
     else if (t == "stations") stations();
+    else if (t == "equalizer") equalizerWindow();
+    else if (t == "equalizer_picture") { auto c = open(); EqualizerWindow e(c.get()); e.setAttribute(Qt::WA_DeleteOnClose, false); e.show({}); e.findChildren<QSlider*>()[5]->setValue(7); CHECK(e.grab().save(argv[2])); }
     else if (t == "stations_picture") { // of the real list: ui-test stations_picture OUT
         auto c = open();
         RadioWindow r(c.get());

@@ -1,6 +1,7 @@
 // Windows components: installing them, what they offer, and using them for playback.
 // 64-bit and 32-bit ones need different workers; everything here hides that.
 #pragma once
+#include "audio/equalizer.h"
 #include "audio/source.h"
 #include "bridge/chain_host.h"
 #include "core/track.h"
@@ -89,6 +90,11 @@ struct Dsp {
     bridge::Bytes preset;
 };
 
+// What the player itself has, without Wine. It looks like a component that is always there.
+const Offer& builtIn();
+bool isBuiltIn(const Component& component);
+const bridge::DspInfo& equalizer(); // among them; its preset is that of audio::EqualizerBands
+
 // DSPs in a row, in as few workers as their order allows.
 class Chain : public bridge::Processor {
 public:
@@ -97,15 +103,17 @@ public:
     explicit Chain(const std::vector<Dsp>& dsps, bool strict = false);
     bridge::ProcessResult process(const std::vector<bridge::Chunk>& in, uint32_t flags = 0) override;
     void reset() override;
-    bridge::Bytes configure(size_t dsp); // opens its window and waits until it is closed; not if strict
+    bridge::Bytes configure(size_t dsp); // opens its window and waits until it is closed; not if strict or built in
     void raiseWindow(size_t dsp);        // to the front; throws if it is not open
+    void set(size_t dsp, const bridge::Bytes& preset); // at once, for those built in
     void kill();                         // ends the workers at once, and so configure()
     std::string lastError() const;       // of the workers
 
 private:
     std::vector<std::unique_ptr<bridge::Processor>> parts_;
     std::vector<bridge::ChainHost*> hosts_;                    // the same, unless strict
-    std::vector<std::pair<bridge::ChainHost*, uint32_t>> where_; // of each DSP
+    struct Place { bridge::ChainHost* host = nullptr; uint32_t index = 0; audio::Equalizer* own = nullptr; };
+    std::vector<Place> where_; // of each DSP
 };
 
 // Plays files through the decoders in offers. Thread-safe.

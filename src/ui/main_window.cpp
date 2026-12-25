@@ -8,6 +8,7 @@
 #include "global_keys.h"
 #include "playlist_view.h"
 #include "shortcuts.h"
+#include "equalizer_window.h"
 #include "on_top.h"
 #include "radio_window.h"
 #include "spectrum.h"
@@ -359,6 +360,7 @@ void MainWindow::makeMenus() {
             d->show();
         });
 
+    add(view->addMenu("&DSP"), "&Equalizer", "", [this] { EqualizerWindow::open(c_, this); });
     add(view, "&Internet radio", "", [this] {
         if (auto* open = findChild<RadioWindow*>()) { open->raise(); open->activateWindow(); }
         else (new RadioWindow(c_, this))->QDialog::show();

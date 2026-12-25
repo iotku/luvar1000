@@ -178,6 +178,10 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
 - *Playback > DSP Manager*: `+` adds, `✕` removes, `…` opens the component's own window, dragging
   changes the order. Everything is heard at once, and *Cancel* takes it back. Chains can be saved
   under a name.
+- *Equalizer* is the player's own and needs neither Wine nor a component. *View > DSP > Equalizer* opens it, too. It has 18
+  bands from 55 Hz to 20 kHz, 20 dB up and down; a double-click on a band sets it to 0. *Auto level* moves all of them so
+  that nothing is made louder, which cannot distort. Presets are `.feq` files with a number per line. While all bands
+  are at 0 the audio is not touched, and it never adds a delay.
 - Playing with DSPs right after the start waits until Wine is ready.
 - *Playback > Output* has the option to send DSD as DoP.
 

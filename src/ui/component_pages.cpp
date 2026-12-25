@@ -1,4 +1,5 @@
 #include "component_pages.h"
+#include "equalizer_window.h"
 #include "steady.h"
 
 #include <QComboBox>
@@ -199,12 +200,12 @@ DspPage::DspPage(Controller* controller, QWidget* parent)
 
     connect(active_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* i, int column) {
         const size_t n = i->data(0, Qt::UserRole).toUInt();
-        if (column == 1 && !i->text(1).isEmpty()) c_->configureDsp(n);
+        if (column == 1 && !i->text(1).isEmpty()) ui::configureDsp(c_, n, this);
         if (column == 2) { auto now = c_->dsps(); now.erase(now.begin() + long(n)); change(std::move(now)); }
     });
-    connect(active_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* i, int column) { if (column == 0 && !i->text(1).isEmpty()) c_->configureDsp(i->data(0, Qt::UserRole).toUInt()); });
+    connect(active_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* i, int column) { if (column == 0 && !i->text(1).isEmpty()) ui::configureDsp(c_, i->data(0, Qt::UserRole).toUInt(), this); });
     const auto add = [this](QTreeWidgetItem* i) {
-        const auto& o = c_->offers();
+        const auto o = c_->dspOffers();
         const size_t component = i->data(0, Qt::UserRole).toUInt(), n = i->data(0, Qt::UserRole + 1).toUInt();
         if (component >= o.size() || n >= o[component].dsps.size()) return;
         auto now = c_->dsps();
@@ -256,16 +257,17 @@ void DspPage::reload() {
         i->setToolTip(2, "Remove");
     }
     available_->clear();
-    for (size_t component = 0; component < c_->offers().size(); ++component)
-        for (size_t n = 0; n < c_->offers()[component].dsps.size(); ++n) {
-            auto* i = new QTreeWidgetItem(available_, {qt(c_->offers()[component].dsps[n].name), "+"});
+    const auto offers = c_->dspOffers();
+    for (size_t component = 0; component < offers.size(); ++component)
+        for (size_t n = 0; n < offers[component].dsps.size(); ++n) {
+            auto* i = new QTreeWidgetItem(available_, {qt(offers[component].dsps[n].name), "+"});
             i->setData(0, Qt::UserRole, uint(component));
             i->setData(0, Qt::UserRole + 1, uint(n));
-            i->setToolTip(0, qt(c_->offers()[component].component.name));
+            i->setToolTip(0, qt(offers[component].component.name));
             i->setToolTip(1, "Add");
         }
     available_->sortItems(0, Qt::AscendingOrder);
-    note_->setText(available_->topLevelItemCount() ? "Changes are heard at once. Drag to change the order." : "DSPs come from components; install some on the Components page.");
+    note_->setText(offers.size() > 1 ? "Changes are heard at once. Drag to change the order." : "Changes are heard at once. Components, which have a page of their own here, can bring more DSPs.");
 }
 void DspPage::change(std::vector<components::Dsp> dsps) { c_->setDsps(std::move(dsps)); }
 void DspPage::keep() { before_ = Controller::writeDsps(c_->dsps()); }

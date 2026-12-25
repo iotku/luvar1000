@@ -1,0 +1,186 @@
+#include "equalizer_window.h"
+
+#include <QCheckBox>
+#include <QFile>
+#include <QFileDialog>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QMessageBox>
+#include <QMouseEvent>
+#include <QPushButton>
+#include <QSaveFile>
+#include <QScopedValueRollback>
+#include <QSlider>
+#include <QVBoxLayout>
+
+#include <algorithm>
+
+namespace lv::ui {
+
+namespace {
+using audio::EqualizerBands;
+
+bool isEqualizer(const components::Dsp& d) { return components::isBuiltIn(d.component) && d.guid == components::equalizer().guid; }
+
+class Band : public QSlider { // a double-click brings it back to the middle
+public:
+    Band() : QSlider(Qt::Vertical) {
+        setRange(-EqualizerBands::kMost, EqualizerBands::kMost);
+        setPageStep(3);
+        setTickPosition(QSlider::TicksBothSides);
+        setTickInterval(10);
+        setMinimumHeight(170);
+    }
+
+protected:
+    void mouseDoubleClickEvent(QMouseEvent*) override { setValue(0); }
+};
+
+QString frequency(double f) { return f < 1000 ? QString::number(f) : QString::number(f / 1000) + "K"; }
+QString decibels(int g) { return (g > 0 ? "+" : "") + QString::number(g); }
+} // namespace
+
+EqualizerWindow::EqualizerWindow(Controller* controller, QWidget* parent) : QDialog(parent), c_(controller), enabled_(new QCheckBox("Enable equalizer")) {
+    setAttribute(Qt::WA_DeleteOnClose);
+    setObjectName("equalizer");
+    setWindowTitle("Equalizer");
+    enabled_->setObjectName("enabled");
+    auto* grid = new QGridLayout;
+    grid->setHorizontalSpacing(4);
+    const auto scale = new QVBoxLayout;
+    for (int g : {EqualizerBands::kMost, 0, -EqualizerBands::kMost}) {
+        auto* l = new QLabel(decibels(g) + " dB");
+        l->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        if (g != EqualizerBands::kMost) scale->addStretch(1);
+        scale->addWidget(l);
+    }
+    grid->addLayout(scale, 1, 0);
+    const int width = fontMetrics().horizontalAdvance("+20") + 10;
+    for (size_t i = 0; i < EqualizerBands::kCount; ++i) {
+        auto* slider = new Band;
+        auto *top = new QLabel, *bottom = new QLabel(frequency(EqualizerBands::kFrequencies[i]));
+        for (auto* l : {top, bottom}) { l->setAlignment(Qt::AlignCenter); l->setMinimumWidth(width); }
+        slider->setAccessibleName(bottom->text() + "Hz");
+        const int column = int(i) + 1;
+        grid->addWidget(top, 0, column);
+        grid->addWidget(slider, 1, column, Qt::AlignHCenter);
+        grid->addWidget(bottom, 2, column);
+        grid->setColumnStretch(column, 1);
+        sliders_.push_back(slider);
+        values_.push_back(top);
+        connect(slider, &QSlider::valueChanged, this, [this, i](int g) { bands_.gains[i] = g; changed(); });
+    }
+    grid->setRowStretch(1, 1);
+    auto *zero = new QPushButton("Zero all"), *level = new QPushButton("Auto level"), *load = new QPushButton("Load preset..."), *save = new QPushButton("Save preset..."), *close = new QPushButton("Close");
+    level->setToolTip("Moves all of it so that the highest is at 0 dB, which cannot distort");
+    auto* row = new QHBoxLayout;
+    row->addWidget(enabled_);
+    row->addStretch(1);
+    for (auto* b : {zero, level, load, save, close}) { b->setAutoDefault(false); row->addWidget(b); }
+    auto* all = new QVBoxLayout(this);
+    all->addLayout(grid, 1);
+    all->addLayout(row);
+
+    connect(zero, &QPushButton::clicked, this, [this] { setBands({}); });
+    connect(level, &QPushButton::clicked, this, [this] {
+        auto b = bands_;
+        const int most = *std::max_element(b.gains.begin(), b.gains.end());
+        for (int& g : b.gains) g = std::max(g - most, -EqualizerBands::kMost);
+        setBands(b);
+    });
+    connect(load, &QPushButton::clicked, this, &EqualizerWindow::load);
+    connect(save, &QPushButton::clicked, this, &EqualizerWindow::save);
+    connect(close, &QPushButton::clicked, this, &QWidget::close);
+    connect(enabled_, &QCheckBox::clicked, this, [this](bool on) {
+        auto now = c_->dsps();
+        QScopedValueRollback own(own_, true);
+        if (on && !at_) {
+            const auto& e = components::equalizer();
+            now.insert(now.begin(), {components::builtIn().component, e.guid, e.name, e.hasConfig, bands_.preset()});
+            at_ = 0;
+        } else if (!on && at_) {
+            now.erase(now.begin() + long(*at_));
+            at_.reset();
+            c_->settings().setValue("equalizer", QByteArray::fromStdString(bands_.text())); // for when it is wanted again
+        }
+        c_->setDsps(std::move(now));
+        display();
+    });
+    connect(c_, &Controller::dspsChanged, this, [this] { if (!own_) { find(); display(); } });
+    try { bands_ = EqualizerBands::read(c_->settings().value("equalizer").toByteArray().toStdString()); } catch (const std::exception&) {} // flat
+    c_->setEqualizing(true);
+}
+EqualizerWindow::~EqualizerWindow() { c_->setEqualizing(false); }
+
+void EqualizerWindow::open(Controller* controller, QWidget* parent, std::optional<size_t> dsp) {
+    while (parent && parent->parentWidget()) parent = parent->parentWidget(); // it stays when the preferences are closed
+    auto* w = parent ? parent->findChild<EqualizerWindow*>() : nullptr;
+    if (!w) w = new EqualizerWindow(controller, parent);
+    w->show(dsp);
+}
+void EqualizerWindow::show(std::optional<size_t> dsp) {
+    if (dsp && *dsp < c_->dsps().size()) {
+        at_ = dsp;
+        bands_ = EqualizerBands::from(c_->dsps()[*dsp].preset);
+    }
+    find();
+    display();
+    QDialog::show();
+    raise();
+    activateWindow();
+}
+
+void EqualizerWindow::find() {
+    const auto& all = c_->dsps();
+    const auto same = [&](size_t i) { return i < all.size() && isEqualizer(all[i]); };
+    std::optional<size_t> found;
+    if (at_ && same(*at_)) found = at_;
+    for (size_t i = 0; i < all.size(); ++i) // it may have been moved
+        if (same(i) && (!found || (EqualizerBands::from(all[i].preset) == bands_ && EqualizerBands::from(all[*found].preset) != bands_))) found = i;
+    at_ = found;
+    if (at_) bands_ = EqualizerBands::from(all[*at_].preset);
+}
+void EqualizerWindow::display() {
+    enabled_->setChecked(at_.has_value());
+    for (size_t i = 0; i < sliders_.size(); ++i) {
+        const QSignalBlocker quiet(sliders_[i]);
+        sliders_[i]->setValue(bands_.gains[i]);
+        values_[i]->setText(decibels(bands_.gains[i]));
+    }
+}
+void EqualizerWindow::changed() {
+    for (size_t i = 0; i < values_.size(); ++i) values_[i]->setText(decibels(bands_.gains[i]));
+    if (at_) c_->setDspPreset(*at_, bands_.preset());
+    else c_->settings().setValue("equalizer", QByteArray::fromStdString(bands_.text()));
+}
+EqualizerBands EqualizerWindow::bands() const { return bands_; }
+void EqualizerWindow::setBands(const EqualizerBands& bands) { bands_ = bands; display(); changed(); }
+
+void EqualizerWindow::load() {
+    const QString file = QFileDialog::getOpenFileName(this, "Load preset", c_->settings().value("equalizer_folder").toString(), "Equalizer presets (*.feq);;All files (*)");
+    if (file.isEmpty()) return;
+    c_->settings().setValue("equalizer_folder", QFileInfo(file).path());
+    QFile f(file);
+    try {
+        if (!f.open(QIODevice::ReadOnly)) throw std::runtime_error(std8(f.errorString()));
+        setBands(EqualizerBands::read(f.read(10000).toStdString()));
+    } catch (const std::exception& e) { QMessageBox::warning(this, "Equalizer", QFileInfo(file).fileName() + ": " + qt(e.what())); }
+}
+void EqualizerWindow::save() {
+    QFileDialog d(this, "Save preset", c_->settings().value("equalizer_folder").toString(), "Equalizer presets (*.feq)");
+    d.setAcceptMode(QFileDialog::AcceptSave);
+    d.setDefaultSuffix("feq");
+    if (d.exec() != QDialog::Accepted) return;
+    const QString file = d.selectedFiles().value(0);
+    c_->settings().setValue("equalizer_folder", QFileInfo(file).path());
+    QSaveFile f(file);
+    if (!f.open(QIODevice::WriteOnly) || f.write(QByteArray::fromStdString(bands_.text())) < 0 || !f.commit()) QMessageBox::warning(this, "Equalizer", QFileInfo(file).fileName() + ": " + f.errorString());
+}
+
+void configureDsp(Controller* c, size_t index, QWidget* parent) {
+    if (index < c->dsps().size() && isEqualizer(c->dsps()[index])) EqualizerWindow::open(c, parent, index);
+    else c->configureDsp(index);
+}
+
+} // namespace lv::ui

@@ -80,7 +80,10 @@ public:
     // DSPs, in order. One whose component is gone stays, without a path.
     const std::vector<components::Dsp>& dsps() const { return dsps_; }
     void setDsps(std::vector<components::Dsp> dsps);
-    void configureDsp(size_t index); // opens its window
+    void configureDsp(size_t index); // opens its window, if it is a component's
+    void setDspPreset(size_t index, const bridge::Bytes& preset); // at once, for those built in
+    std::vector<components::Offer> dspOffers() const; // ours, then those of components
+    void setEqualizing(bool on);     // while its window is open, changes are to be heard soon
     const components::Offer* decoder() const; // the component that decodes what is heard; null for the built-in decoder
     void setFileTypes(const QString& restrict, const QString& exclude); // of the library, as Library::setTypes() takes them
     void showFolders(); // after folders were added or removed: what was in them goes at once
@@ -254,6 +257,8 @@ private:
     uint64_t chainVersion_ = 0;
     bool chainStarting_ = false;
     int configuring_ = 0; // windows of chain_ that are open
+    bool equalizing_ = false;
+    void adjust() { if (player_) player_->setAdjusting(configuring_ > 0 || equalizing_); }
     std::map<WindowKey, ComponentWindow> windows_;
     std::map<std::string, Listener> listeners_; // by component
     std::map<uint64_t, Follower> followers_;

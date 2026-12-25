@@ -201,19 +201,34 @@ void Host::listen() { worker_.listen(bridge::toWinePath(component_.path)); }
 
 // DSPs
 
+const Offer& builtIn() {
+    static const Offer offer{{"built-in", "built-in:", true}, {{"built-in:", "equalizer", "Equalizer", true, audio::EqualizerBands{}.preset()}}, {}, {}, {}, {}, false, {}, {}};
+    return offer;
+}
+bool isBuiltIn(const Component& component) { return component.path == builtIn().component.path; }
+const bridge::DspInfo& equalizer() { return builtIn().dsps[0]; }
+
 Chain::Chain(const std::vector<Dsp>& dsps, bool strict) {
     for (size_t from = 0, to; from < dsps.size(); from = to) {
+        if (isBuiltIn(dsps[from].component)) {
+            auto own = std::make_unique<audio::Equalizer>(audio::EqualizerBands::from(dsps[from].preset));
+            where_.push_back({nullptr, 0, own.get()});
+            parts_.push_back(std::move(own));
+            to = from + 1;
+            continue;
+        }
         const bool wide = dsps[from].component.wide;
         std::vector<bridge::Stage> stages;
-        for (to = from; to < dsps.size() && dsps[to].component.wide == wide; ++to) stages.push_back({bridge::toWinePath(dsps[to].component.path), dsps[to].preset});
+        for (to = from; to < dsps.size() && dsps[to].component.wide == wide && !isBuiltIn(dsps[to].component); ++to) stages.push_back({bridge::toWinePath(dsps[to].component.path), dsps[to].preset});
         if (strict) {
             auto worker = std::make_unique<bridge::WorkerClient>(workerOptions(wide));
             worker->setChain(stages);
             parts_.push_back(std::move(worker));
+            where_.resize(to);
             continue;
         }
         auto host = std::make_unique<bridge::ChainHost>(workerOptions(wide), stages);
-        for (size_t i = 0; i < stages.size(); ++i) where_.push_back({host.get(), uint32_t(i)});
+        for (size_t i = 0; i < stages.size(); ++i) where_.push_back({host.get(), uint32_t(i), nullptr});
         hosts_.push_back(host.get());
         parts_.push_back(std::move(host));
     }
@@ -228,8 +243,17 @@ bridge::ProcessResult Chain::process(const std::vector<bridge::Chunk>& in, uint3
     return r;
 }
 void Chain::reset() { for (auto& p : parts_) p->reset(); }
-bridge::Bytes Chain::configure(size_t dsp) { return where_.at(dsp).first->configure(where_.at(dsp).second); }
-void Chain::raiseWindow(size_t dsp) { where_.at(dsp).first->raiseWindow(where_.at(dsp).second); }
+bridge::Bytes Chain::configure(size_t dsp) {
+    const auto& at = where_.at(dsp);
+    if (!at.host) throw std::runtime_error("it has no window here");
+    return at.host->configure(at.index);
+}
+void Chain::raiseWindow(size_t dsp) {
+    const auto& at = where_.at(dsp);
+    if (!at.host) throw std::runtime_error("it has no window here");
+    at.host->raiseWindow(at.index);
+}
+void Chain::set(size_t dsp, const bridge::Bytes& preset) { if (auto* own = where_.at(dsp).own) own->set(audio::EqualizerBands::from(preset)); }
 void Chain::kill() { for (auto* h : hosts_) h->kill(); }
 std::string Chain::lastError() const {
     for (auto* h : hosts_) if (h->state() != bridge::ChainHost::State::Running) return h->lastError();

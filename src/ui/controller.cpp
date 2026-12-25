@@ -790,7 +790,7 @@ std::vector<components::Dsp> Controller::readDsps(const QJsonArray& saved) const
     for (auto v : saved) {
         const QJsonObject o = v.toObject();
         components::Dsp d{{std8(o["component"].toString()), "", true}, std8(o["guid"].toString()), std8(o["name"].toString()), o["config"].toBool(), bytes(o["preset"])};
-        for (auto& offer : offers_)
+        for (auto& offer : dspOffers())
             if (offer.component.name == d.component.name) for (auto& known : offer.dsps) if (known.guid == d.guid) d.component = offer.component;
         out.push_back(std::move(d));
     }
@@ -803,6 +803,19 @@ void Controller::setDsps(std::vector<components::Dsp> dsps) {
     emit dspsChanged();
 }
 
+void Controller::setDspPreset(size_t index, const bridge::Bytes& preset) {
+    if (index >= dsps_.size()) return;
+    dsps_[index].preset = preset;
+    settings_->setValue("dsps", QJsonDocument(writeDsps(dsps_)).toJson(QJsonDocument::Compact));
+    if (const auto at = std::find(inChain_.begin(), inChain_.end(), index); chain_ && !chainStarting_ && at != inChain_.end()) chain_->set(size_t(at - inChain_.begin()), preset);
+}
+std::vector<components::Offer> Controller::dspOffers() const {
+    std::vector<components::Offer> all{components::builtIn()};
+    all.insert(all.end(), offers_.begin(), offers_.end());
+    return all;
+}
+void Controller::setEqualizing(bool on) { equalizing_ = on; adjust(); }
+
 void Controller::startChain() {
     const uint64_t version = ++chainVersion_;
     std::vector<components::Dsp> usable;
@@ -810,11 +823,12 @@ void Controller::startChain() {
     for (size_t i = 0; i < dsps_.size(); ++i) if (!dsps_[i].component.path.empty()) { usable.push_back(dsps_[i]); where.push_back(i); }
     if (configuring_ && chain_) chain_->kill(); // its windows belong to what is replaced
     configuring_ = 0;
-    if (player_) player_->setAdjusting(false);
+    adjust();
     const auto use = [this, where](std::shared_ptr<components::Chain> chain) {
         chainStarting_ = false;
         inChain_ = where;
         std::swap(chain_, chain);
+        for (size_t i = 0; chain_ && i < where.size(); ++i) chain_->set(i, dsps_[where[i]].preset); // may have changed while it started
         if (player_) player_->setChain(chain_);
         if (chain) componentPool_.start([old = std::move(chain)]() mutable { old.reset(); }); // waits for its worker
         if (const auto waiting = std::exchange(pending_, {})) start(waiting->first, waiting->second);
@@ -845,7 +859,7 @@ void Controller::configureDsp(size_t index) {
     if (chainStarting_ || !chain_ || at == inChain_.end()) return report("The DSPs are not ready yet");
     const size_t n = size_t(at - inChain_.begin());
     ++configuring_;
-    if (player_) player_->setAdjusting(true);
+    adjust();
     windowPool_.start([this, chain = chain_, index, n]() mutable {
         std::optional<bridge::Bytes> preset;
         QString problem;
@@ -858,7 +872,7 @@ void Controller::configureDsp(size_t index) {
         QMetaObject::invokeMethod(this, [this, which, index, raised, preset, problem] {
             if (chain_.get() != which) return;
             --configuring_;
-            if (player_) player_->setAdjusting(configuring_ > 0);
+            adjust();
             if (raised) return;
             if (!preset) return report("Cannot configure the DSP: " + problem);
             dsps_[index].preset = *preset; // the chain has it already
@@ -891,7 +905,7 @@ audio::Player* Controller::player() {
         errors_ = 0;
         player_->setGain(volume_);
         player_->setAhead(advanced(*settings_, "ahead_files").toDouble(), advanced(*settings_, "ahead_servers").toDouble());
-        player_->setAdjusting(configuring_ > 0);
+        player_->setAdjusting(configuring_ > 0 || equalizing_);
         applyReplayGain();
     }
     return player_.get();
