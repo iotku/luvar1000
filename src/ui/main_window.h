@@ -10,6 +10,7 @@ class QLabel;
 class QMenuBar;
 class QMessageBox;
 class QSlider;
+class QToolButton;
 
 namespace lv::ui {
 
@@ -53,7 +54,8 @@ private:
     QMenuBar* menus_;
     QSlider *seek_, *volume_;
     QComboBox* order_;
-    QLabel *status_, *output_;
+    QLabel* status_;
+    QToolButton *decoder_, *output_; // in the status bar
     std::vector<QAction*> orders_, buttons_;
     QAction *stopAfter_, *follow_, *undo_, *redo_, *editLayout_;
     core::TitleFormat titleFormat_, statusFormat_;

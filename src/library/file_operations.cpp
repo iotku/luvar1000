@@ -83,10 +83,8 @@ void moveInto(const std::string& temporary, const std::string& target, bool repl
     syncFolder(parentOf(target));
 }
 
-std::vector<FileMove> planMoves(const std::vector<core::Track>& tracks, const std::vector<core::Track>& library, const std::string& folder,
+std::vector<FileMove> planMoves(const std::vector<core::Track>& tracks, const Sheets& sheets, const std::string& folder,
                                 const core::TitleFormat& pattern, bool others, bool portable) {
-    std::map<std::string, std::string> sheets; // by the audio file they name
-    for (auto& t : library) if (!t.sheet.empty()) sheets.emplace(t.path, t.sheet);
     const std::string root = fs::absolute(folder).lexically_normal().string();
     std::vector<FileMove> plan;
     std::map<std::string, size_t> planned; // by path

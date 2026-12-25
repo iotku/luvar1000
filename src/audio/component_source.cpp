@@ -80,6 +80,7 @@ public:
         return true;
     }
 
+    void cameFrom(const std::string& file) { info_.component = file; }
     const TrackInfo& info() const override { return info_; }
     bool read(Block& out) override {
         while (!chunks_.empty() || (fill(), !chunks_.empty())) {
@@ -112,7 +113,7 @@ std::shared_ptr<bridge::WorkerClient> ComponentDecoders::worker() {
 const ComponentDecoders::Component* ComponentDecoders::find(const std::string& path) {
     if (components_.empty()) {
         for (auto& p : paths_) {
-            Component c{bridge::toWinePath(p), {}};
+            Component c{bridge::toWinePath(p), p, {}};
             for (auto& mask : worker()->listInputs(c.path).masks)
                 for (size_t at = 0; at < mask.size();) {
                     const size_t end = std::min(mask.find(';', at), mask.size());
@@ -138,7 +139,8 @@ std::unique_ptr<Source> ComponentDecoders::open(const Track& track, bool dsd) {
     const Component* c = find(track.path);
     if (!c) throw Error("no component plays " + track.path);
     auto source = std::make_unique<ComponentSource>(worker(), c->path, track, dsd);
-    if (dsd && !source->info().format.dop) return std::make_unique<ComponentSource>(worker(), c->path, track, false);
+    if (dsd && !source->info().format.dop) source = std::make_unique<ComponentSource>(worker(), c->path, track, false);
+    source->cameFrom(c->file);
     return source;
 }
 

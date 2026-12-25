@@ -67,6 +67,8 @@ public:
     const std::vector<components::Dsp>& dsps() const { return dsps_; }
     void setDsps(std::vector<components::Dsp> dsps);
     void configureDsp(size_t index); // opens its window
+    const components::Offer* decoder() const; // the component that decodes what is heard; null for the built-in decoder
+    void openComponentSettings(const QString& name); // the component's; what changes holds from the next track on
     std::vector<components::Dsp> readDsps(const QJsonArray& saved) const;
     static QJsonArray writeDsps(const std::vector<components::Dsp>& dsps);
 
@@ -163,7 +165,8 @@ private:
     std::shared_ptr<components::Chain> chain_; // null while there is none
     std::vector<size_t> inChain_;              // its DSPs, as indexes of dsps_
     uint64_t chainVersion_ = 0;
-    bool chainStarting_ = false, configuring_ = false;
+    bool chainStarting_ = false, configuring_ = false, settingsOpen_ = false;
+    std::weak_ptr<components::SettingsWindow> settingsWindow_;
     std::optional<std::pair<core::TrackRef, double>> pending_; // plays once the DSPs are ready
 
     std::unique_ptr<audio::Player> player_;

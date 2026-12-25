@@ -138,6 +138,29 @@ int main(int argc, char** argv) {
     decoding(c, dll);
     pass("decoder: tags, subsongs, seeking and samples are exact");
 
+    { // The fixture's page presses OK the first time, then Cancel
+        char folder[] = "/tmp/luvar-settings-XXXXXX";
+        CHECK(mkdtemp(folder));
+        const std::string file = std::string(folder) + "/a.lvt";
+        writeTestFile(file, 10, 1);
+        WorkerOptions keeps = opt;
+        keeps.settingsFolder = folder;
+        const auto settings = [&](WorkerClient& w) {
+            for (auto& [name, value] : w.openInput(dll, toWinePath(file)).tech) if (name == "settings") return value;
+            return std::string();
+        };
+        WorkerClient first(keeps), other(keeps);
+        CHECK(first.listSettings(dll) == (std::vector<std::string>{"Fixture page", "Advanced"}));
+        CHECK(settings(first) == "0 0 1" && settings(other) == "0 0 1");
+        CHECK(first.openSettings(dll, "Fixture") && settings(first) == "7 9 0");
+        CHECK(!first.openSettings(dll, "Fixture") && settings(first) == "7 9 0"); // cancelled
+        WorkerClient later(keeps);
+        CHECK(settings(later) == "7 9 0" && !later.openSettings(dll, "Fixture"));
+        CHECK(settings(other) == "0 0 1"); // as it was started before
+        std::filesystem::remove_all(folder);
+        pass("component settings are shown, kept, and seen by new workers");
+    }
+
     auto in = noise(44100, 2, 4096);
     c.setChain({stage(Gain)});
     auto out = c.process(in).chunks;

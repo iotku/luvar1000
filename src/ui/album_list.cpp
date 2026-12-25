@@ -234,7 +234,7 @@ void AlbumList::show(Built built) {
 QTreeWidgetItem* AlbumList::item(uint32_t n) const {
     const Node& node = built_.nodes[n];
     const QString name = qt(&built_.names[node.name]);
-    std::vector<uint32_t> inside; // counts files, as a cue sheet lists them once more
+    std::vector<uint32_t> inside; // counts files, of which a cue sheet makes several tracks
     for (uint32_t i = node.track; i < node.track + node.tracks; ++i) inside.push_back(built_.files[built_.tracks[i]]);
     std::sort(inside.begin(), inside.end());
     const auto count = std::unique(inside.begin(), inside.end()) - inside.begin();

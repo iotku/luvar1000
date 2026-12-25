@@ -93,6 +93,8 @@ int main(int argc, char** argv) {
                 w.u32(1); w.raw(preset.data(), kGuidSize); w.str("Fake " + r.str()); w.u32(1); w.str("*.FAKE");
                 send(Msg::InputList, h.id, w.data);
                 break;
+            case Msg::ListSettings: w.u32(1); w.str("Fake page"); send(Msg::SettingsList, h.id, w.data); break;
+            case Msg::OpenSettings: r.str(); w.u32(r.str() == "foo_fake settings"); send(Msg::SettingsClosed, h.id, w.data); break;
             case Msg::OpenInput: {
                 r.str();
                 std::string file = r.str();

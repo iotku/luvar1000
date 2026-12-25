@@ -348,7 +348,7 @@ FileOperationsDialog::FileOperationsDialog(Controller* controller, Tracks tracks
 void FileOperationsDialog::preview() {
     plan_.clear();
     list_->clear();
-    const auto library = c_->library().tracks();
+    const auto sheets = c_->library().sheets();
     const core::TitleFormat pattern(kind_ != Kind::Rename && flat_->isChecked() ? "%filename%" : std8(pattern_->text()));
     const std::string folder = std8(folder_->text().trimmed());
     try {
@@ -356,12 +356,12 @@ void FileOperationsDialog::preview() {
             std::map<std::string, std::vector<core::Track>> by;
             for (auto& t : tracks_) by[t->path.substr(0, t->path.rfind('/'))].push_back(*t);
             for (auto& [where, tracks] : by) {
-                auto part = library::planMoves(tracks, *library, where, pattern, false, portable_->isChecked());
+                auto part = library::planMoves(tracks, *sheets, where, pattern, false, portable_->isChecked());
                 for (auto& m : part) if (m.problem.empty() && m.to.substr(0, m.to.rfind('/')) != where) m.problem = "a new name cannot contain folders";
                 plan_.insert(plan_.end(), part.begin(), part.end());
             }
         } else if (folder.empty() || folder[0] != '/') throw std::runtime_error("Choose a destination folder.");
-        else plan_ = library::planMoves(copies(tracks_), *library, folder, pattern, others_->isChecked(), portable_->isChecked());
+        else plan_ = library::planMoves(copies(tracks_), *sheets, folder, pattern, others_->isChecked(), portable_->isChecked());
     } catch (const std::exception& e) {
         note_->setText(qt(e.what()));
         run_->setEnabled(false);

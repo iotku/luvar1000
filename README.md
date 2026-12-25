@@ -80,7 +80,7 @@ To start clean:
     cmake --fresh -S . -B build -G Ninja      # reset CMake, e.g. after "Does not match the generator"
     cmake --build build --clean-first         # recompile the native side
     tools/build-worker.sh --clean             # recompile the worker
-    rm -rf ~/.local/share/luvar1000/wine      # recreate the Wine prefix; loses component settings in it
+    rm -rf ~/.local/share/luvar1000/wine      # recreate the Wine prefix
     rm -rf ~/.cache/luvar-xwin                # download the Microsoft SDK again
 
 Start the player, or play something from the command line:

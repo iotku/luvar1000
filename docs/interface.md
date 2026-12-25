@@ -7,10 +7,10 @@ active playlist. `cmake -DUI=OFF` builds without it, and then without Qt.
 |---|---|
 | Toolbar | Menus, playback buttons, order, a small spectrum, volume and seeking, in one row. In a narrow window the others shrink first, then the menus; the playback buttons always stay. The parts can be dragged around; a right-click hides them. |
 | Quick setup | On the first start, and under View > Layout: whole layouts, colours and playlist styles to choose from. |
-| Album list | The library as a tree, in one of six views. View and filter are below it. The filter takes the same queries as the search. Double-click a track to add it; right-click or drag anything. The numbers count files: tracks from a cue sheet add nothing to the file they play from. |
+| Album list | The library as a tree, in one of six views. View and filter are below it. The filter takes the same queries as the search. Double-click a track to add it; right-click or drag anything. The numbers count files, however many tracks a cue sheet makes of one. |
 | Tabs | One per playlist. Drag to reorder, double-click to rename, right-click for the rest. |
 | Playlist | Double-click plays. Drag to reorder, or drop files on it. Clicking a column's header sorts the playlist, which Undo reverts. Right-click the headers for album headers and covers. |
-| Status bar | The track, and what the device is given. Without "bit-perfect", its tooltip tells the reason. |
+| Status bar | The track, its decoder, and what the device is given, with the buffer size PipeWire uses. Without "bit-perfect", the tooltip tells the reason. Clicking the decoder opens its settings, or the list of components for the built-in one. Clicking the output opens its preferences. |
 
 Keys in the playlist: Enter plays, Delete removes, Q adds to the playback queue, Alt+Enter shows
 properties. Media keys work while the window has the focus.
@@ -99,6 +99,9 @@ This needs Wine and the workers from `tools/build-worker.sh`, which are looked f
 A component's 64-bit version is used if it has one, else its 32-bit one. Both kinds can be mixed.
 
 - What a component offers is asked once and remembered. *Check again* asks anew.
+- *Settings...*, or a double-click, opens the component's own preferences, with what it adds to the
+  advanced ones on a tab of their own. They hold from the next track on, and are kept in
+  `~/.local/share/luvar1000/component-settings/`.
 - Files that decoders play are added to the library and can be opened like any other. A component is
   preferred over the built-in decoder for the same kind of file. If it fails there, the built-in one
   plays the file, and the console says so once for each kind of file.

@@ -13,8 +13,6 @@
 // change up at the next block, so a dialog never stalls playback.
 
 #include <SDK/foobar2000.h>
-#include <SDK/component.h>
-#include <SDK/configStore.h>
 #include <SDK/dsp.h>
 #include <SDK/dsp_manager.h>
 #include <SDK/file_info_impl.h>
@@ -45,8 +43,8 @@
 #include <vector>
 
 #include "../src/bridge/protocol.h"
+#include "host.h"
 
-std::string takeMissingFile(); // host_files.cpp
 extern "C" foobar2000_client* __cdecl foobar2000_get_interface(foobar2000_api*, HINSTANCE);
 
 using namespace lv::bridge;
@@ -209,57 +207,13 @@ void runCallbacks() {
     }
 }
 
-// Component settings, kept for the life of this process only. DSP settings that matter
-// live in presets, which the player stores.
-class ConfigStore : public fb2k::configStore {
-    std::mutex m_;
-    std::map<std::string, int64_t> ints_;
-    std::map<std::string, double> floats_;
-    std::map<std::string, fb2k::stringRef> strings_;
-    std::map<std::string, fb2k::memBlockRef> blobs_;
-    template <class M, class V> V get(M& map, const char* k, V def) {
-        std::lock_guard<std::mutex> lock(m_);
-        auto it = map.find(k);
-        return it == map.end() ? def : it->second;
-    }
-    template <class M, class V> void put(M& map, const char* k, V v) {
-        std::lock_guard<std::mutex> lock(m_);
-        map[k] = v;
-    }
-    template <class M> void drop(M& map, const char* k) {
-        std::lock_guard<std::mutex> lock(m_);
-        map.erase(k);
-    }
-
-public:
-    fb2k::objRef acquireTransactionScope() override { return fb2k::objRef(); }
-    void commitBlocking() override {}
-    int64_t getConfigInt(const char* k, int64_t d) override { return get(ints_, k, d); }
-    void setConfigInt(const char* k, int64_t v) override { put(ints_, k, v); }
-    void deleteConfigInt(const char* k) override { drop(ints_, k); }
-    fb2k::stringRef getConfigString(const char* k, fb2k::stringRef d) override { return get(strings_, k, d); }
-    void setConfigString(const char* k, const char* v) override { put(strings_, k, fb2k::string::stringWithString(v)); }
-    void deleteConfigString(const char* k) override { drop(strings_, k); }
-    fb2k::memBlockRef getConfigBlob(const char* k, fb2k::memBlockRef d) override { return get(blobs_, k, d); }
-    void setConfigBlob(const char* k, const void* p, size_t n) override { put(blobs_, k, fb2k::memBlockRef(fb2k::memBlock::blockWithData(p, n))); }
-    void setConfigBlob(const char* k, fb2k::memBlockRef v) override { put(blobs_, k, v); }
-    void deleteConfigBlob(const char* k) override { drop(blobs_, k); }
-    double getConfigFloat(const char* k, double d) override { return get(floats_, k, d); }
-    void setConfigFloat(const char* k, double v) override { put(floats_, k, v); }
-    void deleteConfigFloat(const char* k) override { drop(floats_, k); }
-    void addNotify(const char*, fb2k::configStoreNotify*) override {}
-    void removeNotify(const char*, fb2k::configStoreNotify*) override {}
-    fb2k::arrayRef listDomainValues(const char*, bool) override { return fb2k::array::empty(); }
-    void callNotify(const char*) override {}
-};
-service_factory_single_t<ConfigStore> g_configStoreFactory;
-
 // ---- Components (main thread) ----
 
 struct Component {
     std::vector<dsp_entry::ptr> dsps;
     std::vector<input_entry::ptr> inputs;
     std::vector<input_file_type::ptr> fileTypes;
+    Settings settings;
 };
 std::map<std::string, Component> g_components;
 
@@ -281,9 +235,11 @@ const Component& component(const std::string& path) {
     foobar2000_client* client = getInterface(&g_api, dll);
     size_t slash = path.find_last_of("\\/");
     std::string name = path.substr(slash == std::string::npos ? 0 : slash + 1);
-    client->set_library_path(path.c_str(), name.substr(0, name.rfind('.')).c_str());
+    name = name.substr(0, name.rfind('.'));
+    client->set_library_path(path.c_str(), name.c_str());
     g_api.add(client->get_service_list());
     client->services_init(true);
+    loadConfig(client, name);
 
     Component c;
     auto collect = [&](auto& list) {
@@ -299,6 +255,13 @@ const Component& component(const std::string& path) {
     collect(c.dsps);
     collect(c.inputs);
     collect(c.fileTypes);
+    collect(c.settings.pages);
+    collect(c.settings.advanced);
+    auto& pages = c.settings.pages;
+    pages.erase(std::remove_if(pages.begin(), pages.end(), [](auto& p) {
+        service_ptr_t<preferences_page_v4> v4;
+        return p->get_parent_guid() == preferences_page::guid_hidden || (p->service_query_t(v4) && v4->is_hidden());
+    }), pages.end());
     return g_components[path] = std::move(c);
 }
 
@@ -434,6 +397,7 @@ void configure(uint32_t id, uint32_t stage) {
     const auto before = openWindows();
     entry->show_config_popup_v2_(preset, g_window, callback); // usually modal, but pumps messages
     waitForWindows(before);
+    saveConfig(); // what it keeps apart from the preset, such as where the window was
     sendPreset(Msg::Preset, id, stage, stagePreset(stage));
 }
 
@@ -526,6 +490,25 @@ void handleOnMain(const Request& q) {
         w.u32(uint32_t(masks.size()));
         for (auto& m : masks) w.str(m);
         send(Msg::InputList, q.id, w.data);
+        return;
+    }
+    case Msg::ListSettings: {
+        const auto names = component(r.str()).settings.names();
+        w.u32(uint32_t(names.size()));
+        for (auto& n : names) w.str(n);
+        send(Msg::SettingsList, q.id, w.data);
+        return;
+    }
+    case Msg::OpenSettings: {
+        const Settings settings = component(r.str()).settings;
+        const std::string title = r.str();
+        r.end();
+        if (settings.names().empty()) throw RequestError("this component has no settings");
+        if (g_dialogOpen) throw RequestError("a settings dialog is already open");
+        struct Guard { Guard() { g_dialogOpen = true; } ~Guard() { g_dialogOpen = false; } } guard;
+        settings.show(title, g_window);
+        w.u32(saveConfig());
+        send(Msg::SettingsClosed, q.id, w.data);
         return;
     }
     case Msg::OpenInput: // components load on this thread, files open on the decode thread

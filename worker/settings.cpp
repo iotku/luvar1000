@@ -1,0 +1,357 @@
+// The window with a component's preferences. The player has a tree of all pages; here, those of one
+// component are tabs, and what it adds to the advanced preferences is a list on the last one.
+
+#include "host.h"
+
+#include <windows.h>
+#include <commctrl.h>
+
+#include <algorithm>
+#include <memory>
+
+namespace {
+
+enum Id { kReset = 100, kTabs, kList, kEdit };
+
+std::wstring wide(const char* s) { return pfc::stringcvt::string_wide_from_utf8(s ? s : "").get_ptr(); }
+std::wstring textOf(HWND w) {
+    std::wstring s(size_t(GetWindowTextLengthW(w)) + 1, L'\0');
+    s.resize(size_t(GetWindowTextW(w, s.data(), int(s.size()))));
+    return s;
+}
+HFONT font() {
+    static const HFONT f = [] {
+        NONCLIENTMETRICSW m = {sizeof m};
+        SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof m, &m, 0);
+        return CreateFontIndirectW(&m.lfMessageFont);
+    }();
+    return f;
+}
+int lineHeight() { // so that everything grows with the text
+    static const int height = [] {
+        const HDC dc = GetDC(nullptr);
+        const HGDIOBJ old = SelectObject(dc, font());
+        TEXTMETRICW t = {};
+        GetTextMetricsW(dc, &t);
+        SelectObject(dc, old);
+        ReleaseDC(nullptr, dc);
+        return int(t.tmHeight);
+    }();
+    return height;
+}
+HWND make(HWND parent, const wchar_t* kind, const wchar_t* text, DWORD style, int id = 0, DWORD more = 0) {
+    const HWND w = CreateWindowExW(more, kind, text, WS_CHILD | WS_VISIBLE | style, 0, 0, 10, 10, parent, HMENU(INT_PTR(id)), GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(w, WM_SETFONT, WPARAM(font()), TRUE);
+    return w;
+}
+
+// Windows whose messages go to an object.
+struct Handler {
+    HWND window = nullptr;
+    virtual ~Handler() = default;
+    virtual LRESULT on(UINT m, WPARAM w, LPARAM l) { return DefWindowProcW(window, m, w, l); }
+    void create(const wchar_t* title, DWORD style, DWORD more, HWND parent) {
+        static const ATOM once = [] {
+            WNDCLASSW c = {};
+            c.lpfnWndProc = [](HWND w, UINT m, WPARAM wp, LPARAM lp) -> LRESULT {
+                if (m == WM_NCCREATE) SetWindowLongPtrW(w, GWLP_USERDATA, LONG_PTR(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
+                auto* h = reinterpret_cast<Handler*>(GetWindowLongPtrW(w, GWLP_USERDATA));
+                if (!h) return DefWindowProcW(w, m, wp, lp);
+                h->window = w;
+                return h->on(m, wp, lp);
+            };
+            c.hInstance = GetModuleHandleW(nullptr);
+            c.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); // the arrow
+            c.hbrBackground = HBRUSH(COLOR_BTNFACE + 1);
+            c.lpszClassName = L"ComponentSettings";
+            return RegisterClassW(&c);
+        }();
+        (void)once;
+        CreateWindowExW(more, L"ComponentSettings", title, style, 0, 0, 100, 100, parent, nullptr, GetModuleHandleW(nullptr), this);
+    }
+};
+
+class Advanced : public Handler {
+    struct Entry {
+        advconfig_entry::ptr entry;
+        service_ptr_t<advconfig_entry_checkbox> check; // either this
+        service_ptr_t<advconfig_entry_string> text;    // or this
+        std::wstring name, value, valueBefore;
+        bool on = false, onBefore = false;
+    };
+    std::vector<Entry> entries_;
+    HWND list_ = nullptr, label_ = nullptr, edit_ = nullptr;
+    int current_ = -1;
+    bool filling_ = false; // so what changes is not the user's doing
+
+    void showRow(int i) {
+        const Entry& e = entries_[size_t(i)];
+        const bool before = filling_;
+        filling_ = true;
+        ListView_SetItemState(list_, i, INDEXTOSTATEIMAGEMASK(e.check.is_valid() ? (e.on ? 2 : 1) : 0), LVIS_STATEIMAGEMASK);
+        if (e.text.is_valid()) ListView_SetItemText(list_, i, 1, const_cast<wchar_t*>(e.value.c_str()));
+        filling_ = before;
+    }
+    void select(int i) {
+        current_ = i;
+        const bool text = i >= 0 && entries_[size_t(i)].text.is_valid();
+        filling_ = true;
+        SetWindowTextW(label_, text ? entries_[size_t(i)].name.c_str() : L"");
+        SetWindowTextW(edit_, text ? entries_[size_t(i)].value.c_str() : L"");
+        filling_ = false;
+        EnableWindow(edit_, text);
+    }
+    void toggled(int i) {
+        Entry& e = entries_[size_t(i)];
+        const bool on = ListView_GetCheckState(list_, i) != 0;
+        if (e.check.is_empty()) return showRow(i);
+        if (e.check->is_radio()) { // one of its branch is always on
+            if (on) for (size_t k = 0; k < entries_.size(); ++k)
+                if (auto& other = entries_[k]; other.check.is_valid() && other.check->is_radio() && other.entry->get_parent() == e.entry->get_parent()) { other.on = int(k) == i; showRow(int(k)); }
+            return showRow(i);
+        }
+        e.on = on;
+    }
+
+public:
+    Advanced(const std::vector<advconfig_entry::ptr>& all, HWND parent) {
+        for (auto& a : all) {
+            Entry e;
+            e.entry = a;
+            a->service_query_t(e.check);
+            a->service_query_t(e.text);
+            if (e.check.is_empty() && e.text.is_empty()) continue; // a branch
+            pfc::string8 name;
+            a->get_name(name);
+            for (GUID up = a->get_parent();;) {
+                const auto branch = std::find_if(all.begin(), all.end(), [&](auto& b) { return b->get_guid() == up; });
+                if (branch == all.end() || name.length() > 1000) break;
+                pfc::string8 above;
+                (*branch)->get_name(above);
+                name = pfc::format(above, " / ", name);
+                up = (*branch)->get_parent();
+            }
+            e.name = wide(name);
+            if (e.check.is_valid()) e.on = e.onBefore = e.check->get_state();
+            else { pfc::string8 v; e.text->get_state(v); e.value = e.valueBefore = wide(v); }
+            entries_.push_back(std::move(e));
+        }
+        create(L"", WS_CHILD, WS_EX_CONTROLPARENT, parent);
+        list_ = make(window, WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, kList, WS_EX_CLIENTEDGE);
+        ListView_SetExtendedListViewStyle(list_, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT);
+        label_ = make(window, WC_STATICW, L"", SS_ENDELLIPSIS | SS_NOPREFIX);
+        edit_ = make(window, WC_EDITW, L"", WS_TABSTOP | ES_AUTOHSCROLL, kEdit, WS_EX_CLIENTEDGE);
+        LVCOLUMNW c = {LVCF_TEXT | LVCF_WIDTH};
+        c.cx = lineHeight() * 20; c.pszText = const_cast<wchar_t*>(L"Setting");
+        ListView_InsertColumn(list_, 0, &c);
+        c.cx = lineHeight() * 9; c.pszText = const_cast<wchar_t*>(L"Value");
+        ListView_InsertColumn(list_, 1, &c);
+        filling_ = true;
+        for (size_t i = 0; i < entries_.size(); ++i) {
+            LVITEMW item = {LVIF_TEXT};
+            item.iItem = int(i);
+            item.pszText = const_cast<wchar_t*>(entries_[i].name.c_str());
+            ListView_InsertItem(list_, &item);
+            showRow(int(i));
+        }
+        filling_ = false;
+        select(-1);
+        SetWindowPos(window, nullptr, 0, 0, lineHeight() * 30, lineHeight() * 18, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    LRESULT on(UINT m, WPARAM w, LPARAM l) override {
+        if (m == WM_SIZE && list_) {
+            const int line = lineHeight(), width = LOWORD(l), below = line * 3;
+            MoveWindow(list_, 0, 0, width, std::max(HIWORD(l) - below - line / 2, 0), TRUE);
+            ListView_SetColumnWidth(list_, 0, std::max(width - line * 11, line * 8)); // leaves room for the values and a scroll bar
+            MoveWindow(label_, 0, HIWORD(l) - below, width, line + 2, TRUE);
+            MoveWindow(edit_, 0, HIWORD(l) - below + line + line / 4, width, line + line / 2, TRUE);
+            return 0;
+        }
+        if (m == WM_NOTIFY && !filling_ && reinterpret_cast<NMHDR*>(l)->idFrom == kList && reinterpret_cast<NMHDR*>(l)->code == LVN_ITEMCHANGED) {
+            const auto& n = *reinterpret_cast<NMLISTVIEW*>(l);
+            const UINT flipped = n.uOldState ^ n.uNewState;
+            if (n.iItem >= 0 && (n.uChanged & LVIF_STATE)) {
+                if (flipped & LVIS_STATEIMAGEMASK) toggled(n.iItem);
+                if ((flipped & LVIS_SELECTED) && (n.uNewState & LVIS_SELECTED)) select(n.iItem);
+            }
+            return 0;
+        }
+        if (m == WM_COMMAND && !filling_ && LOWORD(w) == kEdit && HIWORD(w) == EN_CHANGE && current_ >= 0) {
+            entries_[size_t(current_)].value = textOf(edit_);
+            showRow(current_);
+            return 0;
+        }
+        return Handler::on(m, w, l);
+    }
+    void apply() { // only what was changed here, as the other pages may set the same things
+        for (auto& e : entries_) {
+            if (e.check.is_valid()) { if (e.on != e.onBefore) e.check->set_state(e.on); continue; }
+            if (e.value == e.valueBefore) continue;
+            pfc::string8 now = pfc::stringcvt::string_utf8_from_wide(e.value.c_str()).get_ptr();
+            if (service_ptr_t<advconfig_entry_string_v2> v2; e.text->service_query_t(v2)) v2->validate(now);
+            e.text->set_state(now);
+        }
+    }
+    void reset() {
+        for (size_t i = 0; i < entries_.size(); ++i) {
+            Entry& e = entries_[i];
+            if (service_ptr_t<advconfig_entry_checkbox_v2> v2; e.check.is_valid() && e.check->service_query_t(v2)) e.on = v2->get_default_state();
+            if (service_ptr_t<advconfig_entry_string_v2> v2; e.text.is_valid() && e.text->service_query_t(v2)) { pfc::string8 s; v2->get_default_state(s); e.value = wide(s); }
+            showRow(int(i));
+        }
+        select(current_);
+    }
+};
+
+class Changes : public preferences_page_callback {
+public:
+    void on_state_changed() override {} // asked for when it is needed
+};
+
+class Frame : public Handler {
+    struct Tab { HWND window = nullptr; preferences_page::ptr page; preferences_page_instance::ptr instance; };
+    std::vector<Tab> tabs_;
+    std::unique_ptr<Advanced> advanced_;
+    HWND bar_ = nullptr, buttons_[3] = {};
+    size_t shown_ = 0;
+
+    RECT inside() const { // of the tabs
+        RECT r;
+        GetClientRect(window, &r);
+        const int gap = lineHeight() / 2;
+        r = {gap, gap, r.right - gap, r.bottom - lineHeight() * 2 - gap * 2};
+        if (bar_) { TabCtrl_AdjustRect(bar_, FALSE, &r); InflateRect(&r, -gap / 2, -gap / 2); }
+        return r;
+    }
+    void arrange() {
+        RECT all;
+        GetClientRect(window, &all);
+        const int line = lineHeight(), gap = line / 2, width = line * 6, height = line * 2, y = all.bottom - gap - height;
+        if (bar_) MoveWindow(bar_, gap, gap, all.right - 2 * gap, y - 2 * gap, TRUE);
+        MoveWindow(buttons_[0], gap, y, width, height, TRUE);
+        MoveWindow(buttons_[1], all.right - 2 * (width + gap), y, width, height, TRUE);
+        MoveWindow(buttons_[2], all.right - width - gap, y, width, height, TRUE);
+        const RECT r = inside();
+        for (auto& t : tabs_) if (t.window) SetWindowPos(t.window, HWND_TOP, r.left, r.top, std::max<LONG>(r.right - r.left, 0), std::max<LONG>(r.bottom - r.top, 0), SWP_NOACTIVATE);
+    }
+    void showTab(size_t which) {
+        shown_ = which;
+        for (size_t i = 0; i < tabs_.size(); ++i) ShowWindow(tabs_[i].window, i == which ? SW_SHOW : SW_HIDE);
+    }
+    void apply() {
+        for (auto& t : tabs_) if (t.instance.is_valid() && (t.instance->get_state() & preferences_state::changed)) t.instance->apply();
+        if (advanced_) advanced_->apply();
+    }
+    void reset() {
+        Tab& t = tabs_[shown_];
+        if (t.instance.is_valid()) t.instance->reset();
+        else if (t.page.is_valid()) { if (t.page->reset_query()) t.page->reset(); }
+        else if (advanced_) advanced_->reset();
+    }
+
+public:
+    bool done = false;
+
+    Frame(const Settings& s, const std::string& title, HWND owner) {
+        create(wide(title.c_str()).c_str(), WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_CLIPCHILDREN, WS_EX_CONTROLPARENT | WS_EX_DLGMODALFRAME, owner);
+        const auto names = s.names();
+        if (names.size() > 1) {
+            bar_ = make(window, WC_TABCONTROLW, L"", WS_TABSTOP | WS_CLIPSIBLINGS, kTabs);
+            for (size_t i = 0; i < names.size(); ++i) {
+                std::wstring name = wide(names[i].c_str());
+                TCITEMW item = {TCIF_TEXT};
+                item.pszText = name.data();
+                TabCtrl_InsertItem(bar_, int(i), &item);
+            }
+        }
+        for (auto& p : s.pages) {
+            Tab t;
+            t.page = p;
+            std::string problem = "This page cannot be shown";
+            try {
+                if (service_ptr_t<preferences_page_v3> v3; p->service_query_t(v3)) {
+                    t.instance = v3->instantiate(window, new service_impl_t<Changes>());
+                    if (t.instance.is_valid()) t.window = HWND(t.instance->get_wnd());
+                } else t.window = HWND(p->create(window));
+            } catch (std::exception const& e) { problem += std::string(": ") + e.what(); }
+            if (!t.window) { t.instance.release(); t.page.release(); t.window = make(window, WC_STATICW, wide(problem.c_str()).c_str(), 0); }
+            SetWindowLongPtrW(t.window, GWL_EXSTYLE, GetWindowLongPtrW(t.window, GWL_EXSTYLE) | WS_EX_CONTROLPARENT);
+            tabs_.push_back(t);
+        }
+        if (names.size() > s.pages.size()) {
+            advanced_ = std::make_unique<Advanced>(s.advanced, window);
+            tabs_.push_back({advanced_->window, nullptr, nullptr});
+        }
+        buttons_[0] = make(window, WC_BUTTONW, L"Reset page", WS_TABSTOP, kReset);
+        buttons_[1] = make(window, WC_BUTTONW, L"OK", WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK);
+        buttons_[2] = make(window, WC_BUTTONW, L"Cancel", WS_TABSTOP, IDCANCEL);
+
+        // As large as the largest page, and in the middle of the screen
+        const int line = lineHeight(), gap = line / 2;
+        SIZE room = {line * 26, line * 10};
+        for (auto& t : tabs_) {
+            RECT r;
+            GetWindowRect(t.window, &r);
+            // Some pages are smaller than what they hold, and count on the space that the player gives them
+            for (HWND c = GetWindow(t.window, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
+                RECT in;
+                if (GetWindowLongPtrW(c, GWL_STYLE) & WS_VISIBLE) { GetWindowRect(c, &in); r.right = std::max(r.right, in.right + gap / 2); r.bottom = std::max(r.bottom, in.bottom + gap / 2); }
+            }
+            room.cx = std::max(room.cx, r.right - r.left); room.cy = std::max(room.cy, r.bottom - r.top);
+        }
+        RECT r = {0, 0, room.cx, room.cy}, screen;
+        if (bar_) { InflateRect(&r, gap / 2, gap / 2); TabCtrl_AdjustRect(bar_, TRUE, &r); }
+        r = {0, 0, r.right - r.left + 2 * gap, r.bottom - r.top + 3 * gap + 2 * line};
+        AdjustWindowRectEx(&r, DWORD(GetWindowLongPtrW(window, GWL_STYLE)), FALSE, DWORD(GetWindowLongPtrW(window, GWL_EXSTYLE)));
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &screen, 0);
+        const LONG width = std::min(r.right - r.left, screen.right - screen.left), height = std::min(r.bottom - r.top, screen.bottom - screen.top);
+        SetWindowPos(window, nullptr, (screen.left + screen.right - width) / 2, (screen.top + screen.bottom - height) / 2, width, height, SWP_NOZORDER);
+        arrange();
+        showTab(0);
+        ShowWindow(window, SW_SHOW);
+        SetForegroundWindow(window);
+        if (const HWND first = GetNextDlgTabItem(window, nullptr, FALSE)) SetFocus(first);
+    }
+    ~Frame() {
+        for (auto& t : tabs_) { DestroyWindow(t.window); t.instance.release(); } // in this order, as the SDK asks
+        DestroyWindow(window);
+    }
+    LRESULT on(UINT m, WPARAM w, LPARAM l) override {
+        switch (m) {
+        case WM_SIZE: if (buttons_[2]) arrange(); return 0;
+        case WM_CLOSE: done = true; return 0;
+        case WM_NOTIFY:
+            if (bar_ && reinterpret_cast<NMHDR*>(l)->hwndFrom == bar_ && reinterpret_cast<NMHDR*>(l)->code == TCN_SELCHANGE) showTab(size_t(TabCtrl_GetCurSel(bar_)));
+            return 0;
+        case WM_COMMAND:
+            try {
+                if (LOWORD(w) == IDOK) { apply(); done = true; }
+                if (LOWORD(w) == IDCANCEL) done = true;
+                if (LOWORD(w) == kReset) reset();
+            } catch (std::exception const& e) { MessageBoxW(window, wide(e.what()).c_str(), L"Settings", MB_ICONERROR); }
+            return 0;
+        }
+        return Handler::on(m, w, l);
+    }
+};
+
+} // namespace
+
+std::vector<std::string> Settings::names() const {
+    std::vector<std::string> out;
+    for (auto& p : pages) { const char* name = p->get_name(); out.push_back(name && *name ? name : "Settings"); }
+    for (auto& a : advanced)
+        if (service_ptr_t<advconfig_branch> branch; !a->service_query_t(branch)) { out.push_back("Advanced"); break; }
+    return out;
+}
+
+void Settings::show(const std::string& title, HWND owner) const {
+    Frame frame(*this, title, owner);
+    for (MSG m; !frame.done;) {
+        const BOOL got = GetMessageW(&m, nullptr, 0, 0);
+        if (got <= 0) { if (!got) PostQuitMessage(int(m.wParam)); return; }
+        if (IsDialogMessageW(frame.window, &m)) continue;
+        TranslateMessage(&m);
+        DispatchMessageW(&m);
+    }
+}

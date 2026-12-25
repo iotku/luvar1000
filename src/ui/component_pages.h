@@ -6,6 +6,7 @@
 
 class QComboBox;
 class QLabel;
+class QPushButton;
 class QTreeWidget;
 
 namespace lv::ui {
@@ -21,6 +22,7 @@ private:
     Controller* c_;
     QTreeWidget* list_;
     QLabel* note_;
+    QPushButton* settings_; // of the selected one
 };
 
 // Changes are heard at once; revert() takes them back.

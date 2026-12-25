@@ -39,6 +39,8 @@ payload gets an `Error` reply and the stream carries on.
 | ReadInput | u32 handle, u32 minFrames | Audio: f64 0, chunks. No chunks means the end |
 | SeekInput | u32 handle, f64 seconds | Ok |
 | CloseInput | u32 handle | Ok |
+| ListSettings | string component | SettingsList: u32 n, n × string page name. None if the component has no preferences |
+| OpenSettings | string component, string window title | SettingsClosed: u32 1 if something changed, once the window closes |
 | Quit | – | none; the worker exits |
 
 `chunks` is u32 n, then n × { u32 rate, u32 channels, u32 channelMask, u32 frames,
@@ -65,10 +67,18 @@ frames than asked for.
 |---|---|
 | PresetChanged | u32 stage, blob. Sent while a dialog is open and the user changes something |
 
+## Settings of components
+
+`LUVAR_COMPONENT_SETTINGS` names the folder where workers keep them, as a Unix path. `settings` holds
+the values of all components of SDK 2: "LVC1", u32 n, n × { string type and name, blob }. The type is a
+letter: i for 64-bit integers, f for f64, s for text, b for data. `NAME.cfg` is what an older component
+writes itself. A worker reads both when it starts, so changes reach only workers started afterwards.
+Several may write: each changes only the values it was told to. Without the folder nothing is kept.
+
 ## Ordering
 
 Audio requests (Process, Reset) are answered in order. So are decoder requests, on a thread
 of their own. Everything else runs on the
-worker's main thread, also in order, except that Configure replies only when its dialog
-closes. Audio therefore keeps flowing while a dialog is open.
+worker's main thread, also in order, except that Configure and OpenSettings reply only when
+their window closes. Audio therefore keeps flowing while a dialog is open.
 Clients match replies by id, not by position.

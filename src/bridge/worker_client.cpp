@@ -94,7 +94,7 @@ WorkerClient::WorkerClient(WorkerOptions options, PresetCallback cb)
         uint32_t version = r.u32();
         bits_ = r.u32();
         ident_ = r.str();
-        if (version != kVersion) throw WorkerGone("worker speaks protocol " + std::to_string(version));
+        if (version != kVersion) throw WorkerGone("the component worker is " + std::string(version < kVersion ? "older" : "newer") + " than the player; build it again with tools/build-worker.sh");
     } catch (const ProtocolError& e) {
         shutdown();
         throw WorkerGone(std::string("bad handshake: ") + e.what());
@@ -137,6 +137,11 @@ void WorkerClient::spawn() {
 
     auto argv = opt_.command;
     auto env = childEnvironment(prefix);
+    if (!opt_.settingsFolder.empty()) {
+        std::filesystem::create_directories(opt_.settingsFolder, ec); // if that fails, the worker says so when it saves
+        std::erase_if(env, [](auto& v) { return v.starts_with("LUVAR_COMPONENT_SETTINGS="); });
+        env.push_back("LUVAR_COMPONENT_SETTINGS=" + opt_.settingsFolder);
+    }
     int rc = posix_spawnp(&pid_, argv[0].c_str(), &files, &attr, pointers(argv).data(), pointers(env).data());
     posix_spawn_file_actions_destroy(&files);
     posix_spawnattr_destroy(&attr);
@@ -369,6 +374,24 @@ Bytes WorkerClient::configure(uint32_t stage) {
     Writer w;
     w.u32(stage);
     return parsePreset(call(Msg::Configure, w.data, Msg::Preset, kNoTimeout));
+}
+
+std::vector<std::string> WorkerClient::listSettings(const std::string& component) {
+    Writer w;
+    w.str(component);
+    const Bytes b = call(Msg::ListSettings, w.data, Msg::SettingsList, opt_.callTimeout);
+    Reader r(b);
+    std::vector<std::string> names(r.count(4));
+    for (auto& n : names) n = r.str();
+    r.end();
+    return names;
+}
+
+bool WorkerClient::openSettings(const std::string& component, const std::string& title) {
+    Writer w;
+    w.str(component); w.str(title);
+    const Bytes b = call(Msg::OpenSettings, w.data, Msg::SettingsClosed, kNoTimeout);
+    return Reader(b).u32() != 0;
 }
 
 InputList WorkerClient::listInputs(const std::string& component) {

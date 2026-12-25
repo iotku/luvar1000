@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 
@@ -76,9 +77,11 @@ double peakDb(const std::vector<double>& s) {
         "  bridge-cli --worker CMD... -- list DLL\n"
         "  bridge-cli --worker CMD... -- run IN.wav[,IN2.wav...] OUT.wav STAGE[,STAGE...]\n"
         "  bridge-cli --worker CMD... -- configure STAGE OUT.preset\n"
+        "  bridge-cli --worker CMD... -- settings DLL [FOLDER]\n"
         "  bridge-cli --worker CMD... -- inputs DLL\n"
         "  bridge-cli --worker CMD... -- decode DLL FILE[#SUBSONG] OUT.wav [dsd]\n"
         "STAGE is DLL[#N][@FILE.preset]; #N picks the Nth DSP in a component (default 0).\n"
+        "settings opens the component's preferences and keeps them in FOLDER.\n"
         "dsd keeps DSD files as DoP in a 24-bit file instead of converting them.\n"
         "Several inputs play as consecutive tracks. LUVAR_WINEPREFIX overrides the Wine prefix.\n";
     std::exit(2);
@@ -126,6 +129,8 @@ int main(int argc, char** argv) try {
     std::vector<std::string> a(argv + std::min(i + 1, argc), argv + argc);
     if (a.empty()) usage();
 
+    if (a[0] == "settings" && a.size() == 3) opt.settingsFolder = std::filesystem::absolute(a[2]).string();
+
     auto t0 = Clock::now();
     auto seconds = [](auto d) { return std::chrono::duration<double>(d).count(); };
     WorkerClient c(opt);
@@ -133,6 +138,11 @@ int main(int argc, char** argv) try {
 
     if (a[0] == "list" && a.size() == 2) {
         for (auto& d : c.listDsps(winePath(a[1]))) std::cout << d.guid << "  " << d.name << (d.hasConfig ? "  [configurable]" : "") << "\n";
+    } else if (a[0] == "settings" && (a.size() == 2 || a.size() == 3)) {
+        const auto pages = c.listSettings(winePath(a[1]));
+        for (auto& p : pages) std::cout << "page: " << p << "\n";
+        std::cout.flush();
+        if (!pages.empty()) std::cout << (c.openSettings(winePath(a[1]), "Component settings") ? "changed\n" : "not changed\n");
     } else if (a[0] == "inputs" && a.size() == 2) {
         auto list = c.listInputs(winePath(a[1]));
         for (auto& n : list.inputs) std::cout << n.guid << "  " << n.name << "\n";

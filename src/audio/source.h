@@ -39,6 +39,7 @@ struct TrackInfo {
     ReplayGain gain{};
     uint32_t subsongs = 1; // in the file
     Fields tech{};         // from components: what they say about the audio
+    std::string component{}; // the file of the one that decodes; empty for the built-in decoder
 };
 
 class Source {
@@ -68,7 +69,7 @@ public:
     std::unique_ptr<Source> open(const Track& track, bool dsd); // dsd: keep DSD as DoP
 
 private:
-    struct Component { std::string path; std::vector<std::string> extensions; };
+    struct Component { std::string path, file; std::vector<std::string> extensions; };
     std::shared_ptr<bridge::WorkerClient> worker(); // starts a new one if the last died
     const Component* find(const std::string& path);
 

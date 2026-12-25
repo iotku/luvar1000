@@ -2,6 +2,9 @@
 // and a decoder for a trivial file format.
 #include <SDK/foobar2000.h>
 #include <SDK/component.h>
+#include <SDK/advconfig_impl.h>
+#include <SDK/cfg_var.h>
+#include <SDK/preferences_page.h>
 #include <SDK/filesystem.h>
 #include <SDK/input_file_type.h>
 #include <SDK/hasher_md5.h>
@@ -125,6 +128,33 @@ struct PresetGain : Base {
     }
 };
 
+// Settings of each kind. The page presses OK the first time and Cancel from then on.
+cfg_var_modern::cfg_int g_setting(id(110), 0);
+cfg_var_legacy::cfg_int_t<int> g_older(id(111), 0);
+advconfig_checkbox_factory g_advanced("Fixture: Check", id(112), advconfig_entry::guid_branch_decoding, 0, true);
+advconfig_string_factory g_text("Fixture: Text", id(114), advconfig_entry::guid_branch_decoding, 1, "some text");
+
+struct Page : preferences_page_v3 {
+    struct Instance : preferences_page_instance {
+        HWND window;
+        explicit Instance(HWND parent) : window(CreateWindowExW(0, WC_STATICW, L"A page", WS_CHILD, 0, 0, 300, 150, parent, nullptr, nullptr, nullptr)) {
+            SetTimer(window, 1, 300, [](HWND w, UINT, UINT_PTR t, DWORD) {
+                KillTimer(w, t);
+                SendMessageW(GetParent(w), WM_COMMAND, g_setting.get() ? IDCANCEL : IDOK, 0);
+            });
+        }
+        t_uint32 get_state() override { return preferences_state::changed | preferences_state::resettable; }
+        fb2k::hwnd_t get_wnd() override { return window; }
+        void apply() override { g_setting = g_setting.get() + 7; g_older = 9; g_advanced.set(false); }
+        void reset() override {}
+    };
+    const char* get_name() override { return "Fixture page"; }
+    GUID get_guid() override { return id(113); }
+    GUID get_parent_guid() override { return guid_input; }
+    preferences_page_instance::ptr instantiate(fb2k::hwnd_t parent, preferences_page_callback::ptr) override { return new service_impl_t<Instance>(HWND(parent)); }
+};
+preferences_page_factory_t<Page> g_page;
+
 // "LVT1", then u32 rate, channels, frames, subsongs, then s32 interleaved samples per subsong.
 class Decoder : public input_stubs {
     file::ptr file_;
@@ -188,6 +218,7 @@ public:
         replaygain_info g = replaygain_info_invalid;
         g.m_track_gain = -6.5f;
         info.set_replaygain(g);
+        info.info_set("settings", pfc::format(g_setting.get(), " ", g_older.get_value(), " ", g_advanced.get() ? 1 : 0));
         checkPlayer(info);
     }
     void decode_initialize(t_uint32 subsong, unsigned, abort_callback& a) { subsong_ = subsong - 1; ended_ = false; decode_seek(0, a); }

@@ -109,7 +109,7 @@ int main(int argc, char** argv) try {
         const auto all = l.tracks();
         std::vector<core::Track> tracks;
         for (const size_t i : core::Query(query).select(*all, int64_t(time(nullptr)))) tracks.push_back((*all)[i]);
-        const auto plan = library::planMoves(tracks, *all, a[0], core::TitleFormat(a[1]), others, portable);
+        const auto plan = library::planMoves(tracks, *l.sheets(), a[0], core::TitleFormat(a[1]), others, portable);
         size_t bad = 0;
         for (auto& m : plan) {
             if (m.problem.empty()) std::printf("%s\n  -> %s\n", m.from.c_str(), m.to.c_str());

@@ -135,7 +135,7 @@ MainWindow::~MainWindow() { qDeleteAll(findChildren<ProgressDialog*>()); }
 
 MainWindow::MainWindow(Controller* controller)
     : c_(controller), layout_(new LayoutView(controller)), hidden_(new TrackView(controller, true, this)),
-      menus_(new QMenuBar), seek_(new Slider(false, 200, 60)), volume_(new Slider(true, 110, 50)), order_(new QComboBox), status_(new QLabel), output_(new QLabel) {
+      menus_(new QMenuBar), seek_(new Slider(false, 200, 60)), volume_(new Slider(true, 110, 50)), order_(new QComboBox), status_(new QLabel), decoder_(new QToolButton), output_(new QToolButton) {
     setWindowTitle(APP_NAME);
     resize(1100, 680);
     makeMenus();
@@ -147,9 +147,19 @@ MainWindow::MainWindow(Controller* controller)
     hidden_->hide();
     setCentralWidget(layout_);
     statusBar()->addWidget(status_, 1);
-    statusBar()->addPermanentWidget(output_);
+    for (auto* b : {decoder_, output_}) {
+        b->setAutoRaise(true);
+        b->hide();
+        statusBar()->addPermanentWidget(b);
+    }
+    decoder_->setObjectName("decoder");
+    output_->setObjectName("output");
+    connect(output_, &QToolButton::clicked, this, [this] { showPreferences("Output"); });
+    connect(decoder_, &QToolButton::clicked, this, [this] {
+        if (const auto* o = c_->decoder(); o && !o->settings.empty()) c_->openComponentSettings(qt(o->component.name));
+        else showPreferences("Components"); // which decoders there are
+    });
     status_->setTextFormat(Qt::PlainText);
-    output_->setTextFormat(Qt::PlainText);
 
     connect(c_, &Controller::trackChanged, this, &MainWindow::showTitle);
     connect(c_, &Controller::stateChanged, this, &MainWindow::showPosition);
@@ -422,8 +432,16 @@ void MainWindow::showPosition() {
     seek_->setMaximum(std::max(1, int(length * 1000)));
     if (!seek_->isSliderDown()) seek_->setValue(int(s.position * 1000));
     status_->setText(playing ? qt(statusFormat_(*c_->track(), c_->extra())) : "Playback stopped.");
-    output_->setText(playing && !s.output.empty() ? qt(s.output + (s.bitPerfect ? " | bit-perfect" : "")) : "");
-    output_->setToolTip(playing && !s.bitPerfect ? "Not bit-perfect: " + qt(s.why) : QString());
+    const auto show = [](QToolButton* b, const QString& text, const QString& tip) {
+        b->setText(QString(text).replace('&', "&&"));
+        b->setToolTip(tip);
+        b->setVisible(!text.isEmpty());
+    };
+    const bool open = playing && !s.output.empty();
+    const auto* component = c_->decoder();
+    show(decoder_, !open ? "" : component ? qt(component->decoders.empty() ? component->component.name : component->decoders[0]) : "FFmpeg",
+         !component ? "Built-in decoder. Click for the installed components" : "Decoded by " + qt(component->component.name) + (component->settings.empty() ? ", which has no settings" : ". Click for its settings"));
+    show(output_, open ? qt(s.output + (s.bitPerfect ? " | bit-perfect" : "")) : "", (s.bitPerfect ? "" : "Not bit-perfect: " + qt(s.why) + "\n") + "Click for the output settings");
 }
 
 void MainWindow::showOutputFailure(const QString& why) {

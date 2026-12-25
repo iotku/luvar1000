@@ -46,6 +46,7 @@ class PipewireOutput : public RingOutput {
     pw_stream_state state_ = PW_STREAM_STATE_UNCONNECTED;
     uint32_t graphRate_ = 0;
     std::atomic<float> volume_{1}; // ours in the system's mixer
+    std::atomic<uint32_t> cycle_{0}; // samples the server asks for at a time, whatever we wished for
 
     struct Lock {
         pw_thread_loop* loop;
@@ -75,7 +76,10 @@ class PipewireOutput : public RingOutput {
         spa_data& d = b->buffer->datas[0];
         const uint32_t channels = o.format_.channels, stride = channels * uint32_t(sizeof(float));
         size_t frames = d.data ? d.maxsize / stride : 0;
-        if (b->requested) frames = std::min<size_t>(frames, b->requested);
+        if (b->requested) {
+            frames = std::min<size_t>(frames, b->requested);
+            o.cycle_.store(uint32_t(b->requested), std::memory_order_relaxed);
+        }
         auto out = static_cast<float*>(d.data);
         const size_t got = o.take(frames, [&](size_t i, const float* in) { std::copy_n(in, channels, out + i * channels); });
         std::fill(out + got * channels, out + frames * channels, 0.0f);
@@ -124,6 +128,7 @@ class PipewireOutput : public RingOutput {
             pw_properties_set(p, "node.dont-fallback", "true"); // an error rather than some other device
         }
         state_ = PW_STREAM_STATE_UNCONNECTED;
+        cycle_ = 0;
         error_.clear();
         stream_ = pw_stream_new_simple(pw_thread_loop_get_loop(loop_), APP_NAME, p, &events, this);
         if (!stream_) throw Error("cannot create a PipeWire stream");
@@ -205,7 +210,8 @@ public:
         return "PipeWire may mix in other sound or change the volume";
     }
     std::string description() const override {
-        return "PipeWire" + (target_.empty() ? "" : " " + target_) + ", " + rateName(format_.rate);
+        const uint32_t cycle = cycle_;
+        return "PipeWire" + (target_.empty() ? "" : " " + target_) + ", " + rateName(format_.rate) + (cycle ? ", buffer " + std::to_string(cycle) : "");
     }
 };
 

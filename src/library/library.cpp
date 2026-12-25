@@ -207,8 +207,18 @@ void Library::read() {
         }
         all->push_back(std::move(t));
     }
+    // The database keeps them, so that a file is there again when its sheet goes
+    std::vector<const Track*> each;
+    for (auto& t : *all) each.push_back(&t);
+    const auto doubles = findDoubles(each);
+    auto sheets = std::make_shared<Sheets>();
+    for (auto* t : each) if (!t->sheet.empty()) sheets->emplace(t->path, t->sheet);
+    size_t kept = 0;
+    for (size_t i = 0; i < all->size(); ++i) if (!doubles[i]) { if (kept != i) (*all)[kept] = std::move((*all)[i]); ++kept; }
+    all->resize(kept);
     std::lock_guard lock(mutex_);
     tracks_ = std::move(all);
+    sheets_ = std::move(sheets);
 }
 
 void Library::readFolders() {
@@ -220,6 +230,8 @@ void Library::readFolders() {
 }
 
 std::shared_ptr<const std::vector<Track>> Library::tracks() const { std::lock_guard lock(mutex_); return tracks_; }
+
+std::shared_ptr<const Sheets> Library::sheets() const { std::lock_guard lock(mutex_); return sheets_; }
 
 std::vector<std::string> Library::folders() const { std::lock_guard lock(mutex_); return folders_; }
 
@@ -425,6 +437,27 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
     }
     if (result.added || result.updated || result.removed) read();
     return result;
+}
+
+std::vector<bool> findDoubles(const std::vector<const Track*>& tracks) {
+    struct File { bool alone = false; std::map<std::string, size_t> sheets; std::string best; bool divided = false; };
+    std::unordered_map<std::string, File> files; // only those that sheets name
+    for (auto* t : tracks) if (!t->sheet.empty()) ++files[t->path.str()].sheets[t->sheet.str()];
+    std::vector<bool> out(tracks.size());
+    if (files.empty()) return out;
+    for (auto* t : tracks) if (t->sheet.empty()) if (const auto f = files.find(t->path.str()); f != files.end()) f->second.alone = true;
+    for (auto& [path, f] : files) {
+        size_t most = 0;
+        for (auto& [sheet, count] : f.sheets) if (count > most) { most = count; f.best = sheet; }
+        f.divided = most > 1;
+    }
+    for (size_t i = 0; i < tracks.size(); ++i) {
+        const auto f = files.find(tracks[i]->path.str());
+        if (f == files.end()) continue;
+        const bool sheetCounts = f->second.divided || !f->second.alone;
+        out[i] = tracks[i]->sheet.empty() ? sheetCounts : !sheetCounts || tracks[i]->sheet.str() != f->second.best;
+    }
+    return out;
 }
 
 std::vector<uint32_t> fileNumbers(const std::vector<Track>& tracks) {

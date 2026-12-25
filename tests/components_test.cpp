@@ -125,7 +125,7 @@ static void chain() {
     const Component wide{"foo_wide", "/c/foo_wide.dll", true}, narrow{"foo_narrow", "/c/foo_narrow.dll", false};
     const auto offers = examine({wide, narrow});
     CHECK(offers.size() == 2 && offers[1].problem.empty() && offers[1].dsps.size() == 1 && offers[1].dsps[0].name == "Fake Z:\\c\\foo_narrow.dll");
-    CHECK(offers[0].decoders.size() == 1 && offers[0].extensions == std::vector<std::string>{"fake"});
+    CHECK(offers[0].decoders.size() == 1 && offers[0].settings == std::vector<std::string>{"Fake page"} && offers[0].extensions == std::vector<std::string>{"fake"});
     const auto dsp = [&](size_t i) { return Dsp{offers[i].component, offers[i].dsps[0].guid, offers[i].dsps[0].name, true, offers[i].dsps[0].defaultPreset}; };
     const std::vector<bridge::Chunk> in{{44100, 2, 3, std::vector<double>(200, 0.8)}};
     // Each worker halves the level, whatever it holds: three in a row here, of either kind in turn

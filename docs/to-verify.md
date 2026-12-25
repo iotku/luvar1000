@@ -61,7 +61,8 @@ bypasses the desktop volume.
 - [ ] A second `scan` right after is quick and says everything is unchanged.
 - [ ] `search` finds what you expect, including names with accents or in other scripts.
 - [ ] With music on a removable or network drive: a scan while it is disconnected keeps its tracks.
-- [ ] An album with a separate `.cue` file shows its tracks with the right titles and lengths.
+- [ ] An album with a separate `.cue` file shows its tracks with the right titles and lengths, and each
+      only once: in the album list, and when added from there or as a folder.
 - [ ] `build/luvar-library watch`: copying an album in, renaming a folder and deleting a file each show
       up a few seconds later, on the drive your music is really on.
 
@@ -129,6 +130,11 @@ bypasses the desktop volume.
 ## Components in the interface (needs Wine and `tools/build-worker.sh`)
 
 - [ ] Preferences > Components: install your own `.fb2k-component` files. Is each listed with what it offers?
+- [ ] After `tools/build-worker.sh`: select a decoder there and press Settings... Its pages open, a
+      change is heard from the next track on, and is still there after a restart
+- [ ] While a file of that decoder plays, click its name at the bottom right: the same window opens.
+      Click the output next to it: the output preferences open. With PipeWire, does the buffer size
+      agree with `pw-top` (QUANT)?
 - [ ] DSP Manager: add one while music plays. It is heard within a moment; `…` opens its window, and
       changes there are heard while it is open
 - [ ] After `tools/build-worker.sh`: drop-down lists in Graphic Equalizer's window show all their

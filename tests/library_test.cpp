@@ -134,12 +134,27 @@ int main() {
             if (path.back() == 'e') for (auto& t : out) { t.sheet = path; t.path = root + "/s/disc.flac"; t.size = 77; t.modified = 88; }
             return out;
         };
-        CHECK(s.scan(reader).added == 2 && s.tracks()->size() == 3);
+        CHECK(s.scan(reader).added == 2 && s.tracks()->size() == 2); // without the whole file
         const core::Track t = s.tracks()->at(1);
-        CHECK(t.path == root + "/s/disc.flac" && t.sheet == root + "/s/disc.cue" && t.size == 77 && t.modified == 88 && s.tracks()->at(2).sheet.empty());
+        CHECK(t.path == root + "/s/disc.flac" && t.sheet == root + "/s/disc.cue" && t.size == 77 && t.modified == 88);
         CHECK(s.scan(reader).unchanged == 2);
         fs::remove(root + "/s/disc.cue");
-        CHECK(s.scan(reader).removed == 1 && s.tracks()->size() == 1);
+        CHECK(s.scan(reader).removed == 1 && s.tracks()->size() == 1 && s.tracks()->at(0).sheet.empty()); // which is back now
+    }
+    { // which entries show the same music twice
+        const auto make = [](const char* path, const char* sheet) { core::Track t; t.path = path; t.sheet = sheet; return t; };
+        const auto doubles = [](const std::vector<core::Track>& all) {
+            std::vector<const core::Track*> each;
+            for (auto& t : all) each.push_back(&t);
+            std::string out;
+            for (const bool d : findDoubles(each)) out += d ? 'x' : '.';
+            return out;
+        };
+        CHECK(doubles({make("a", ""), make("b", ""), make("b", "")}) == "...");
+        CHECK(doubles({make("a", "s"), make("a", "s"), make("a", ""), make("b", "")}) == "..x.");
+        CHECK(doubles({make("a", "s"), make("b", "s"), make("a", ""), make("b", "")}) == "xx.."); // one file for each track
+        CHECK(doubles({make("a", "s"), make("b", "s")}) == ".."); // whose files are elsewhere
+        CHECK(doubles({make("a", "1"), make("a", "1"), make("a", "2"), make("a", "2"), make("a", "2"), make("a", "")}) == "xx...x");
     }
     { // files that cannot be read
         const std::string f = root + "/failing", sheet = f + "/x.cue";
@@ -248,7 +263,7 @@ int main() {
         const int64_t added = all->at(0).added;
         std::vector<core::Track> tracks;
         for (auto& t : *all) if (t.path.str().find("/in/") != std::string::npos) tracks.push_back(t);
-        const auto plan = planMoves(tracks, *all, m + "/out", core::TitleFormat("%artist%/%title%"), true);
+        const auto plan = planMoves(tracks, *l2.sheets(), m + "/out", core::TitleFormat("%artist%/%title%"), true);
         std::map<std::string, FileMove> by;
         for (auto& p : plan) by[fs::path(p.from).filename()] = p;
         CHECK(by["1.flac"].problem.empty() && by["1.flac"].to == m + "/out/A/One.flac" && by["cover.jpg"].to == m + "/out/A/cover.jpg" && by["cover.jpg"].problem.empty());

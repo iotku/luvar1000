@@ -30,6 +30,8 @@ struct ScanOptions {
     std::function<void()> partly;            // tracks() has some of the new ones, during a long scan
 };
 
+using Sheets = std::map<std::string, std::string>;
+
 class Library {
 public:
     // Created if missing; ":memory:" keeps it in memory. Without load, tracks() is empty until load().
@@ -56,6 +58,8 @@ public:
 
     // A snapshot, ordered by path. Cheap to copy; unaffected by later scans.
     std::shared_ptr<const std::vector<core::Track>> tracks() const;
+    // The .cue file that names each audio file which has one, also where tracks() leaves its tracks out.
+    std::shared_ptr<const Sheets> sheets() const;
 
 private:
     void read();       // the tracks; these two with database_ locked
@@ -66,11 +70,16 @@ private:
     std::mutex scanning_;      // one scan at a time
     std::vector<std::string> folders_;
     std::shared_ptr<const std::vector<core::Track>> tracks_ = std::make_shared<const std::vector<core::Track>>();
+    std::shared_ptr<const Sheets> sheets_ = std::make_shared<const Sheets>();
 };
 
 // Whether a folder is on another computer. Changes made there are not noticed. mounts: as in /proc/self/mounts
 bool onNetwork(const std::string& path);
 bool onNetwork(const std::string& path, const std::string& mounts);
+
+// Marks what would show the same music twice. The tracks of a cue sheet stand for the audio file they play from,
+// unless the sheet does not divide it: then the file itself has the better tags. Of several sheets, one counts.
+std::vector<bool> findDoubles(const std::vector<const core::Track*>& tracks);
 
 // Numbers the files that tracks play from. Tracks of one file, as from a cue sheet, share its number.
 std::vector<uint32_t> fileNumbers(const std::vector<core::Track>& tracks);

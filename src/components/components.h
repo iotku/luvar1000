@@ -38,8 +38,19 @@ struct Offer {
     Component component;
     std::vector<bridge::DspInfo> dsps;
     std::vector<std::string> decoders;   // names
+    std::vector<std::string> settings;   // names of its preferences pages
     std::vector<std::string> extensions; // that these play, in lower case
     std::string problem;                 // why it cannot be used, if so
+};
+// Windows for a component's preferences, in a worker of its own.
+class SettingsWindow {
+public:
+    explicit SettingsWindow(const Component& component);
+    bool open();                       // until it is closed; whether something changed, which workers started from then on see
+    void kill() { worker_.kill(); }    // open() then throws
+private:
+    const Component component_;
+    bridge::WorkerClient worker_;
 };
 std::vector<Offer> examine(const std::vector<Component>& which);
 

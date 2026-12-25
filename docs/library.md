@@ -27,8 +27,11 @@ Whatever refers to a track refers to its whole snapshot, so after a scan everyth
 - If a file cannot even be opened, as when a share goes away during a scan, what is known of it stays.
 - Folders are looked through 8 at a time, as on a network nearly all of the time is waiting.
 
-- A `.cue` file gives one entry per track, which plays from the audio file it names. That audio file is
-  listed too. A sheet whose audio is missing is reported.
+- A `.cue` file gives one entry per track, which plays from the audio file it names. They
+  stand for that file, which is not listed as well unless the sheet has only one track in it: then the
+  file is listed, with its own tags, and not the sheet's track. Of several sheets for one file, that with
+  the most tracks is used. The same holds for folders added to a playlist. A sheet whose audio is
+  missing is reported.
 
 `luvar-library watch` keeps the library up to date while it runs. It scans about two seconds after the
 last change. Network drives do not report changes made by other computers; scan those by hand.

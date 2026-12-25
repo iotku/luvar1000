@@ -65,6 +65,7 @@ struct OpenedInput {
 struct WorkerOptions {
     std::vector<std::string> command; // e.g. {"wine", "/path/luvar-worker64.exe"}
     std::string workingDir;
+    std::string settingsFolder;       // where components keep their settings; empty: not at all
     std::string winePrefix;           // empty: defaultWinePrefix()
     std::chrono::milliseconds startTimeout{180000}; // first run creates the Wine prefix; stopping it midway breaks 32-bit
     std::chrono::milliseconds callTimeout{10000};
@@ -87,6 +88,10 @@ public:
     Bytes preset(uint32_t stage);
     void setPreset(uint32_t stage, const Bytes& preset);
     Bytes configure(uint32_t stage); // blocks until the user closes the dialog
+
+    // Preferences of a component. Workers that already run do not see changes.
+    std::vector<std::string> listSettings(const std::string& component); // the names of its pages
+    bool openSettings(const std::string& component, const std::string& title); // blocks until the user closes the window; whether something changed
 
     // Decoding. file is a Windows path (see toWinePath); subsong counts from 0.
     InputList listInputs(const std::string& component);

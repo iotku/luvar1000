@@ -29,8 +29,10 @@ ComponentsPage::ComponentsPage(Controller* controller, QWidget* parent) : QWidge
     list_->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
     note_->setWordWrap(true);
     auto *install = new QPushButton("Install..."), *remove = new QPushButton("Remove"), *again = new QPushButton("Check again");
+    settings_ = new QPushButton("Settings...");
+    settings_->setObjectName("component_settings");
     auto* row = new QHBoxLayout;
-    for (auto* b : {install, remove, again}) row->addWidget(b);
+    for (auto* b : {install, settings_, remove, again}) row->addWidget(b);
     row->addStretch();
     auto* layout = new QVBoxLayout(this);
     layout->addWidget(new QLabel("Installed components"));
@@ -45,13 +47,17 @@ ComponentsPage::ComponentsPage(Controller* controller, QWidget* parent) : QWidge
         if (i && QMessageBox::question(this, "Remove component", "Remove " + i->text(0) + "?") == QMessageBox::Yes) c_->removeComponent(i->text(0));
     });
     connect(again, &QPushButton::clicked, c_, [this] { c_->examineComponents(); });
-    connect(list_, &QTreeWidget::currentItemChanged, remove, [remove](QTreeWidgetItem* i) { remove->setEnabled(i); });
+    connect(settings_, &QPushButton::clicked, this, [this] { if (const auto* i = list_->currentItem()) c_->openComponentSettings(i->text(0)); });
+    connect(list_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* i) { if (i->data(0, Qt::UserRole).toBool()) c_->openComponentSettings(i->text(0)); });
+    connect(list_, &QTreeWidget::currentItemChanged, remove, [this, remove](QTreeWidgetItem* i) { remove->setEnabled(i); settings_->setEnabled(i && i->data(0, Qt::UserRole).toBool()); });
     remove->setEnabled(false);
+    settings_->setEnabled(false);
     connect(c_, &Controller::componentsChanged, this, &ComponentsPage::reload);
     reload();
 }
 
 void ComponentsPage::reload() {
+    const QString current = list_->currentItem() ? list_->currentItem()->text(0) : "";
     list_->clear();
     for (auto& o : c_->offers()) {
         QStringList what;
@@ -60,10 +66,12 @@ void ComponentsPage::reload() {
         if (!o.problem.empty()) what = {"Cannot be used: " + qt(o.problem).simplified()};
         else if (what.isEmpty()) what = {"Nothing that is supported (DSPs and decoders are)"};
         auto* i = new QTreeWidgetItem(list_, {qt(o.component.name), what.join(", "), o.component.wide ? "64-bit" : "32-bit"});
+        i->setData(0, Qt::UserRole, !o.settings.empty());
         QStringList files;
         for (auto& e : o.extensions) files.append(qt(e));
         i->setToolTip(1, files.isEmpty() ? what.join("\n") : what.join("\n") + "\nFiles: " + files.join(", "));
     }
+    for (auto* i : list_->findItems(current, Qt::MatchExactly)) list_->setCurrentItem(i);
     note_->setText(c_->examining() ? "Starting Wine to look at the components. The first time takes a minute."
                                    : "Windows components run under Wine, in processes of their own. If one crashes, the player goes on.");
 }

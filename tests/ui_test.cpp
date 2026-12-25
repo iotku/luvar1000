@@ -33,6 +33,7 @@
 #include <QMessageBox>
 #include <QSlider>
 #include <QStatusBar>
+#include <QToolButton>
 #include <QTabBar>
 #include <QToolBar>
 #include <QTableWidget>
@@ -199,7 +200,7 @@ static void unread() {
     CHECK(until([&] { return !c->unread(); }) && c->lists().find(c->active())->items[1].track->length == 5);
 }
 
-// A cue sheet's tracks are not counted besides the file they play from
+// A cue sheet's tracks stand for the file they play from, and count as one
 static void counts() {
     CHECK(QDir(g_dir->path()).mkpath("music/disc"));
     wav("music/disc/disc.wav", 3);
@@ -212,14 +213,24 @@ static void counts() {
     MainWindow w(c.get());
     c->library().addFolder(path("music"));
     c->rescan();
-    CHECK(until([&] { return !c->scanning(); }) && c->library().tracks()->size() == 4 && library::countFiles(*c->library().tracks()) == 2);
+    CHECK(until([&] { return !c->scanning(); }) && c->library().tracks()->size() == 3 && library::countFiles(*c->library().tracks()) == 2);
     auto* root = albums(w)->tree()->topLevelItem(0);
     CHECK(root->text(0) == "All Music (2)");
     QStringList names;
     for (int i = 0; i < root->childCount(); ++i) names.append(root->child(i)->text(0));
     CHECK(names.contains("P (1)"));
     root->setSelected(true);
-    CHECK(albums(w)->selectedTracks().size() == 4); // all are still there
+    CHECK(albums(w)->selectedTracks().size() == 3);
+    // The same when the folder is added itself, whether the library knows it or not
+    c->addFiles({qt(path("music"))}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 3 && !c->unread(); }));
+    c->library().removeFolder(path("music"));
+    c->rescan();
+    CHECK(until([&] { return !c->scanning(); }) && c->library().tracks()->empty());
+    c->addFiles({qt(path("music"))}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 6 && !c->unread(); }));
+    c->addFiles({qt(path("music/disc/disc.wav"))}, c->active(), 0); // asked for by itself
+    CHECK(until([&] { return count(*c) == 7 && !c->unread(); }));
 }
 
 // The playback buttons are the last to go when the window gets narrow
@@ -671,9 +682,36 @@ static void componentPages() {
         c->playItem(c->active(), 1);
         CHECK(until([&] { return level(*c) == 0.25 * 32768; }) && c->track()->subsong == 1);
 
+        // The status bar names the decoder and the output, and leads to their settings
+        auto *decoder = w.findChild<QToolButton*>("decoder"), *output = w.findChild<QToolButton*>("output");
+        CHECK(until([&] { return decoder->isVisible() && decoder->text().startsWith("Fake") && output->isVisible() && !output->text().isEmpty(); }));
+        int opened = 0;
+        const auto examined = QObject::connect(c.get(), &Controller::componentsChanged, [&] { ++opened; });
+        decoder->click();
+        CHECK(until([&] { return opened >= 2 && !c->examining(); })); // its window closed with a change
+        QObject::disconnect(examined);
+        output->click();
+        auto* shown = w.findChildren<PreferencesDialog*>().back();
+        CHECK(shown != &p && shown->findChild<QTreeWidget*>()->currentItem()->text(0) == "Output");
+        shown->reject();
+
+        // Its preferences. The fake worker reports a change, so new workers take over; the music goes on
+        auto* settings = p.findChild<QPushButton*>("component_settings");
+        CHECK(!settings->isEnabled());
+        list->setCurrentItem(list->topLevelItem(0));
+        CHECK(settings->isEnabled());
+        int swapped = 0;
+        const auto counting = QObject::connect(c.get(), &Controller::componentsChanged, [&] { ++swapped; });
+        settings->click();
+        CHECK(until([&] { return swapped >= 2 && !c->examining(); }) && settings->isEnabled() && c->messages().size() == 1);
+        QObject::disconnect(counting);
+        CHECK(c->state() == State::Playing && c->track()->subsong == 1);
+        c->playItem(c->active(), 2);
+        CHECK(until([&] { return level(*c) == 0.25 * 32768 && c->track()->subsong == 2; }));
+
         // Adding a DSP is heard while playing, and cancelling takes it out again
         c->playItem(c->active(), 3);
-        CHECK(until([&] { return level(*c) == 257; }));
+        CHECK(until([&] { return level(*c) == 257 && decoder->text() == "FFmpeg"; }));
         auto *active = p.findChild<QTreeWidget*>("active_dsps"), *available = p.findChild<QTreeWidget*>("available_dsps");
         CHECK(available->topLevelItemCount() == 1 && active->topLevelItemCount() == 0);
         emit available->itemClicked(available->topLevelItem(0), 1);

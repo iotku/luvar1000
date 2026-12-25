@@ -137,6 +137,7 @@ bridge::WorkerOptions workerOptions(bool wide) {
     const std::string worker = workerFile(wide);
     if (worker.empty()) throw std::runtime_error(std::string("the ") + (wide ? "64" : "32") + "-bit component worker is not installed; tools/build-worker.sh makes it");
     o.command = {"wine", worker};
+    o.settingsFolder = (fs::path(Store::defaultFolder()).parent_path() / "component-settings").string();
     return o;
 }
 
@@ -158,6 +159,8 @@ std::vector<Offer> examine(const std::vector<Component>& which) {
             const std::string path = bridge::toWinePath(c.path);
             o.dsps = worker->listDsps(path);
             const auto inputs = worker->listInputs(path);
+            try { o.settings = worker->listSettings(path); }
+            catch (const bridge::WorkerError&) {} // the rest works without
             for (auto& i : inputs.inputs) o.decoders.push_back(i.name);
             for (auto& mask : inputs.masks)
                 for (size_t at = 0; at < mask.size();) {
@@ -175,6 +178,9 @@ std::vector<Offer> examine(const std::vector<Component>& which) {
     }
     return out;
 }
+
+SettingsWindow::SettingsWindow(const Component& c) : component_(c), worker_(workerOptions(c.wide)) {}
+bool SettingsWindow::open() { return worker_.openSettings(bridge::toWinePath(component_.path), component_.name + " settings"); }
 
 // DSPs
 
