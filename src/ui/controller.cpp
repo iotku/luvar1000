@@ -121,9 +121,29 @@ QString Controller::fileTypes() {
 }
 
 void Controller::addFiles(const QStringList& paths, uint64_t list, size_t at) {
-    if (paths.isEmpty()) return;
     const core::Playlist* target = lists_.find(list);
     const uint64_t before = target && at < target->items.size() ? target->items[at].id : 0; // where it goes even if the list changes
+    find(paths, [this, list, before](auto& tracks, auto& unread) {
+        const core::Playlist* p = lists_.find(list);
+        if (!p) return;
+        const auto at = std::find_if(p->items.begin(), p->items.end(), [&](auto& i) { return i.id == before; });
+        if (!lists_.insert(list, size_t(at - p->items.begin()), tracks)) return report("This playlist fills itself and cannot be changed");
+        edited();
+        read(unread);
+    });
+}
+void Controller::openFiles(const QStringList& paths) {
+    find(paths, [this, list = active_](auto& tracks, auto& unread) {
+        if (!lists_.find(list)) return;
+        if (!lists_.replace(list, tracks)) return report("This playlist fills itself and cannot be changed");
+        edited();
+        playItem(list, 0);
+        read(unread);
+    });
+}
+
+void Controller::find(const QStringList& paths, std::function<void(const std::vector<TrackRef>&, const std::vector<Unread>&)> found) {
+    if (paths.isEmpty()) return;
     std::vector<std::string> files;
     bool slow = false; // waits for servers
     for (auto& p : paths) {
@@ -132,7 +152,7 @@ void Controller::addFiles(const QStringList& paths, uint64_t list, size_t at) {
         files.push_back(f);
         slow |= audio::isAddress(f);
     }
-    (slow ? readPool_ : pool_).start([this, files, list, before] {
+    (slow ? readPool_ : pool_).start([this, files, found = std::move(found)] {
         // Known tracks need no reading, and the others are read after they are shown.
         const auto known = library_.tracks();
         std::unordered_multimap<std::string, size_t> where;
@@ -220,14 +240,9 @@ void Controller::addFiles(const QStringList& paths, uint64_t list, size_t at) {
         for (size_t i = 0; i < each.size(); ++i) if (doubles[i]) out.insert(each[i]);
         std::erase_if(tracks, [&](auto& t) { return out.count(t.get()); });
         std::erase_if(unread, [&](auto& u) { return out.count(u.track.get()); });
-        QMetaObject::invokeMethod(this, [this, tracks, unread, problems, list, before] {
+        QMetaObject::invokeMethod(this, [this, tracks, unread, problems, found] {
             for (auto& p : problems) report(p);
-            const core::Playlist* p = lists_.find(list);
-            if (!p || tracks.empty()) return;
-            const auto at = std::find_if(p->items.begin(), p->items.end(), [&](auto& i) { return i.id == before; });
-            if (!lists_.insert(list, size_t(at - p->items.begin()), tracks)) return report("This playlist fills itself and cannot be changed");
-            edited();
-            read(unread);
+            if (!tracks.empty()) found(tracks, unread);
         });
     });
 }

@@ -150,6 +150,11 @@ bool Playlists::insert(uint64_t list, size_t at, const std::vector<TrackRef>& tr
     items.insert(items.begin() + long(std::min(at, items.size())), added.begin(), added.end());
     return change(list, std::move(items));
 }
+bool Playlists::replace(uint64_t list, const std::vector<TrackRef>& tracks) {
+    std::vector<Item> items;
+    for (auto& t : tracks) items.push_back({nextId_++, t});
+    return change(list, std::move(items));
+}
 bool Playlists::erase(uint64_t list, std::vector<size_t> which) {
     const Playlist* p = find(list);
     if (!p || p->automatic() || !tidy(which, p->items.size())) return false;

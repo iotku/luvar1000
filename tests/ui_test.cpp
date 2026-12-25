@@ -34,6 +34,7 @@
 #include <QElapsedTimer>
 #include <QProcess>
 #include <QUrl>
+#include <QFileDialog>
 #include <QFile>
 #include <QJsonArray>
 #include <QListWidget>
@@ -476,6 +477,43 @@ static void outputFailure() {
     CHECK(until([&] { return told == 4 && box(); }));
     c->stop();
     CHECK(until([&] { return !box(); }) && c->state() == State::Stopped);
+}
+
+// Open replaces the playlist and plays at once; Add files only adds
+static void opening() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    const auto choose = [&](const char* entry, const QString& file) { // in the dialog
+        QTimer::singleShot(300, &w, [&w, file] {
+            auto* d = w.findChild<QFileDialog*>();
+            CHECK(d);
+            d->findChild<QLineEdit*>("fileNameEdit")->setText(file); // selectFile() finds nothing until the folder is read
+            QMetaObject::invokeMethod(d, "accept");
+        });
+        action(w, "File", entry)->trigger();
+    };
+    const auto items = [&]() -> const auto& { return c->lists().find(c->active())->items; };
+    const auto playing = [&](const char* name) { return c->state() == State::Playing && c->track() && c->track()->path.str() == path(name) && c->lists().playing().index == 0; };
+    const QString a = wav("a.wav", 30), b = wav("b.wav", 30), d = wav("d.wav", 30);
+    choose("Add files...", a);
+    CHECK(until([&] { return count(*c) == 1 && !c->unread(); }) && c->state() == State::Stopped);
+    choose("Open...", b);
+    CHECK(until([&] { return playing("b.wav") && !c->unread(); }) && count(*c) == 1);
+    choose("Add files...", a);
+    CHECK(until([&] { return count(*c) == 2 && !c->unread(); }) && playing("b.wav") && items()[1].track->path == path("a.wav"));
+    c->openFiles({d, a}); // also while something plays
+    CHECK(until([&] { return playing("d.wav") && !c->unread(); }) && count(*c) == 2);
+    CHECK(c->lists().undo(c->active()) && items()[0].track->path == path("b.wav") && count(*c) == 2); // in one step
+    c->edited();
+    c->openFiles({qt(path("missing.wav"))}); // nothing to open changes nothing
+    CHECK(until([&] { return c->messages().size() == 1; }) && count(*c) == 2 && c->state() == State::Playing);
+    const uint64_t automatic = c->lists().create("Automatic");
+    c->lists().setQuery(automatic, "ALL", false);
+    c->edited();
+    c->setActive(automatic);
+    c->openFiles({a});
+    CHECK(until([&] { return c->messages().size() == 2; }) && c->track()->path.str() != path("a.wav"));
 }
 
 static void playback() {
@@ -1719,6 +1757,7 @@ int main(int argc, char** argv) {
     else if (t == "arrows") arrows();
     else if (t == "radio") radio();
     else if (t == "playlists") playlists();
+    else if (t == "opening") opening();
     else if (t == "playback") playback();
     else if (t == "output_failure") outputFailure();
     else if (t == "folders") folders();

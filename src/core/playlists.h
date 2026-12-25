@@ -41,6 +41,7 @@ public:
 
     // Entries, by index. These return false, changing nothing, for an autoplaylist or a bad index.
     bool insert(uint64_t list, size_t at, const std::vector<TrackRef>& tracks); // at may be past the end
+    bool replace(uint64_t list, const std::vector<TrackRef>& tracks);           // everything in it
     bool erase(uint64_t list, std::vector<size_t> which);
     bool moveItems(uint64_t list, std::vector<size_t> which, size_t before); // as by dragging; before: an index as it is now
     bool sort(uint64_t list, const TitleFormat& by, bool descending = false, std::vector<size_t> which = {}); // which: only these, in their places

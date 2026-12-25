@@ -228,17 +228,7 @@ void MainWindow::makeMenus() {
 
     makeRoomForArrows();
     QMenu* file = menus_->addMenu("&File");
-    add(file, "&Open...", "Ctrl+O", [this] {
-        const QStringList paths = QFileDialog::getOpenFileNames(this, "Open", {}, Controller::fileTypes());
-        if (paths.isEmpty()) return;
-        // Replaces the active playlist, as the playlist can be undone.
-        const auto* p = c_->lists().find(c_->active());
-        std::vector<size_t> all(p->items.size());
-        for (size_t i = 0; i < all.size(); ++i) all[i] = i;
-        if (!all.empty()) c_->lists().erase(p->id, all);
-        c_->edited();
-        c_->addFiles(paths, c_->active(), 0);
-    });
+    add(file, "&Open...", "Ctrl+O", [this] { c_->openFiles(QFileDialog::getOpenFileNames(this, "Open", {}, Controller::fileTypes())); });
     file->addSeparator();
     add(file, "Add files...", "", [this] { c_->addFiles(QFileDialog::getOpenFileNames(this, "Add files", {}, Controller::fileTypes()), c_->active(), SIZE_MAX); });
     add(file, "Add folder...", "", [this] {

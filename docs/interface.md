@@ -12,6 +12,9 @@ active playlist. `cmake -DUI=OFF` builds without it, and then without Qt.
 | Playlist | Double-click plays. Drag to reorder, or drop files on it. Clicking a column's header sorts the playlist, which Undo reverts. Right-click the headers for album headers and covers. |
 | Status bar | The track, its decoder, and what the device is given, with the buffer size PipeWire uses. Without "bit-perfect", the tooltip tells the reason. Clicking the decoder opens its settings, or the list of components for the built-in one. Clicking the output opens its preferences. |
 
+*File > Open...* puts the files in place of what is in the active playlist and plays them at once; Undo brings the
+others back. *Add files...*, *Add folder...* and *Add location...* add to its end and play nothing.
+
 Keys in the playlist: Enter plays, Delete removes, Q adds to the playback queue, Alt+Enter shows
 properties. Media keys work while the window has the focus,
 and otherwise through the desktop: the player tells it what is played (MPRIS), so that the player widget in

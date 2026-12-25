@@ -40,6 +40,7 @@ public:
     void setActive(uint64_t list);
     void edited();
     void addFiles(const QStringList& paths, uint64_t list, size_t at); // files, folders and playlist files; read in the background
+    void openFiles(const QStringList& paths); // instead of what is in the active playlist, and plays them
 
     // Library
     library::Library& library() { return library_; }
@@ -153,6 +154,7 @@ private:
     audio::Player* player();
     void later(std::function<void()> work); // in another thread
     struct Unread { core::TrackRef track; bool keep; }; // keep: stays even if it cannot be read
+    void find(const QStringList& paths, std::function<void(const std::vector<core::TrackRef>&, const std::vector<Unread>&)> found); // if there are any
     void read(const std::vector<Unread>& tracks);
     void fill();
     void loadComponents();
