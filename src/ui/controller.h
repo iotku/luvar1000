@@ -9,6 +9,7 @@
 #include "library/playlist_store.h"
 #include "library/watcher.h"
 
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QObject>
 #include <QSettings>
@@ -20,6 +21,8 @@
 #include <set>
 
 namespace lv::ui {
+
+QString withoutSecrets(const QString& text); // the names, passwords and keys that are part of addresses
 
 inline QString qt(std::string_view s) { return QString::fromUtf8(s.data(), qsizetype(s.size())); }
 template <class T> requires std::is_same_v<T, core::Path> QString qt(const T& p) { return qt(std::string_view(p.str())); }
@@ -107,14 +110,16 @@ public:
     // The tracks selected last, in whichever panel
     const std::vector<core::TrackRef>& selection() const { return selection_; }
     void setSelection(std::vector<core::TrackRef> tracks) { if (tracks.empty() && selection_.empty()) return; selection_ = std::move(tracks); emit selectionChanged(); }
-    void setCursor(size_t index) { cursor_ = index; } // where Play starts in the active playlist
+    void setCursor(size_t index); // where Play starts in the active playlist, and with "Playback follows cursor" what plays next
     core::TitleFormat::Extra extra(uint64_t list = 0, size_t index = SIZE_MAX); // fields such as %playback_time%
     void restartOutput(); // after the device changed
     void applyReplayGain();
     void applyDop();
     void applyNetwork();
     void applyAdvanced();
-    const QStringList& messages() const { return messages_; }
+    const QStringList& messages() const { return messages_; } // problems, which are also shown in the status bar
+    const QStringList& console() const { return console_; }   // these, and what goes on
+    void log(const QString& text); // only for the console
 
 public slots:
     void play(); // resumes, or starts from the cursor
@@ -128,6 +133,7 @@ public slots:
     void setVolume(double decibels);
     void setOrder(int order);
     void setStopAfter(bool on);
+    void setPlaybackFollowsCursor(bool on);
     void save();
 
 signals:
@@ -147,6 +153,7 @@ signals:
     void positionChanged();
     void optionsChanged();   // order, volume, stop after current
     void message(const QString& text);
+    void logged(const QString& line);
     void outputFailed(const QString& why); // paused; play() and playOrPause() try again
 
 protected:
@@ -227,6 +234,9 @@ private:
     core::Playlists lists_;
     uint64_t active_ = 0;
     size_t cursor_ = 0;
+    std::pair<uint64_t, uint64_t> at_, wanted_; // list and item: of the cursor, and where it was moved to since the track began
+    QTimer moved_; // until the cursor rests
+    core::Playlists::Choice choose(bool byUser);
 
     components::Store componentStore_;
     std::vector<components::Offer> offers_;
@@ -282,7 +292,11 @@ private:
     QThreadPool readPool_;             // and what waits for disks and networks
     QTimer fill_;
     QTimer tick_, save_;
-    QStringList messages_;
+    void logPlayback(const audio::Player::Status& before);
+    QStringList messages_, console_;
+    QString sound_, chainError_, network_; // logged last
+    bool buffering_ = false;
+    QElapsedTimer waited_, scanned_;
 };
 
 } // namespace lv::ui

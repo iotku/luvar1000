@@ -825,18 +825,22 @@ QWidget* PreferencesDialog::playbackPage() {
     auto *with = level("replaygain/preamp"), *without = level("replaygain/preamp_without");
     auto* clipping = new QCheckBox("Prevent clipping according to peak");
     clipping->setChecked(s.value("replaygain/prevent_clipping", true).toBool());
+    auto* playbackFollows = new QCheckBox("Playback follows cursor");
+    playbackFollows->setChecked(s.value("playback_follows_cursor", false).toBool());
     auto* follow = new QCheckBox("Cursor follows playback");
     follow->setChecked(s.value("cursor_follows_playback", true).toBool());
     form->addRow("ReplayGain", mode);
     form->addRow("Preamp with ReplayGain info", with);
     form->addRow("Preamp without", without);
     form->addRow(clipping);
+    form->addRow(playbackFollows);
     form->addRow(follow);
-    apply_.push_back([this, mode, with, without, clipping, follow] {
+    apply_.push_back([this, mode, with, without, clipping, playbackFollows, follow] {
         QSettings& now = c_->settings();
         const QVariantList before{now.value("replaygain/mode", 0).toInt(), now.value("replaygain/preamp", 0).toDouble(), now.value("replaygain/preamp_without", 0).toDouble(), now.value("replaygain/prevent_clipping", true).toBool()};
         const QVariantList after{mode->currentIndex(), with->value(), without->value(), clipping->isChecked()};
         now.setValue("cursor_follows_playback", follow->isChecked());
+        if (now.value("playback_follows_cursor", false).toBool() != playbackFollows->isChecked()) c_->setPlaybackFollowsCursor(playbackFollows->isChecked());
         if (before == after) return; // applying it interrupts playback for a moment
         now.setValue("replaygain/mode", after[0]);
         now.setValue("replaygain/preamp", after[1]);

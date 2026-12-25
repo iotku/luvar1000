@@ -219,6 +219,18 @@ is applied.
 Advanced > Tagging* is for files without tags. A right-click on tracks > *Tagging > MP3 tag types...* puts the tags of files into other
 kinds and removes the rest; pictures go along. `luvar-library mp3-tags` does the same on the command line.
 
+## Which track is next
+
+The queue goes first. Then, with *Playback > Playback follows cursor*, the track that the cursor was moved to since the
+current one began, also in another playlist. Otherwise the playback order decides. *Cursor follows playback* moves the
+cursor to each track that begins. Both are also in *Preferences > Playback*.
+
+## Console
+
+*View > Console* lists problems, and what goes on: which track plays, how it is decoded and put out and whether that is
+bit-perfect, waits for servers, workers of components that start or fail, DSPs, and scans of the library. Names, passwords
+and keys in addresses are left out. The names of files are not.
+
 ## Keyboard shortcuts
 
 *Preferences > Keyboard Shortcuts* changes the key of anything in the main menu. A key that is

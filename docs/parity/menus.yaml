@@ -5,7 +5,7 @@
 # screenshots. The rest is from general knowledge and scattered documentation, so UNCONFIRMED.
 #
 # Known to be missing: opening audio CDs, some visualisations,
-# "Playback follows cursor", always on top, and the undo of library changes.
+# always on top, and the undo of library changes.
 File:
   - Open... [Ctrl+O]
   - Add files...
@@ -39,6 +39,7 @@ Playback:
   - Random
   - Order
   - Stop after current
+  - Playback follows cursor
   - Cursor follows playback
 Library:
   - Album list

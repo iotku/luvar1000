@@ -372,6 +372,8 @@ void MainWindow::makeMenus() {
     }
     stopAfter_ = add(playback, "Stop after &current", "", [this] { c_->setStopAfter(!c_->stopAfter()); });
     stopAfter_->setCheckable(true);
+    followCursor_ = add(playback, "Playback follows c&ursor", "", [this] { c_->setPlaybackFollowsCursor(followCursor_->isChecked()); });
+    followCursor_->setCheckable(true);
     follow_ = add(playback, "Cursor &follows playback", "", [this] { c_->settings().setValue("cursor_follows_playback", follow_->isChecked()); });
     follow_->setCheckable(true);
     connect(playback, &QMenu::aboutToShow, this, &MainWindow::showOptions);
@@ -474,6 +476,7 @@ void MainWindow::showOptions() {
     order_->setCurrentIndex(order);
     orders_[size_t(order)]->setChecked(true);
     stopAfter_->setChecked(c_->stopAfter());
+    followCursor_->setChecked(c_->settings().value("playback_follows_cursor", false).toBool());
     follow_->setChecked(c_->settings().value("cursor_follows_playback", true).toBool());
     const QSignalBlocker quiet(volume_);
     if (!volume_->isSliderDown()) volume_->setValue(fromDecibels(c_->volume()));
@@ -545,11 +548,12 @@ void MainWindow::showConsole() {
     d->setAttribute(Qt::WA_DeleteOnClose);
     d->setWindowTitle("Console");
     d->resize(700, 360);
-    auto* text = new QPlainTextEdit(c_->messages().join('\n'));
+    auto* text = new QPlainTextEdit(c_->console().join('\n'));
     text->setReadOnly(true);
     (new QVBoxLayout(d))->addWidget(text);
-    connect(c_, &Controller::message, text, [this, text] { text->appendPlainText(c_->messages().back()); });
+    connect(c_, &Controller::logged, text, &QPlainTextEdit::appendPlainText);
     d->show();
+    text->moveCursor(QTextCursor::End);
 }
 
 TrackView* MainWindow::playlist() const {

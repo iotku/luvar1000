@@ -43,6 +43,7 @@ void Controller::openWindow(const components::Component& component, const std::s
 
 Controller::HostRef Controller::makeHost(const components::Component& component, bridge::PageCallbacks pages) {
     const uint64_t id = nextFollower_++;
+    QMetaObject::invokeMethod(this, [this, name = qt(component.name), wide = component.wide] { log(QString("Starting a %1-bit worker for %2").arg(wide ? 64 : 32).arg(name)); });
     auto host = std::make_shared<components::Host>(component, [this, id](bridge::PlayerCommand command) {
         QMetaObject::invokeMethod(this, [this, id, command = std::move(command)] { obey(id, command); });
     }, std::move(pages));

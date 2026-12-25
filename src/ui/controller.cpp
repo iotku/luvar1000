@@ -12,8 +12,11 @@
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
+#include <QSysInfo>
 
 #include <algorithm>
 #include <cmath>
@@ -51,11 +54,14 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     for (auto changed : {&Controller::listsChanged, &Controller::activeChanged, &Controller::trackChanged, &Controller::songChanged, &Controller::stateChanged}) connect(this, changed, &tell_, qOverload<>(&QTimer::start));
     connect(this, &Controller::positionChanged, this, &Controller::followPlayback);
     dop_ = settings_->value("dop", false).toBool();
+    log(QString(APP_NAME " " APP_VERSION ", Qt %1, %2, %3").arg(qVersion(), QGuiApplication::platformName(), QSysInfo::prettyProductName()));
     applyAdvanced();
     qApp->installEventFilter(this);
     showColours();
     loadComponents();
     connect(&tick_, &QTimer::timeout, this, &Controller::tick);
+    moved_.setSingleShot(true);
+    connect(&moved_, &QTimer::timeout, this, &Controller::chooseNext);
     save_.setSingleShot(true);
     save_.setInterval(3000);
     connect(&save_, &QTimer::timeout, this, &Controller::save);
@@ -84,10 +90,46 @@ Controller::~Controller() {
 
 void Controller::later(std::function<void()> work) { pool_.start(std::move(work)); }
 
+QString withoutSecrets(const QString& text) {
+    static const QRegularExpression address(R"(\b[A-Za-z][\w+.-]*://\S+)"), login("(://)[^/?#]*@"), value("([?&;][^=&;#]*=)[^&;#]*");
+    QString out;
+    qsizetype done = 0;
+    for (auto i = address.globalMatch(text); i.hasNext();) {
+        const auto m = i.next();
+        out += QStringView(text).mid(done, m.capturedStart() - done);
+        out += m.captured().replace(login, "\\1...@").replace(value, "\\1...");
+        done = m.capturedEnd();
+    }
+    return out += QStringView(text).mid(done);
+}
+void Controller::log(const QString& text) {
+    console_.append(QDateTime::currentDateTime().toString("HH:mm:ss.zzz  ") + withoutSecrets(text));
+    if (console_.size() > 5000) console_.removeFirst();
+    emit logged(console_.back());
+}
 void Controller::report(const QString& text) {
-    messages_.append(QDateTime::currentDateTime().toString("HH:mm:ss  ") + text);
+    messages_.append(QDateTime::currentDateTime().toString("HH:mm:ss  ") + withoutSecrets(text));
     if (messages_.size() > 1000) messages_.removeFirst();
-    emit message(text);
+    log(text);
+    emit message(withoutSecrets(text));
+}
+
+// What changed since the last look, a few times a second
+void Controller::logPlayback(const audio::Player::Status& before) {
+    if (status_.state == State::Stopped) return;
+    if (!status_.output.empty()) {
+        const auto& i = status_.info;
+        const QString sound = QString("%1, decoded by %2; output: %3, %4").arg(i.codec.empty() ? "Unknown format" : qt(i.codec), i.component.empty() ? "the player" : qt(i.component), qt(status_.output),
+            status_.bitPerfect ? QString("bit-perfect") : "not bit-perfect" + (status_.why.empty() ? QString() : " (" + qt(status_.why) + ")"));
+        if (std::exchange(sound_, sound) != sound) log(sound);
+    }
+    if (status_.underruns > before.underruns) log(QString("The output ran out of sound, %1 times so far. Read ahead: %2 s").arg(status_.underruns).arg(status_.buffered, 0, 'f', 1));
+    if (std::exchange(buffering_, status_.buffering) != status_.buffering) {
+        if (buffering_) { waited_.start(); log("Waiting for the server"); }
+        else log(QString("The server goes on, after %1 s").arg(double(waited_.elapsed()) / 1000, 0, 'f', 1));
+    }
+    if (chain_)
+        if (const QString e = qt(chain_->lastError()); std::exchange(chainError_, e) != e && !e.isEmpty()) log("DSPs: " + e);
 }
 
 void Controller::save() {
@@ -106,6 +148,24 @@ void Controller::setActive(uint64_t list) {
     active_ = list;
     cursor_ = 0;
     emit activeChanged();
+}
+
+void Controller::setCursor(size_t index) {
+    cursor_ = index;
+    const core::Playlist* p = lists_.find(active_);
+    if (!p || index >= p->items.size()) return;
+    const std::pair now{active_, p->items[index].id};
+    if (std::exchange(at_, now) == now) return; // shown anew, not moved
+    const auto playing = lists_.playing();
+    const auto before = std::exchange(wanted_, now == std::pair{playing.list, playing.item} ? std::pair<uint64_t, uint64_t>{} : now);
+    if (before != wanted_ && settings_->value("playback_follows_cursor", false).toBool()) moved_.start(150);
+}
+
+core::Playlists::Choice Controller::choose(bool byUser) {
+    if (lists_.queue().empty() && settings_->value("playback_follows_cursor", false).toBool())
+        if (const core::Playlist* p = lists_.find(wanted_.first))
+            for (auto& i : p->items) if (i.id == wanted_.second) return {p->id, i.id, i.track, false};
+    return lists_.choose(byUser);
 }
 
 void Controller::edited() {
@@ -416,6 +476,14 @@ void Controller::rememberScan() {
 
 void Controller::scan(const Scope& scope) {
     scanning_ = true;
+    scanned_.start();
+    if (scope.all) log(QString("Media library: looking through %1 folders").arg(library_.folders().size()));
+    else {
+        QStringList where;
+        for (auto* part : {&scope.folders, &scope.files}) for (auto& p : *part) if (where.size() < 5) where.append(qt(p));
+        if (const auto more = qsizetype(scope.folders.size() + scope.files.size()) - where.size(); more > 0) where.append(QString("and %1 more").arg(more));
+        log("Media library: looking at " + where.join(", "));
+    }
     thisScan_ = scope;
     rememberScan();
     const bool watch = std::exchange(watch_, false) && automatic();
@@ -460,6 +528,7 @@ void Controller::scan(const Scope& scope) {
             thisScan_.reset();
             rememberScan();
             if (!problem.isEmpty()) report(problem);
+            else log(QString("Media library: %1 added, %2 updated, %3 removed, %4 unchanged, in %5 s").arg(r.added).arg(r.updated).arg(r.removed).arg(r.unchanged).arg(double(scanned_.elapsed()) / 1000, 0, 'f', 1));
             constexpr size_t kShown = 50;
             for (size_t i = 0; i < std::min(kShown, r.errors.size()); ++i) report("Skipped " + qt(r.errors[i]));
             if (r.errors.size() > kShown) report(QString("Skipped %1 more files").arg(r.errors.size() - kShown));
@@ -565,6 +634,7 @@ void Controller::loadComponents() {
 void Controller::examineComponents() {
     ++examining_;
     emit componentsChanged();
+    log("Asking the components what they offer");
     componentPool_.start([this] {
         auto offers = components::examine(componentStore_.list());
         QMetaObject::invokeMethod(this, [this, offers = std::move(offers)] {
@@ -572,6 +642,7 @@ void Controller::examineComponents() {
             QJsonArray all;
             for (auto& o : offers) {
                 if (!o.problem.empty()) { report("Component " + qt(o.component.name) + ": " + qt(o.problem)); continue; } // tried again next time
+                log(QString("Component %1 (%2-bit): %3 DSPs, %4 decoders, %5 pages of settings, %6 library viewers").arg(qt(o.component.name)).arg(o.component.wide ? 64 : 32).arg(o.dsps.size()).arg(o.decoders.size()).arg(o.settings.size()).arg(o.viewers.size()));
                 QJsonArray dsps;
                 for (auto& d : o.dsps) dsps.append(QJsonObject{{"guid", qt(d.guid)}, {"name", qt(d.name)}, {"config", d.hasConfig}, {"preset", QString(base64(d.defaultPreset))}});
                 QJsonArray pages;
@@ -668,7 +739,7 @@ std::function<std::unique_ptr<audio::Source>(const audio::Track&)> Controller::o
 }
 void Controller::applyDop() {
     const bool now = settings_->value("dop", false).toBool();
-    if (dop_.exchange(now) != now) restartOutput();
+    if (dop_.exchange(now) != now) { log(now ? "DSD is sent as DoP" : "DSD is sent as PCM"); restartOutput(); }
 }
 
 void Controller::applyNetwork() {
@@ -680,6 +751,8 @@ void Controller::applyNetwork() {
     n.patience = advanced(*settings_, "patience").toInt();
     n.attempts = advanced(*settings_, "attempts").toInt();
     audio::setNetwork(n);
+    const QString proxy = mode == "http" && !server.isEmpty() ? "http://" + server : mode.isEmpty() ? "as the system says" : "none";
+    if (const QString now = "Network: proxy " + proxy + ", certificates " + (n.checkCertificates ? "checked" : "not checked"); std::exchange(network_, now) != now) log(now);
 }
 void Controller::applyAdvanced() {
     applyNetwork();
@@ -730,16 +803,22 @@ void Controller::startChain() {
         if (chain) componentPool_.start([old = std::move(chain)]() mutable { old.reset(); }); // waits for its worker
         if (const auto waiting = std::exchange(pending_, {})) start(waiting->first, waiting->second);
     };
-    if (usable.empty()) { if (chain_ || chainStarting_) use(nullptr); return; }
+    if (usable.empty()) { if (chain_ || chainStarting_) { log("No DSPs any more"); use(nullptr); } return; }
     chainStarting_ = true; // what is active stays so until the new ones are ready
-    componentPool_.start([this, usable, version, use] {
+    QStringList names;
+    for (auto& d : usable) names.append(qt(d.name));
+    log("Starting DSPs: " + names.join(", "));
+    QElapsedTimer clock;
+    clock.start();
+    componentPool_.start([this, usable, version, use, clock] {
         std::shared_ptr<components::Chain> chain;
         QString problem;
         try { chain = std::make_shared<components::Chain>(usable); }
         catch (const std::exception& e) { problem = qt(e.what()); }
-        QMetaObject::invokeMethod(this, [this, chain = std::move(chain), problem, version, use]() mutable {
+        QMetaObject::invokeMethod(this, [this, chain = std::move(chain), problem, version, use, clock]() mutable {
             if (version != chainVersion_) { componentPool_.start([old = std::move(chain)]() mutable { old.reset(); }); return; }
             if (!problem.isEmpty()) report("The DSPs are off: " + problem);
+            else log(QString("The DSPs are ready, after %1 s").arg(double(clock.elapsed()) / 1000, 0, 'f', 1));
             use(std::move(chain));
         });
     });
@@ -833,10 +912,12 @@ void Controller::start(const TrackRef& track, double position) {
     audio::Player* p = player();
     failureTold_ = false;
     p->play({forPlayer(*track)}, 0, position, true);
+    log("Playing " + qt(track->path) + (position > 0 ? QString(" from %1 s").arg(position, 0, 'f', 1) : QString()));
     if (position <= 0) ++started_; // otherwise it goes on, with another output
     errors_ = 0;
     queued_ = 0;
     playing_ = true;
+    if (position <= 0) wanted_ = {};
     track_ = track;
     listenAll();
     status_ = p->status();
@@ -848,13 +929,17 @@ void Controller::start(const TrackRef& track, double position) {
 }
 
 void Controller::chooseNext() {
+    moved_.stop();
     if (!player_ || !playing_) return;
-    const auto c = stopAfter_ ? core::Playlists::Choice{} : lists_.choose(false);
+    const auto c = stopAfter_ ? core::Playlists::Choice{} : choose(false);
     if (player_->setNext(c.track ? std::optional(forPlayer(*c.track)) : std::nullopt)) choice_ = c;
 }
 
 void Controller::ended() {
     pending_.reset();
+    if (playing_) log("Stopped");
+    sound_.clear();
+    buffering_ = false;
     playing_ = false;
     failures_ = 0;
     tick_.stop();
@@ -870,7 +955,8 @@ void Controller::ended() {
 void Controller::tick() {
     if (!player_ || !playing_) return;
     const State before = status_.state;
-    status_ = player_->status();
+    const auto last = std::exchange(status_, player_->status());
+    logPlayback(last);
     for (; errors_ < status_.errors.size(); ++errors_) { report(qt(status_.errors[errors_])); ++failures_; }
     if (!status_.outputError.empty() && !std::exchange(failureTold_, true)) {
         const QString why = qt(status_.outputError);
@@ -882,7 +968,7 @@ void Controller::tick() {
     if (status_.state == State::Stopped) {
         // The end, or a track failed before the next was known.
         if (std::exchange(stopAfter_, false)) { emit optionsChanged(); return ended(); }
-        const auto c = lists_.choose(false);
+        const auto c = choose(false);
         if (!c.track) return ended();
         lists_.advance(c);
         return start(c.track);
@@ -894,6 +980,8 @@ void Controller::tick() {
         ++started_;
         lists_.advance(choice_);
         track_ = choice_.track;
+        if (track_) log("Playing " + qt(track_->path));
+        wanted_ = {};
         listenAll();
         hear();
         chooseNext();
@@ -947,7 +1035,7 @@ void Controller::playOrPause() {
 }
 void Controller::stop() { if (playing_ || pending_) ended(); }
 void Controller::next() {
-    const auto c = lists_.choose(true);
+    const auto c = choose(true);
     if (!c.track) return stop();
     lists_.advance(c);
     failures_ = 0;
@@ -972,6 +1060,11 @@ void Controller::setVolume(double decibels) {
 }
 void Controller::setOrder(int order) {
     lists_.order = core::Order(std::clamp(order, 0, 6));
+    chooseNext();
+    emit optionsChanged();
+}
+void Controller::setPlaybackFollowsCursor(bool on) {
+    settings_->setValue("playback_follows_cursor", on);
     chooseNext();
     emit optionsChanged();
 }

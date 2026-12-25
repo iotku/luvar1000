@@ -865,11 +865,51 @@ static void playback() {
     c->previous();
     CHECK(title() == "a");
 
+    { // Playback follows the cursor, once it was moved
+        auto* view = w.findChild<TrackView*>("playlist");
+        const auto cursor = [&](int row) { view->setCurrentIndex(view->model()->index(row, 0)); };
+        const auto follows = [&] { return c->settings().value("playback_follows_cursor", false).toBool(); };
+        c->playItem(c->active(), 0);
+        cursor(2);
+        c->next();
+        CHECK(title() == "b"); // not unless it is asked for
+        action(w, "Playback", "Playback follows cursor")->trigger();
+        CHECK(follows() && action(w, "Playback", "Playback follows cursor")->isChecked());
+        c->playItem(c->active(), 3);
+        cursor(0);
+        CHECK(until([&] { return title() != "d"; }) && title() == "a"); // by itself, though d is the last
+        c->edited(); // the same cursor is shown again
+        c->next();
+        CHECK(title() == "b"); // the cursor was used up
+        cursor(3);
+        CHECK(c->lists().enqueue(c->active(), 2));
+        c->edited();
+        c->next();
+        CHECK(title() == "c"); // the queue goes first
+        cursor(0);
+        cursor(2); // back to what plays
+        c->next();
+        CHECK(title() == "d");
+        c->settings().setValue("cursor_follows_playback", false);
+        cursor(1);
+        c->next();
+        CHECK(title() == "b");
+        c->next();
+        CHECK(title() == "c"); // though the cursor is still at b
+        c->settings().setValue("cursor_follows_playback", true);
+        action(w, "Playback", "Playback follows cursor")->trigger();
+        CHECK(!follows());
+    }
+
     // A file that is gone is skipped and reported. Stopped first, as the next file is opened ahead of time
     c->stop();
     QFile::remove(qt(path("b.wav")));
     c->playItem(c->active(), 0);
     CHECK(until([&] { return title() == "c"; }) && c->messages().size() == 1 && c->messages()[0].contains("b.wav"));
+    // The console says what went on
+    const auto says = [&](const QString& what) { return !c->console().filter(what).isEmpty(); };
+    CHECK(says("Playing " + qt(path("a.wav"))) && says("bit-perfect") && says("decoded by the player") && says("b.wav: cannot open") && says("Stopped") && says(APP_NAME " "));
+    CHECK(withoutSecrets("x http://me:pass@host:80/a?u=me&t=1a2b#c y?z=1") == "x http://...@host:80/a?u=...&t=...#c y?z=1" && withoutSecrets("navidrome://track/1 " + qt(path("a=b.wav"))) == "navidrome://track/1 " + qt(path("a=b.wav")));
     w.findChild<QSlider*>("volume")->setValue(500);
     CHECK(std::fabs(c->volume() + 15.05) < 0.01 && until([&] { return !c->status().bitPerfect; }));
     c->stop();
