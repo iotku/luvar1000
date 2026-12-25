@@ -82,6 +82,7 @@ bypasses the desktop volume.
 
 ## Interface (`build/luvar1000`)
 
+- [ ] Under Plasma, View > Visualisations no longer runs into its arrow
 - [ ] It starts under your desktop (Wayland or X11), and text and icons look right
 - [ ] Preferences > Media Library: add your music folder; the album list fills
 - [ ] With the large library: choosing layouts in Quick setup is quick, and the album list stays filled

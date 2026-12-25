@@ -90,7 +90,7 @@ if(AUDIO)
     find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets)
     add_library(ui STATIC src/ui/controller.cpp src/ui/playlist_view.cpp src/ui/dialogs.cpp src/ui/album_list.cpp
                           src/ui/panels.cpp src/ui/covers.cpp src/ui/spectrum.cpp src/ui/visualisation.cpp src/ui/component_pages.cpp
-                          src/ui/file_dialogs.cpp src/ui/shortcuts.cpp src/ui/layout.cpp src/ui/main_window.cpp
+                          src/ui/file_dialogs.cpp src/ui/menus.cpp src/ui/shortcuts.cpp src/ui/layout.cpp src/ui/main_window.cpp
                           src/ui/places.cpp)
     set_target_properties(ui PROPERTIES AUTOMOC ON)
     target_link_libraries(ui PUBLIC convert components Qt6::Widgets PRIVATE PkgConfig::DBUS)
@@ -148,7 +148,7 @@ endif()
 if(AUDIO AND UI AND NOT SANITIZE_THREAD)
   add_executable(ui-test tests/ui_test.cpp)
   target_link_libraries(ui-test PRIVATE ui)
-  foreach(t menus unread playlists playback output_failure folders toolbar counts same_album_list library layout panels groups visualisation components files places shortcuts)
+  foreach(t menus arrows unread playlists playback output_failure folders toolbar counts same_album_list library layout panels groups visualisation components files places shortcuts)
     add_test(NAME ui.${t} COMMAND ui-test ${t} ${CMAKE_SOURCE_DIR}/docs/parity/menus.yaml $<TARGET_FILE:fake-worker>)
     set_tests_properties(ui.${t} PROPERTIES TIMEOUT 60 ENVIRONMENT
       "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")

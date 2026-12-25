@@ -1,4 +1,5 @@
 #include "main_window.h"
+#include "menus.h"
 #include "album_list.h"
 #include "dialogs.h"
 #include "layout.h"
@@ -214,6 +215,7 @@ void MainWindow::makeMenus() {
     };
     const auto active = [this] { return c_->active(); };
 
+    makeRoomForArrows();
     QMenu* file = menus_->addMenu("&File");
     add(file, "&Open...", "Ctrl+O", [this] {
         const QStringList paths = QFileDialog::getOpenFileNames(this, "Open", {}, Controller::fileTypes());

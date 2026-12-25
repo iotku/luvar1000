@@ -5,6 +5,7 @@
 #include "ui/dialogs.h"
 #include "ui/layout.h"
 #include "ui/main_window.h"
+#include "ui/menus.h"
 #include "ui/panels.h"
 #include "ui/file_dialogs.h"
 #include "ui/places.h"
@@ -35,6 +36,7 @@
 #include <QTabBar>
 #include <QToolBar>
 #include <QTableWidget>
+#include <QStyleFactory>
 #include <QTemporaryDir>
 
 #include <cmath>
@@ -1024,6 +1026,23 @@ static void panels() {
     CHECK(until([&] { return c->lists().all()[0].id == other; }) && lists->item(0)->text() == "Other (0)" && c->active() == other);
 }
 
+static void arrows() { // Breeze itself is not there in most tests, so its name does
+    makeRoomForArrows();
+    const auto width = [](const char* style, bool longer, bool key) {
+        QApplication::setStyle(QStyleFactory::create("fusion"));
+        QApplication::style()->setObjectName(style);
+        QMenu menu;
+        menu.addAction(longer ? "A much longer entry than the other one" : "Short");
+        if (key) menu.actions()[0]->setShortcut(QKeySequence("Ctrl+Shift+F12"));
+        menu.addMenu("Visualisations")->addAction("x");
+        int out = 0;
+        for (int again = 0; again < 3; ++again) { menu.popup({0, 0}); CHECK(!out || out == menu.width()); out = menu.width(); menu.hide(); }
+        return out;
+    };
+    CHECK(width("breeze", false, false) > width("fusion", false, false));
+    CHECK(width("breeze", true, false) == width("fusion", true, false) && width("breeze", false, true) == width("fusion", false, true));
+}
+
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     CHECK(argc >= 3);
@@ -1036,6 +1055,7 @@ int main(int argc, char** argv) {
     }
     if (t == "unread") unread();
     else if (t == "menus") menus(argv[2]);
+    else if (t == "arrows") arrows();
     else if (t == "playlists") playlists();
     else if (t == "playback") playback();
     else if (t == "output_failure") outputFailure();
@@ -1052,6 +1072,20 @@ int main(int argc, char** argv) {
     else if (t == "shortcuts") shortcuts();
     else if (t == "places") places();
     else if (t == "visualisation") visualisation();
+    else if (t == "menu_pictures") { // in the style of the desktop: ui-test menu_pictures OUT
+        auto c = open();
+        MainWindow w(c.get());
+        w.show();
+        int n = 0;
+        for (auto* m : w.findChildren<QMenu*>()) {
+            m->popup({0, 0});
+            for (auto* action : m->actions()) if (action->menu()) m->setActiveAction(action);
+            until([] { return false; }, 50);
+            CHECK(m->grab().save(QString("%1/menu-%2.png").arg(argv[2]).arg(++n)));
+            std::printf("%d %s: %d wide, style %s\n", n, qPrintable(m->title()), m->width(), qPrintable(QApplication::style()->objectName()));
+            m->hide();
+        }
+    }
     else if (t == "picture") { // of a filled window: ui-test picture OUT FILE...
         auto c = open();
         if (qEnvironmentVariableIsSet("LUVAR_DEVICE")) c->settings().setValue("device", qEnvironmentVariable("LUVAR_DEVICE")); // to show more than silence
