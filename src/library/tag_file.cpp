@@ -5,10 +5,14 @@
 #include <taglib/apefile.h>
 #include <taglib/apetag.h>
 #include <taglib/asffile.h>
+#include <taglib/asftag.h>
 #include <taglib/attachedpictureframe.h>
 #include <taglib/fileref.h>
 #include <taglib/flacfile.h>
+#include <taglib/id3v2framefactory.h>
+#include <taglib/id3v2header.h>
 #include <taglib/id3v2tag.h>
+#include <taglib/infotag.h>
 #include <taglib/mp4file.h>
 #if __has_include(<taglib/mp4itemfactory.h>)
 #include <taglib/mp4itemfactory.h>
@@ -16,6 +20,7 @@
 #endif
 #include <taglib/mpcfile.h>
 #include <taglib/mpegfile.h>
+#include <taglib/textidentificationframe.h>
 #include <taglib/tpropertymap.h>
 #include <taglib/trueaudiofile.h>
 #include <taglib/vorbisfile.h>
@@ -52,19 +57,33 @@ const std::map<std::string, std::vector<std::string>> kNames = {
     {"titlesortorder", {"TITLESORT", "TITLESORTORDER"}},
     {"albumartistsortorder", {"ALBUMARTISTSORT", "ALBUMARTISTSORTORDER"}}};
 
-// TagLib 2 fills its tables of MP4 names when they are first used, without a lock, so two threads
+// TagLib fills some of its tables of names when they are first used, without a lock, so two threads
 // doing that at once could crash. Call this before opening files.
 void prepare() {
-#ifdef TAGLIB_FILLS_TABLES
     static const bool done = [] {
+        TagLib::PropertyMap title;
+        title.insert("TITLE", TagLib::StringList("x"));
+        TagLib::RIFF::Info::Tag().setProperties(title);
+        TagLib::ASF::Tag().setProperties(title);
+        TagLib::ID3v2::TextIdentificationFrame::involvedPeopleMap();
+        // The roles of ID3v2.3, which reading such a tag turns into those of ID3v2.4
+        TagLib::ID3v2::Tag old;
+        old.header()->setMajorVersion(3);
+        auto* people = new TagLib::ID3v2::TextIdentificationFrame("TIPL", TagLib::String::Latin1);
+        TagLib::StringList pair("PRODUCER");
+        pair.append("x");
+        people->setText(pair);
+        old.addFrame(people); // which owns it
+        TagLib::ID3v2::FrameFactory::instance()->rebuildAggregateFrames(&old);
+#ifdef TAGLIB_FILLS_TABLES
         const auto* factory = TagLib::MP4::ItemFactory::instance();
         factory->propertyKeyForName("\251nam");
         factory->nameForPropertyKey("TITLE");
         factory->itemFromProperty("TITLE", TagLib::StringList("x"));
+#endif
         return true;
     }();
     (void)done;
-#endif
 }
 
 TagLib::String str(const std::string& s) { return {core::encode(core::decode(s)), TagLib::String::UTF8}; }

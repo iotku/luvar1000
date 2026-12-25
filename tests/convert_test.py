@@ -14,7 +14,7 @@ failures = []
 def run(*args, ok=True, binary=False):
     r = subprocess.run([str(a) for a in args], capture_output=True, text=not binary)
     if ok and r.returncode:
-        raise RuntimeError(f"{r.stderr} from {args}")
+        raise RuntimeError(f"exit code {r.returncode}, {r.stderr!r} from {args}") # negative: a signal
     return r
 
 def ffmpeg(*args, **kw):
