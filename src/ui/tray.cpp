@@ -11,13 +11,15 @@ bool Tray::available() { return QSystemTrayIcon::isSystemTrayAvailable(); }
 Tray::Tray(Controller* controller, MainWindow* window) : QObject(window), c_(controller), window_(window) {
     window_action_ = menu_.addAction("Hide window", window_, &MainWindow::showOrHide);
     menu_.addSeparator();
+    stop_ = menu_.addAction("Stop", c_, [this] { c_->stop(); showTrack(); }); // a click has turned the mark over
+    stop_->setCheckable(true);
     play_ = menu_.addAction("Play", c_, &Controller::playOrPause);
-    stop_ = menu_.addAction("Stop", c_, &Controller::stop);
     menu_.addAction("Previous", c_, [this] { c_->previous(); });
     menu_.addAction("Next", c_, [this] { c_->next(); });
     menu_.addAction("Random", c_, [this] { c_->playRandom(); });
     menu_.addSeparator();
     menu_.addAction("Preferences", window_, [this] { window_->showPreferences(); });
+    menu_.addSeparator();
     menu_.addAction("Exit", window_, &MainWindow::quit);
 
     icon_.setContextMenu(&menu_);
@@ -50,7 +52,7 @@ void Tray::showTrack() {
     if (c_->track()) text = qt(name(*c_->track(), c_->extra())) + (c_->state() == Controller::State::Paused ? " (paused)" : "");
     if (icon_.toolTip() != text) icon_.setToolTip(text);
     play_->setText(c_->state() == Controller::State::Playing ? "Pause" : "Play");
-    stop_->setEnabled(c_->state() != Controller::State::Stopped);
+    stop_->setChecked(c_->state() == Controller::State::Stopped);
 }
 
 } // namespace lv::ui

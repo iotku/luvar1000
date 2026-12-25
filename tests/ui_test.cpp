@@ -1207,12 +1207,17 @@ static int trayIcon(bool shown) { // shown: on a platform where Qt can show it, 
         c->addFiles({wav("a.wav", 30), wav("b.wav", 30)}, c->active(), 0);
         CHECK(until([&] { return count(*c) == 2; }));
         CHECK(w->tray()->icon()->toolTip() == APP_NAME);
-        CHECK(!item("Pause") && !item("Stop")->isEnabled());
+        QStringList names;
+        for (auto* a : w->tray()->menu()->actions()) names.append(a->isSeparator() ? "-" : a->text());
+        CHECK(names.mid(1) == QStringList({"-", "Stop", "Play", "Previous", "Next", "Random", "-", "Preferences", "-", "Exit"}));
+        CHECK(item("Stop")->isChecked());
+        item("Stop")->trigger();
+        CHECK(item("Stop")->isChecked()); // still
         item("Play")->trigger(); // which is then Pause
         CHECK(c->state() == State::Playing && until([&] { return w->tray()->icon()->toolTip() == "a"; }));
         item("Next")->trigger();
         CHECK(until([&] { return w->tray()->icon()->toolTip() == "b"; }));
-        CHECK(!item("Play") && item("Stop")->isEnabled());
+        CHECK(!item("Play") && !item("Stop")->isChecked());
         item("Pause")->trigger();
         CHECK(!item("Pause") && c->state() == State::Paused && w->tray()->icon()->toolTip() == "b (paused)");
         item("Play")->trigger();
