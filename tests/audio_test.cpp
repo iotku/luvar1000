@@ -1,4 +1,5 @@
 #include "audio/cue.h"
+#include "audio/loudness.h"
 #include "audio/ogg_songs.h"
 #include "audio/player.h"
 #include "audio/ring_output.h"
@@ -439,6 +440,50 @@ static void gain() {
     for (size_t i = 0; i < a.size(); ++i) CHECK(std::abs(r->samples[i] - a[i] * std::pow(10, -0.3)) < 1e-12);
 }
 
+// The test signals of EBU Tech 3341, which any meter must measure within 0.1
+static void loudness() {
+    using Parts = std::vector<std::pair<std::vector<double>, double>>; // levels of each channel in dBFS, seconds
+    const auto measure = [](const Parts& parts, uint32_t rate, uint32_t mask = 0) {
+        Loudness l;
+        size_t at = 0;
+        for (auto& [levels, seconds] : parts) {
+            Block b{{rate, uint32_t(levels.size()), mask, 0, false}, {}};
+            for (size_t i = 0; i < size_t(seconds * rate); ++i, ++at) {
+                for (const double level : levels) b.samples.push_back(std::pow(10, level / 20) * std::sin(2 * M_PI * 1000 * double(at) / rate));
+                if (b.frames() == 777) { l.add(b); b.samples.clear(); }
+            }
+            if (b.frames()) l.add(b);
+        }
+        return l;
+    };
+    const auto is = [](double got, double wanted) { if (std::fabs(got - wanted) > 0.1) std::printf("%.2f LUFS, not %.2f\n", got, wanted); return std::fabs(got - wanted) <= 0.1; };
+    const auto stereo = [](double level, double seconds) { return std::pair{std::vector{level, level}, seconds}; };
+    for (const uint32_t rate : {8000u, 11025u, 44100u, 48000u, 96000u, 192000u}) {
+        const Loudness l = measure({stereo(-23, 5)}, rate);
+        CHECK(is(Loudness::of({&l}), -23) && std::fabs(l.peak() - std::pow(10, -23 / 20.0)) < 0.001);
+    }
+    const auto one = [&](const Parts& parts, uint32_t mask = 0) { const Loudness l = measure(parts, 48000, mask); return Loudness::of({&l}); };
+    CHECK(is(one({stereo(-33, 5)}), -33));
+    CHECK(is(one({stereo(-36, 10), stereo(-23, 60), stereo(-36, 10)}), -23));                                       // quiet parts do not count
+    CHECK(is(one({stereo(-72, 10), stereo(-36, 10), stereo(-23, 60), stereo(-36, 10), stereo(-72, 10)}), -23));
+    CHECK(is(one({stereo(-26, 20), stereo(-20, 20.1), stereo(-26, 20)}), -23));
+    CHECK(is(one({{{-28, -28, -24, -30, -30}, 20}}, 0x37), -23) && is(one({{{-28, -28, -24, -30, -30}, 20}}, 0x607), -23)); // surround
+    CHECK(is(one({{{-28, -28, -24, 0, -30, -30}, 20}}, 0x3f), -23));                                                       // without the bass channel
+    // Together, tracks measure as if they were one
+    const Loudness quiet = measure({stereo(-26, 20)}, 44100), loud = measure({stereo(-20, 20.1)}, 96000);
+    CHECK(is(Loudness::of({&quiet, &loud, &quiet}), -23));
+    // Silence, nothing at all, and less than one window
+    const Loudness silent = measure({stereo(-200, 2)}, 44100), brief = measure({stereo(-20, 0.2)}, 48000);
+    CHECK(std::isnan(Loudness::of({&silent})) && std::isnan(Loudness::of({})) && replayGain(NAN) == 0 && replayGain(-23) == 5);
+    CHECK(std::fabs(Loudness::of({&brief}) + 20) < 0.5);
+    Loudness l = measure({stereo(-20, 1)}, 44100);
+    for (const Format& f : {Format{48000, 2, 3, 16, false}, Format{44100, 1, 4, 16, false}, Format{44100, 2, 3, 24, true}}) {
+        bool refused = false;
+        try { l.add({f, Samples(f.channels)}); } catch (const Error&) { refused = true; }
+        CHECK(refused);
+    }
+}
+
 static void replaygain() {
     ReplayGain g;
     g.read({{"replaygain_track_gain", "-6.50 dB"}, {"replaygain_track_peak", "0.5"}, {"replaygain_album_gain", "+3,0 dB"}, {"replaygain_album_peak", "junk"}});
@@ -665,6 +710,7 @@ int main(int argc, char** argv) {
     else if (t == "broken-outputs") brokenOutputs();
     else if (t == "gain") gain();
     else if (t == "replaygain") replaygain();
+    else if (t == "loudness") loudness();
     else if (t == "cue") cue();
     else if (t == "resampling") resampling();
     else if (t == "usb") usb();

@@ -165,12 +165,49 @@ def move_test(d):
     r = run(LIBRARY, *db, "scan")
     check("and the library knows", "0 added, 0 updated, 0 removed, 1 unchanged" in r.stdout, r)
 
+def lufs(path):
+    out = ffmpeg("-i", path, "-map", "0:a", "-af", "ebur128=metadata=1,ametadata=print:key=lavfi.r128.I:file=-", "-f", "null", "-")
+    return float(out.rstrip().rpartition("=")[2])
+
+def gain_test(d):
+    folder = d / "gain"
+    folder.mkdir()
+    # Two songs of one album with loud and quiet parts, and one of another
+    for name, album, level in ("a", "One", 0.5), ("b", "One", 0.1), ("c", "Two", 0.3):
+        ffmpeg("-f", "lavfi", "-i", f"aevalsrc='{level}*(0.2+0.8*lt(mod(t,4),2))*(random(0)-0.5)|{level}*sin(2*PI*300*t)*lt(t,6)':d=12:s=44100",
+               "-sample_fmt", "s16", "-metadata", f"album={album}", "-metadata", "artist=A", folder / f"{name}.flac")
+    files = [folder / f"{n}.flac" for n in "abc"]
+    shown = run(LIBRARY, "replaygain", "--albums", *files).stdout
+    check("measuring changes nothing", "track " in shown and "album " in shown and "replaygain_track_gain" not in tags(files[0]), shown)
+    run(LIBRARY, "replaygain", "--albums", "--write", *files)
+    got = [tags(f) for f in files]
+    gain = [[float(t[f"replaygain_{kind}_gain"][0].removesuffix(" dB")) for t in got] for kind in ("track", "album")]
+    for f, g in zip(files, gain[0]):
+        check("gain as FFmpeg measures it", abs(-18 - lufs(f) - g) < 0.1, (f.name, g, lufs(f)))
+    ffmpeg("-i", files[0], "-i", files[1], "-filter_complex", "[0:a][1:a]concat=n=2:v=0:a=1", folder / "both.wav")
+    check("an album's gain", gain[1][0] == gain[1][1] and abs(-18 - lufs(folder / "both.wav") - gain[1][0]) < 0.1 and abs(gain[1][2] - gain[0][2]) < 0.01, gain)
+    peak = max(map(abs, floats(files[0])))
+    check("its peak", all(abs(float(t["replaygain_album_peak"][0]) - peak) < 1e-5 for t in got[:2]) and got[1]["replaygain_track_peak"] != got[1]["replaygain_album_peak"], got)
+    # Whatever the format, applying what was written gives -18 LUFS
+    for form, extension in {**LOSSLESS, **LOSSY}.items():
+        run(CONVERT, "-f", form, "-o", folder / form, files[1])
+        made = folder / form / f"b.{extension}"
+        run(LIBRARY, "replaygain", "--write", made)
+        found = tags(made)
+        names = {n for n in found if n.startswith(("replaygain_track", "r128_track"))}
+        check(f"tags in {form}", names == ({"r128_track_gain"} if form == "opus" else {"replaygain_track_gain", "replaygain_track_peak"}), found)
+        run(CONVERT, "-f", "wav", "--bits", "32", "--replaygain", "track", "-o", folder / "applied" / form, made)
+        now = lufs(folder / "applied" / form / "b.wav")
+        check(f"loudness of {form} after applying it", abs(now + 18) < 0.1, now)
+    r = run(LIBRARY, "replaygain", folder / "missing.flac", ok=False)
+    check("a missing file is an error", r.returncode == 1, r)
+
 with tempfile.TemporaryDirectory() as t:
     d = pathlib.Path(t).resolve()
     make(d)
     with ThreadPoolExecutor(4) as pool:
         jobs = [pool.submit(lossless_test, d, f) for f in LOSSLESS] + [pool.submit(lossy_test, d, f) for f in LOSSY]
-        jobs += [pool.submit(f, d) for f in (options_test, cue_test, move_test)]
+        jobs += [pool.submit(f, d) for f in (options_test, cue_test, move_test, gain_test)]
         for j in jobs:
             try:
                 j.result()

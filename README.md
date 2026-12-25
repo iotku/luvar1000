@@ -17,7 +17,7 @@ bit-perfect output, and your existing Windows DSP and decoder components.
 ### How is this different from fooyin?
 
 [fooyin](https://github.com/fooyin/fooyin) is a customisable player with its own plugins and scripting. It is
-further along, and does things that this does not, such as audio CDs and ReplayGain scanning. If you do not need
+further along, and does things that this does not, such as playing audio CDs. If you do not need
 foobar2000 components, look at it first.
 
 This one is for keeping what you already use. **It runs Windows foobar2000 components as they are**: you install

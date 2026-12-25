@@ -51,7 +51,11 @@ protected:
         menu.addAction("Add to current playlist", owner_, &AlbumList::addToCurrent);
         menu.addAction("Send to new playlist", owner_, &AlbumList::sendToNew);
         menu.addSeparator();
-        addConvertActions(menu.addMenu("Convert"), owner_->c_, owner_->selectedTracks(), window());
+        const auto chosen = owner_->selectedTracks();
+        QMenu *gain = menu.addMenu("ReplayGain"), *convert = menu.addMenu("Convert");
+        for (auto* m : {gain, convert}) m->setEnabled(std::none_of(chosen.begin(), chosen.end(), [](auto& t) { return audio::isAddress(t->path); }));
+        addGainActions(gain, owner_->c_, chosen, window());
+        addConvertActions(convert, owner_->c_, chosen, window());
         menu.exec(e->globalPos());
     }
 

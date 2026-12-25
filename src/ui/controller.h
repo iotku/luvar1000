@@ -53,7 +53,11 @@ public:
     bool libraryLoaded() const { return loaded_; } // it is read after the windows are shown
     bool automatic() const { return settings_->value("library/automatic", true).toBool(); } // looks for changes by itself
     void watchFolders(); // after they or the setting changed; begins with the next scan
-    void writeTags(const std::vector<core::Track>& tracks, const std::map<std::string, std::vector<std::string>>& changes);
+    using TagChanges = std::map<std::string, std::vector<std::string>>;
+    void writeTags(const std::vector<core::Track>& tracks, const TagChanges& changes);
+    // The same step by step, for work with a progress window: the first from any thread, giving the file's tracks as they are now
+    std::vector<core::Track> writeTagsNow(const core::Track& track, const TagChanges& changes) const; // throws
+    void tagsWritten(const std::vector<core::Track>& fresh);
 
     size_t unread() const { return unread_; } // entries whose tags are still being read
     static QString fileTypes(); // for file dialogs, with those that components play
@@ -210,7 +214,7 @@ private:
     static void join(std::optional<Scope>& scope, const Scope& more);
     void rememberScan(); // so that one cut short by closing the program goes on at the next start
     std::unique_ptr<audio::Source> openTrack(const audio::Track& track); // these two in any thread
-    std::vector<core::Track> readTracks(const std::string& path);
+    std::vector<core::Track> readTracks(const std::string& path) const;
 
     std::unique_ptr<QSettings> settings_;
     library::Library library_;

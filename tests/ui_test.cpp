@@ -1544,6 +1544,62 @@ static void places() {
 }
 
 // Quitting while files are being moved: what was moved is known afterwards.
+static void gain() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    const auto tone = [](const std::string& name, int level) { // a square wave of 1 kHz
+        const QString file = wav(name, 2);
+        QFile f(file);
+        QByteArray samples;
+        for (int i = 0; i < 2 * 8000; ++i) { const int v = i % 8 < 4 ? level : -level; samples.append(char(v)); samples.append(char(v >> 8)); }
+        CHECK(f.open(QIODevice::ReadWrite) && f.seek(44) && f.write(samples) == samples.size());
+        return file;
+    };
+    c->addFiles({tone("loud.wav", 16384), tone("quiet.wav", 1638)}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 2; }));
+    const auto tracks = [&] { std::vector<core::TrackRef> t; for (auto& i : c->lists().find(c->active())->items) t.push_back(i.track); return t; };
+    const auto finish = [&](ProgressDialog* p) { CHECK(p); p->setAttribute(Qt::WA_DeleteOnClose, false); CHECK(until([&] { return p->finished(); })); const QString s = p->problems(); delete p; return s; };
+    const auto value = [&](size_t i, const char* name) { const auto v = tracks()[i]->values(name); return v.empty() ? std::string() : v[0]; };
+    const auto results = [&] { return w.findChild<GainDialog*>(); };
+
+    // Nothing is written before it is wanted
+    CHECK(finish(scanReplayGain(c.get(), tracks(), convert::Albums::One, &w)).isEmpty() && results());
+    auto* list = results()->findChild<QTreeWidget*>("results");
+    CHECK(list->topLevelItemCount() == 2 && list->topLevelItem(0)->text(1).endsWith(" dB") && list->topLevelItem(0)->text(3) == "0.500000");
+    CHECK(list->topLevelItem(0)->text(2) == list->topLevelItem(1)->text(2) && list->topLevelItem(1)->text(4) == "0.500000");
+    CHECK(!library::readTracks(path("loud.wav"))[0].has("replaygain_track_gain"));
+    const std::string shown = list->topLevelItem(1)->text(1).toStdString();
+    CHECK(finish(results()->save()).isEmpty());
+    CHECK(value(1, "replaygain_track_gain") == shown && value(1, "replaygain_album_peak") == "0.500000" && value(0, "replaygain_album_gain") == value(1, "replaygain_album_gain"));
+    CHECK(library::readTracks(path("quiet.wav"))[0].values("replaygain_track_gain") == std::vector{shown});
+    CHECK(std::fabs(std::stod(value(1, "replaygain_track_gain")) - std::stod(value(0, "replaygain_track_gain")) - 20) < 0.05);
+    delete results();
+
+    // One file at a time leaves the album's values alone; a file that cannot be read does not hold up the others
+    const std::string album = value(0, "replaygain_album_gain");
+    auto more = tracks();
+    core::Track gone = *more[0];
+    gone.path = path("gone.wav");
+    more.push_back(std::make_shared<const core::Track>(gone));
+    CHECK(finish(scanReplayGain(c.get(), more, convert::Albums::None, &w)).contains("gone.wav") && results());
+    CHECK(results()->findChild<QTreeWidget*>("results")->topLevelItemCount() == 2);
+    CHECK(finish(results()->save()).isEmpty() && value(0, "replaygain_album_gain") == album);
+    delete results();
+
+    QMenu menu;
+    addGainActions(&menu, c.get(), tracks(), &w);
+    CHECK(menu.actions().size() == 5 && menu.actions().back()->isEnabled());
+    CHECK(finish(removeReplayGain(c.get(), tracks(), &w)).isEmpty());
+    CHECK(!convert::hasGain(*tracks()[0]) && !convert::hasGain(library::readTracks(path("loud.wav"))[0]));
+    CHECK(!removeReplayGain(c.get(), tracks(), &w));
+
+    // Cancelled, or the program closed: no results
+    auto* p = scanReplayGain(c.get(), tracks(), convert::Albums::None, &w);
+    delete p;
+    CHECK(!results());
+}
+
 static void quitWhileMoving() {
     auto c = open();
     {
@@ -1863,6 +1919,7 @@ int main(int argc, char** argv) {
     else if (t == "groups") { discs(); groups(); }
     else if (t == "components") componentPages();
     else if (t == "files") { files(); quitWhileMoving(); }
+    else if (t == "gain") gain();
     else if (t == "shortcuts") shortcuts();
     else if (t == "places") places();
     else if (t == "visualisation") visualisation();

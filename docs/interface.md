@@ -162,7 +162,7 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
 
 ## Converting and moving files
 
-A right-click on tracks offers both; the album list only converting.
+A right-click on tracks offers both; the album list only converting and ReplayGain.
 
 - *Convert > Choose format and folder...* chooses format, destination, names, ReplayGain and whether the active DSPs apply,
   and can save that under a name. Saved ones, and the last used, are then in the menu.
@@ -171,6 +171,16 @@ A right-click on tracks offers both; the album list only converting.
   overwritten. Playlists and the library follow files that move.
 
 Name patterns are described in [converter.md](converter.md). Closing the progress window cancels.
+
+## ReplayGain
+
+A right-click on tracks > *ReplayGain* measures how loud they are, one by one, as a single album, or as the albums
+their tags say (album artist, date and album). A window shows the result, and only *Update file tags* saves it.
+Scanning tracks one by one leaves album values that are there already. Values can also be removed again.
+Tracks of a cue sheet are left out, as they have no tags of their own. *Preferences > Playback* says which gain
+is applied.
+
+`luvar-library replaygain` does the same on the command line.
 
 ## Keyboard shortcuts
 
@@ -184,7 +194,7 @@ menus, button order, default columns, window title and status bar. The entries i
 most shortcuts are **not** confirmed yet.
 
 Missing: some visualisations, some preferences pages, shortcuts that work while
-another program has the focus, scanning for ReplayGain, `.fpl` playlists, the system tray and
+another program has the focus, `.fpl` playlists, the system tray and
 desktop media controls.
 
 ## Structure

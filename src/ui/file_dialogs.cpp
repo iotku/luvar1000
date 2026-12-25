@@ -17,11 +17,14 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+
+#include <set>
 
 namespace lv::ui {
 
@@ -277,6 +280,100 @@ void addConvertActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget
     for (auto& name : presets.keys()) menu->addAction(QString(name).replace("&", "&&"), c, [=, o = presets[name].toObject()] { convertTracks(c, tracks, o, parent); });
     if (!menu->isEmpty()) menu->addSeparator();
     menu->addAction("Choose format and folder...", c, [=] { (new ConverterDialog(c, tracks, parent))->QDialog::show(); });
+}
+
+// ReplayGain
+
+ProgressDialog* scanReplayGain(Controller* c, const Tracks& tracks, convert::Albums albums, QWidget* parent) {
+    const auto work = std::make_shared<std::vector<convert::ScannedTrack>>(convert::planScan(copies(tracks), albums));
+    const auto complete = std::make_shared<bool>(false);
+    auto* p = new ProgressDialog("ReplayGain scan", parent);
+    p->run([p, work, complete, open = c->opener()] {
+        *complete = convert::scanGain(*work, open, 0, [p, total = work->size()](size_t done, const convert::ScannedTrack& last) {
+            if (!last.error.empty()) p->problem(qt(last.track.path + ": " + last.error));
+            p->step(done, total, qt(last.track.path));
+        }, p->cancelled());
+    }, [p, c, parent = QPointer(parent), work, complete] {
+        if (!parent || !*complete || std::none_of(work->begin(), work->end(), [](auto& t) { return t.error.empty(); })) return;
+        (new GainDialog(c, std::move(*work), parent))->show();
+        if (p->problems().isEmpty()) p->close();
+    });
+    p->show();
+    return p;
+}
+
+GainDialog::GainDialog(Controller* controller, std::vector<convert::ScannedTrack> tracks, QWidget* parent) : QDialog(parent), c_(controller), tracks_(std::move(tracks)) {
+    setAttribute(Qt::WA_DeleteOnClose);
+    setObjectName("replaygain");
+    setWindowTitle("ReplayGain scan results");
+    resize(820, 420);
+    std::erase_if(tracks_, [](auto& t) { return !t.error.empty(); });
+    auto* list = new Steady<QTreeWidget>;
+    list->setObjectName("results");
+    list->setRootIsDecorated(false);
+    list->setAlternatingRowColors(true);
+    list->setUniformRowHeights(true);
+    list->setHeaderLabels({"Name", "Track gain", "Album gain", "Track peak", "Album peak"});
+    static const core::TitleFormat name("[%artist% - ]%title%");
+    QList<QTreeWidgetItem*> rows;
+    for (auto& t : tracks_) {
+        auto* i = new QTreeWidgetItem({qt(name(t.track)), qt(convert::gainText(t.gain.trackGain)), qt(convert::gainText(t.gain.albumGain)), qt(convert::peakText(t.gain.trackPeak)), qt(convert::peakText(t.gain.albumPeak))});
+        i->setToolTip(0, qt(t.track.path));
+        for (int column = 1; column < 5; ++column) i->setTextAlignment(column, Qt::AlignRight | Qt::AlignVCenter);
+        rows.append(i);
+    }
+    list->addTopLevelItems(rows);
+    list->setColumnWidth(0, 370);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+    auto* update = buttons->addButton("Update file tags", QDialogButtonBox::AcceptRole);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, this, [this] { save(); accept(); });
+    auto* layout = new QVBoxLayout(this);
+    layout->addWidget(list, 1);
+    layout->addWidget(buttons);
+    update->setDefault(true);
+    update->setFocus();
+}
+
+static ProgressDialog* writeGain(Controller* c, std::vector<std::pair<core::Track, library::TagChanges>> work, const QString& title, QWidget* parent) {
+    const auto fresh = std::make_shared<std::vector<core::Track>>();
+    auto* p = new ProgressDialog(title, parent);
+    p->run([p, c, fresh, work = std::move(work)] {
+        size_t done = 0;
+        for (auto& [track, changes] : work) {
+            if (*p->cancelled()) return;
+            try { for (auto& t : c->writeTagsNow(track, changes)) fresh->push_back(std::move(t)); }
+            catch (const std::exception& e) { p->problem(qt(e.what())); }
+            p->step(++done, work.size(), qt(track.path));
+        }
+    }, [p, c, fresh] {
+        c->tagsWritten(*fresh);
+        if (p->problems().isEmpty()) p->close();
+    });
+    p->show();
+    return p;
+}
+
+ProgressDialog* GainDialog::save() {
+    std::vector<std::pair<core::Track, library::TagChanges>> work;
+    for (auto& t : tracks_) work.emplace_back(t.track, convert::gainTags(t));
+    return writeGain(c_, std::move(work), "Saving ReplayGain", parentWidget());
+}
+
+ProgressDialog* removeReplayGain(Controller* c, const Tracks& tracks, QWidget* parent) {
+    std::vector<std::pair<core::Track, library::TagChanges>> work;
+    std::set<std::string> files;
+    for (auto& t : tracks) if (convert::hasGain(*t) && files.insert(t->path).second) work.emplace_back(*t, convert::noGainTags());
+    return work.empty() ? nullptr : writeGain(c, std::move(work), "Removing ReplayGain", parent);
+}
+
+void addGainActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent) {
+    using convert::Albums;
+    for (auto [name, albums] : {std::pair{"Scan per-file track gain", Albums::None}, {"Scan selection as a single album", Albums::One}, {"Scan selection as albums (by tags)", Albums::ByTags}})
+        menu->addAction(name, c, [=] { scanReplayGain(c, tracks, albums, parent); });
+    menu->addSeparator();
+    menu->addAction("Remove ReplayGain information from files", c, [=] { removeReplayGain(c, tracks, parent); })
+        ->setEnabled(std::any_of(tracks.begin(), tracks.end(), [](auto& t) { return convert::hasGain(*t); }));
 }
 
 // File operations

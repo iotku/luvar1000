@@ -536,8 +536,9 @@ void TrackView::addTrackActions(QMenu* menu) {
         QApplication::clipboard()->setText(lines.join('\n'));
     });
     menu->addSeparator();
-    QMenu *convert = menu->addMenu("Convert"), *files = menu->addMenu("File operations");
-    for (auto* m : {convert, files}) m->setEnabled(local);
+    QMenu *gain = menu->addMenu("ReplayGain"), *convert = menu->addMenu("Convert"), *files = menu->addMenu("File operations");
+    for (auto* m : {gain, convert, files}) m->setEnabled(local);
+    addGainActions(gain, c_, chosen, window());
     addConvertActions(convert, c_, chosen, window());
     using Kind = FileOperationsDialog::Kind;
     for (auto [name, kind] : {std::pair{"Copy to...", Kind::Copy}, {"Move to...", Kind::Move}, {"Rename to...", Kind::Rename}})

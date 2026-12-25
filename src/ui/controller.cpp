@@ -448,24 +448,34 @@ void Controller::scan(const Scope& scope) {
     });
 }
 
-void Controller::writeTags(const std::vector<Track>& tracks, const std::map<std::string, std::vector<std::string>>& changes) {
+std::vector<Track> Controller::writeTagsNow(const Track& t, const TagChanges& changes) const {
+    if (!t.sheet.empty() || t.start > 0 || t.end > 0) throw library::Error("tags of cue sheet tracks cannot be edited: " + t.path);
+    library::writeTags(t.path, changes);
+    auto fresh = readTracks(t.path);
+    for (auto& f : fresh) f.added = t.added;
+    return fresh;
+}
+void Controller::tagsWritten(const std::vector<Track>& fresh) {
+    if (fresh.empty()) return;
+    std::set<std::string> files;
+    for (auto& t : fresh) files.insert(t.path);
+    lists_.update(fresh);
+    edited();
+    rescan({false, {}, {files.begin(), files.end()}});
+}
+void Controller::writeTags(const std::vector<Track>& tracks, const TagChanges& changes) {
     later([this, tracks, changes] {
         std::vector<Track> fresh;
         QStringList problems;
         std::set<std::string> done;
         for (auto& t : tracks) {
             if (!done.insert(t.path).second) continue;
-            try {
-                if (!t.sheet.empty() || t.start > 0 || t.end > 0) throw library::Error("tags of cue sheet tracks cannot be edited: " + t.path);
-                library::writeTags(t.path, changes);
-                for (auto& again : readTracks(t.path)) { again.added = t.added; fresh.push_back(std::move(again)); }
-            } catch (const std::exception& e) { problems.append(qt(e.what())); }
+            try { for (auto& again : writeTagsNow(t, changes)) fresh.push_back(std::move(again)); }
+            catch (const std::exception& e) { problems.append(qt(e.what())); }
         }
-        QMetaObject::invokeMethod(this, [this, fresh, problems, done] {
+        QMetaObject::invokeMethod(this, [this, fresh, problems] {
             for (auto& p : problems) report(p);
-            lists_.update(fresh);
-            edited();
-            rescan({false, {}, {done.begin(), done.end()}});
+            tagsWritten(fresh);
         });
     });
 }
@@ -613,7 +623,7 @@ std::unique_ptr<audio::Source> Controller::openTrack(const audio::Track& t) {
         return native;
     }
 }
-std::vector<Track> Controller::readTracks(const std::string& path) {
+std::vector<Track> Controller::readTracks(const std::string& path) const {
     if (audio::isStream(path)) return library::readAddress(path, [this] { return bool(quit_); });
     const auto d = decoders();
     return !audio::isAddress(path) && (library::isNativeAudioFile(path) || !d->handles(path)) ? library::readTracks(path) : d->read(path);

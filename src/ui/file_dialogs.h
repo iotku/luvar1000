@@ -1,6 +1,7 @@
 // Converting files, and copying, moving and renaming them by their tags.
 #pragma once
 #include "controller.h"
+#include "convert/gain_scan.h"
 
 #include <QDialog>
 #include <QJsonObject>
@@ -73,6 +74,22 @@ private:
 };
 ProgressDialog* convertTracks(Controller* c, const Tracks& tracks, const QJsonObject& settings, QWidget* parent); // null if there is nothing to do
 void addConvertActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent);
+
+// Measures the loudness of files, then offers to save it in their tags.
+ProgressDialog* scanReplayGain(Controller* c, const Tracks& tracks, convert::Albums albums, QWidget* parent);
+class GainDialog : public QDialog { // what was found
+    Q_OBJECT
+
+public:
+    GainDialog(Controller* controller, std::vector<convert::ScannedTrack> tracks, QWidget* parent);
+    ProgressDialog* save();
+
+private:
+    Controller* c_;
+    std::vector<convert::ScannedTrack> tracks_;
+};
+ProgressDialog* removeReplayGain(Controller* c, const Tracks& tracks, QWidget* parent); // null if there is none
+void addGainActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent);
 
 class FileOperationsDialog : public QDialog {
     Q_OBJECT

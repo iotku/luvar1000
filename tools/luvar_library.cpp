@@ -1,4 +1,5 @@
 // Manages and searches the music library from the command line.
+#include "convert/gain_scan.h"
 #include "core/text.h"
 #include "library/file_operations.h"
 #include "library/library.h"
@@ -32,7 +33,9 @@ int usage(int code) {
                "       Without --go these only show what would happen. --others takes covers and the\n"
                "       like along, --portable avoids characters Windows does not allow.\n"
                "  tags FILE...               show the tags in files\n"
-               "  tag NAME=VALUE... FILE...  change them; repeat a name for several values, NAME= removes it\n", code ? stderr : stdout);
+               "  tag NAME=VALUE... FILE...  change them; repeat a name for several values, NAME= removes it\n"
+               "  replaygain [--album | --albums] [--write] FILE...   measure the loudness; --album: all files\n"
+               "       are one album, --albums: by their tags. --write saves it in the tags\n", code ? stderr : stdout);
     return code;
 }
 
@@ -66,6 +69,33 @@ int main(int argc, char** argv) try {
             for (auto& [name, value] : *tags) std::printf("%s=%s\n", name.c_str(), value.c_str());
         }
         return 0;
+    }
+    if (command == "replaygain") {
+        auto albums = convert::Albums::None;
+        bool write = false;
+        for (; !a.empty() && a[0].rfind("--", 0) == 0; a.erase(a.begin())) {
+            if (a[0] == "--album") albums = convert::Albums::One;
+            else if (a[0] == "--albums") albums = convert::Albums::ByTags;
+            else if (a[0] == "--write") write = true;
+            else return usage(2);
+        }
+        if (a.empty()) return usage(2);
+        std::signal(SIGINT, [](int) { g_stop = true; });
+        std::vector<core::Track> tracks;
+        for (auto& f : a) for (auto& t : library::readTracks(f)) tracks.push_back(std::move(t));
+        auto scanned = convert::planScan(tracks, albums);
+        if (!convert::scanGain(scanned, audio::openNative, 0, {}, &g_stop)) return 1;
+        int failed = 0;
+        for (auto& t : scanned) {
+            try {
+                if (!t.error.empty()) throw library::Error(t.error);
+                std::printf("%s\n  track %s, peak %s", t.track.path.str().c_str(), convert::gainText(t.gain.trackGain).c_str(), convert::peakText(t.gain.trackPeak).c_str());
+                if (!std::isnan(t.gain.albumGain)) std::printf("; album %s, peak %s", convert::gainText(t.gain.albumGain).c_str(), convert::peakText(t.gain.albumPeak).c_str());
+                std::puts("");
+                if (write) library::writeTags(t.track.path, convert::gainTags(t));
+            } catch (const std::exception& e) { std::fprintf(stderr, "error: %s: %s\n", t.track.path.str().c_str(), e.what()); failed = 1; }
+        }
+        return failed;
     }
     if (command == "tag") {
         library::TagChanges changes;
