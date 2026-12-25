@@ -479,6 +479,65 @@ static void outputFailure() {
     CHECK(until([&] { return !box(); }) && c->state() == State::Stopped);
 }
 
+// The filtered tree is as if the library had only those tracks, in each view
+static void filtering() {
+    auto c = open();
+    MainWindow w(c.get());
+    library::ScanOptions options; // enough for the search to run in the background, on several threads
+    options.list = [](const std::string& folder, const auto&) {
+        std::vector<core::Track> tracks;
+        const bool wanted = folder == "fake://wanted";
+        for (int i = 0; i < 4500; ++i) {
+            const std::string artist = "Artist " + std::to_string(i % 50), album = "Album " + std::to_string(i % 200);
+            core::Track t;
+            t.path = folder + "/" + artist + "/" + album + "/" + std::to_string(i) + ".flac";
+            t.modified = 1;
+            t.length = 1;
+            t.tags = {{"artist", artist}, {"album", wanted && i % 3 ? album : "Other " + album}, {"title", "Song " + std::to_string(i)}, {"genre", i % 2 ? "Rock" : "Jazz"}, {"comment", wanted ? "CAF\u00c9" : "no"}};
+            tracks.push_back(std::move(t));
+        }
+        return tracks;
+    };
+    c->library().addFolder("fake://wanted");
+    c->library().addFolder("fake://others");
+    c->library().scan([](const std::string&) { return std::vector<core::Track>{}; }, {}, nullptr, options);
+    emit c->libraryChanged();
+    auto* list = albums(w);
+    auto* filter = w.findChild<QLineEdit*>("album_filter");
+    auto* view = list->findChild<QComboBox*>();
+    const auto text = [&] {
+        CHECK(until([&] { return !list->busy(); }));
+        QStringList out;
+        const std::function<void(QTreeWidgetItem*, int)> visit = [&](QTreeWidgetItem* item, int depth) {
+            out.append(QString(depth, ' ') + item->text(0));
+            item->setExpanded(true);
+            for (int i = 0; i < item->childCount(); ++i) visit(item->child(i), depth + 1);
+        };
+        visit(list->tree()->topLevelItem(0), 0);
+        return out;
+    };
+    std::vector<QStringList> filtered;
+    for (int v = 0; v < view->count(); ++v) {
+        view->setCurrentIndex(v);
+        filter->setText("comment IS cafe");
+        filtered.push_back(text());
+        CHECK(filtered.back()[0] == "All Music (4500)");
+    }
+    list->tree()->topLevelItem(0)->child(0)->setSelected(true);
+    CHECK(!list->selectedTracks().empty() && list->selectedTracks()[0]->path.str().starts_with("fake://wanted/"));
+    // While something else is typed; what is half typed matches nothing
+    for (const char* t : {"c", "comment IS", "comment IS no", "nothing like it"}) { filter->setText(t); until([] { return false; }, 105); }
+    CHECK(text() == QStringList{"All Music"} && list->selectedTracks().empty());
+    filter->setText("");
+    CHECK(text()[0] == "All Music (9000)");
+    c->library().removeFolder("fake://others");
+    emit c->libraryChanged();
+    for (int v = 0; v < view->count(); ++v) {
+        view->setCurrentIndex(v);
+        CHECK(text() == filtered[size_t(v)]);
+    }
+}
+
 // Open replaces the playlist and plays at once; Add files only adds
 static void opening() {
     auto c = open();
@@ -1758,6 +1817,7 @@ int main(int argc, char** argv) {
     else if (t == "radio") radio();
     else if (t == "playlists") playlists();
     else if (t == "opening") opening();
+    else if (t == "filtering") filtering();
     else if (t == "playback") playback();
     else if (t == "output_failure") outputFailure();
     else if (t == "folders") folders();
@@ -2069,6 +2129,49 @@ int main(int argc, char** argv) {
             CHECK(until([&] { return old.expired(); }, 20000)); // nothing holds on to it
             now(("scan again, " + std::to_string(round)).c_str());
         }
+    }
+    else if (t == "filter") { // ui-test filter COUNT: how long after typing the album list shows it, with tags as a server gives them
+        const int n = QString(argv[2]).toInt();
+        std::vector<core::Track> tracks;
+        const char* words[] = {"Night", "River", "Golden", "Café", "Silence", "Machine", "Summer", "Blue", "Ghost", "Señor", "Paper", "Stone", "Echo"};
+        const auto name = [&](int i) { return std::string(words[i % 13]) + " " + words[i / 13 % 13] + " " + std::to_string(i); };
+        for (int i = 0; i < n; ++i) {
+            core::Track track;
+            track.path = "fake://home/" + name(i / 120) + "/" + name(i / 12) + "/" + std::to_string(i % 12 + 1) + " " + name(i) + ".flac";
+            track.length = 200;
+            track.modified = 1;
+            track.tags = {{"artist", name(i / 120)}, {"album artist", name(i / 120)}, {"album", name(i / 12)}, {"title", name(i)}, {"tracknumber", std::to_string(i % 12 + 1)}, {"discnumber", "1"}, {"date", std::to_string(1960 + i / 12 % 60)}, {"genre", words[i / 120 % 13]}};
+            tracks.push_back(std::move(track));
+        }
+        auto c = open();
+        MainWindow w(c.get());
+        w.show();
+        c->library().addFolder("fake://home");
+        library::ScanOptions options;
+        options.list = [&](const std::string&, const auto&) { return tracks; };
+        c->library().scan([](const std::string&) { return std::vector<core::Track>{}; }, {}, nullptr, options);
+        auto* tree = albums(w)->tree();
+        auto* filter = w.findChild<QLineEdit*>("album_filter");
+        QElapsedTimer clock;
+        clock.start();
+        emit c->libraryChanged();
+        CHECK(until([&] { return tree->topLevelItem(0)->text(0) == QString("All Music (%1)").arg(n); }, 60000));
+        std::printf("all shown: %lld ms\n", clock.elapsed());
+        const auto type = [&](const QString& text, bool letters) {
+            until([] { return false; }, 300);
+            const auto* before = tree->topLevelItem(0);
+            const QString was = before->text(0);
+            qint64 hang = 0, last = 0;
+            clock.restart();
+            if (letters) for (int i = 1; i <= text.size(); ++i) { filter->setText(text.left(i)); until([] { return false; }, 120); }
+            else filter->setText(text);
+            const qint64 typed = clock.elapsed();
+            last = typed;
+            until([&] { hang = std::max(hang, clock.elapsed() - last); last = clock.elapsed(); return tree->topLevelItem(0)->text(0) != was && !albums(w)->busy(); }, 60000);
+            std::printf("%-24s %5lld ms after the last letter, hanging for %3lld ms, %s\n", qPrintable(text + (letters ? " (typed)" : "")), clock.elapsed() - typed, hang, qPrintable(tree->topLevelItem(0)->text(0)));
+            std::fflush(stdout);
+        };
+        for (const bool letters : {false, true}) for (const char* text : {"night river", "artist HAS golden", "zzz", "cafe", ""}) type(text, letters && *text);
     }
     else if (t == "speed") { // ui-test speed COUNT
         const int n = QString(argv[2]).toInt();

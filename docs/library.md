@@ -17,6 +17,9 @@ Whatever refers to a track refers to its whole snapshot, so after a scan everyth
 (playlists, their undo steps, the queue, the selection) must move to the new one;
 `Playlists::refresh()` does that.
 
+The album list sorts everything once for each view, a second or so for 200,000 tracks. Its filter then only takes
+away from that, and searches on up to 8 threads; `ui-test filter COUNT` measures it.
+
 Components take memory in their own processes, `luvar-worker64.exe` and `luvar-worker32.exe`, 20 to 30 MB each before
 they do anything. foo_navidrome keeps a list of the server's songs (about 1 MB for 1000) and up to 48 MB of covers. So a
 component that wants to know what is played has one worker for that, its library's window, decoding and covers. Decoders

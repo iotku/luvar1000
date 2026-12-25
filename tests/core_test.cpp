@@ -140,6 +140,15 @@ static void query() {
     CHECK((Query("NOT zebra SORT DESCENDING BY %title%").select(list, 0) == std::vector<size_t>{0, 1, 2}));
     CHECK((Query("SORT BY \"$right(%title%,1)\"").select(list, 0) == std::vector<size_t>{0, 1, 3, 2}));
     CHECK((Query("part").select(list, 0) == std::vector<size_t>{0, 1}));
+    // On several threads the order is the same
+    std::vector<Track> many(20001);
+    std::vector<size_t> sevens;
+    for (size_t i = 0; i < many.size(); ++i) {
+        many[i].tags = {{"title", i % 7 ? "other" : "CAF\u00c9 seven"}};
+        if (i % 7 == 0) sevens.push_back(i);
+    }
+    CHECK(Query("seven cafe").select(many, 0) == sevens && Query("ALL").select(many, 0).size() == many.size() && Query("seven").select({}, 0).empty());
+    CHECK(compareFolded("track 2", "track 10") < 0 && compareNatural("TRACK 02", "track 2") == 0 && compareNatural("\u00c9a", "eb") < 0);
     CHECK(compareNatural("a01", "a1") == 0 && compareNatural("a", "ab") < 0 && compareNatural("9", "10") < 0 && compareNatural("99999999999999999999999", "100000000000000000000000") < 0);
 
     std::mt19937 r(2);

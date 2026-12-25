@@ -99,7 +99,15 @@ std::string withoutAccents(std::string_view s) {
     return out;
 }
 
-std::string fold(std::string_view s) { return lower(withoutAccents(s)); }
+std::string fold(std::string_view s) {
+    std::string out(s);
+    bool plain = true;
+    for (char& c : out) {
+        plain &= uint8_t(c) < 0x80;
+        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    }
+    return plain ? out : lower(withoutAccents(s)); // which takes ten times as long
+}
 
 long long toInteger(std::string_view s) {
     size_t i = s.find_first_not_of(" \t");

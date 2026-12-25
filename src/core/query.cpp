@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <system_error>
+#include <thread>
 
 namespace lv::core {
 
@@ -187,11 +189,16 @@ bool test(const Node& n, const Track& t, int64_t now) {
     case Kind::Or: return std::any_of(n.children.begin(), n.children.end(), [&](auto& c) { return test(c, t, now); });
     case Kind::Not: return !test(n.children[0], t, now);
     case Kind::Words: { // each must appear somewhere
-        std::vector<std::string> all;
+        std::vector<const std::string*> missing;
+        for (auto& w : n.words) missing.push_back(&w);
+        const auto look = [&](std::string_view value) {
+            const std::string folded = fold(value);
+            std::erase_if(missing, [&](auto* w) { return contains(folded, *w); });
+            return missing.empty();
+        };
+        for (auto& [name, value] : t.tags) if (look(value)) return true;
         const std::string path = t.path;
-        for (auto& [name, value] : t.tags) all.push_back(fold(value));
-        all.push_back(fold(path.substr(path.rfind('/') + 1)));
-        return std::all_of(n.words.begin(), n.words.end(), [&](auto& w) { return std::any_of(all.begin(), all.end(), [&](auto& v) { return contains(v, w); }); });
+        return look(std::string_view(path).substr(path.rfind('/') + 1));
     }
     default: break;
     }
@@ -229,8 +236,8 @@ bool test(const Node& n, const Track& t, int64_t now) {
 
 } // namespace
 
-int compareNatural(std::string_view first, std::string_view second) {
-    const std::string x = fold(first), y = fold(second);
+int compareNatural(std::string_view first, std::string_view second) { return compareFolded(fold(first), fold(second)); }
+int compareFolded(std::string_view x, std::string_view y) {
     const auto digit = [](char c) { return c >= '0' && c <= '9'; };
     size_t i = 0, j = 0;
     while (i < x.size() && j < y.size()) {
@@ -241,7 +248,7 @@ int compareNatural(std::string_view first, std::string_view second) {
             while (i < x.size() && digit(x[i])) ++i;
             while (j < y.size() && digit(y[j])) ++j;
             if (i - a != j - b) return i - a < j - b ? -1 : 1;
-            if (const int c = x.compare(a, i - a, y, b, j - b)) return c;
+            if (const int c = x.substr(a, i - a).compare(y.substr(b, j - b))) return c;
         } else if (x[i] != y[j]) {
             return uint8_t(x[i]) < uint8_t(y[j]) ? -1 : 1;
         } else {
@@ -279,14 +286,30 @@ Query::Query(std::string_view text) {
 
 bool Query::matches(const Track& track, int64_t now) const { return test(*root_, track, now); }
 
-std::vector<size_t> Query::select(const std::vector<Track>& tracks, int64_t now) const {
+std::vector<size_t> Query::select(const std::vector<Track>& tracks, int64_t now, const std::atomic<bool>* stop) const {
+    constexpr size_t kPart = 2000;
+    const size_t parts = (tracks.size() + kPart - 1) / kPart;
+    std::vector<std::vector<size_t>> found(parts);
+    std::atomic<size_t> next{0};
+    const auto work = [&] {
+        for (size_t p; (p = next++) < parts && !(stop && *stop);)
+            for (size_t i = p * kPart; i < std::min((p + 1) * kPart, tracks.size()); ++i) if (matches(tracks[i], now)) found[p].push_back(i);
+    };
+    {
+        std::vector<std::jthread> others;
+        const size_t threads = std::min({parts / 2, size_t(std::max(1u, std::thread::hardware_concurrency())), size_t(8)});
+        for (size_t i = 1; i < threads; ++i) {
+            try { others.emplace_back(work); } catch (const std::system_error&) { break; } // this one does it all
+        }
+        work();
+    }
     std::vector<size_t> out;
-    for (size_t i = 0; i < tracks.size(); ++i) if (matches(tracks[i], now)) out.push_back(i);
+    for (auto& f : found) out.insert(out.end(), f.begin(), f.end());
     if (!sorted()) return out;
     std::vector<std::string> keys(tracks.size());
-    for (const size_t i : out) keys[i] = (*sort_)(tracks[i]);
+    for (const size_t i : out) keys[i] = fold((*sort_)(tracks[i]));
     std::stable_sort(out.begin(), out.end(), [&](size_t a, size_t b) {
-        const int c = compareNatural(keys[a], keys[b]);
+        const int c = compareFolded(keys[a], keys[b]);
         return descending_ ? c > 0 : c < 0;
     });
     return out;

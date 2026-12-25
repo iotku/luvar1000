@@ -34,6 +34,7 @@ target_link_libraries(bridge PUBLIC Threads::Threads)
 add_library(core STATIC src/core/text.cpp src/core/fields.cpp src/core/track_fields.cpp src/core/titleformat.cpp src/core/query.cpp
                         src/core/playlists.cpp src/core/playlist_files.cpp src/core/file_names.cpp)
 target_include_directories(core PUBLIC src)
+target_link_libraries(core PRIVATE Threads::Threads)
 
 add_executable(bridge-cli tools/bridge_cli.cpp)
 target_link_libraries(bridge-cli PRIVATE bridge)
@@ -151,7 +152,7 @@ if(AUDIO AND UI AND NOT SANITIZE_THREAD)
   add_executable(ui-test tests/ui_test.cpp)
   target_link_libraries(ui-test PRIVATE ui)
   set_target_properties(ui-test PROPERTIES AUTOMOC ON)
-  foreach(t menus arrows radio unread playlists opening playback output_failure folders toolbar counts same_album_list library layout panels groups visualisation components quiet_decoder files places shortcuts mpris)
+  foreach(t menus arrows radio unread playlists opening filtering playback output_failure folders toolbar counts same_album_list library layout panels groups visualisation components quiet_decoder files places shortcuts mpris)
     add_test(NAME ui.${t} COMMAND ui-test ${t} ${CMAKE_SOURCE_DIR}/docs/parity/menus.yaml $<TARGET_FILE:fake-worker>)
     set_tests_properties(ui.${t} PROPERTIES TIMEOUT 60 ENVIRONMENT
       "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")

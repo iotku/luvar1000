@@ -101,6 +101,7 @@ bypasses the desktop volume.
 - [ ] Playing through the default output, then with `hw:CARD=U192k,DEV=0` under Preferences > Output;
       the status bar says "bit-perfect" at full volume
 - [ ] The volume follows the slider while dragging it, without crackling, through PipeWire and with `hw:`
+- [ ] The album list's filter with the whole Navidrome library: does it follow the typing now, and is it back at once when cleared?
 - [ ] Seeking and pausing while playing
 - [ ] File > Open... replaces the playlist and plays at once, also while something plays; Edit > Undo brings the old
       one back. Add files... and Add folder... only add

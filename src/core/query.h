@@ -8,6 +8,7 @@
 #pragma once
 #include "titleformat.h"
 
+#include <atomic>
 #include <stdexcept>
 
 namespace lv::core {
@@ -20,7 +21,8 @@ public:
     bool matches(const Track& track, int64_t now) const; // now: seconds since 1970, for DURING LAST
     bool sorted() const { return sort_.has_value(); }
     // Indices of the matching tracks, sorted if the query says so and in their own order otherwise.
-    std::vector<size_t> select(const std::vector<Track>& tracks, int64_t now) const;
+    // On several threads if there are many. Once stop is set the result is of no use.
+    std::vector<size_t> select(const std::vector<Track>& tracks, int64_t now, const std::atomic<bool>* stop = nullptr) const;
 
     struct Node;
 
@@ -32,5 +34,6 @@ private:
 
 // Order for lists of names: no case or accents, and numbers by value, so "Track 2" comes before "Track 10".
 int compareNatural(std::string_view a, std::string_view b);
+int compareFolded(std::string_view a, std::string_view b); // the same, of what fold() returned: to compare the same names often
 
 } // namespace lv::core
