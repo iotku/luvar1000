@@ -1,6 +1,7 @@
 #include "dialogs.h"
 #include "component_pages.h"
 #include "layout.h"
+#include "look.h"
 #include "playlist_view.h"
 #include "global_keys.h"
 #include "shortcuts.h"
@@ -9,12 +10,17 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QPainter>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
+#include <QFontDatabase>
+#include <QFontDialog>
 #include <QFormLayout>
+#include <QGridLayout>
+#include <QGroupBox>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
@@ -226,29 +232,6 @@ void SearchDialog::search() {
 
 // Quick setup
 
-void applyColours(const QString& name) {
-    static const QString style = QApplication::style()->objectName();
-    static const QPalette system = QApplication::palette();
-    if (name != "dark" && name != "light") {
-        if (QApplication::style()->objectName() != style) QApplication::setStyle(style);
-        return QApplication::setPalette(system);
-    }
-    QApplication::setStyle("fusion"); // other styles may ignore the palette
-    const bool dark = name == "dark";
-    const auto pick = [dark](const char* d, const char* l) { return QColor(dark ? d : l); };
-    QPalette p;
-    for (auto& [role, colour] : std::initializer_list<std::pair<QPalette::ColorRole, QColor>>{
-             {QPalette::Window, pick("#202020", "#f0f0f0")}, {QPalette::WindowText, pick("#e0e0e0", "#000000")}, {QPalette::Base, pick("#181818", "#ffffff")},
-             {QPalette::AlternateBase, pick("#1f1f1f", "#f6f6f6")}, {QPalette::Text, pick("#e0e0e0", "#000000")}, {QPalette::Button, pick("#2c2c2c", "#ececec")},
-             {QPalette::ButtonText, pick("#e0e0e0", "#000000")}, {QPalette::ToolTipBase, pick("#2c2c2c", "#ffffe1")}, {QPalette::ToolTipText, pick("#e0e0e0", "#000000")},
-             {QPalette::Highlight, pick("#3a5f8a", "#3080c8")}, {QPalette::HighlightedText, QColor("#ffffff")}, {QPalette::Link, pick("#7ab0e8", "#1a5fb4")},
-             {QPalette::PlaceholderText, pick("#8a8a8a", "#707070")}, {QPalette::Light, pick("#3a3a3a", "#ffffff")}, {QPalette::Midlight, pick("#333333", "#f8f8f8")},
-             {QPalette::Mid, pick("#1a1a1a", "#b8b8b8")}, {QPalette::Dark, pick("#121212", "#a0a0a0")}, {QPalette::Shadow, pick("#000000", "#707070")}})
-        p.setColor(role, colour);
-    for (const auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText}) p.setColor(QPalette::Disabled, role, pick("#7a7a7a", "#8a8a8a"));
-    QApplication::setPalette(p);
-}
-
 QuickSetup::QuickSetup(Controller* c, LayoutView* view, QWidget* parent) : QDialog(parent) {
     setAttribute(Qt::WA_DeleteOnClose);
     setObjectName("quick_setup");
@@ -261,8 +244,10 @@ QuickSetup::QuickSetup(Controller* c, LayoutView* view, QWidget* parent) : QDial
     for (auto& p : presets()) layouts->addItem(p.name);
     const QStringList names{"", "light", "dark"};
     colours->addItems({"System", "Light", "Dark"});
-    const QString before = c->settings().value("colours").toString();
-    colours->setCurrentRow(std::max(0, int(names.indexOf(before))));
+    const Look before = loadLook(c->settings());
+    if (!before.colours.isEmpty()) colours->addItem("Your current colours");
+    colours->setCurrentRow(before.colours.isEmpty() ? std::max(0, int(names.indexOf(before.theme))) : int(names.size()));
+    const auto chosen = [=] { const int i = colours->currentRow(); return i >= 0 && i < names.size() ? Look{names[i], {}, before.fonts} : before; };
     auto* row = new QHBoxLayout;
     auto *left = new QVBoxLayout, *right = new QVBoxLayout;
     row->addLayout(left, 3);
@@ -292,17 +277,17 @@ QuickSetup::QuickSetup(Controller* c, LayoutView* view, QWidget* parent) : QDial
         return s.group == group && std::equal(s.columns.begin(), s.columns.end(), columns.begin(), columns.end(), [](auto& a, auto& b) { return a.title == b.title && a.format == b.format; });
     }) - playlistStyles().begin()), "Your current playlist layout");
     connect(layouts, &QListWidget::currentRowChanged, view, [=](int i) { if (i >= 0) view->setLayout(i == layout ? old : presets()[size_t(i)].layout); });
-    connect(colours, &QListWidget::currentRowChanged, this, [names](int i) { applyColours(names.value(i)); });
+    connect(colours, &QListWidget::currentRowChanged, this, [chosen] { applyLook(chosen()); });
     connect(styles, &QListWidget::currentRowChanged, c, [=](int i) {
         if (i == style) setPlaylistStyle(c, columns, group);
         else if (i >= 0) setPlaylistStyle(c, playlistStyles()[size_t(i)].columns, playlistStyles()[size_t(i)].group);
     });
-    connect(buttons, &QDialogButtonBox::accepted, this, [this, c, colours, names] { c->settings().setValue("colours", names.value(colours->currentRow())); accept(); });
+    connect(buttons, &QDialogButtonBox::accepted, this, [this, c, chosen] { saveLook(c->settings(), chosen()); accept(); });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(this, &QDialog::rejected, view, [=] {
         if (styles->currentRow() != style) setPlaylistStyle(c, columns, group);
         if (layouts->currentRow() != layout) view->setLayout(old);
-        applyColours(before);
+        applyLook(before);
     });
 }
 
@@ -355,7 +340,11 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
         return item;
     };
     add("Components", new ComponentsPage(c_));
-    add("Display", displayPage());
+    auto* display = add("Display", displayPage());
+    auto* about = new QLabel("What the window is made of is chosen under View > Layout. Colours and fonts are on the page below this one.");
+    about->setWordWrap(true);
+    about->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    add("Colours and fonts", lookPage(), add("Default User Interface", about, display));
     auto* keys = new ShortcutsPage(c_, parent ? parent : this, parent ? parent->findChild<GlobalKeys*>() : nullptr);
     add("Keyboard Shortcuts", keys);
     apply_.push_back([keys] { keys->apply(); });
@@ -523,6 +512,84 @@ QWidget* PreferencesDialog::displayPage() {
         saveColumns(c_->settings(), columns);
         c_->settings().setValue("window_title", title->text());
         c_->settings().setValue("status_bar", status->text());
+    });
+    return page;
+}
+
+// What the user changes is seen after Apply
+QWidget* PreferencesDialog::lookPage() {
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+    const auto before = std::make_shared<Look>(loadLook(c_->settings())), now = std::make_shared<Look>(*before);
+    const auto show = std::make_shared<std::vector<std::function<void()>>>(); // one per row
+
+    auto* colours = new QGroupBox("Colours");
+    auto* grid = new QGridLayout(colours);
+    auto* theme = new QComboBox;
+    theme->setObjectName("theme");
+    for (auto& [title, name] : {std::pair{"System", ""}, {"Light", "light"}, {"Dark", "dark"}}) theme->addItem(title, name);
+    theme->setCurrentIndex(std::max(0, theme->findData(now->theme)));
+    connect(theme, &QComboBox::currentIndexChanged, page, [=] { now->theme = theme->currentData().toString(); for (auto& f : *show) f(); });
+    grid->addWidget(new QLabel("Theme"), 0, 0);
+    grid->addWidget(theme, 0, 1);
+    auto* fonts = new QGroupBox("Fonts");
+    const auto row = [=](QGridLayout* grid, const LookPart& part, QMap<QString, QString> Look::*which, std::function<void(QPushButton*)> look, std::function<QString()> ask) {
+        auto *button = new QPushButton, *reset = new QPushButton("Default");
+        button->setObjectName(part.name);
+        reset->setObjectName(QString("no_") + part.name);
+        const int r = grid->rowCount();
+        grid->addWidget(new QLabel(part.title), r, 0);
+        grid->addWidget(button, r, 1);
+        grid->addWidget(reset, r, 2);
+        grid->setColumnStretch(1, 1);
+        show->push_back([=] { reset->setEnabled((*now.*which).contains(part.name)); look(button); });
+        connect(button, &QPushButton::clicked, page, [=] { if (const QString s = ask(); !s.isEmpty()) { (*now.*which)[part.name] = s; for (auto& f : *show) f(); } });
+        connect(reset, &QPushButton::clicked, page, [=] { (*now.*which).remove(part.name); for (auto& f : *show) f(); });
+    };
+    for (auto& part : kColours) {
+        const auto colour = [=] { // invalid if it is up to a theme that is not applied yet
+            const QColor own = QColor::fromString(now->colours.value(part.name));
+            return own.isValid() || now->theme != before->theme || before->colours.contains(part.name) ? own : lookColour(part.name);
+        };
+        row(grid, part, &Look::colours, [=](QPushButton* b) {
+            const QColor c = colour();
+            QPixmap swatch(32, 16);
+            swatch.fill(c.isValid() ? c : Qt::transparent);
+            b->setIcon(c.isValid() ? QIcon(swatch) : QIcon());
+            b->setIconSize(swatch.size());
+            b->setText(now->colours.contains(part.name) ? c.name() : "The theme's");
+        }, [=]() -> QString {
+            const QColor c = QColorDialog::getColor(colour().isValid() ? colour() : lookColour(part.name), page, part.title);
+            return c.isValid() ? c.name() : "";
+        });
+    }
+    auto* fontGrid = new QGridLayout(fonts);
+    for (auto& part : kFonts) {
+        const auto font = [=] { // the one it would have: its own, else the general one
+            QFont f;
+            for (const QString& name : {QString(part.name), QString("general")}) if (now->fonts.contains(name) && f.fromString(now->fonts[name])) return f;
+            return before->fonts.contains(part.name) || before->fonts.contains("general") ? QFontDatabase::systemFont(QFontDatabase::GeneralFont) : lookFont(part.name);
+        };
+        row(fontGrid, part, &Look::fonts, [=](QPushButton* b) {
+            const QFont f = font();
+            b->setFont(f);
+            b->setText(now->fonts.contains(part.name) ? QString("%1, %2 pt").arg(f.family()).arg(QFontInfo(f).pointSizeF(), 0, 'g', 3) : part.name == std::string("general") ? "The system's" : "Same as everything else");
+        }, [=]() -> QString {
+            bool ok = false;
+            const QFont f = QFontDialog::getFont(&ok, font(), page, part.title);
+            return ok ? f.toString() : "";
+        });
+    }
+    for (auto& f : *show) f();
+    layout->addWidget(colours);
+    layout->addWidget(fonts);
+    layout->addStretch();
+    apply_.push_back([this, before, now, show] {
+        if (*now == *before) return; // Quick setup may have chosen something else meanwhile
+        saveLook(c_->settings(), *now);
+        applyLook(*now);
+        *before = *now;
+        for (auto& f : *show) f();
     });
     return page;
 }

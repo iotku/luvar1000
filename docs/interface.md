@@ -93,6 +93,13 @@ The plain list is the default. Quick setup, or a right-click on the column heade
 Both only show the playlist's order and never change it, so an album whose tracks are apart appears
 more than once.
 
+## Colours and fonts
+
+*Preferences > Display > Default User Interface > Colours and fonts* has the theme (the system's, light or dark), and on top of it
+a colour of one's own for text, background and selection. These three are for lists and panels; the rest of the window
+keeps the theme's. The playlist, the album list, the playlist tabs and everything else can each have a font.
+*Default* takes a choice back. Quick setup offers the three themes too, and choosing one there removes the colours, not the fonts.
+
 ## Layout
 
 Everything between the toolbar and the status bar can be rearranged. With *View > Layout > Enable

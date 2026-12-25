@@ -1,4 +1,5 @@
 #include "playlist_view.h"
+#include "look.h"
 #include "file_dialogs.h"
 #include "dialogs.h"
 
@@ -165,7 +166,7 @@ void TrackModel::refresh() { if (!items_.empty()) emit dataChanged(index(0, 0), 
 
 QVariant TrackModel::data(const QModelIndex& i, int role) const {
     if (!i.isValid()) return {};
-    if (role == Qt::SizeHintRole) return QSize(0, QFontMetrics(QApplication::font()).height() + 4); // the same for all
+    if (role == Qt::SizeHintRole) return QSize(0, QFontMetrics(lookFont("playlist")).height() + 4); // the same for all
     const size_t row = item(i.row()), column = size_t(i.column());
     if (row == SIZE_MAX || columns_[column].format == kCover) return {};
     if (role == Qt::DisplayRole || role == Qt::ToolTipRole) {
@@ -175,7 +176,7 @@ QVariant TrackModel::data(const QModelIndex& i, int role) const {
     if (role == Qt::TextAlignmentRole) return int((columns_[column].right ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter);
     if (role == Qt::FontRole && list_ && c_->state() != Controller::State::Stopped) {
         const auto p = c_->lists().playing();
-        if (p.list == list_ && p.item == items_[row].id) { QFont f = QApplication::font(); f.setBold(true); return f; }
+        if (p.list == list_ && p.item == items_[row].id) { QFont f = lookFont("playlist"); f.setBold(true); return f; }
     }
     return {};
 }
@@ -333,7 +334,7 @@ void TrackView::reload(bool style) {
         const auto columns = loadColumns(c_->settings());
         const auto same = [](const Column& a, const Column& b) { return a.title == b.title && a.format == b.format && a.width == b.width && a.right == b.right; };
         if (!std::equal(columns.begin(), columns.end(), model_->columns().begin(), model_->columns().end(), same)) model_->setColumns(columns);
-        const int row = QFontMetrics(QApplication::font()).height() + 4;
+        const int row = QFontMetrics(lookFont("playlist")).height() + 4;
         model_->setGrouping(c_->settings().value("playlist_group").toString(), model_->coverColumn() < 0 ? 0 : (coverSize() + 4 + row - 1) / row);
     }
     model_->setItems(p->items, p->id);

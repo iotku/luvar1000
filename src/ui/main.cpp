@@ -1,4 +1,4 @@
-#include "dialogs.h"
+#include "look.h"
 #include "main_window.h"
 #include "mpris.h"
 #include "places.h"
@@ -28,7 +28,7 @@ int main(int argc, char** argv) {
     try {
         ui::Controller controller(library::Library::defaultPath(), library::PlaylistStore::defaultPath(),
                                   new QSettings(QSettings::IniFormat, QSettings::UserScope, APP_NAME, APP_NAME));
-        ui::applyColours(controller.settings().value("colours").toString());
+        ui::applyLook(ui::loadLook(controller.settings()));
         ui::MainWindow window(&controller);
         QObject::connect(&window, &ui::MainWindow::finished, &app, [] { QCoreApplication::exit(); }, Qt::QueuedConnection);
         window.show();

@@ -5,6 +5,7 @@
 #include "ui/covers.h"
 #include "ui/dialogs.h"
 #include "ui/layout.h"
+#include "ui/look.h"
 #include "ui/main_window.h"
 #include "ui/menus.h"
 #include "ui/mpris.h"
@@ -19,6 +20,8 @@
 #include "ui/visualisation.h"
 
 #include <QCheckBox>
+#include <QColorDialog>
+#include <QFontDialog>
 #include <QComboBox>
 #include <QClipboard>
 #include <QDialogButtonBox>
@@ -915,6 +918,10 @@ static int trayIcon(bool shown) { // shown: on a platform where Qt can show it, 
     if (address.isEmpty()) return 77;
     const auto line = [&] { CHECK(until([&] { return watcher.canReadLine(); })); return QString::fromUtf8(watcher.readLine()).trimmed(); };
     if (shown) {
+        watcher.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        auto e = QProcessEnvironment::systemEnvironment();
+        e.insert("QT_QPA_PLATFORM", "offscreen"); // it shows nothing
+        watcher.setProcessEnvironment(e);
         watcher.start(QCoreApplication::applicationFilePath(), {"tray_watcher", "-"});
         CHECK(line() == "ready");
     }
@@ -1413,9 +1420,9 @@ static void componentPages() {
         const auto picture = [&](const char* name) { if (const auto to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) CHECK(p.grab().save(to + "/" + name + ".png")); };
         picture("component-page");
         CHECK(!pagesOpened().contains("dark"));
-        applyColours("dark"); // which its window follows at once
+        applyLook({"dark", {}, {}}); // which its window follows at once
         CHECK(until([&] { return noted("dark2105376 "); })); // 0x202020
-        applyColours("");
+        applyLook({"", {}, {}});
         // Another page is in the same worker, and all are applied at once
         tree->setCurrentItem(at("Tools/Fake/More"));
         CHECK(until([&] { return noted("show0 ") && !view->picture().isNull(); }));
@@ -1812,14 +1819,111 @@ static void shortcuts() {
     CHECK(action(w, "Edit", "Search")->shortcut() == QKeySequence("Ctrl+F"));
 }
 
+// Colours and fonts of one's own
+static void looks() {
+    CHECK(loadLook(open()->settings()) == Look{});
+    const QPalette system = QApplication::palette();
+    const QFont font = QApplication::font();
+    {
+        auto c = open();
+        MainWindow w(c.get());
+        w.show();
+        c->addFiles({wav("a.wav", 1), wav("b.wav", 1)}, c->active(), 0);
+        CHECK(until([&] { return count(*c) == 2; }));
+        PreferencesDialog p(c.get(), &w);
+        p.setAttribute(Qt::WA_DeleteOnClose, false);
+        QObject::connect(&p, &PreferencesDialog::displayChanged, [&] { emit c->styleChanged(); });
+        p.showPage("Colours and fonts");
+        p.show();
+        auto* apply = p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply);
+        const auto button = [&](const char* name) { auto* b = p.findChild<QPushButton*>(name); CHECK(b); return b; };
+        const auto answer = [&](const char* name, auto* kind, auto say) { // to the question that pressing it asks
+            using Dialog = std::remove_pointer_t<decltype(kind)>;
+            bool asked = false;
+            QTimer::singleShot(0, &p, [&] { auto* d = qobject_cast<Dialog*>(QApplication::activeModalWidget()); CHECK(d); say(d); asked = true; d->accept(); });
+            button(name)->click();
+            CHECK(asked);
+        };
+        const auto pick = [&](const char* name, const char* colour) { answer(name, (QColorDialog*)nullptr, [&](QColorDialog* d) { d->setCurrentColor(QColor(colour)); }); };
+        const auto write = [&](const char* name, int size) { answer(name, (QFontDialog*)nullptr, [&](QFontDialog* d) { QFont f = font; f.setPointSize(size); d->setCurrentFont(f); }); };
+        const auto now = [](QPalette::ColorRole role, QPalette::ColorGroup group = QPalette::Active) { return QApplication::palette().color(group, role).name(); };
+        auto *tree = albums(w)->tree();
+        auto *tabs = w.findChild<PlaylistTabs*>();
+        const auto row = [&] { QApplication::processEvents(); return w.playlist()->visualRect(w.playlist()->model()->index(1, 0)).height(); };
+        const auto size = [](QWidget* w) { return w->font().pointSize(); };
+        const int usual = row();
+
+        // Quick setup changes nothing that was not changed here
+        saveLook(c->settings(), {"light", {}, {}});
+        apply->click();
+        QApplication::processEvents(); // fonts arrive a little later
+        CHECK(loadLook(c->settings()).theme == "light");
+        saveLook(c->settings(), {});
+
+        CHECK(!button("no_background")->isEnabled() && button("background")->text() == "The theme's");
+        pick("background", "#102030");
+        CHECK(button("no_background")->isEnabled() && button("background")->text() == "#102030" && QApplication::palette() == system); // not before it is applied
+        pick("text", "#ffeedd");
+        pick("selection", "#ffee00");
+        write("playlist", 20);
+        write("album_list", 15);
+        write("tabs", 17);
+        apply->click();
+        QApplication::processEvents(); // fonts arrive a little later
+        CHECK(now(QPalette::Base) == "#102030" && now(QPalette::Text) == "#ffeedd" && now(QPalette::Highlight) == "#ffee00" && now(QPalette::HighlightedText) == "#000000");
+        CHECK(now(QPalette::Window) == system.color(QPalette::Window).name() && now(QPalette::Text, QPalette::Disabled) != "#ffeedd");
+        CHECK(size(w.playlist()) == 20 && size(tree) == 15 && size(tabs) == 17 && size(&w) == font.pointSize());
+        CHECK(row() > usual * 1.5 && row() == QFontMetrics(w.playlist()->font()).height() + 4);
+        write("general", 12);
+        button("no_album_list")->click();
+        apply->click();
+        QApplication::processEvents(); // fonts arrive a little later
+        CHECK(size(w.playlist()) == 20 && size(tree) == 12 && size(tabs) == 17 && size(&w) == 12 && size(w.statusBar()) == 12);
+
+        // Quick setup keeps them, until other colours are chosen there
+        const Look mine = loadLook(c->settings());
+        QuickSetup q(c.get(), w.layout(), &w);
+        q.setAttribute(Qt::WA_DeleteOnClose, false);
+        q.show();
+        auto* colours = q.findChild<QListWidget*>("colours");
+        CHECK(colours->count() == 4 && colours->currentRow() == 3);
+        colours->setCurrentRow(2);
+        CHECK(now(QPalette::Base) == "#181818" && size(w.playlist()) == 20);
+        colours->setCurrentRow(3);
+        CHECK(now(QPalette::Base) == "#102030");
+        q.accept();
+        CHECK(loadLook(c->settings()) == mine);
+        p.reject();
+    }
+    { // after a restart
+        auto c = open();
+        const Look mine = loadLook(c->settings());
+        CHECK(mine.colours.size() == 3 && mine.fonts.size() == 3);
+        applyLook({});
+        CHECK(QApplication::palette() == system && QApplication::font() == font);
+        applyLook(mine);
+        MainWindow w(c.get());
+        w.show();
+        QApplication::processEvents();
+        CHECK(w.playlist()->font().pointSize() == 20 && albums(w)->tree()->font().pointSize() == 12 && QApplication::palette().color(QPalette::Base) == QColor("#102030"));
+        applyLook({"dark", {{"text", "nonsense"}}, {{"playlist", "?"}, {"unknown", "x"}}});
+        CHECK(QApplication::palette().color(QPalette::Text) == QColor("#e0e0e0"));
+        applyLook({});
+        QApplication::processEvents();
+        CHECK(w.playlist()->font().pointSize() == font.pointSize());
+    }
+}
+
 struct Bound { QString id; QVariantMap about; };
 static QDBusArgument& operator<<(QDBusArgument& a, const Bound& s) { a.beginStructure(); a << s.id << s.about; a.endStructure(); return a; }
 static const QDBusArgument& operator>>(const QDBusArgument& a, Bound& s) { a.beginStructure(); a >> s.id >> s.about; a.endStructure(); return a; }
 // The part of a desktop that watches keys for programs
 struct Desktop : QDBusVirtualObject {
     QDBusConnection bus;
-    QStringList calls;
-    QString program, session, request;
+    QStringList calls; // of the player, on the connection it has for this. Qt may ask on others
+    QMap<QString, QStringList> early; // by who asked, until one makes a session
+    QMap<QString, QString> programs;
+    QString player, session, request;
     QMap<QString, QVariantMap> asked; // by the program
     uint answer = 0;     // to the next question
     bool hold = false;   // the user has not answered yet
@@ -1856,8 +1960,9 @@ struct Desktop : QDBusVirtualObject {
     bool handleMessage(const QDBusMessage& m, const QDBusConnection&) override {
         const auto a = m.arguments();
         const QString name = m.member();
-        calls.append(name);
-        if (name == "Register") { program = a[0].toString(); bus.send(m.createReply()); return true; }
+        if (name == "CreateSession" && player != m.service()) { player = m.service(); calls = early[player]; }
+        (m.service() == player ? calls : early[m.service()]).append(name);
+        if (name == "Register") { programs[m.service()] = a[0].toString(); bus.send(m.createReply()); return true; }
         if (!known) return false;
         const auto path = [&](const char* kind, const QVariantMap& options, const char* token) { return QString(kPath) + "/" + kind + "/" + m.service().mid(1).replace('.', '_') + "/" + options[token].toString(); };
         if (name == "Get") bus.send(m.createReply(QVariant::fromValue(QDBusVariant(2u))));
@@ -1902,8 +2007,12 @@ static int globalKeys() {
         GlobalKeys* g = w.globalKeys();
         auto desktop = std::make_unique<Desktop>(address);
         const auto rest = [] { QElapsedTimer t; t.start(); while (t.elapsed() < 150) QApplication::processEvents(QEventLoop::AllEvents, 10); };
+        auto other = QDBusConnection::connectToBus(address, "other"); // another program, or Qt itself on its own connection
+        auto hello = QDBusMessage::createMethodCall("org.freedesktop.portal.Desktop", Desktop::kPath, "org.freedesktop.host.portal.Registry", "Register");
+        hello << QString("other") << QVariantMap();
+        other.asyncCall(hello);
         rest();
-        CHECK(g->state() == Keys::Off && desktop->calls.isEmpty()); // nobody is asked for nothing
+        CHECK(g->state() == Keys::Off && desktop->player.isEmpty() && desktop->early.contains(other.baseService())); // nobody is asked for nothing
 
         PreferencesDialog p(c.get(), &w);
         p.setAttribute(Qt::WA_DeleteOnClose, false);
@@ -1920,7 +2029,7 @@ static int globalKeys() {
         desktop->hold = true;
         apply->click();
         CHECK(g->state() == Keys::Asking && until([&] { return desktop->calls.contains("BindShortcuts"); }));
-        CHECK(desktop->calls[0] == "Register" && desktop->program == QGuiApplication::desktopFileName()); // before anything else
+        CHECK(desktop->calls[0] == "Register" && desktop->programs[desktop->player] == QGuiApplication::desktopFileName()); // before anything else
         CHECK(desktop->asked.size() == 2 && desktop->asked["playback___volume_down"]["preferred_trigger"] == "CTRL+ALT+d" && desktop->asked["playback___volume_down"]["description"] == "Playback / Volume down");
         CHECK(!desktop->asked["playback___mute"].contains("preferred_trigger") && g->state() == Keys::Asking);
         desktop->bindAll();
@@ -2249,8 +2358,13 @@ static void arrows() { // Breeze itself is not there in most tests, so its name 
 }
 
 int main(int argc, char** argv) {
-    QApplication app(argc, argv);
     CHECK(argc >= 3);
+    // The same on every desktop: its plugins would bring its looks, and connect to its bus before a test has one of its own
+    if (!QByteArray(argv[1]).contains("picture")) {
+        for (auto* name : {"XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "KDE_FULL_SESSION", "KDE_SESSION_VERSION", "GNOME_DESKTOP_SESSION_ID", "QT_QPA_PLATFORMTHEME", "QT_STYLE_OVERRIDE"}) qunsetenv(name);
+        if (QByteArray(argv[1]) != "tray_watcher") qputenv("DBUS_SESSION_BUS_ADDRESS", "disabled:");
+    }
+    QApplication app(argc, argv);
     QTemporaryDir dir;
     g_dir = &dir;
     const std::string t = argv[1];
@@ -2260,6 +2374,7 @@ int main(int argc, char** argv) {
     }
     if (t == "unread") unread();
     else if (t == "foreign_playlist") foreignPlaylist();
+    else if (t == "look") looks();
     else if (t == "global_keys") return globalKeys();
     else if (t == "menus") menus(argv[2]);
     else if (t == "arrows") arrows();
@@ -2316,7 +2431,7 @@ int main(int argc, char** argv) {
         c->playItem(c->active(), 1);
         until([] { return false; }, 1500);
         CHECK(w.grab().save(QString(argv[2]) + "/window.png"));
-        applyColours("dark");
+        applyLook({"dark", {}, {}});
         w.layout()->setLayout(presets()[1].layout);
         setPlaylistStyle(c.get(), playlistStyles()[0].columns, playlistStyles()[0].group);
         w.resize(1300, 800);
@@ -2332,7 +2447,7 @@ int main(int argc, char** argv) {
         w.layout()->setLayout(QJsonObject{{"type", "horizontal"}, {"children", QJsonArray{QJsonObject{{"type", "oscilloscope"}}, QJsonObject{{"type", "vu_meter"}}, QJsonObject{{"type", "vertical"}, {"children", QJsonArray{QJsonObject{{"type", "vu_meter"}}, QJsonObject{{"type", "spectrum"}}}}}}}, {"sizes", QJsonArray{500, 150, 500}}});
         until([] { return false; }, 1200);
         CHECK(w.grab().save(QString(argv[2]) + "/panels.png"));
-        applyColours("");
+        applyLook({"", {}, {}});
         QuickSetup q(c.get(), w.layout(), &w);
         q.setAttribute(Qt::WA_DeleteOnClose, false);
         q.show();
@@ -2345,7 +2460,7 @@ int main(int argc, char** argv) {
         p.setAttribute(Qt::WA_DeleteOnClose, false);
         p.show();
         CHECK(p.grab().save(QString(argv[2]) + "/preferences.png"));
-        for (auto* name : {"Components", "DSP Manager", "Keyboard Shortcuts", "Media Library"}) {
+        for (auto* name : {"Components", "DSP Manager", "Keyboard Shortcuts", "Media Library", "Colours and fonts"}) {
             p.showPage(name);
             CHECK(p.grab().save(QString(argv[2]) + "/" + QString(name).section(' ', 0, 0).toLower() + ".png"));
         }

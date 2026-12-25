@@ -1,4 +1,5 @@
 #include "album_list.h"
+#include "look.h"
 #include "dialogs.h"
 #include "file_dialogs.h"
 #include "playlist_view.h"
@@ -70,6 +71,9 @@ AlbumList::AlbumList(Controller* controller, QWidget* parent) : QWidget(parent),
     filter_->setClearButtonEnabled(true);
     tree_->setObjectName("album_list");
     tree_->setHeaderHidden(true);
+    const auto font = [this] { tree_->setFont(lookFont("album_list")); };
+    connect(c_, &Controller::styleChanged, tree_, font);
+    font();
     tree_->setUniformRowHeights(true);
     tree_->setSelectionMode(QAbstractItemView::ExtendedSelection);
     tree_->setDragEnabled(true);

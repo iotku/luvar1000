@@ -60,7 +60,6 @@ class QuickSetup : public QDialog {
 public:
     QuickSetup(Controller* controller, LayoutView* layout, QWidget* parent);
 };
-void applyColours(const QString& name); // "dark", "light" or empty for the system's
 
 class PreferencesDialog : public QDialog {
     Q_OBJECT
@@ -76,6 +75,7 @@ signals:
 private:
     void showComponentPages(); // in the tree, where each component puts its own
     QWidget* displayPage();
+    QWidget* lookPage();
     QWidget* libraryPage();
     QWidget* playbackPage();
     QWidget* outputPage();
