@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <mutex>
 
 namespace lv::ui {
 
@@ -14,7 +15,9 @@ std::shared_ptr<const ArtworkFiles> readNames(const QString& names, bool first) 
     for (auto& n : names.split(';', Qt::SkipEmptyParts)) if (!n.trimmed().isEmpty()) f->patterns.emplace_back(std8(n.trimmed()));
     return f;
 }
-std::shared_ptr<const ArtworkFiles> artworkFiles = readNames("front;cover;%filename%;%album%;folder", false); // read in several threads
+std::shared_ptr<const ArtworkFiles> artworkFiles = readNames("front;cover;%filename%;%album%;folder", false);
+std::mutex artworkFilesMutex; // as several threads read them
+std::shared_ptr<const ArtworkFiles> artworkFilesNow() { std::lock_guard lock(artworkFilesMutex); return artworkFiles; }
 
 QImage beside(const core::Track& track, const ArtworkFiles& wanted) { // whatever the case of the name
     namespace fs = std::filesystem;
@@ -30,9 +33,11 @@ QImage beside(const core::Track& track, const ArtworkFiles& wanted) { // whateve
 } // namespace
 
 bool setArtworkFiles(const QString& names, bool first) {
-    const auto now = std::atomic_load(&artworkFiles);
+    const auto now = artworkFilesNow();
     if (now->names == names && now->first == first) return false;
-    std::atomic_store(&artworkFiles, readNames(names, first));
+    auto fresh = readNames(names, first);
+    std::lock_guard lock(artworkFilesMutex);
+    artworkFiles = std::move(fresh);
     return true;
 }
 
@@ -41,7 +46,7 @@ QImage findArtwork(const core::Track& track, const components::Decoders* compone
         const auto bytes = components ? components->artwork(track.path, unwanted) : bridge::Bytes{};
         return QImage::fromData(bytes.data(), int(bytes.size()));
     }
-    const auto files = std::atomic_load(&artworkFiles);
+    const auto files = artworkFilesNow();
     if (files->first) if (const QImage i = beside(track, *files); !i.isNull()) return i;
     try {
         auto inside = library::readPictures(track.path);
