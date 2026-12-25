@@ -14,6 +14,22 @@ bit-perfect output, and your existing Windows DSP and decoder components.
 
 ![Dark colours, albums grouped with their covers, and a larger spectrum](docs/images/albums-dark.png)
 
+### How is this different from fooyin?
+
+[fooyin](https://github.com/fooyin/fooyin) is a customisable player with its own plugins and scripting. It is
+further along, and does things that this does not, such as audio CDs and ReplayGain scanning. If you do not need
+foobar2000 components, look at it first.
+
+This one is for keeping what you already use. **It runs Windows foobar2000 components as they are**: you install
+the same `.fb2k-component` file, and use its own settings.
+
+- DSPs and decoders work in playback and in the converter, also those that nobody has ported to Linux.
+- Components such as foo_navidrome can also bring a music server into the library, with covers and scrobbling.
+- They need Wine, which the Flatpak includes. The player itself is a native Linux program and runs without it.
+- Not everything works: components that add panels to the main window do not, and others may not either.
+
+Menus, preferences and shortcuts are meant to be where you remember them, too.
+
 It is in early development. Importing layouts and scripted panels is planned, but not there yet.
 The music and covers in the pictures are made up.
 
