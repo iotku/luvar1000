@@ -1,4 +1,5 @@
 #include "audio/cue.h"
+#include "audio/ogg_songs.h"
 #include "audio/player.h"
 #include "audio/ring_output.h"
 #include "check.h"
@@ -457,6 +458,48 @@ static void volume() { // reaches what is already queued for a sound server
     writer.join();
 }
 
+static void ogg() {
+    const auto number = [](size_t n) { std::string s; for (int i = 0; i < 4; ++i) s += char(n >> 8 * i); return s; };
+    const auto comment = [&](std::vector<std::string> fields) {
+        std::string s = number(3) + "enc" + number(fields.size());
+        for (auto& f : fields) s += number(f.size()) + f;
+        return s;
+    };
+    const auto pages = [](const std::vector<std::string>& packets) { // each page holds up to 100 segments
+        std::string lacing, body, out;
+        bool first = true;
+        const auto flush = [&] {
+            out += std::string("OggS\0", 5) + char(first ? 2 : 0) + std::string(20, '\7') + char(lacing.size()) + lacing + body;
+            lacing.clear(); body.clear(); first = false;
+        };
+        for (auto& p : packets) {
+            for (size_t at = 0;; at += 255) {
+                const size_t n = std::min<size_t>(255, p.size() - at);
+                lacing += char(n);
+                body += p.substr(at, n);
+                if (lacing.size() == 100) flush();
+                if (n < 255) break;
+            }
+            if (first) flush();
+        }
+        if (!lacing.empty()) flush();
+        return out;
+    };
+    const std::string all = "joined in the middle OggOggSO" + pages({"OpusHead", "OpusTags" + comment({"TITLE=One", "pic=" + std::string(100000, 'x'), "Artist=A=B"}), "audio"})
+        + pages({"\x7F" "FLAC", std::string("\4\0\0\0", 4) + comment({"title=Two"}), "\xFF" "audio"}) + pages({"\1vorbis", "\3vorbis" + comment({}), "\5vorbis"})
+        + pages({"\1vorbis", "\3vorbis" + number(1u << 31), "x"});
+    for (const size_t piece : {size_t(1), size_t(13), size_t(4096), all.size()}) {
+        OggSongs reader;
+        std::vector<Fields> songs;
+        for (size_t at = 0; at < all.size(); at += piece) {
+            const std::string part = all.substr(at, piece); // copied, for the address sanitizer
+            for (auto& s : reader.add(reinterpret_cast<const uint8_t*>(part.data()), part.size())) songs.push_back(s);
+        }
+        CHECK(songs.size() == 4 && songs[0].size() == 3 && songs[0][0] == (Fields::value_type{"title", "One"}) && songs[0][2] == (Fields::value_type{"artist", "A=B"}));
+        CHECK(songs[1] == (Fields{{"title", "Two"}}) && songs[2].empty() && songs[3].empty());
+    }
+}
+
 int main(int argc, char** argv) {
     CHECK(argc == 2);
     char dir[] = "/tmp/luvar-audio-XXXXXX";
@@ -477,6 +520,7 @@ int main(int argc, char** argv) {
     else if (t == "usb") usb();
     else if (t == "next") next();
     else if (t == "volume") volume();
+    else if (t == "ogg") ogg();
     else return 2;
     std::filesystem::remove_all(g_dir);
 }

@@ -68,8 +68,9 @@ public:
     void setDsps(std::vector<components::Dsp> dsps);
     void configureDsp(size_t index); // opens its window
     const components::Offer* decoder() const; // the component that decodes what is heard; null for the built-in decoder
+    void setFileTypes(const QString& restrict, const QString& exclude); // of the library, as Library::setTypes() takes them
     void showFolders(); // after folders were added or removed: what was in them goes at once
-    bool settingsOpen() const { return settingsOpen_; }
+    size_t openSettings() const { return settingsWindows_.size(); } // how many components have theirs open
     void openComponentSettings(const QString& name); // the component's; what changes holds from the next track on
     std::vector<components::Dsp> readDsps(const QJsonArray& saved) const;
     static QJsonArray writeDsps(const std::vector<components::Dsp>& dsps);
@@ -78,7 +79,8 @@ public:
     using State = audio::Player::State;
     State state() const { return status_.state; }
     const audio::Player::Status& status() const { return status_; }
-    core::TrackRef track() const { return track_; } // being played, or null
+    core::TrackRef track() const { return heard_ ? heard_ : track_; } // being played, or null; a radio station has the tags of its song
+    bool isPlaying(uint64_t list, uint64_t item) const { const auto p = lists_.playing(); return playing_ && p.list == list && p.item == item; }
     audio::Player::Sound sound(size_t frames) const { return player_ ? player_->sound(frames) : audio::Player::Sound{}; } // each channel
     std::vector<float> heard(size_t frames, uint32_t& rate) const { rate = 0; return player_ ? player_->heard(frames, rate) : std::vector<float>(frames); }
     core::TrackRef viewed() const; // what artwork and properties show: the selection or the playing track, as set
@@ -115,6 +117,7 @@ signals:
     void libraryGrew(); // more of it has been read; files known before are the same
     void scanProgress(qulonglong done, qulonglong total); // total 0: still looking for files, done so far; 0, 0: finished
     void trackChanged();
+    void songChanged(); // what track() says, though it is the same radio station
     void selectionChanged();
     void componentsChanged();
     void dspsChanged();
@@ -127,6 +130,7 @@ signals:
 
 private:
     void tick();
+    void hear(); // brings heard_ up to date
     void chooseNext();
     void start(const core::TrackRef& track, double position = 0);
     void ended();
@@ -167,13 +171,14 @@ private:
     std::shared_ptr<components::Chain> chain_; // null while there is none
     std::vector<size_t> inChain_;              // its DSPs, as indexes of dsps_
     uint64_t chainVersion_ = 0;
-    bool chainStarting_ = false, configuring_ = false, settingsOpen_ = false;
-    std::weak_ptr<components::SettingsWindow> settingsWindow_;
+    bool chainStarting_ = false;
+    int configuring_ = 0; // windows of chain_ that are open
+    std::map<std::string, std::weak_ptr<components::SettingsWindow>> settingsWindows_; // by component; null until it has a worker
     std::optional<std::pair<core::TrackRef, double>> pending_; // plays once the DSPs are ready
 
     std::unique_ptr<audio::Player> player_;
     audio::Player::Status status_;
-    core::TrackRef track_;
+    core::TrackRef track_, heard_;
     std::vector<core::TrackRef> selection_;
     core::Playlists::Choice choice_;
     size_t queued_ = 0;   // the player's track that lists_ is at
@@ -194,6 +199,7 @@ private:
     QStringList readProblems_;
     size_t unread_ = 0;
     QThreadPool pool_, componentPool_; // what waits for Wine has its own
+    QThreadPool windowPool_;           // and each window that is open
     QThreadPool readPool_;             // and what waits for disks and networks
     QTimer fill_;
     QTimer tick_, save_;

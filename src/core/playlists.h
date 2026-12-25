@@ -105,6 +105,7 @@ private:
 
 // .m3u, .m3u8 and .pls. Entries hold only what the file says: the path and perhaps title and length.
 std::vector<Track> readPlaylistFile(const std::string& path);                 // throws std::runtime_error
+std::vector<Track> readWebPlaylist(const std::string& text, const std::string& address); // only what is on the web, too
 void writePlaylistFile(const std::string& path, const std::vector<Item>& items); // .m3u8, relative to its folder where possible
 
 } // namespace lv::core

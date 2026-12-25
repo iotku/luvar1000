@@ -9,6 +9,7 @@
 #include <mutex>
 
 struct sqlite3;
+namespace lv::audio { struct TrackInfo; }
 
 namespace lv::library {
 
@@ -18,6 +19,8 @@ struct Error : std::runtime_error { using std::runtime_error::runtime_error; };
 // audio file as their path. Throws if it cannot be played.
 using Reader = std::function<std::vector<core::Track>(const std::string& path)>;
 std::vector<core::Track> readTracks(const std::string& path); // tags and length, through FFmpeg
+std::vector<core::Track> readAddress(const std::string& path, const std::function<bool()>& cancelled); // the same from the web; cancelled is asked while waiting
+core::Fields about(const audio::TrackInfo& info, double bitrate); // for Track::info; bitrate 0 if unknown
 
 struct ScanResult { size_t added = 0, updated = 0, removed = 0, unchanged = 0, failedBefore = 0; bool returned = false; /* tracks that removeFolder() hid, as their folder was added again */ std::vector<std::string> errors; };
 
@@ -46,6 +49,10 @@ public:
     void addFolder(const std::string& path);
     void removeFolder(const std::string& path); // tracks() lacks its tracks at once; the database, from the next scan on
 
+    // Only files that match one of the first patterns and none of the second, such as "*.cue;*.ogg".
+    // An empty restrict means all. Holds from the next load() and scan() on.
+    void setTypes(const std::string& restrict, const std::string& exclude);
+
     void load(); // reads the database, which takes a while if there is much in it
 
     // Reads new and changed files, and forgets those that are gone. Tracks in a folder that is itself
@@ -62,6 +69,8 @@ public:
     std::shared_ptr<const Sheets> sheets() const;
 
 private:
+    struct Types { std::vector<std::string> restrict, exclude; bool allow(const std::string& path) const; };
+    Types types() const { std::lock_guard lock(mutex_); return types_; }
     void read();       // the tracks; these two with database_ locked
     void readFolders();
     sqlite3* db_ = nullptr;
@@ -69,8 +78,9 @@ private:
     mutable std::mutex mutex_; // guards what is below, and is never held for long
     std::mutex scanning_;      // one scan at a time
     std::vector<std::string> folders_;
+    Types types_;
     std::shared_ptr<const std::vector<core::Track>> tracks_ = std::make_shared<const std::vector<core::Track>>();
-    bool hidden_ = false; // the database has tracks that are in no folder
+    bool hidden_ = false; // the database has tracks that are in no folder, or of a type that is left out
     std::shared_ptr<const Sheets> sheets_ = std::make_shared<const Sheets>();
 };
 

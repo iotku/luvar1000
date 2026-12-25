@@ -162,6 +162,7 @@ MainWindow::MainWindow(Controller* controller)
     status_->setTextFormat(Qt::PlainText);
 
     connect(c_, &Controller::trackChanged, this, &MainWindow::showTitle);
+    connect(c_, &Controller::songChanged, this, &MainWindow::showTitle);
     connect(c_, &Controller::stateChanged, this, &MainWindow::showPosition);
     connect(c_, &Controller::positionChanged, this, &MainWindow::showPosition);
     connect(c_, &Controller::optionsChanged, this, &MainWindow::showOptions);
@@ -244,6 +245,11 @@ void MainWindow::makeMenus() {
         const QString folder = QFileDialog::getExistingDirectory(this, "Add folder");
         if (!folder.isEmpty()) c_->addFiles({folder}, c_->active(), SIZE_MAX);
     });
+    add(file, "Add location...", "Ctrl+U", [this] {
+        const QString address = QInputDialog::getText(this, "Add location", "Address of a radio station, a playlist or a file", QLineEdit::Normal, "http://").trimmed();
+        if (address.isEmpty() || address.endsWith("://")) return;
+        c_->addFiles({address.contains("://") ? address : "http://" + address}, c_->active(), SIZE_MAX);
+    });
     file->addSeparator();
     add(file, "&New playlist", "Ctrl+N", [this] { const uint64_t list = c_->lists().create("New playlist"); c_->edited(); c_->setActive(list); });
     add(file, "&Load playlist...", "", [this] {
@@ -287,7 +293,7 @@ void MainWindow::makeMenus() {
         auto seen = std::make_shared<std::set<std::tuple<std::string, uint32_t, double>>>();
         removeWhere([seen](const core::Track& t) { return !seen->insert({t.path, t.subsong, t.start}).second; });
     });
-    add(edit, "Remove dea&d items", "", [this] { removeWhere([](const core::Track& t) { return !QFileInfo::exists(qt(t.path)); }); });
+    add(edit, "Remove dea&d items", "", [this] { removeWhere([](const core::Track& t) { return !audio::isStream(t.path) && !QFileInfo::exists(qt(t.path)); }); });
 
     QMenu* view = menus_->addMenu("&View");
     add(view, "&Console", "", &MainWindow::showConsole);
@@ -431,7 +437,7 @@ void MainWindow::showPosition() {
     seek_->setEnabled(playing && length > 0);
     seek_->setMaximum(std::max(1, int(length * 1000)));
     if (!seek_->isSliderDown()) seek_->setValue(int(s.position * 1000));
-    status_->setText(playing ? qt(statusFormat_(*c_->track(), c_->extra())) : "Playback stopped.");
+    status_->setText(playing ? (s.buffering ? "Buffering | " : "") + qt(statusFormat_(*c_->track(), c_->extra())) : "Playback stopped.");
     const auto show = [](QToolButton* b, const QString& text, const QString& tip) {
         b->setText(QString(text).replace('&', "&&"));
         b->setToolTip(tip);

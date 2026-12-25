@@ -32,6 +32,7 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     mallopt(M_ARENA_MAX, 2); // each thread would get its own store of memory, most of it unused
     mallopt(M_MMAP_THRESHOLD, 128 * 1024); // large pieces, as of pictures, always go back to the system when freed
 #endif
+    library_.setTypes(std8(settings_->value("library/restrict").toString()), std8(settings_->value("library/exclude").toString()));
     lists_.load(store_.load());
     if (lists_.all().empty()) lists_.create("Default");
     active_ = settings_->value("playlist").toULongLong();
@@ -40,6 +41,7 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     volume_ = std::clamp(settings_->value("volume", 0).toDouble(), -100.0, 0.0);
     pool_.setMaxThreadCount(4);
     componentPool_.setMaxThreadCount(4);
+    windowPool_.setMaxThreadCount(1000);
     dop_ = settings_->value("dop", false).toBool();
     loadComponents();
     connect(&tick_, &QTimer::timeout, this, &Controller::tick);
@@ -51,7 +53,7 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     connect(&fill_, &QTimer::timeout, this, &Controller::fill);
     readPool_.setMaxThreadCount(8);
     std::vector<Unread> left; // from last time
-    for (auto& p : lists_.all()) for (auto& i : p.items) if (i.track->info.empty() && !i.track->modified) left.push_back({i.track, true});
+    for (auto& p : lists_.all()) for (auto& i : p.items) if (i.track->info.empty() && !i.track->modified && !audio::isStream(i.track->path)) left.push_back({i.track, true});
     read(left);
 }
 
@@ -59,9 +61,10 @@ Controller::~Controller() {
     quit_ = true;
     watcher_.reset();
     player_.reset();
-    if (configuring_ && chain_) chain_->kill(); // its window would be waited for
-    if (const auto w = settingsWindow_.lock()) w->kill();
+    if (configuring_ && chain_) chain_->kill(); // its windows would be waited for
+    for (auto& [name, window] : settingsWindows_) if (const auto w = window.lock()) w->kill();
     readPool_.clear();
+    windowPool_.waitForDone();
     componentPool_.waitForDone();
     pool_.waitForDone();
     readPool_.waitForDone();
@@ -115,8 +118,14 @@ void Controller::addFiles(const QStringList& paths, uint64_t list, size_t at) {
     const core::Playlist* target = lists_.find(list);
     const uint64_t before = target && at < target->items.size() ? target->items[at].id : 0; // where it goes even if the list changes
     std::vector<std::string> files;
-    for (auto& p : paths) files.push_back(std8(p));
-    later([this, files, list, before] {
+    bool slow = false; // waits for servers
+    for (auto& p : paths) {
+        std::string f = std8(p);
+        for (const char* other : {"icy://", "shout://"}) if (core::lower(f).rfind(other, 0) == 0) f = "http" + f.substr(f.find("://"));
+        files.push_back(f);
+        slow |= audio::isStream(f);
+    }
+    (slow ? readPool_ : pool_).start([this, files, list, before] {
         // Known tracks need no reading, and the others are read after they are shown.
         const auto known = library_.tracks();
         std::unordered_multimap<std::string, size_t> where;
@@ -141,6 +150,7 @@ void Controller::addFiles(const QStringList& paths, uint64_t list, size_t at) {
             } else {
                 Track t = listed ? *listed : Track{};
                 t.path = path;
+                if (audio::isStream(path) && t.has("title")) return tracks.push_back(std::make_shared<const Track>(std::move(t))); // a long list of stations is not to connect to all
                 placeholder(std::move(t), listed);
             }
         };
@@ -161,7 +171,27 @@ void Controller::addFiles(const QStringList& paths, uint64_t list, size_t at) {
                 catch (const std::exception& e) { problems.append(qt(e.what())); }
             }
         };
+        const auto addAll = [&](const std::vector<Track>& listed) {
+            const size_t first = tracks.size();
+            for (auto& t : listed) {
+                try { addFile(t.path, &t); }
+                catch (const std::exception&) { tracks.push_back(std::make_shared<const Track>(t)); } // shown even if missing
+            }
+            for (size_t i = first; i < tracks.size(); ++i) chosen.insert(tracks[i].get());
+        };
         for (auto& f : files) {
+            if (audio::isStream(f)) {
+                Track t;
+                t.path = f;
+                try {
+                    if (const std::string text = audio::fetchPlaylist(f, [this] { return bool(quit_); }); !text.empty()) {
+                        const auto all = core::readWebPlaylist(text, f);
+                        if (all.empty()) throw std::runtime_error("There is nothing to play in " + f);
+                        addAll(all);
+                    } else addFile(f, &t);
+                } catch (const std::exception& e) { problems.append(qt(e.what())); }
+                continue;
+            }
             const QUrl address = f.find("://") != f.npos ? QUrl(qt(f)) : QUrl();
             const std::string path = address.isValid() ? std8(localPath(address)) : f;
             const std::string extension = core::lower(fs::path(path).extension().string());
@@ -170,14 +200,8 @@ void Controller::addFiles(const QStringList& paths, uint64_t list, size_t at) {
                 const auto status = fs::status(path);
                 if (!fs::exists(status)) throw std::runtime_error("There is no file " + path);
                 if (fs::is_directory(status)) addFolder(path);
-                else if (extension == ".m3u" || extension == ".m3u8" || extension == ".pls") {
-                    const size_t first = tracks.size();
-                    for (auto& t : core::readPlaylistFile(path)) {
-                        try { addFile(t.path, &t); }
-                        catch (const std::exception&) { tracks.push_back(std::make_shared<const Track>(t)); } // shown even if missing
-                    }
-                    for (size_t i = first; i < tracks.size(); ++i) chosen.insert(tracks[i].get());
-                } else addFile(path, nullptr);
+                else if (extension == ".m3u" || extension == ".m3u8" || extension == ".pls") addAll(core::readPlaylistFile(path));
+                else addFile(path, nullptr);
             } catch (const std::exception& e) { problems.append(qt(e.what())); }
         }
         std::vector<const Track*> each; // a folder may hold a cue sheet and the file it divides
@@ -218,7 +242,7 @@ void Controller::read(const std::vector<Unread>& tracks) {
                 found.push_back(std::make_shared<const Track>(std::move(t)));
             }
             std::lock_guard lock(readMutex_);
-            if (!problem.isEmpty() && !u.keep) readProblems_.append(problem);
+            if (!problem.isEmpty() && (!u.keep || audio::isStream(u.track->path))) readProblems_.append(problem);
             read_.emplace(u.track.get(), std::move(found));
             readFrom_.push_back(u.track);
             if (readFrom_.size() == 1) QMetaObject::invokeMethod(this, [this] { if (!fill_.isActive()) fill_.start(); });
@@ -242,7 +266,7 @@ void Controller::fill() {
     const auto newer = [&](TrackRef& t) { const auto i = now.find(t.get()); return i != now.end() && !i->second.empty() && i->second[0] != t && (t = i->second[0], true); };
     newer(choice_.track);
     if (pending_) newer(pending_->first);
-    if (newer(track_)) emit trackChanged();
+    if (newer(track_)) { hear(); emit trackChanged(); }
     edited();
     fill_.setInterval(std::max(200, int(clock.elapsed()) * 5)); // a long playlist takes a while to show
 }
@@ -301,6 +325,17 @@ void Controller::showFolders() {
     refreshLists();
     emit libraryChanged();
     edited();
+}
+void Controller::setFileTypes(const QString& restrict, const QString& exclude) {
+    settings_->setValue("library/restrict", restrict);
+    settings_->setValue("library/exclude", exclude);
+    library_.setTypes(std8(restrict), std8(exclude));
+    later([this] { // what is left out goes before the scan, which may take long
+        QString problem;
+        try { library_.load(); } catch (const std::exception& e) { problem = qt(e.what()); }
+        QMetaObject::invokeMethod(this, [this, problem] { if (!problem.isEmpty()) report(problem); showFolders(); });
+    });
+    rescan();
 }
 void Controller::rescan(const Scope& scope) {
     if (loaded_ && !scanning_) return scan(scope);
@@ -511,7 +546,7 @@ void Controller::removeComponent(const QString& name) {
 
 std::unique_ptr<audio::Source> Controller::openTrack(const audio::Track& t) {
     const auto d = decoders();
-    if (!d->handles(t.path)) return audio::openNative(t);
+    if (audio::isStream(t.path) || !d->handles(t.path)) return audio::openNative(t);
     try { return d->open(t, dop_); }
     catch (const std::exception& e) {
         const QString why = qt(e.what());
@@ -529,6 +564,7 @@ std::unique_ptr<audio::Source> Controller::openTrack(const audio::Track& t) {
     }
 }
 std::vector<Track> Controller::readTracks(const std::string& path) {
+    if (audio::isStream(path)) return library::readAddress(path, [this] { return bool(quit_); });
     const auto d = decoders();
     return library::isNativeAudioFile(path) || !d->handles(path) ? library::readTracks(path) : d->read(path);
 }
@@ -570,7 +606,8 @@ void Controller::startChain() {
     std::vector<components::Dsp> usable;
     std::vector<size_t> where;
     for (size_t i = 0; i < dsps_.size(); ++i) if (!dsps_[i].component.path.empty()) { usable.push_back(dsps_[i]); where.push_back(i); }
-    if (configuring_ && chain_) chain_->kill(); // its window belongs to what is replaced
+    if (configuring_ && chain_) chain_->kill(); // its windows belong to what is replaced
+    configuring_ = 0;
     const auto use = [this, where](std::shared_ptr<components::Chain> chain) {
         chainStarting_ = false;
         inChain_ = where;
@@ -597,21 +634,21 @@ void Controller::startChain() {
 void Controller::configureDsp(size_t index) {
     const auto at = std::find(inChain_.begin(), inChain_.end(), index);
     if (chainStarting_ || !chain_ || at == inChain_.end()) return report("The DSPs are not ready yet");
-    if (configuring_) { // it may be hidden behind others
-        componentPool_.start([chain = chain_] { try { chain->raiseWindow(); } catch (const std::exception&) {} }); // gone just now
-        return;
-    }
-    configuring_ = true;
-    componentPool_.start([this, chain = chain_, index, n = size_t(at - inChain_.begin())]() mutable {
+    const size_t n = size_t(at - inChain_.begin());
+    ++configuring_;
+    windowPool_.start([this, chain = chain_, index, n]() mutable {
         std::optional<bridge::Bytes> preset;
         QString problem;
-        try { preset = chain->configure(n); }
+        bool raised = false;
+        try { chain->raiseWindow(n); raised = true; } catch (const std::exception&) {} // it may be open, but hidden behind others
+        if (!raised) try { preset = chain->configure(n); }
         catch (const std::exception& e) { problem = qt(e.what()); }
         const auto* which = chain.get();
         chain.reset();
-        QMetaObject::invokeMethod(this, [this, which, index, preset, problem] {
-            configuring_ = false;
+        QMetaObject::invokeMethod(this, [this, which, index, raised, preset, problem] {
             if (chain_.get() != which) return;
+            --configuring_;
+            if (raised) return;
             if (!preset) return report("Cannot configure the DSP: " + problem);
             dsps_[index].preset = *preset; // the chain has it already
             settings_->setValue("dsps", QJsonDocument(writeDsps(dsps_)).toJson(QJsonDocument::Compact));
@@ -628,21 +665,22 @@ const components::Offer* Controller::decoder() const {
 void Controller::openComponentSettings(const QString& name) {
     const auto offer = std::find_if(offers_.begin(), offers_.end(), [&](auto& o) { return o.component.name == std8(name); });
     if (offer == offers_.end() || offer->settings.empty()) return report(name + " has no settings");
-    if (settingsOpen_) { // one at a time, and it may be hidden behind others
-        if (const auto window = settingsWindow_.lock()) componentPool_.start([window] { try { window->raise(); } catch (const std::exception&) {} }); // gone just now
+    const std::string key = offer->component.path; // each has a window of its own
+    if (const auto open = settingsWindows_.find(key); open != settingsWindows_.end()) { // it may be hidden behind others
+        if (const auto window = open->second.lock()) componentPool_.start([window] { try { window->raise(); } catch (const std::exception&) {} }); // gone just now
         return; // otherwise it is about to appear
     }
-    settingsOpen_ = true;
-    componentPool_.start([this, component = offer->component] {
+    settingsWindows_[key];
+    windowPool_.start([this, key, component = offer->component] {
         bool changed = false;
         QString problem;
         try {
             const auto window = std::make_shared<components::SettingsWindow>(component);
-            QMetaObject::invokeMethod(this, [this, w = std::weak_ptr(window)] { settingsWindow_ = w; if (quit_) if (const auto now = w.lock()) now->kill(); });
+            QMetaObject::invokeMethod(this, [this, key, w = std::weak_ptr(window)] { settingsWindows_[key] = w; if (quit_) if (const auto now = w.lock()) now->kill(); });
             changed = window->open();
         } catch (const std::exception& e) { problem = qt(e.what()); }
-        QMetaObject::invokeMethod(this, [this, changed, problem] {
-            settingsOpen_ = false;
+        QMetaObject::invokeMethod(this, [this, key, changed, problem] {
+            settingsWindows_.erase(key);
             if (!problem.isEmpty()) report("Component settings: " + problem);
             if (changed) examineComponents(); // it may play other files now. This also replaces the workers, which have the old settings
         });
@@ -654,7 +692,8 @@ void Controller::openComponentSettings(const QString& name) {
 core::TrackRef Controller::viewed() const {
     const TrackRef selected = selection_.empty() ? nullptr : selection_[0];
     const bool playing = settings_->value("viewers_follow_playback", false).toBool();
-    return playing ? (track_ ? track_ : selected) : selected ? selected : track_;
+    if (!selected || (playing && track_)) return track();
+    return selected == track_ ? track() : selected;
 }
 
 audio::Player* Controller::player() {
@@ -706,6 +745,7 @@ void Controller::start(const TrackRef& track, double position) {
     playing_ = true;
     track_ = track;
     status_ = p->status();
+    hear();
     chooseNext();
     tick_.start(100);
     emit trackChanged();
@@ -725,7 +765,7 @@ void Controller::ended() {
     tick_.stop();
     player_.reset(); // lets other programs have the device
     status_ = {};
-    track_ = nullptr;
+    track_ = heard_ = nullptr;
     choice_ = {};
     emit trackChanged();
     emit stateChanged();
@@ -758,11 +798,34 @@ void Controller::tick() {
         queued_ = at;
         lists_.advance(choice_);
         track_ = choice_.track;
+        hear();
         chooseNext();
         emit trackChanged();
     }
+    else if (audio::isStream(track_->path)) {
+        const TrackRef old = heard_;
+        hear();
+        if (old != heard_) emit songChanged();
+    }
     if (before != status_.state) emit stateChanged();
     emit positionChanged();
+}
+void Controller::hear() {
+    if (!track_ || !audio::isStream(track_->path) || !status_.info.format.rate) { heard_ = nullptr; return; }
+    Track now = *track_;
+    if (now.info.empty()) now.info = library::about(status_.info, 0);
+    core::Fields::List tags(now.tags.begin(), now.tags.end());
+    if (!now.has("title")) for (auto& [name, value] : status_.info.tags) if (name == "title") tags.emplace_back(name, value);
+    if (status_.song) {
+        const auto& song = *status_.song;
+        const auto has = [&](const char* name) { return std::any_of(song.begin(), song.end(), [&](auto& f) { return f.first == name; }); };
+        // The station stays visible, as if it were the album
+        if (has("title") && !has("album")) for (auto& [name, value] : tags) if (name == "title") name = "album";
+        std::erase_if(tags, [&](auto& f) { return has(f.first.c_str()); });
+        tags.insert(tags.end(), song.begin(), song.end());
+    }
+    now.tags = tags;
+    if (!heard_ || heard_->path != now.path || !(heard_->tags == now.tags) || !(heard_->info == now.info)) heard_ = std::make_shared<const Track>(std::move(now));
 }
 
 void Controller::playItem(uint64_t list, size_t index) {

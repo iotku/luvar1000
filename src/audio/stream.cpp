@@ -1,0 +1,144 @@
+#include "stream.h"
+
+#include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <optional>
+#include <thread>
+
+namespace lv::audio {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+constexpr auto kPatience = std::chrono::seconds(15); // without any answer
+constexpr int kAttempts = 10;                        // to connect again, in a row
+
+struct Cancelled : Error { Cancelled() : Error("stopped") {} };
+
+// When to stop waiting. Shared with a thread that may outlive whoever started it.
+struct Limits {
+    std::atomic<bool> abandoned{false};
+    std::atomic<Clock::rep> until{0};
+    std::function<bool()> cancelled; // set once that thread is done
+    Limits() { again(); }
+    void again() { until = (Clock::now() + kPatience).time_since_epoch().count(); }
+    bool late() const { return Clock::now().time_since_epoch().count() > until; }
+    bool over() const { return abandoned || late() || (cancelled && cancelled()); }
+};
+using LimitsRef = std::shared_ptr<Limits>;
+
+// Looking up a name cannot be interrupted, so whatever may do that runs in a thread that can be left behind.
+template <class T> T apart(std::function<T(const LimitsRef&)> work, const std::function<bool()>& cancelled) {
+    struct Shared { std::mutex mutex; std::condition_variable done; std::optional<T> result; std::string problem; bool over = false; LimitsRef limits = std::make_shared<Limits>(); };
+    const auto shared = std::make_shared<Shared>();
+    std::thread([shared, work = std::move(work)] {
+        std::optional<T> result;
+        std::string problem;
+        try { result.emplace(work(shared->limits)); } catch (const std::exception& e) { problem = e.what(); }
+        std::unique_lock lock(shared->mutex);
+        if (shared->limits->abandoned) { lock.unlock(); return; } // the result closes its connection here
+        shared->result = std::move(result);
+        shared->problem = problem;
+        shared->over = true;
+        shared->done.notify_all();
+    }).detach();
+    std::unique_lock lock(shared->mutex);
+    while (!shared->done.wait_for(lock, std::chrono::milliseconds(50), [&] { return shared->over; })) {
+        const bool stop = cancelled && cancelled();
+        if (!stop && !shared->limits->late()) continue;
+        shared->limits->abandoned = true;
+        if (stop) throw Cancelled();
+        throw Error("the server does not answer");
+    }
+    if (!shared->result) throw Error(shared->limits->late() ? "the server does not answer" : shared->problem);
+    return std::move(*shared->result);
+}
+
+class StreamSource : public Source {
+    const std::string address_;
+    const std::function<bool()> cancelled_;
+    LimitsRef limits_;
+    std::unique_ptr<Connection> connection_;
+    TrackInfo info_;
+    std::shared_ptr<const Fields> song_;
+    double position_ = 0, since_ = 0; // seconds; since: of audio from this connection
+    int failures_ = 0;
+
+    void connect() {
+        connection_.reset();
+        limits_.reset();
+        auto [c, l] = apart<std::pair<std::unique_ptr<Connection>, LimitsRef>>([address = address_](const LimitsRef& limits) {
+            return std::pair{connectTo(address, [limits] { return limits->over(); }), limits};
+        }, cancelled_);
+        connection_ = std::move(c);
+        limits_ = std::move(l);
+        limits_->cancelled = cancelled_;
+        since_ = 0;
+    }
+    void pause(int seconds) const {
+        for (int i = 0; i < seconds * 20; ++i) {
+            if (cancelled_ && cancelled_()) throw Cancelled();
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+    }
+    void reconnect(std::string why) {
+        const bool resume = connection_ && !connection_->live();
+        while (failures_ < kAttempts) {
+            pause(std::min(10, failures_ ? 1 << (failures_ - 1) : 0)); // the first time at once
+            ++failures_;
+            try {
+                connect();
+                if (resume) connection_->seek(position_);
+                return;
+            } catch (const Cancelled&) { throw; } catch (const Error& e) { why = e.what(); }
+        }
+        throw Error("the connection was lost: " + why);
+    }
+
+public:
+    StreamSource(std::string address, std::function<bool()> cancelled) : address_(std::move(address)), cancelled_(std::move(cancelled)) {
+        connect();
+        info_ = connection_->info();
+        song_ = connection_->song();
+    }
+    const TrackInfo& info() const override { return info_; }
+    std::shared_ptr<const Fields> song() const override { return song_; }
+    bool read(Block& out) override {
+        for (;;) {
+            std::string why = "the server ended it";
+            bool cut = false;
+            limits_->again();
+            try {
+                if (connection_->read(out)) {
+                    position_ += out.seconds();
+                    if ((since_ += out.seconds()) > 10) failures_ = 0;
+                    if (auto now = connection_->song()) song_ = std::move(now);
+                    return true;
+                }
+            } catch (const Error& e) { cut = true; why = e.what(); }
+            if (cancelled_ && cancelled_()) throw Cancelled();
+            if (!connection_->live() && !cut) return false;
+            if (!connection_->live() && !info_.canSeek) throw Error("the connection was lost: " + why);
+            reconnect(why);
+        }
+    }
+    void seek(double seconds) override {
+        if (!info_.canSeek) return;
+        position_ = seconds;
+        try { limits_->again(); connection_->seek(seconds); }
+        catch (const Error& e) { reconnect(e.what()); }
+    }
+};
+
+} // namespace
+
+std::unique_ptr<Source> openStream(const std::string& address, std::function<bool()> cancelled) { return std::make_unique<StreamSource>(address, std::move(cancelled)); }
+
+bool isStream(const std::string& path) { return path.rfind("http://", 0) == 0 || path.rfind("https://", 0) == 0; }
+
+std::string fetchPlaylist(const std::string& address, std::function<bool()> cancelled) {
+    return apart<std::string>([address](const LimitsRef& limits) { return playlistAt(address, [limits] { return limits->over(); }); }, cancelled);
+}
+
+} // namespace lv::audio

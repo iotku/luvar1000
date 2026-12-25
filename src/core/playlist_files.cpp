@@ -4,6 +4,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <sstream>
 
 namespace lv::core {
@@ -42,12 +43,7 @@ std::string resolve(std::string entry, const fs::path& folder) {
 
 } // namespace
 
-std::vector<Track> readPlaylistFile(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) throw std::runtime_error("cannot open " + path);
-    std::error_code error;
-    const fs::path folder = fs::absolute(path, error).parent_path();
-    const bool pls = path.size() > 4 && lower(path.substr(path.size() - 4)) == ".pls";
+static std::vector<Track> parse(std::istream& in, bool pls, const std::function<std::string(const std::string&)>& resolve) {
     std::vector<Track> out;
     std::map<long long, Track> numbered; // .pls
     std::string title;
@@ -68,7 +64,7 @@ std::vector<Track> readPlaylistFile(const std::string& path) {
                 const size_t size = std::string_view(field).size();
                 if (name.compare(0, size, field) || name.size() == size) continue;
                 Track& t = numbered[toInteger(name.substr(size))];
-                if (*field == 'f') t.path = resolve(value, folder);
+                if (*field == 'f') t.path = resolve(value);
                 else if (*field == 't') t.tags = {{"title", value}};
                 else t.length = double(std::max(0LL, toInteger(value)));
             }
@@ -79,16 +75,36 @@ std::vector<Track> readPlaylistFile(const std::string& path) {
             title = trimmed(line.substr(comma + 1));
         } else {
             Track t;
-            t.path = resolve(whole, folder);
+            t.path = resolve(whole);
             t.length = length;
             if (!title.empty()) t.tags = {{"title", title}};
-            out.push_back(std::move(t));
+            if (!t.path.empty()) out.push_back(std::move(t));
             title.clear();
             length = 0;
         }
     }
     for (auto& [n, t] : numbered) if (!t.path.empty()) out.push_back(std::move(t));
     return out;
+}
+
+std::vector<Track> readPlaylistFile(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) throw std::runtime_error("cannot open " + path);
+    std::error_code error;
+    const fs::path folder = fs::absolute(path, error).parent_path();
+    return parse(in, path.size() > 4 && lower(path.substr(path.size() - 4)) == ".pls", [&](const std::string& entry) { return resolve(entry, folder); });
+}
+
+std::vector<Track> readWebPlaylist(const std::string& text, const std::string& address) {
+    std::istringstream in(text);
+    const size_t host = address.find("://") + 3, slash = address.find('/', host);
+    const std::string root = address.substr(0, slash), path = address.substr(0, address.find_first_of("?#")), folder = path.substr(0, slash == path.npos ? path.npos : path.rfind('/'));
+    return parse(in, lower(text).find("[playlist]") != text.npos, [&](const std::string& whole) -> std::string {
+        const std::string entry = trimmed(whole), small = lower(entry.substr(0, 8));
+        if (small.rfind("http://", 0) == 0 || small.rfind("https://", 0) == 0) return entry;
+        if (entry.empty() || entry.find("://") != entry.npos || small.rfind("file:", 0) == 0) return ""; // nothing of this computer
+        return entry[0] == '/' ? root + entry : folder + "/" + entry;
+    });
 }
 
 void writePlaylistFile(const std::string& path, const std::vector<Item>& items) {

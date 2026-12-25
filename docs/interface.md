@@ -32,6 +32,20 @@ player does not make them: tracks from there fail until the share is opened agai
 library, mount the share permanently (`/etc/fstab`). Changes made on a share by other computers are
 found at the next start or by *Library > Rescan folders*, not at once.
 
+## Internet radio
+
+*File > Add location...* (Ctrl+U) takes the address of a station (`http://` or `https://`), of its `.pls`
+or `.m3u` file, or of a file on a web server. Addresses can also be dropped, given on the command
+line, or be in playlist files.
+
+- The song that a station announces is shown when it is heard, in the window title, the playlist and
+  the properties panel. The station's name then takes the place of the album.
+  Some stations announce none.
+- "Buffering" in the status bar means that the server is slow. A broken connection is made again, for
+  about a minute.
+- A station cannot be sought in. After a long pause, it goes on where it was and then skips ahead.
+- MP3, AAC, Ogg (Vorbis, Opus, FLAC) and HLS. Certificates of `https://` servers are not checked.
+
 ## Large libraries
 
 The window opens first and the library is read after that. During a long scan, what has been found
@@ -105,6 +119,7 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
 - Files that decoders play are added to the library and can be opened like any other. A component is
   preferred over the built-in decoder for the same kind of file. If it fails there, the built-in one
   plays the file, and the console says so once for each kind of file.
+- Each component has a window of its own. Asking for one that is open already brings it to the front.
 - *Playback > DSP Manager*: `+` adds, `✕` removes, `…` opens the component's own window, dragging
   changes the order. Everything is heard at once, and *Cancel* takes it back. Chains can be saved
   under a name.

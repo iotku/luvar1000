@@ -236,6 +236,31 @@ int main() {
         for (auto* no : {"/home/me/Music", "/mnt/smbx", "/mnt/smb/local/a", "/pool/music"}) CHECK(!onNetwork(no, mounts));
         CHECK(!onNetwork(root));
     }
+    { // only some kinds of files
+        const std::string p = root + "/types";
+        put(p + "/a.flac", "A");
+        put(p + "/b.OGG", "B");
+        put(p + "/c.mp3", "C");
+        Library s(root + "/types.db");
+        s.addFolder(p);
+        const auto names = [&] { std::string all; for (auto& t : *s.tracks()) all += t.path.str().substr(p.size() + 1, 1); return all; };
+        s.scan(fake);
+        CHECK(names() == "abc");
+        s.setTypes("", " *.ogg ; mp3");
+        s.load();
+        CHECK(names() == "a"); // at once, before any scan
+        CHECK(s.scan(fake).removed == 2 && names() == "a");
+        s.setTypes("*.OGG;b*;a.flac", "?.flac");
+        CHECK(s.scan(fake).added == 1 && names() == "b");
+        put(p + "/d.ogg", "D");
+        put(p + "/d.mp3", "D");
+        lv::library::ScanOptions o;
+        o.all = false;
+        o.files = {p + "/d.ogg", p + "/d.mp3"};
+        CHECK(s.scan(fake, {}, nullptr, o).added == 1 && names() == "bd");
+        s.setTypes("*", "");
+        CHECK(s.scan(fake).added == 3 && s.tracks()->size() == 5);
+    }
     { // a database of the first version
         const std::string old = root + "/old.db";
         sqlite3* raw = nullptr;

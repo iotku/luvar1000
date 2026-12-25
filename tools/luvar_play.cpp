@@ -21,7 +21,7 @@ volatile std::sig_atomic_t g_stop = 0;
 
 [[noreturn]] void usage(int code) {
     std::fputs("usage: luvar-play [options] FILE...\n"
-               "Files may be audio, or cue sheets (.cue or in a file's tags).\n"
+               "Files may be audio, web addresses such as those of radio stations, or cue sheets (.cue or in a file's tags).\n"
                "  -d, --device NAME     where to play; a hw: name gives bit-perfect output.\n"
                "  --buffer N            samples per PipeWire cycle, -1 to leave that to PipeWire\n"
                "                        Also: pipewire, pipewire:SINK, jack, or any ALSA name\n"
@@ -172,6 +172,7 @@ int main(int argc, char** argv) try {
     player.play(queue, 0, start);
     size_t shown = SIZE_MAX, errors = 0;
     std::string output;
+    std::shared_ptr<const Fields> song;
     const bool terminal = isatty(1);
     for (;;) {
         const int key = keys.next(200);
@@ -200,9 +201,15 @@ int main(int argc, char** argv) try {
                         title.empty() ? path.substr(path.rfind('/') + 1).c_str() : title.c_str());
         }
         const std::string now = s.output.empty() ? "" : describe(s.info) + " → " + s.output + (s.bitPerfect ? ", bit-perfect" : ", not bit-perfect: " + s.why);
+        if (s.song != song) {
+            song = s.song;
+            std::string line;
+            if (song) for (auto& [name, value] : *song) if (name == "artist" || name == "title") line += (line.empty() ? "" : " - ") + value;
+            if (!line.empty()) std::printf("%s  now: %s\n", clear, line.c_str());
+        }
         if (now != output) { output = now; std::printf("%s  %s\n", clear, now.c_str()); }
         if (terminal) std::printf("%s  %s / %s%s%s", clear, clock(s.position).c_str(), clock(s.info.length).c_str(),
-                                  s.state == Player::State::Paused ? "  paused" : "",
+                                  s.state == Player::State::Paused ? "  paused" : s.buffering ? "  buffering" : "",
                                   s.underruns ? ("  dropouts: " + std::to_string(s.underruns)).c_str() : "");
         std::fflush(stdout);
     }

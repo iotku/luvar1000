@@ -20,6 +20,9 @@ Whatever refers to a track refers to its whole snapshot, so after a scan everyth
 - Hidden files and folders are skipped. Links are followed, each folder once.
 - If a library folder is missing, empty or partly unreadable, none of its tracks are removed. It is
   probably a drive that is not connected.
+- *File types* in *Preferences > Media Library* leave files out by name, such as `*.cue;*.ogg`. *Restrict to*
+  names the only ones wanted. Without `.cue` files, an album is there as its audio file. Which files
+  such a sheet names is still known, so that moving them without it is noticed.
 - The tracks of a folder that is removed are hidden at once. The next scan deletes them from the database.
 - A file with a cue sheet in its tags gives one entry per track.
 - A file that cannot be read is reported once, and tried again when it changes. A `.cue` file is also

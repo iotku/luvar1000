@@ -168,7 +168,7 @@ QVariant TrackModel::data(const QModelIndex& i, int role) const {
     if (row == SIZE_MAX || columns_[column].format == kCover) return {};
     if (role == Qt::DisplayRole || role == Qt::ToolTipRole) {
         const auto extra = list_ ? c_->extra(list_, row) : core::TitleFormat::Extra{};
-        return qt(formats_[column](*items_[row].track, extra)).replace('\n', ' ');
+        return qt(formats_[column](list_ && c_->isPlaying(list_, items_[row].id) ? *c_->track() : *items_[row].track, extra)).replace('\n', ' ');
     }
     if (role == Qt::TextAlignmentRole) return int((columns_[column].right ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter);
     if (role == Qt::FontRole && list_ && c_->state() != Controller::State::Stopped) {
@@ -198,7 +198,8 @@ QMimeData* TrackModel::mimeData(const QModelIndexList& indexes) const {
     QList<QUrl> urls;
     for (const size_t r : rows) {
         out << qulonglong(items_[r].id);
-        const QUrl url = QUrl::fromLocalFile(qt(items_[r].track->path));
+        const QString path = qt(items_[r].track->path);
+        const QUrl url = audio::isStream(std8(path)) ? QUrl(path) : QUrl::fromLocalFile(path);
         if (urls.isEmpty() || urls.back() != url) urls.append(url);
     }
     auto* m = new QMimeData;
@@ -301,6 +302,7 @@ TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent) : Q
     }
     connect(this, &QTreeView::doubleClicked, this, &TrackView::activate);
     connect(c_, &Controller::trackChanged, model_, &TrackModel::refresh);
+    connect(c_, &Controller::songChanged, model_, &TrackModel::refresh);
     connect(c_, &Controller::stateChanged, model_, &TrackModel::refresh);
     if (playlist) {
         connect(selectionModel(), &QItemSelectionModel::currentChanged, c_, [this](const QModelIndex& i) { if (const size_t r = model_->item(i.row()); r != SIZE_MAX) c_->setCursor(r); });
@@ -517,10 +519,13 @@ void TrackView::addTrackActions(QMenu* menu) {
     if (!playlist_) add("Add to current playlist", [this] { if (c_->lists().insert(c_->active(), SIZE_MAX, selectedTracks())) c_->edited(); });
     add("Send to new playlist", &TrackView::copyToNewPlaylist);
     menu->addSeparator();
+    const auto chosen = selectedTracks();
+    const bool local = any && std::none_of(chosen.begin(), chosen.end(), [](auto& t) { return audio::isStream(t->path); });
     add("Open containing folder", [this] {
         const std::string path = selectedTracks().at(0)->path;
         QDesktopServices::openUrl(QUrl::fromLocalFile(qt(path.substr(0, path.rfind('/')))));
     });
+    menu->actions().back()->setEnabled(local);
     add("Copy names", [this] {
         static const core::TitleFormat name("[%artist% - ]%title%");
         QStringList lines;
@@ -529,8 +534,8 @@ void TrackView::addTrackActions(QMenu* menu) {
     });
     menu->addSeparator();
     QMenu *convert = menu->addMenu("Convert"), *files = menu->addMenu("File operations");
-    for (auto* m : {convert, files}) m->setEnabled(any);
-    addConvertActions(convert, c_, selectedTracks(), window());
+    for (auto* m : {convert, files}) m->setEnabled(local);
+    addConvertActions(convert, c_, chosen, window());
     using Kind = FileOperationsDialog::Kind;
     for (auto [name, kind] : {std::pair{"Copy to...", Kind::Copy}, {"Move to...", Kind::Move}, {"Rename to...", Kind::Rename}})
         files->addAction(name, this, [this, kind] { (new FileOperationsDialog(c_, selectedTracks(), kind, window()))->show(); });

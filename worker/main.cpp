@@ -286,7 +286,8 @@ void fromBytes(dsp_preset& p, const Bytes& b) {
 std::mutex g_chainMutex;
 dsp_chain_config_impl g_chain;
 bool g_chainDirty = false, g_chainReplaced = false;
-bool g_dialogOpen = false; // main thread only
+struct Dialog { uint32_t stage; std::set<HWND> before; }; // the windows that were there when it opened
+std::vector<Dialog> g_dialogs; // open now, each inside the message loop of the one before. Main thread only
 
 dsp_preset_impl stagePreset(uint32_t stage) {
     std::lock_guard<std::mutex> lock(g_chainMutex);
@@ -357,9 +358,22 @@ std::set<HWND> openWindows() {
     return all;
 }
 
+// Of a stage's settings, that of a component being stage 0
+std::set<HWND> windowsOf(uint32_t stage) {
+    const auto now = openWindows();
+    std::set<HWND> out;
+    for (size_t i = 0; i < g_dialogs.size(); ++i) {
+        if (g_dialogs[i].stage != stage) continue;
+        for (HWND w : i + 1 < g_dialogs.size() ? g_dialogs[i + 1].before : now) if (now.count(w) && !g_dialogs[i].before.count(w)) out.insert(w);
+    }
+    return out;
+}
+
 // To the front. Window managers may ignore a window that merely asks for that, but not one that is restored.
-void raiseWindows() {
-    for (HWND w : openWindows()) {
+void raiseWindows(uint32_t stage) {
+    const auto open = windowsOf(stage);
+    if (open.empty()) throw RequestError("no settings are open");
+    for (HWND w : open) {
         if (!(GetWindowLongPtrW(w, GWL_STYLE) & WS_CAPTION) || !IsWindowEnabled(w)) continue; // lists and tips; those that wait for another
         if (!IsIconic(w)) ShowWindow(w, SW_MINIMIZE); // hiding it instead would lose its place and size
         ShowWindow(w, SW_RESTORE);
@@ -370,9 +384,8 @@ void raiseWindows() {
 // Most settings dialogs return when they are closed. Some open a window and return at once.
 void waitForWindows(const std::set<HWND>& before) {
     for (;;) {
-        std::set<HWND> now = openWindows();
-        for (HWND w : before) now.erase(w);
-        if (now.empty()) return;
+        const std::set<HWND> now = openWindows();
+        if (std::includes(before.begin(), before.end(), now.begin(), now.end())) return;
         MSG m;
         const BOOL got = GetMessageW(&m, nullptr, 0, 0);
         if (got <= 0) { if (!got) PostQuitMessage(int(m.wParam)); return; }
@@ -397,14 +410,27 @@ LRESULT CALLBACK fixSliders(int code, WPARAM w, LPARAM l) {
     return CallNextHookEx(nullptr, code, w, l);
 }
 
+// The loop of the dialog opened last takes keys such as Tab and Escape for itself only. The others get theirs here.
+LRESULT CALLBACK shareKeys(int code, WPARAM removed, LPARAM l) {
+    auto& m = *reinterpret_cast<MSG*>(l);
+    if (code == HC_ACTION && removed == PM_REMOVE && g_dialogs.size() > 1 && m.message >= WM_KEYFIRST && m.message <= WM_KEYLAST) {
+        const HWND window = GetAncestor(m.hwnd, GA_ROOT);
+        wchar_t name[8] = {};
+        GetClassNameW(window, name, 8);
+        if (!lstrcmpW(name, L"#32770") && IsDialogMessageW(window, &m)) m.message = WM_NULL;
+    }
+    return CallNextHookEx(nullptr, code, removed, l);
+}
+
 void configure(uint32_t id, uint32_t stage) {
-    if (g_dialogOpen) throw RequestError("a settings dialog is already open");
+    if (!windowsOf(stage).empty()) throw RequestError("the settings of this DSP are already open");
     dsp_preset_impl preset = stagePreset(stage);
     auto entry = dsp_entry::g_get_interface(preset.get_owner());
     if (entry.is_empty() || !entry->have_config_popup()) throw RequestError("this DSP has no settings");
-    struct Guard { Guard() { g_dialogOpen = true; } ~Guard() { g_dialogOpen = false; } } guard;
-    DialogCallback callback(stage);
     const auto before = openWindows();
+    g_dialogs.push_back({stage, before});
+    struct Guard { ~Guard() { g_dialogs.pop_back(); } } guard;
+    DialogCallback callback(stage);
     entry->show_config_popup_v2_(preset, g_window, callback); // usually modal, but pumps messages
     waitForWindows(before);
     saveConfig(); // what it keeps apart from the preset, such as where the window was
@@ -445,7 +471,7 @@ void handleOnMain(const Request& q) {
         return;
     }
     case Msg::SetChain: {
-        if (g_dialogOpen) throw RequestError("close the settings dialog first");
+        if (!g_dialogs.empty()) throw RequestError("close the settings dialog first");
         dsp_chain_config_impl chain;
         for (uint32_t n = r.count(8); n; --n) {
             std::string path = r.str();
@@ -502,11 +528,13 @@ void handleOnMain(const Request& q) {
         send(Msg::InputList, q.id, w.data);
         return;
     }
-    case Msg::RaiseWindow:
+    case Msg::RaiseWindow: {
+        const uint32_t stage = r.u32();
         r.end();
-        raiseWindows();
+        raiseWindows(stage);
         send(Msg::Ok, q.id, {});
         return;
+    }
     case Msg::ListSettings: {
         const auto names = component(r.str()).settings.names();
         w.u32(uint32_t(names.size()));
@@ -519,8 +547,9 @@ void handleOnMain(const Request& q) {
         const std::string title = r.str();
         r.end();
         if (settings.names().empty()) throw RequestError("this component has no settings");
-        if (g_dialogOpen) throw RequestError("a settings dialog is already open");
-        struct Guard { Guard() { g_dialogOpen = true; } ~Guard() { g_dialogOpen = false; } } guard;
+        if (!g_dialogs.empty()) throw RequestError("a settings dialog is already open");
+        g_dialogs.push_back({0, openWindows()});
+        struct Guard { ~Guard() { g_dialogs.pop_back(); } } guard;
         settings.show(title, g_window);
         w.u32(saveConfig());
         send(Msg::SettingsClosed, q.id, w.data);
@@ -767,6 +796,7 @@ int main() {
     InitCommonControlsEx(&controls);
     LoadLibraryW(L"riched20.dll");
     SetWindowsHookExW(WH_CALLWNDPROCRET, fixSliders, nullptr, GetCurrentThreadId());
+    SetWindowsHookExW(WH_GETMESSAGE, shareKeys, nullptr, GetCurrentThreadId());
     WNDCLASSW wc = {};
     wc.lpfnWndProc = windowProc;
     wc.hInstance = GetModuleHandleW(nullptr);

@@ -71,7 +71,7 @@ public:
     bridge::ProcessResult process(const std::vector<bridge::Chunk>& in, uint32_t flags = 0) override;
     void reset() override;
     bridge::Bytes configure(size_t dsp); // opens its window and waits until it is closed; not if strict
-    void raiseWindow();                  // to the front, if one is open
+    void raiseWindow(size_t dsp);        // to the front; throws if it is not open
     void kill();                         // ends the workers at once, and so configure()
     std::string lastError() const;       // of the workers
 

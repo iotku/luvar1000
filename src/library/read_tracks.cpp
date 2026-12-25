@@ -6,17 +6,8 @@
 #include <sys/stat.h>
 
 namespace lv::library {
-namespace {
 
-// The whole file as one track. A cue sheet in its tags goes to sheet.
-core::Track wholeFile(const std::string& path, std::string* sheet) {
-    const auto source = audio::openNative({path});
-    const audio::TrackInfo& i = source->info();
-    core::Track t;
-    t.path = path;
-    t.length = i.length;
-    struct stat s{};
-    if (stat(path.c_str(), &s) == 0) { t.size = int64_t(s.st_size); t.modified = int64_t(s.st_mtime); }
+core::Fields about(const audio::TrackInfo& i, double bitrate) {
     core::Fields::List about;
     const auto info = [&](const char* name, const std::string& value) { if (!value.empty() && value != "0") about.emplace_back(name, value); };
     std::string codec = i.codec;
@@ -28,13 +19,29 @@ core::Track wholeFile(const std::string& path, std::string* sheet) {
     info("channels", std::to_string(i.format.channels));
     info("bitspersample", std::to_string(i.format.bits));
     info("encoding", i.format.bits || codec == "PCM" || codec == "DSD" ? "lossless" : "lossy");
-    if (i.length > 0 && t.size > 0) info("bitrate", std::to_string(std::llround(double(t.size) * 8 / i.length / 1000)));
+    if (bitrate > 0) info("bitrate", std::to_string(std::llround(bitrate)));
+    else for (auto& [name, value] : i.tech) if (name == "bitrate") info("bitrate", value);
+    return about;
+}
 
-    t.info = about;
+namespace {
+
+// The whole file as one track. A cue sheet in its tags goes to sheet.
+core::Track wholeFile(const std::string& path, std::string* sheet, const std::function<bool()>& cancelled = {}) {
+    audio::Track which{path};
+    which.cancelled = cancelled;
+    const auto source = audio::openNative(which);
+    const audio::TrackInfo& i = source->info();
+    core::Track t;
+    t.path = path;
+    t.length = i.length;
+    struct stat s{};
+    if (stat(path.c_str(), &s) == 0) { t.size = int64_t(s.st_size); t.modified = int64_t(s.st_mtime); }
+    t.info = about(i, t.length > 0 && t.size > 0 ? double(t.size) * 8 / t.length / 1000 : 0);
 
     // TagLib keeps several values of a field apart; FFmpeg knows more formats.
     core::Fields::List tags;
-    if (auto found = readTags(path); found && !found->empty()) tags = std::move(*found);
+    if (auto found = audio::isStream(path) ? std::nullopt : readTags(path); found && !found->empty()) tags = std::move(*found);
     else tags = i.tags;
     std::erase_if(tags, [&](auto& tag) {
         if (tag.first != "cuesheet") return false;
@@ -65,6 +72,8 @@ bool cut(core::Track& t, const audio::Track& part) {
 }
 
 } // namespace
+
+std::vector<core::Track> readAddress(const std::string& path, const std::function<bool()>& cancelled) { return {wholeFile(path, nullptr, cancelled)}; }
 
 std::vector<core::Track> readTracks(const std::string& path) {
     std::vector<core::Track> out;

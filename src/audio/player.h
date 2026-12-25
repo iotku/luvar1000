@@ -30,6 +30,8 @@ public:
         std::vector<std::string> errors; // tracks that failed, in order
         std::string outputError; // why the output does not work. Paused then, where it failed; pause(false) tries again
         size_t decoding = 0;  // the track being decoded, at or after the one being heard
+        std::shared_ptr<const Fields> song; // what a radio station says of the music being heard, or null
+        bool buffering = false; // silent, waiting for a server
         bool waiting = false; // that one is decoded, and setNext() has yet to say what follows
     };
 
@@ -57,18 +59,21 @@ public:
     void wait(); // until stopped
 
 private:
-    struct Item { Block block; size_t track; double position; bool replayGain; }; // position at the block's start
-    struct Heard { size_t track; double end, length; };          // written to the device, newest last
+    struct Item { Block block; size_t track; double position; bool replayGain; std::shared_ptr<const Fields> song; }; // position at the block's start
+    struct Heard { size_t track; double end, length; std::shared_ptr<const Fields> song; }; // written to the device, newest last
     struct Jump { size_t track; double position; };
 
     void decodeLoop();
     void outputLoop();
     void jump(size_t track, double position); // with mutex_ held
-    void push(std::unique_lock<std::mutex>& lock, uint64_t epoch, Block block, size_t track, double end, bool replayGain);
+    void push(std::unique_lock<std::mutex>& lock, uint64_t epoch, Item item);
+    bool streams(size_t track) const { return track < queue_.size() && isStream(queue_[track].path); }
     void updatePosition();
     void fail(const std::string& message);
 
     static constexpr double kBuffer = 2.0; // seconds decoded ahead
+    static constexpr double kStreamBuffer = 10.0; // the same, from a server
+    static constexpr double kFirstFill = 1.0, kRefill = 3.0; // of that, before it is heard, and after it ran out
     static constexpr size_t kSlice = 2048; // frames per device write, so commands act quickly
 
     const Open open_;
@@ -82,6 +87,7 @@ private:
     std::map<size_t, TrackInfo> infos_;
     std::deque<Item> buffer_;
     double buffered_ = 0;
+    double fill_ = 0; // seconds to gather before going on
     std::deque<Heard> heard_;
     std::optional<Jump> jump_;
     uint64_t epoch_ = 0;     // changes with every jump; older audio is discarded

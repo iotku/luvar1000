@@ -101,6 +101,7 @@ int main(int argc, char** argv) {
                 send(Msg::SettingsClosed, h.id, w.data);
                 break;
             case Msg::RaiseWindow:
+                if (!heldId) { sendError(h.id, "no settings are open"); break; }
                 send(Msg::Ok, h.id, {});
                 if (heldId) { w.u32(0); send(Msg::SettingsClosed, heldId, w.data); heldId = 0; }
                 break;

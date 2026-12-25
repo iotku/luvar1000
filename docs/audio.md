@@ -57,6 +57,8 @@ Source (FFmpeg or component) -> DSP chain -> 2 s buffer -> Output (ALSA, PipeWir
 - `tests/loopback_test.py` plays through ALSA's loopback card and compares every bit. It needs
   `sudo modprobe snd-aloop`.
 
+- `tests/radio_test.py`, part of `ctest`, plays from a small radio station of its own: songs, broken
+  connections, silence and old servers.
 - `tests/server_test.py` compares what arrives at a virtual PipeWire sink and at a JACK server
   without hardware (needs `jackd` and `jack_rec`).
 

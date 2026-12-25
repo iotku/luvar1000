@@ -87,6 +87,8 @@ bypasses the desktop volume.
 - [ ] It starts under your desktop (Wayland or X11), and text and icons look right
 - [ ] Preferences > Media Library: add your music folder; the album list fills
 - [ ] With the large library: choosing layouts in Quick setup is quick, and the album list stays filled
+- [ ] Preferences > Media Library > Exclude: `*.cue`. Albums with a cue sheet show as their audio files,
+      and clearing it brings the sheets back
 - [ ] Removing a large music folder in the preferences empties the album list as soon as you press Apply
 - [ ] The number next to "All Music" is that of your music files, `.cue` files not included
 - [ ] With the library on the NAS: the window opens at once, also right after a reboot, and stays usable
@@ -128,6 +130,14 @@ bypasses the desktop volume.
 - [ ] They are listed at once now, and tags follow within seconds; also for a folder with many albums
 - [ ] With a decoder component installed, the file dialog shows its files without "All files"
 
+## Internet radio
+
+- [ ] File > Add location... with a station you like, and with its .pls or .m3u address. The song shows
+      in the playlist and the window title, and changes about when you hear it change
+- [ ] Unplug the network for some seconds while it plays: it goes on by itself
+- [ ] Stopping, or playing something else, works at once, also while it says "Buffering"
+- [ ] The same in the Flatpak, which now has access to the network
+
 ## Components in the interface (needs Wine and `tools/build-worker.sh`)
 
 - [ ] Preferences > Components: install your own `.fb2k-component` files. Is each listed with what it offers?
@@ -138,6 +148,7 @@ bypasses the desktop volume.
       agree with `pw-top` (QUANT)?
 - [ ] With a component's window hidden behind another one, or minimized, press its button again: it
       comes to the front. The same for Preferences and for the windows of DSPs
+- [ ] Settings... on a second component opens that one's window beside the first
 - [ ] DSP Manager: add one while music plays. It is heard within a moment; `…` opens its window, and
       changes there are heard while it is open
 - [ ] After `tools/build-worker.sh`: drop-down lists in Graphic Equalizer's window show all their

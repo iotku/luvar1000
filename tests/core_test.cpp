@@ -359,6 +359,8 @@ static void playlistFiles() {
     t = readPlaylistFile(d + "/a.PLS");
     CHECK(t.size() == 2 && t[0].path == d + "/a.mp3" && t[0].values("title")[0] == "First" && t[0].length == 9 && t[1].path == d + "/b.mp3");
     CHECK_THROWS(readPlaylistFile(d + "/none.m3u"), std::runtime_error);
+    t = readWebPlaylist("#EXTM3U\n#EXTINF:-1,One\none.mp3\n/two\r\nHTTPS://c.d/x\nfile:///etc/passwd\nsmb://nas/x\n", "http://a.b/r/list.m3u?x=/y");
+    CHECK(t.size() == 3 && t[0].path == "http://a.b/r/one.mp3" && t[0].values("title")[0] == "One" && t[1].path == "http://a.b/two" && t[2].path == "HTTPS://c.d/x");
 
     std::vector<Item> items;
     const std::string paths[] = {d + "/sub/w.mp3", d + "/#odd.mp3", d + "/ends in space ", "/else/where.flac", d + "x/near.mp3"};

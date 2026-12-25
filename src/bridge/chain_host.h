@@ -19,7 +19,7 @@ public:
     void reset() override; // forgets audio the chain is holding; same thread as process
 
     Bytes configure(uint32_t stage); // blocks; run it off the audio thread
-    void raiseWindow() { if (auto w = current()) w->raiseWindow(); }
+    void raiseWindow(uint32_t stage) { if (auto w = current()) w->raiseWindow(stage); else throw WorkerGone("the component worker is restarting"); }
     void kill() { if (auto w = current()) w->kill(); } // see WorkerClient
     std::vector<Stage> stages() const;
     State state() const { return state_; }

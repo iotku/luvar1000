@@ -88,7 +88,7 @@ public:
     Bytes preset(uint32_t stage);
     void setPreset(uint32_t stage, const Bytes& preset);
     Bytes configure(uint32_t stage); // blocks until the user closes the dialog
-    void raiseWindow();              // brings the open dialog to the front, if there is one
+    void raiseWindow(uint32_t stage = 0); // brings its open dialog, or that of openSettings(), to the front; throws if there is none
 
     // Preferences of a component. Workers that already run do not see changes.
     std::vector<std::string> listSettings(const std::string& component); // the names of its pages

@@ -1,13 +1,18 @@
-#include "source.h"
+#include "stream.h"
+#include "ogg_songs.h"
+#include "core/text.h"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
+#include <libavutil/opt.h>
 }
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
+#include <sstream>
 
 namespace lv::audio {
 namespace {
@@ -34,12 +39,66 @@ template <class T> void convert(const AVFrame& f, uint32_t channels, bool planar
     }
 }
 
-class NativeSource : public Source {
+std::string option(void* of, const char* name) { // of an open connection, however deep inside
+    uint8_t* found = nullptr;
+    if (av_opt_get(of, name, AV_OPT_SEARCH_CHILDREN, &found) < 0 || !found) return "";
+    const std::string s(reinterpret_cast<char*>(found));
+    av_free(found);
+    return s;
+}
+std::string trimmed(std::string s) {
+    s.erase(0, std::min(s.size(), s.find_first_not_of(" \t\r\n")));
+    s.erase(s.find_last_not_of(" \t\r\n") + 1);
+    return s;
+}
+// Stations send whatever their software is set to, and that is UTF-8 or Latin.
+std::string readable(const std::string& s) {
+    if (core::decode(s).find(0xFFFD) == std::u32string::npos) return trimmed(s);
+    std::u32string wide;
+    for (const char c : s) wide += char32_t(uint8_t(c));
+    return trimmed(core::encode(wide));
+}
+AVDictionary* webOptions() {
+    AVDictionary* o = nullptr;
+    av_dict_set(&o, "user_agent", APP_NAME "/" APP_VERSION, 0);
+    av_dict_set(&o, "protocol_whitelist", "http,https,httpproxy,tcp,tls,crypto", 0); // what a server sends must not lead to files here
+    return o;
+}
+int asked(void* stop) { return (*static_cast<Stop*>(stop))(); }
+
+class NativeSource : public Connection {
     struct CloseInput { void operator()(AVFormatContext* p) const { avformat_close_input(&p); } };
     struct FreeCodec { void operator()(AVCodecContext* p) const { avcodec_free_context(&p); } };
     struct FreePacket { void operator()(AVPacket* p) const { av_packet_free(&p); } };
     struct FreeFrame { void operator()(AVFrame* p) const { av_frame_free(&p); } };
 
+    struct CloseWeb { void operator()(AVIOContext* p) const { avio_closep(&p); } };
+    // Between the server and FFmpeg, whose newer versions leave out the tags of all Ogg songs but the first
+    struct Tap {
+        AVIOContext* from;
+        AVIOContext* to = nullptr;
+        OggSongs reader{};
+        std::deque<Fields> songs{}; // not yet played
+        explicit Tap(AVIOContext* web) : from(web) {
+            constexpr int size = 4096;
+            auto* buffer = static_cast<unsigned char*>(av_malloc(size));
+            if (buffer) to = avio_alloc_context(buffer, size, 0, this, read, nullptr, nullptr);
+            if (!to) { av_free(buffer); throw std::bad_alloc(); }
+            to->seekable = 0;
+        }
+        Tap(const Tap&) = delete;
+        ~Tap() { av_freep(&to->buffer); avio_context_free(&to); }
+        static int read(void* self, uint8_t* out, int size) {
+            Tap& t = *static_cast<Tap*>(self);
+            const int n = avio_read_partial(t.from, out, size);
+            if (n > 0) for (auto& song : t.reader.add(out, size_t(n))) t.songs.push_back(std::move(song));
+            return n ? n : AVERROR_EOF;
+        }
+    };
+
+    Stop stop_; // before what asks it
+    std::unique_ptr<AVIOContext, CloseWeb> connection_;
+    std::unique_ptr<Tap> tap_;
     std::unique_ptr<AVFormatContext, CloseInput> file_;
     std::unique_ptr<AVCodecContext, FreeCodec> codec_;
     std::unique_ptr<AVPacket, FreePacket> packet_{av_packet_alloc()};
@@ -49,6 +108,11 @@ class NativeSource : public Source {
     std::string path_;
     int64_t target_ = -1; // sample to resume at after a seek
     bool draining_ = false;
+    const bool web_;
+    bool live_ = false;
+    int64_t last_ = AV_NOPTS_VALUE;
+    int late_ = 0; // packets since a song was read that has not begun
+    std::shared_ptr<const Fields> song_;
 
     int64_t streamStart() const { return stream_->start_time == AV_NOPTS_VALUE ? 0 : stream_->start_time; }
 
@@ -59,8 +123,53 @@ class NativeSource : public Source {
             if (name == "album_artist") name = "album artist";
             if (name == "track") name = "tracknumber";
             if (name == "disc") name = "discnumber";
+            if (web_ && (name.rfind("icy-", 0) == 0 || name == "streamtitle" || name == "streamurl")) continue;
             if (std::none_of(info_.tags.begin(), info_.tags.end(), [&](auto& t) { return t.first == name; })) info_.tags.emplace_back(name, e->value);
         }
+    }
+
+    // The station itself goes to the tags, and what it plays to song().
+    void readStation() {
+        if (!connection_) return;
+        std::istringstream lines(option(connection_.get(), "icy_metadata_headers"));
+        Fields station;
+        std::string rate;
+        for (std::string line; std::getline(lines, line);) {
+            const size_t colon = line.find(':');
+            if (colon == line.npos) continue;
+            const std::string name = lower(line.substr(0, colon)), value = readable(line.substr(colon + 1));
+            if (value.empty()) continue;
+            for (auto [theirs, ours] : {std::pair{"icy-name", "title"}, {"icy-genre", "genre"}, {"icy-description", "comment"}, {"icy-url", "www"}}) if (name == theirs) station.emplace_back(ours, value);
+            if (name == "icy-br") rate = std::to_string(core::toInteger(value));
+            live_ = true;
+        }
+        live_ = live_ && avio_size(connection_.get()) <= 0; // some send these with files, too
+        if (rate.empty() || rate == "0") rate = codec_->bit_rate > 0 ? std::to_string(codec_->bit_rate / 1000) : "";
+        if (!rate.empty()) info_.tech.emplace_back("bitrate", rate);
+        if (live_) info_.tags = station;
+    }
+    void readSong() {
+        Fields now;
+        const auto* e = av_dict_get(file_->metadata, "StreamTitle", nullptr, 0);
+        if (e) { // "Artist - Title", by custom
+            const std::string text = readable(e->value);
+            const size_t dash = text.find(" - ");
+            if (dash != text.npos && dash) now.emplace_back("artist", trimmed(text.substr(0, dash)));
+            if (const std::string title = dash != text.npos && dash ? trimmed(text.substr(dash + 3)) : text; !title.empty()) now.emplace_back("title", title);
+        }
+        if (tap_) {
+            // Read ahead of what is played. FFmpeg starts to count again with each song
+            const int64_t at = packet_->pts;
+            const bool next = !song_ || (at != AV_NOPTS_VALUE && at < last_) || ++late_ > 1000;
+            if (at != AV_NOPTS_VALUE) last_ = at;
+            if (tap_->songs.empty()) late_ = 0;
+            if (tap_->songs.empty() || !next) return;
+            for (const char* name : {"artist", "title", "album"})
+                for (auto& [theirs, value] : tap_->songs.front()) if (theirs == name && !readable(value).empty()) { now.emplace_back(name, readable(value)); break; }
+            tap_->songs.pop_front();
+            late_ = 0;
+        }
+        if (song_ ? *song_ != now : !now.empty()) song_ = std::make_shared<const Fields>(std::move(now));
     }
 
     bool nextFrame() {
@@ -68,6 +177,7 @@ class NativeSource : public Source {
             const int got = avcodec_receive_frame(codec_.get(), frame_.get());
             if (got == 0) return true;
             if (got == AVERROR_EOF) return false;
+            if (got == AVERROR_INVALIDDATA && web_) continue; // radio begins anywhere in the data
             if (got != AVERROR(EAGAIN)) check(got, "cannot decode " + path_);
             if (draining_) return false;
             av_packet_unref(packet_.get());
@@ -79,18 +189,40 @@ class NativeSource : public Source {
             }
             check(read, "cannot read " + path_);
             if (packet_->stream_index != stream_->index) continue;
+            if (tap_ && codec_->codec_id == AV_CODEC_ID_FLAC && packet_->size && packet_->data[0] != 0xFF) continue; // some versions pass on the headers of the next song
+            if (live_) readSong();
             const int sent = avcodec_send_packet(codec_.get(), packet_.get());
             if (sent != AVERROR_INVALIDDATA) check(sent, "cannot decode " + path_); // one bad packet is not the end
         }
     }
 
 public:
-    explicit NativeSource(const Track& track) : path_(track.path) {
+    NativeSource(const Track& track, Stop stop) : stop_(std::move(stop)), path_(track.path), web_(stop_ != nullptr) {
         if (track.subsong) throw Error("no such track in " + path_);
         av_log_set_level(AV_LOG_FATAL);
         AVFormatContext* raw = nullptr;
-        check(avformat_open_input(&raw, ("file:" + path_).c_str(), nullptr, nullptr), "cannot open " + path_);
+        AVDictionary* options = nullptr;
+        if (web_) {
+            const AVIOInterruptCB interrupt{asked, &stop_};
+            AVIOContext* web = nullptr;
+            options = webOptions();
+            const int connected = avio_open2(&web, path_.c_str(), AVIO_FLAG_READ, &interrupt, &options);
+            av_dict_free(&options);
+            check(connected, "cannot open " + path_);
+            connection_.reset(web);
+            options = webOptions();
+            const std::string type = lower(option(web, "mime_type"));
+            if (type.find("mpegurl") != type.npos || lower(path_.substr(0, path_.find_first_of("?#"))).ends_with(".m3u8")) connection_.reset(); // many files, which FFmpeg opens itself
+            else if ((type.find("ogg") != type.npos || type.find("opus") != type.npos) && avio_size(web) <= 0) tap_ = std::make_unique<Tap>(web);
+            if (!(raw = avformat_alloc_context())) throw std::bad_alloc();
+            raw->interrupt_callback = interrupt;
+            raw->pb = tap_ ? tap_->to : connection_.get();
+        }
+        const int opened = avformat_open_input(&raw, web_ ? path_.c_str() : ("file:" + path_).c_str(), nullptr, &options); // frees raw if it fails
+        av_dict_free(&options);
+        check(opened, "cannot open " + path_);
         file_.reset(raw);
+        if (connection_ && !option(connection_.get(), "icy_metadata_headers").empty()) raw->max_analyze_duration = AV_TIME_BASE; // a station is to start soon
         check(avformat_find_stream_info(raw, nullptr), "cannot read " + path_);
         const AVCodec* decoder = nullptr;
         const int index = av_find_best_stream(raw, AVMEDIA_TYPE_AUDIO, -1, -1, &decoder, 0);
@@ -119,10 +251,14 @@ public:
         else if (raw->duration != AV_NOPTS_VALUE) info_.length = double(raw->duration) / AV_TIME_BASE;
         addTags(raw->metadata);
         addTags(stream_->metadata);
+        if (web_) readStation();
+        if (live_) readSong();
         info_.gain.read(info_.tags);
     }
 
     const TrackInfo& info() const override { return info_; }
+    bool live() const override { return live_; }
+    std::shared_ptr<const Fields> song() const override { return song_; }
 
     bool read(Block& out) override {
         while (nextFrame()) {
@@ -171,7 +307,34 @@ public:
 
 } // namespace
 
-std::unique_ptr<Source> openNative(const Track& track) { return std::make_unique<NativeSource>(track); }
+std::unique_ptr<Source> openNative(const Track& track) {
+    if (isStream(track.path)) return openStream(track.path, track.cancelled);
+    return std::make_unique<NativeSource>(track, Stop());
+}
+std::unique_ptr<Connection> connectTo(const std::string& address, Stop stop) { return std::make_unique<NativeSource>(Track{address}, std::move(stop)); }
+
+std::string playlistAt(const std::string& address, Stop stop) {
+    struct Close { void operator()(AVIOContext* c) const { avio_closep(&c); } };
+    av_log_set_level(AV_LOG_FATAL);
+    AVIOContext* raw = nullptr;
+    AVDictionary* options = webOptions();
+    const AVIOInterruptCB interrupt{asked, &stop};
+    const int opened = avio_open2(&raw, address.c_str(), AVIO_FLAG_READ, &interrupt, &options);
+    av_dict_free(&options);
+    check(opened, "cannot open " + address);
+    const std::unique_ptr<AVIOContext, Close> web(raw);
+    const std::string type = lower(option(raw, "mime_type")), path = lower(address.substr(0, address.find_first_of("?#")));
+    const auto says = [&](const char* s) { return type.find(s) != type.npos; };
+    const auto ends = [&](const char* s) { return path.ends_with(s); };
+    if (!says("mpegurl") && !says("scpls") && !says("pls+xml") && type.rfind("text/", 0) != 0 && !ends(".m3u") && !ends(".m3u8") && !ends(".pls")) return "";
+    std::string text(1 << 20, '\0'); // no real one comes near
+    size_t size = 0;
+    for (int n; size < text.size() && (n = avio_read(raw, reinterpret_cast<unsigned char*>(text.data() + size), int(text.size() - size))) > 0;) size += size_t(n);
+    text.resize(size);
+    if (text.find("#EXT-X-") != text.npos) return ""; // pieces of one stream, which is played as a whole
+    const std::string small = lower(text);
+    return small.find("#extm3u") != small.npos || small.find("[playlist]") != small.npos || small.rfind("http", 0) == 0 || small.find("\nhttp") != small.npos ? text : "";
+}
 
 uint32_t defaultMask(uint32_t channels) {
     constexpr uint32_t masks[] = {0, 0x4, 0x3, 0x7, 0x33, 0x37, 0x3F, 0x70F, 0x63F};

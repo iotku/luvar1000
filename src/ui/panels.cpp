@@ -200,6 +200,7 @@ PropertiesPanel::PropertiesPanel(Controller* controller, QWidget* parent) : QTab
     setShowGrid(false);
     setWordWrap(false);
     connect(c_, &Controller::trackChanged, this, &PropertiesPanel::reload);
+    connect(c_, &Controller::songChanged, this, &PropertiesPanel::reload);
     connect(c_, &Controller::selectionChanged, this, &PropertiesPanel::reload);
     connect(c_, &Controller::styleChanged, this, &PropertiesPanel::reload);
     connect(c_, &Controller::listsChanged, this, &PropertiesPanel::reload); // tags may have been edited

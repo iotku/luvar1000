@@ -9,6 +9,7 @@ command: luvar1000
 
 finish-args:
   - --share=ipc
+  - --share=network # radio stations
   - --socket=wayland
   - --socket=x11 # also under Wayland: the windows of components need it
   - --device=dri

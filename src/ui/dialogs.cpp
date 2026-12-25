@@ -453,6 +453,22 @@ QWidget* PreferencesDialog::libraryPage() {
     layout->addLayout(row);
     auto* note = new QLabel(QString("%1 files").arg(library::countFiles(*c_->library().tracks())));
     layout->addWidget(note);
+    const auto types = [&](const QString& label, const char* name, const QString& tip) {
+        auto* edit = new QLineEdit(c_->settings().value(QString("library/") + name).toString());
+        edit->setObjectName(name);
+        edit->setPlaceholderText(name == std::string("restrict") ? "*" : "such as *.cue;*.ogg");
+        edit->setToolTip(tip);
+        auto* line = new QHBoxLayout;
+        auto* text = new QLabel(label);
+        text->setMinimumWidth(fontMetrics().horizontalAdvance("Restrict to:  "));
+        line->addWidget(text);
+        line->addWidget(edit);
+        layout->addLayout(line);
+        return edit;
+    };
+    layout->addWidget(new QLabel("File types"));
+    auto* restrict = types("Restrict to:", "restrict", "Only these files are in the library. Several patterns are separated by ;");
+    auto* exclude = types("Exclude:", "exclude", "These files are not in the library. Several patterns are separated by ;");
     auto* automatic = new QCheckBox("Autoscan library for changes");
     automatic->setObjectName("automatic");
     automatic->setChecked(c_->automatic());
@@ -479,7 +495,7 @@ QWidget* PreferencesDialog::libraryPage() {
         note->setText(done && !total ? QString("Looking for files, %1 so far").arg(done) : total ? QString("Reading %1 of %2 files").arg(done).arg(total) : QString("%1 files").arg(library::countFiles(*c_->library().tracks())));
     });
     connect(c_, &Controller::libraryChanged, note, [this, note] { note->setText(QString("%1 files").arg(library::countFiles(*c_->library().tracks()))); });
-    apply_.push_back([this, list, automatic] {
+    apply_.push_back([this, list, automatic, restrict, exclude] {
         std::vector<std::string> now;
         for (int i = 0; i < list->count(); ++i) now.push_back(std8(list->item(i)->text()));
         const auto before = c_->library().folders();
@@ -497,6 +513,8 @@ QWidget* PreferencesDialog::libraryPage() {
             for (auto& f : c_->library().folders()) list->addItem(qt(f));
             c_->showFolders();
         }
+        const auto changedTypes = [&](QLineEdit* e) { return e->text() != c_->settings().value("library/" + e->objectName()).toString(); };
+        if (changedTypes(restrict) || changedTypes(exclude)) c_->setFileTypes(restrict->text(), exclude->text());
         if (wasAutomatic != c_->automatic()) { c_->watchFolders(); if (c_->automatic()) return c_->rescan(); }
         if (changed) { c_->watchFolders(); c_->rescan({false, fresh, {}}); }
     });

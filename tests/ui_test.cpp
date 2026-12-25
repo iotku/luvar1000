@@ -40,8 +40,12 @@
 #include <QStyleFactory>
 #include <QTemporaryDir>
 
+#include <arpa/inet.h>
 #include <cmath>
 #include <filesystem>
+#include <sys/socket.h>
+#include <thread>
+#include <unistd.h>
 #include <malloc.h>
 #include <thread>
 #include <fstream>
@@ -224,6 +228,16 @@ static void counts() {
     // The same when the folder is added itself, whether the library knows it or not
     c->addFiles({qt(path("music"))}, c->active(), 0);
     CHECK(until([&] { return count(*c) == 3 && !c->unread(); }));
+    for (const bool out : {true, false}) { // without the sheet, its audio file is there as one track. The sheet still protects it
+        PreferencesDialog p(c.get(), &w);
+        p.setAttribute(Qt::WA_DeleteOnClose, false);
+        p.findChild<QLineEdit*>("exclude")->setText(out ? "*.CUE" : "");
+        p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+        CHECK(until([&] { return !c->scanning() && c->library().tracks()->size() == (out ? 2 : 3); }));
+        CHECK(c->library().sheets()->size() == 1);
+        for (auto& t : *c->library().tracks()) if (out) CHECK(t.sheet.empty());
+        p.reject();
+    }
     { // in the preferences, where they are gone from the list as soon as that is applied
         PreferencesDialog p(c.get(), &w);
         p.setAttribute(Qt::WA_DeleteOnClose, false);
@@ -240,6 +254,92 @@ static void counts() {
     CHECK(until([&] { return count(*c) == 6 && !c->unread(); }));
     c->addFiles({qt(path("music/disc/disc.wav"))}, c->active(), 0); // asked for by itself
     CHECK(until([&] { return count(*c) == 7 && !c->unread(); }));
+}
+
+// A station that sends a tone and, every tenth of a second, the name of a song
+class Radio {
+    int listen_ = socket(AF_INET, SOCK_STREAM, 0);
+    std::atomic<bool> quit_{false};
+    std::thread thread_;
+
+    void answer(int s) {
+        char request[2048] = {};
+        if (recv(s, request, sizeof request - 1, 0) <= 0) return;
+        const std::string what = request;
+        const auto say = [&](const std::string& bytes) { return ::send(s, bytes.data(), bytes.size(), MSG_NOSIGNAL) == ssize_t(bytes.size()); };
+        if (what.rfind("GET /list", 0) == 0) {
+            say("HTTP/1.0 200 OK\r\nContent-Type: audio/x-scpls\r\n\r\n[playlist]\nFile1=live\nFile2=file:///etc/passwd\nFile3=http://127.0.0.1:1/x\nTitle3=Far away\n");
+            return;
+        }
+        if (what.rfind("GET /live", 0) != 0) { say("HTTP/1.0 404 Not Found\r\n\r\n"); return; }
+        // 44.1 kHz, 16-bit, stereo, without an end
+        const std::string tone = std::string("RIFF\xFF\xFF\xFF\xFFWAVEfmt \x10\0\0\0\1\0\2\0\x44\xAC\0\0\x10\xB1\2\0\4\0\x10\0data\xFF\xFF\xFF\xFF", 44) + std::string(20 * 176400, 1);
+        say("HTTP/1.0 200 OK\r\nContent-Type: audio/wav\r\nicy-name: Test Radio\r\nicy-br: 1411\r\nicy-metaint: 17640\r\n\r\n");
+        const auto begun = std::chrono::steady_clock::now();
+        for (size_t n = 0; !quit_ && (n + 1) * 17640 < tone.size(); ++n) {
+            std::string song = n < 30 ? "StreamTitle='Band - First';" : n < 60 ? "StreamTitle='';" : "StreamTitle='Second';";
+            song.resize((song.size() + 15) / 16 * 16);
+            if (!say(tone.substr(n * 17640, 17640) + char(song.size() / 16) + song)) return;
+            while (!quit_ && n > 40 && std::chrono::steady_clock::now() - begun < std::chrono::milliseconds((n - 40) * 90)) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        while (!quit_) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+
+public:
+    QString address;
+    Radio() {
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t size = sizeof a;
+        CHECK(bind(listen_, reinterpret_cast<sockaddr*>(&a), size) == 0 && listen(listen_, 16) == 0 && getsockname(listen_, reinterpret_cast<sockaddr*>(&a), &size) == 0);
+        address = QString("http://127.0.0.1:%1/").arg(ntohs(a.sin_port));
+        thread_ = std::thread([this] {
+            std::vector<std::thread> each;
+            for (int s; (s = accept(listen_, nullptr, nullptr)) >= 0;) each.emplace_back([this, s] { answer(s); shutdown(s, SHUT_RDWR); close(s); });
+            for (auto& t : each) t.join();
+        });
+    }
+    ~Radio() { quit_ = true; shutdown(listen_, SHUT_RDWR); thread_.join(); close(listen_); }
+};
+
+static void radio() {
+    Radio station;
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    CHECK(action(w, "File", "Add location...")->shortcut() == QKeySequence("Ctrl+U"));
+    c->addFiles({station.address + "list.pls"}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 2 && !c->unread(); }));
+    const auto item = [&](size_t i) { return c->lists().find(c->active())->items[i].track; };
+    CHECK(item(0)->path == std8(station.address + "live") && item(0)->values("title") == std::vector<std::string>{"Test Radio"} && *item(0)->information("bitrate") == "1411");
+    CHECK(item(1)->values("title")[0] == "Far away" && c->messages().isEmpty()); // it was not asked, as its name is known
+
+    auto* table = w.findChild<TrackView*>()->model();
+    const auto cell = [&](int column) { return table->index(0, column).data().toString(); };
+    int songs = 0;
+    QObject::connect(c.get(), &Controller::songChanged, [&] { ++songs; });
+    c->playItem(c->active(), 0);
+    CHECK(until([&] { return w.windowTitle().startsWith("Band - [Test Radio] First"); }));
+    CHECK(cell(1) == "Band - [Test Radio]" && cell(3) == "First");
+    CHECK(c->status().position < 2.7); // the next song has arrived, but is not heard yet
+    CHECK(until([&] { return cell(3) == "Test Radio" && cell(1).isEmpty(); }) && c->status().position > 2.5);
+    CHECK(until([&] { return cell(3) == "Second" && cell(1) == "[Test Radio]"; }) && c->status().position > 5);
+    CHECK(songs == 3 && item(0)->values("title")[0] == "Test Radio"); // the playlist keeps the station
+    const double at = c->status().position;
+    c->seek(1);
+    CHECK(until([&] { return c->status().position > at + 0.3; })); // which a station cannot
+    QMenu menu;
+    auto* view = w.findChild<TrackView*>();
+    view->selectAll();
+    view->addTrackActions(&menu);
+    for (auto* a : menu.actions()) if (QStringList{"Convert", "File operations", "Open containing folder"}.contains(a->text())) CHECK(!a->isEnabled());
+    action(w, "Edit", "Remove dead items")->trigger();
+    CHECK(count(*c) == 2);
+    c->stop();
+    CHECK(cell(3) == "Test Radio" && c->messages().isEmpty());
+    c->addFiles({station.address + "nothing"}, c->active(), 0);
+    CHECK(until([&] { return c->messages().size() == 1; }) && c->messages()[0].contains("404"));
 }
 
 // The playback buttons are the last to go when the window gets narrow
@@ -731,10 +831,24 @@ static void componentPages() {
         settings->click();
         QElapsedTimer waited;
         waited.start();
-        CHECK(until([&] { return waited.elapsed() > 500; }) && c->settingsOpen());
+        CHECK(until([&] { return waited.elapsed() > 500; }) && c->openSettings() == 1);
         settings->click();
-        CHECK(until([&] { return !c->settingsOpen(); }) && c->messages().size() == 1);
+        CHECK(until([&] { return !c->openSettings(); }) && c->messages().size() == 1);
+        // Each component has its own
+        QFile::copy(f.fileName(), qt(path("foo_other.dll")));
+        c->installComponents({qt(path("foo_other.dll"))});
+        CHECK(until([&] { return !c->examining() && c->offers().size() == 2; }));
+        for (int i = 0; i < 2; ++i) { list->setCurrentItem(list->topLevelItem(i)); settings->click(); }
+        waited.restart();
+        CHECK(until([&] { return waited.elapsed() > 500; }) && c->openSettings() == 2);
+        settings->click();
+        CHECK(until([&] { return c->openSettings() == 1; }));
+        list->setCurrentItem(list->topLevelItem(0));
+        settings->click();
+        CHECK(until([&] { return !c->openSettings(); }) && c->messages().size() == 1);
         unsetenv("LUVAR_FAKE_HOLD");
+        c->removeComponent("foo_other");
+        CHECK(until([&] { return !c->examining() && c->offers().size() == 1; }));
         CHECK(c->state() == State::Playing && c->track()->subsong == 1);
         c->playItem(c->active(), 2);
         CHECK(until([&] { return level(*c) == 0.25 * 32768 && c->track()->subsong == 2; }));
@@ -1124,6 +1238,7 @@ int main(int argc, char** argv) {
     if (t == "unread") unread();
     else if (t == "menus") menus(argv[2]);
     else if (t == "arrows") arrows();
+    else if (t == "radio") radio();
     else if (t == "playlists") playlists();
     else if (t == "playback") playback();
     else if (t == "output_failure") outputFailure();
@@ -1197,7 +1312,7 @@ int main(int argc, char** argv) {
         p.setAttribute(Qt::WA_DeleteOnClose, false);
         p.show();
         CHECK(p.grab().save(QString(argv[2]) + "/preferences.png"));
-        for (auto* name : {"Components", "DSP Manager", "Keyboard Shortcuts"}) {
+        for (auto* name : {"Components", "DSP Manager", "Keyboard Shortcuts", "Media Library"}) {
             p.showPage(name);
             CHECK(p.grab().save(QString(argv[2]) + "/" + QString(name).section(' ', 0, 0).toLower() + ".png"));
         }

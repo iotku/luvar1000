@@ -181,6 +181,42 @@ Library::Library(const std::string& path, bool load)
 }
 Library::~Library() { sqlite3_close(db_); }
 
+// Whether a name fits a pattern with * and ?. Both in lower case.
+static bool fits(std::string_view name, std::string_view pattern) {
+    size_t n = 0, p = 0, star = pattern.npos, from = 0;
+    while (n < name.size()) {
+        if (p < pattern.size() && pattern[p] == '*') { star = p++; from = n; }
+        else if (p < pattern.size() && (pattern[p] == '?' || pattern[p] == name[n])) { ++p; ++n; }
+        else if (star != pattern.npos) { p = star + 1; n = ++from; }
+        else return false;
+    }
+    while (p < pattern.size() && pattern[p] == '*') ++p;
+    return p == pattern.size();
+}
+bool Library::Types::allow(const std::string& path) const {
+    if (restrict.empty() && exclude.empty()) return true;
+    const std::string name = core::lower(path.substr(path.rfind('/') + 1));
+    const auto any = [&](auto& patterns) { return std::any_of(patterns.begin(), patterns.end(), [&](auto& p) { return fits(name, p); }); };
+    return (restrict.empty() || any(restrict)) && !any(exclude);
+}
+void Library::setTypes(const std::string& restrict, const std::string& exclude) {
+    const auto patterns = [](const std::string& text) {
+        std::vector<std::string> out;
+        std::istringstream in(core::lower(text));
+        for (std::string p; std::getline(in, p, ';');) {
+            p.erase(0, std::min(p.size(), p.find_first_not_of(" \t")));
+            p.erase(p.find_last_not_of(" \t") + 1);
+            if (p.empty()) continue;
+            if (p.find_first_of("*?") == p.npos) p = p.find('.') == p.npos ? "*." + p : p[0] == '.' ? "*" + p : p; // cue, .cue
+            out.push_back(p);
+        }
+        return out;
+    };
+    Types t{patterns(restrict), patterns(exclude)};
+    std::lock_guard lock(mutex_);
+    types_ = std::move(t);
+}
+
 void Library::load() { std::lock_guard lock(database_); read(); }
 
 void Library::read() {
@@ -189,10 +225,17 @@ void Library::read() {
     core::Packer packer;
     Statement s(db_, "SELECT path, subsong, start, finish, length, size, modified, added, tags, info, audio, audio_size, audio_modified FROM tracks ORDER BY path, number");
     const auto roots = folders();
+    const Types wanted = types();
+    auto sheets = std::make_shared<Sheets>();
     bool hidden = false;
     while (s.step()) {
         const std::string file = s.text(0);
         if (std::none_of(roots.begin(), roots.end(), [&](auto& f) { return inside(file, f); })) { hidden = true; continue; }
+        if (!wanted.allow(file)) { // which audio files a sheet names matters all the same, to those who move them
+            if (const std::string audio = s.text(10); !audio.empty()) sheets->emplace(audio, file);
+            else hidden = true;
+            continue;
+        }
         Track t;
         t.path = packer.path(file);
         t.subsong = uint32_t(s.integer(1));
@@ -215,7 +258,6 @@ void Library::read() {
     std::vector<const Track*> each;
     for (auto& t : *all) each.push_back(&t);
     const auto doubles = findDoubles(each);
-    auto sheets = std::make_shared<Sheets>();
     for (auto* t : each) if (!t->sheet.empty()) sheets->emplace(t->path, t->sheet);
     size_t kept = 0;
     for (size_t i = 0; i < all->size(); ++i) if (!doubles[i]) { if (kept != i) (*all)[kept] = std::move((*all)[i]); ++kept; }
@@ -323,6 +365,8 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
     result.errors = std::move(walk.errors);
     const auto unreadable = walk.doubtful(); // folders whose tracks must stay
     std::map<std::string, Stamp>& found = walk.files;
+    const Types types = this->types();
+    const auto wanted = [&](const std::string& path) { return types.allow(path) || isSheet(path); }; // sheets are only hidden, see read()
     std::set<std::string> missing; // of the single files
     if (!options.all)
         for (auto& path : options.files) {
@@ -331,6 +375,8 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
             if (stat(path.c_str(), &s) == 0) found[path] = {int64_t(s.st_mtime), int64_t(s.st_size), 0};
             else if (errno == ENOENT) missing.insert(path);
         }
+
+    std::erase_if(found, [&](auto& f) { return !wanted(f.first); });
 
     struct Known { Stamp stamp; int64_t added; };
     std::map<std::string, Known> known;
@@ -346,7 +392,7 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
     // Gone: what was looked for in vain, and what is in no folder of the library any more
     const auto isGone = [&](const std::string& path) {
         if (found.count(path)) return false;
-        return missing.count(path) || !within(path, roots) || (within(path, looked) && !within(path, unreadable));
+        return missing.count(path) || !wanted(path) || !within(path, roots) || (within(path, looked) && !within(path, unreadable));
     };
     std::vector<std::string> gone;
     for (auto& [path, k] : known) if (isGone(path)) gone.push_back(path);
@@ -399,7 +445,7 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
             Read& r = reads[at];
             if (ready[at] != Done || (stopped() && !r.error.empty())) continue;
             const auto k = known.find(path);
-            if (!r.error.empty()) result.errors.push_back(r.error.find(path) == r.error.npos ? path + ": " + r.error : r.error);
+            if (!r.error.empty() && types.allow(path)) result.errors.push_back(r.error.find(path) == r.error.npos ? path + ": " + r.error : r.error);
             if (!r.readable) continue; // the connection was lost, say: what is known stays, and the next scan tries again
             remove(path);
             if (!r.error.empty()) {

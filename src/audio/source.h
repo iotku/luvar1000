@@ -3,6 +3,7 @@
 #include "bridge/worker_client.h"
 #include "replaygain.h"
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -47,6 +48,7 @@ public:
     virtual ~Source() = default;
     virtual const TrackInfo& info() const = 0;
     virtual bool read(Block& out) = 0;       // false at the end; blocks are never empty
+    virtual std::shared_ptr<const Fields> song() const { return nullptr; } // what a radio station plays now, if it says so
     virtual void seek(double seconds) = 0;   // native files: exact to the sample; works after the end too
 };
 
@@ -55,11 +57,16 @@ struct Track {
     uint32_t subsong = 0;
     double start = 0, end = 0; // part of the file, in seconds; end 0 means all of the rest
     Fields tags{};             // replace the file's own
+    std::function<bool()> cancelled{}; // asked while waiting for a server
 };
 
 uint32_t defaultMask(uint32_t channels);
 
 std::unique_ptr<Source> openNative(const Track& track); // FFmpeg
+
+bool isStream(const std::string& path); // an address on the web, not a file
+// The text of the playlist at an address; empty if that is something else, such as audio. Throws Error.
+std::string fetchPlaylist(const std::string& address, std::function<bool()> cancelled = {});
 
 // Decoder components, tried in order for the file types they claim. Thread-safe.
 class ComponentDecoders {
