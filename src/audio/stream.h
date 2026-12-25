@@ -13,6 +13,7 @@ public:
 std::unique_ptr<Connection> connectTo(const Track& track, Stop stop); // one attempt
 Network networkNow(); // as set
 std::string playlistAt(const std::string& address, Stop stop);
+std::string textAt(const std::string& address, Stop stop);
 
 // Reconnects by itself. Gives up when cancelled says so.
 std::unique_ptr<Source> openStream(const Track& track);

@@ -373,16 +373,32 @@ std::unique_ptr<Source> openNative(const Track& track) {
 }
 std::unique_ptr<Connection> connectTo(const Track& track, Stop stop) { return std::make_unique<NativeSource>(track, std::move(stop)); }
 
-std::string playlistAt(const std::string& address, Stop stop) {
-    struct Close { void operator()(AVIOContext* c) const { avio_closep(&c); } };
+struct CloseText { void operator()(AVIOContext* c) const { avio_closep(&c); } };
+static std::unique_ptr<AVIOContext, CloseText> openText(const std::string& address, const AVIOInterruptCB& interrupt) {
     av_log_set_level(AV_LOG_FATAL);
     AVIOContext* raw = nullptr;
     AVDictionary* options = webOptions();
-    const AVIOInterruptCB interrupt{asked, &stop};
     const int opened = avio_open2(&raw, address.c_str(), AVIO_FLAG_READ, &interrupt, &options);
     av_dict_free(&options);
     checkConnected(opened, address, interrupt);
-    const std::unique_ptr<AVIOContext, Close> web(raw);
+    return std::unique_ptr<AVIOContext, CloseText>(raw);
+}
+
+std::string textAt(const std::string& address, Stop stop) {
+    const auto web = openText(address, {asked, &stop});
+    std::string text;
+    char part[1 << 14];
+    int n;
+    while ((n = avio_read(web.get(), reinterpret_cast<unsigned char*>(part), sizeof part)) > 0)
+        if (text.append(part, size_t(n)).size() > 16 << 20) throw Error("too much at " + address);
+    // FFmpeg also calls it an error if a server that did not say how much there is just ends
+    if (n < 0 && n != AVERROR_EOF && (text.empty() || avio_size(web.get()) >= 0 || stop())) check(n, "cannot read " + address);
+    return text;
+}
+
+std::string playlistAt(const std::string& address, Stop stop) {
+    const auto web = openText(address, {asked, &stop});
+    AVIOContext* raw = web.get();
     const std::string type = lower(option(raw, "mime_type")), path = lower(address.substr(0, address.find_first_of("?#")));
     const auto says = [&](const char* s) { return type.find(s) != type.npos; };
     const auto ends = [&](const char* s) { return path.ends_with(s); };

@@ -19,6 +19,7 @@
 #include "ui/playlist_view.h"
 #include "ui/shortcuts.h"
 #include "ui/on_top.h"
+#include "ui/radio_window.h"
 #include "ui/spectrum.h"
 #include "ui/visualisation.h"
 
@@ -324,6 +325,8 @@ class Radio {
     int listen_ = socket(AF_INET, SOCK_STREAM, 0);
     std::atomic<bool> quit_{false};
     std::thread thread_;
+    std::mutex mutex_;
+    QStringList asked_;
 
     void answer(int s) {
         char request[2048] = {};
@@ -332,6 +335,17 @@ class Radio {
         const auto say = [&](const std::string& bytes) { return ::send(s, bytes.data(), bytes.size(), MSG_NOSIGNAL) == ssize_t(bytes.size()); };
         if (what.rfind("GET /list", 0) == 0) {
             say("HTTP/1.0 200 OK\r\nContent-Type: audio/x-scpls\r\n\r\n[playlist]\nFile1=live\nFile2=file:///etc/passwd\nFile3=http://127.0.0.1:1/x\nTitle3=Far away\n");
+            return;
+        }
+        if (what.rfind("GET /json/", 0) == 0) {
+            { std::lock_guard lock(mutex_); asked_.append(QString::fromStdString(what.substr(4, what.find(' ', 4) - 4))); }
+            std::string list = "[";
+            const auto station = [&](const std::string& name, const std::string& url, int bitrate, int clicks) {
+                list += (list.size() > 1 ? "," : "") + std::string("{\"stationuuid\":\"id-") + name + "\",\"name\":\" " + name + "\\n\",\"url\":\"" + url + "\",\"url_resolved\":\"" + std8(address) + "live\",\"homepage\":\"javascript:x\",\"tags\":\"jazz,<b>soul</b>\",\"country\":\"Norway\",\"codec\":\"MP3\",\"bitrate\":" + std::to_string(bitrate) + ",\"clickcount\":" + std::to_string(clicks) + "}";
+            };
+            if (what.find("name=nobody") == what.npos) { station("B", std8(address) + "live", 64, 900); station("A", std8(address) + "list.m3u", 320, 80); station("Bad", "file:///etc/passwd", 1, 7); }
+            if (what.find("name=broken") != what.npos) list = "oops";
+            say("HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n" + (what.find("name=broken") != what.npos ? list : list + "]"));
             return;
         }
         if (what.rfind("GET /live", 0) != 0) { say("HTTP/1.0 404 Not Found\r\n\r\n"); return; }
@@ -350,6 +364,7 @@ class Radio {
 
 public:
     QString address;
+    QStringList asked() { std::lock_guard lock(mutex_); return asked_; } // of the list of stations
     Radio() {
         sockaddr_in a{};
         a.sin_family = AF_INET;
@@ -598,6 +613,73 @@ static void radio() {
     CHECK(cell(3) == "Test Radio" && c->messages().isEmpty());
     c->addFiles({station.address + "nothing"}, c->active(), 0);
     CHECK(until([&] { return c->messages().size() == 1; }) && c->messages()[0].contains("404"));
+}
+
+static void stations() {
+    Radio server;
+    CHECK(stationQuery("tag", "r&b soul").contains("tag=r%26b%20soul") && !stationQuery("tag", "").contains("tag"));
+    CHECK_THROWS(readStations("{}"), std::runtime_error);
+    auto c = open();
+    c->settings().setValue("radio/server", server.address.chopped(1));
+    MainWindow w(c.get());
+    w.show();
+    const uint64_t mine = c->active();
+    auto* entry = action(w, "View", "Internet radio");
+    entry->trigger();
+    entry->trigger();
+    CHECK(w.findChildren<RadioWindow*>().size() == 1);
+    QPointer<RadioWindow> r = w.findChild<RadioWindow*>();
+    auto *found = r->findChild<QTreeWidget*>("found"), *known = r->findChild<QTreeWidget*>("known");
+    auto* words = r->findChild<QLineEdit*>("words");
+    const auto note = [&] { return r->findChild<QLabel*>("note")->text(); };
+    const auto button = [&](const char* text) -> QPushButton* { for (auto* b : r->findChildren<QPushButton*>()) if (b->text() == text) return b; return nullptr; };
+    CHECK(until([&] { return found->topLevelItemCount() == 2; }) && note() == "The 2 most popular stations" && !button("Play")->isEnabled());
+    CHECK(found->topLevelItem(0)->text(0) == "B" && found->topLevelItem(0)->text(1) == "jazz, <b>soul</b>" && found->topLevelItem(1)->text(5) == "320 kbps");
+    found->sortItems(5, Qt::AscendingOrder);
+    CHECK(found->topLevelItem(0)->text(0) == "B");
+    found->sortItems(0, Qt::AscendingOrder);
+    CHECK(found->topLevelItem(0)->text(0) == "A");
+    r->findChild<QComboBox*>("field")->setCurrentIndex(0);
+    words->setText("nobody");
+    emit words->returnPressed();
+    CHECK(until([&] { return note() == "Nothing found"; }) && server.asked().last().contains("name=nobody"));
+    words->setText("broken");
+    emit words->returnPressed();
+    CHECK(until([&] { return note().contains("cannot be reached"); }));
+    words->setText("jazz");
+    emit words->returnPressed();
+    CHECK(until([&] { return note() == "2 stations"; }));
+
+    // Playing uses a playlist of its own, where nothing is twice, and tells the list
+    for (int i = 0; i < 2; ++i) {
+        found->setCurrentItem(found->topLevelItem(1));
+        button("Play")->click();
+        CHECK(until([&] { return c->state() == State::Playing && c->status().position > 0.1; }));
+    }
+    const auto* list = c->lists().find(c->active());
+    CHECK(list->name == "Internet radio" && c->active() != mine && list->items.size() == 1 && list->items[0].track->values("title")[0] == "B" && c->lists().find(mine)->items.empty());
+    CHECK(until([&] { return server.asked().filter("/json/url/id-B").size() == 2; }));
+    CHECK(until([&] { return w.windowTitle().contains("[B]"); })); // the name from the list, above the song
+    c->stop();
+    c->setActive(mine);
+    found->setCurrentItem(found->topLevelItem(0));
+    button("Add to playlist")->click();
+    CHECK(count(*c) == 1 && c->lists().find(mine)->items[0].track->path.str() == std8(server.address + "live")); // not the playlist that it has as its address
+    CHECK(c->state() == State::Stopped && known->topLevelItemCount() == 1); // both have the same address here
+    r->close();
+    CHECK(until([&] { return !r; }));
+    entry->trigger();
+    r = w.findChild<RadioWindow*>();
+    known = r->findChild<QTreeWidget*>("known");
+    CHECK(known->topLevelItemCount() == 1 && known->topLevelItem(0)->text(0) == "A");
+    r->findChild<QTabWidget*>()->setCurrentIndex(1);
+    known->setCurrentItem(known->topLevelItem(0));
+    button("Remove")->click();
+    CHECK(known->topLevelItemCount() == 0);
+    c->settings().setValue("radio/server", "http://127.0.0.1:1");
+    r->findChild<QTabWidget*>()->setCurrentIndex(0);
+    emit r->findChild<QLineEdit*>("words")->returnPressed();
+    CHECK(until([&] { return note().contains("cannot be reached"); }) && !c->console().filter("Internet radio: ").isEmpty());
 }
 
 // The playback buttons are the last to go when the window gets narrow
@@ -2943,6 +3025,18 @@ int main(int argc, char** argv) {
     else if (t == "menus") menus(argv[2]);
     else if (t == "arrows") arrows();
     else if (t == "radio") radio();
+    else if (t == "stations") stations();
+    else if (t == "stations_picture") { // of the real list: ui-test stations_picture OUT
+        auto c = open();
+        RadioWindow r(c.get());
+        r.setAttribute(Qt::WA_DeleteOnClose, false);
+        r.QDialog::show();
+        r.findChild<QLineEdit*>("words")->setText("jazz");
+        emit r.findChild<QLineEdit*>("words")->returnPressed();
+        until([&] { return r.findChild<QTreeWidget*>("found")->topLevelItemCount() > 0; }, 30000);
+        CHECK(r.grab().save(argv[2]));
+        std::puts(qPrintable(c->console().join("\n")));
+    }
     else if (t == "playlists") playlists();
     else if (t == "opening") opening();
     else if (t == "filtering") filtering();

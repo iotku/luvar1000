@@ -85,6 +85,7 @@ Controller::~Controller() {
     componentPool_.waitForDone();
     pool_.waitForDone();
     readPool_.waitForDone();
+    webPool_.waitForDone();
     save();
 }
 
@@ -740,6 +741,21 @@ std::function<std::unique_ptr<audio::Source>(const audio::Track&)> Controller::o
 void Controller::applyDop() {
     const bool now = settings_->value("dop", false).toBool();
     if (dop_.exchange(now) != now) { log(now ? "DSD is sent as DoP" : "DSD is sent as PCM"); restartOutput(); }
+}
+
+void Controller::fetch(const QStringList& servers, const QString& what, std::shared_ptr<std::atomic<bool>> stop, std::function<void(const QByteArray&, const QString&)> then) {
+    webPool_.start([=, this] {
+        QByteArray text;
+        QString problem;
+        for (auto& s : servers) {
+            problem.clear();
+            try { text = QByteArray::fromStdString(audio::fetchText(std8(s + what), [this, stop] { return quit_ || *stop; })); }
+            catch (const std::exception& e) { problem = qt(e.what()); }
+            if (quit_ || *stop) return;
+            if (problem.isEmpty()) break;
+        }
+        QMetaObject::invokeMethod(this, [=] { then(text, problem); });
+    });
 }
 
 void Controller::applyNetwork() {

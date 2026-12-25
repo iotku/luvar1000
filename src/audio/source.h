@@ -80,6 +80,7 @@ bool isStream(const std::string& path);  // an address on the web, not a file
 bool isAddress(const std::string& path); // that, or one that only a component understands
 // The text of the playlist at an address; empty if that is something else, such as audio. Throws Error.
 std::string fetchPlaylist(const std::string& address, std::function<bool()> cancelled = {});
+std::string fetchText(const std::string& address, std::function<bool()> cancelled = {}); // whatever is there, up to 16 MB. Throws Error
 
 // Decoder components, tried in order for the file types they claim. Thread-safe.
 class ComponentDecoders {

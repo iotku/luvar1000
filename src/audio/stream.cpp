@@ -144,5 +144,8 @@ bool isAddress(const std::string& path) {
 std::string fetchPlaylist(const std::string& address, std::function<bool()> cancelled) {
     return apart<std::string>([address](const LimitsRef& limits) { return playlistAt(address, [limits] { return limits->over(); }); }, cancelled);
 }
+std::string fetchText(const std::string& address, std::function<bool()> cancelled) {
+    return apart<std::string>([address](const LimitsRef& limits) { return textAt(address, [limits] { return limits->over(); }); }, cancelled);
+}
 
 } // namespace lv::audio

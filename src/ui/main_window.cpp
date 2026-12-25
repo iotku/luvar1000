@@ -9,6 +9,7 @@
 #include "playlist_view.h"
 #include "shortcuts.h"
 #include "on_top.h"
+#include "radio_window.h"
 #include "spectrum.h"
 #include "tray.h"
 
@@ -357,6 +358,11 @@ void MainWindow::makeMenus() {
             l->addWidget(Visualisation::make(kind.id, c_));
             d->show();
         });
+
+    add(view, "&Internet radio", "", [this] {
+        if (auto* open = findChild<RadioWindow*>()) { open->raise(); open->activateWindow(); }
+        else (new RadioWindow(c_, this))->QDialog::show();
+    });
 
     QMenu* playback = menus_->addMenu("&Playback");
     add(playback, "&Stop", "", [this] { c_->stop(); });

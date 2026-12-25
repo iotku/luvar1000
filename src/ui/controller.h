@@ -120,6 +120,8 @@ public:
     const QStringList& messages() const { return messages_; } // problems, which are also shown in the status bar
     const QStringList& console() const { return console_; }   // these, and what goes on
     void log(const QString& text); // only for the console
+    // What is behind an address on the first server that answers, from another thread; then in this one, unless this ends before
+    void fetch(const QStringList& servers, const QString& what, std::shared_ptr<std::atomic<bool>> stop, std::function<void(const QByteArray& text, const QString& problem)> then);
 
 public slots:
     void play(); // resumes, or starts from the cursor
@@ -289,6 +291,7 @@ private:
     QThreadPool pool_, componentPool_; // what waits for Wine has its own
     QThreadPool windowPool_;           // and each window that is open
     QThreadPool tellPool_;             // one at a time, so in order
+    QThreadPool webPool_;              // for fetch()
     QThreadPool readPool_;             // and what waits for disks and networks
     QTimer fill_;
     QTimer tick_, save_;
