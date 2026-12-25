@@ -88,13 +88,13 @@ if(AUDIO)
 
   option(UI "Build the graphical interface (needs Qt 6.4)" ON)
   if(UI)
-    find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets)
+    find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets DBus)
     add_library(ui STATIC src/ui/controller.cpp src/ui/component_windows.cpp src/ui/component_view.cpp src/ui/playlist_view.cpp src/ui/dialogs.cpp src/ui/album_list.cpp
                           src/ui/panels.cpp src/ui/covers.cpp src/ui/spectrum.cpp src/ui/visualisation.cpp src/ui/component_pages.cpp
                           src/ui/file_dialogs.cpp src/ui/menus.cpp src/ui/shortcuts.cpp src/ui/layout.cpp src/ui/main_window.cpp
-                          src/ui/places.cpp)
+                          src/ui/places.cpp src/ui/mpris.cpp)
     set_target_properties(ui PROPERTIES AUTOMOC ON)
-    target_link_libraries(ui PUBLIC convert components Qt6::Widgets PRIVATE PkgConfig::DBUS)
+    target_link_libraries(ui PUBLIC convert components Qt6::Widgets Qt6::DBus PRIVATE PkgConfig::DBUS)
     target_compile_definitions(ui PRIVATE APP_VERSION="${PROJECT_VERSION}")
     add_executable(player-ui src/ui/main.cpp)
     set_target_properties(player-ui PROPERTIES OUTPUT_NAME "${APP_NAME}")
@@ -150,11 +150,13 @@ endif()
 if(AUDIO AND UI AND NOT SANITIZE_THREAD)
   add_executable(ui-test tests/ui_test.cpp)
   target_link_libraries(ui-test PRIVATE ui)
-  foreach(t menus arrows radio unread playlists playback output_failure folders toolbar counts same_album_list library layout panels groups visualisation components files places shortcuts)
+  set_target_properties(ui-test PROPERTIES AUTOMOC ON)
+  foreach(t menus arrows radio unread playlists playback output_failure folders toolbar counts same_album_list library layout panels groups visualisation components files places shortcuts mpris)
     add_test(NAME ui.${t} COMMAND ui-test ${t} ${CMAKE_SOURCE_DIR}/docs/parity/menus.yaml $<TARGET_FILE:fake-worker>)
     set_tests_properties(ui.${t} PROPERTIES TIMEOUT 60 ENVIRONMENT
       "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")
   endforeach()
+  set_tests_properties(ui.mpris PROPERTIES SKIP_RETURN_CODE 77) # without dbus-daemon
   add_test(NAME ui.memory COMMAND ui-test memory 2000) # scans again and again: nothing may hold on to an old library
   set_tests_properties(ui.memory PROPERTIES TIMEOUT 120 ENVIRONMENT
     "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")

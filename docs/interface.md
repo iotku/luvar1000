@@ -13,7 +13,10 @@ active playlist. `cmake -DUI=OFF` builds without it, and then without Qt.
 | Status bar | The track, its decoder, and what the device is given, with the buffer size PipeWire uses. Without "bit-perfect", the tooltip tells the reason. Clicking the decoder opens its settings, or the list of components for the built-in one. Clicking the output opens its preferences. |
 
 Keys in the playlist: Enter plays, Delete removes, Q adds to the playback queue, Alt+Enter shows
-properties. Media keys work while the window has the focus.
+properties. Media keys work while the window has the focus,
+and otherwise through the desktop: the player tells it what is played (MPRIS), so that the player widget in
+the panel, the lock screen, KDE Connect and `playerctl` show and control it. Shuffle there is "Shuffle
+(tracks)"; the addresses of tracks from servers are not told.
 
 Settings are in `~/.config/luvar1000/luvar1000.ini`; the library and playlists are in
 `~/.local/share/luvar1000/`, shared with `luvar-library`. Columns, window title and status bar use

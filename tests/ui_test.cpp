@@ -7,6 +7,7 @@
 #include "ui/layout.h"
 #include "ui/main_window.h"
 #include "ui/menus.h"
+#include "ui/mpris.h"
 #include "ui/panels.h"
 #include "ui/file_dialogs.h"
 #include "ui/places.h"
@@ -24,7 +25,15 @@
 #include <QMouseEvent>
 #include <QHeaderView>
 #include <QContextMenuEvent>
+#include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QDBusMessage>
+#include <QDBusMetaType>
+#include <QDBusPendingCall>
+#include <QDBusVariant>
 #include <QElapsedTimer>
+#include <QProcess>
+#include <QUrl>
 #include <QFile>
 #include <QJsonArray>
 #include <QListWidget>
@@ -589,6 +598,125 @@ static void media() {
     QApplication::processEvents();
     for (int i = 0; i < devices->topLevelItemCount(); ++i) // no name is cut
         CHECK(devices->columnWidth(0) >= devices->fontMetrics().horizontalAdvance(devices->topLevelItem(i)->text(0)));
+}
+
+struct Heard : QObject { // from the player
+    Q_OBJECT
+public:
+    QVariantMap now;
+    QList<qlonglong> jumps;
+public slots:
+    void changed(const QString&, const QVariantMap& what, const QStringList&) { now.insert(what); }
+    void seeked(qlonglong to) { jumps.append(to); }
+};
+
+// As a desktop sees and controls us, over a bus of our own
+static int mpris() {
+    QProcess daemon;
+    daemon.start("dbus-daemon", {"--session", "--nofork", "--print-address"});
+    if (!daemon.waitForStarted()) return 77;
+    CHECK(daemon.waitForReadyRead());
+    const QString address = QString::fromUtf8(daemon.readLine()).trimmed();
+    qputenv("DBUS_SESSION_BUS_ADDRESS", address.toUtf8());
+    {
+        auto c = open();
+        MainWindow w(c.get());
+        w.show();
+        auto desktop = QDBusConnection::connectToBus(address, "desktop");
+        CHECK(desktop.isConnected());
+        const QString name = QString("org.mpris.MediaPlayer2.") + APP_NAME, path = "/org/mpris/MediaPlayer2", player = "org.mpris.MediaPlayer2.Player";
+        const auto ask = [&](const QString& interface, const QString& method, const QVariantList& arguments = {}) { // we are both ends, so nobody may block
+            auto m = QDBusMessage::createMethodCall(name, path, interface, method);
+            m.setArguments(arguments);
+            QDBusPendingCall call = desktop.asyncCall(m);
+            CHECK(until([&] { return call.isFinished(); }));
+            if (call.isError()) std::fprintf(stderr, "%s: %s\n", qPrintable(method), qPrintable(call.error().message()));
+            CHECK(!call.isError());
+            return call.reply().arguments().value(0);
+        };
+        const auto get = [&](const QString& property, const QString& interface = "org.mpris.MediaPlayer2.Player") { return ask("org.freedesktop.DBus.Properties", "Get", {interface, property}).value<QDBusVariant>().variant(); };
+        const auto set = [&](const QString& property, const QVariant& value) { ask("org.freedesktop.DBus.Properties", "Set", {player, property, QVariant::fromValue(QDBusVariant(value))}); };
+        const auto tell = [&](const QString& method, const QVariantList& arguments = {}) { ask(player, method, arguments); };
+        const auto metadata = [&] { return qdbus_cast<QVariantMap>(get("Metadata")); };
+
+        auto* mpris = new Mpris(c.get(), &w);
+        Heard heard;
+        CHECK(desktop.connect(name, path, "org.freedesktop.DBus.Properties", "PropertiesChanged", &heard, SLOT(changed(QString,QVariantMap,QStringList))));
+        CHECK(desktop.connect(name, path, player, "Seeked", &heard, SLOT(seeked(qlonglong))));
+        CHECK(get("Identity", "org.mpris.MediaPlayer2") == APP_NAME && get("CanRaise", "org.mpris.MediaPlayer2").toBool());
+        CHECK(get("PlaybackStatus") == "Stopped" && metadata().isEmpty() && !get("CanPlay").toBool());
+
+        QImage red(900, 900, QImage::Format_RGB32);
+        red.fill(Qt::red);
+        const QString a = wav("a.wav", 30), b = wav("b.wav", 30);
+        CHECK(red.save(QFileInfo(a).path() + "/folder.png"));
+        c->addFiles({a, b}, c->active(), 0);
+        CHECK(until([&] { return count(*c) == 2 && !c->unread() && heard.now["CanPlay"].toBool(); }));
+        tell("PlayPause");
+        CHECK(c->state() == State::Playing && get("PlaybackStatus") == "Playing");
+        CHECK(until([&] { return heard.now["PlaybackStatus"] == "Playing" && get("CanSeek").toBool() && metadata().contains("mpris:artUrl"); }));
+        const auto first = metadata();
+        CHECK(first["xesam:title"] == "a" && std::abs(first["mpris:length"].toLongLong() - 30000000) < 1000 && first["xesam:url"] == QUrl::fromLocalFile(a).toString());
+        const QString cover = QUrl(first["mpris:artUrl"].toString()).toLocalFile();
+        CHECK(QImage(cover).size() == QSize(512, 512));
+        CHECK(qdbus_cast<QVariantMap>(heard.now["Metadata"]) == first && heard.now["CanSeek"].toBool());
+
+        const auto id = first["mpris:trackid"];
+        CHECK(id.canConvert<QDBusObjectPath>() && id.value<QDBusObjectPath>().path().startsWith("/"));
+        CHECK(until([&] { return c->status().position > 0.3; }) && heard.jumps.isEmpty()); // playing on is none
+        tell("SetPosition", {id, qlonglong(20000000)});
+        CHECK(until([&] { return heard.jumps.size() == 1; }) && std::abs(heard.jumps[0] - 20000000) < 1000000);
+        CHECK(std::abs(get("Position").toLongLong() - 20000000) < 2000000);
+        tell("SetPosition", {QVariant::fromValue(QDBusObjectPath("/another")), qlonglong(0)});
+        tell("SetPosition", {id, qlonglong(99000000)});
+        CHECK(c->status().position > 19);
+        tell("Seek", {qlonglong(-10000000)});
+        CHECK(until([&] { return heard.jumps.size() == 2; }) && c->status().position < 12);
+        tell("Pause");
+        CHECK(c->state() == State::Paused && until([&] { return heard.now["PlaybackStatus"] == "Paused"; }));
+        tell("Pause"); // still
+        CHECK(c->state() == State::Paused);
+        tell("Play");
+        tell("Play"); // does not start again
+        CHECK(c->state() == State::Playing && c->status().position > 9);
+
+        tell("Next");
+        CHECK(until([&] { return qdbus_cast<QVariantMap>(heard.now["Metadata"])["xesam:title"] == "b"; }) && metadata()["mpris:trackid"] != id);
+        CHECK(until([&] { return metadata().contains("mpris:artUrl"); }) && !QFile::exists(cover)); // no more than the last is kept
+        tell("Previous");
+        CHECK(metadata()["xesam:title"] == "a");
+        CHECK(until([&] { return get("CanSeek").toBool(); }));
+        tell("Seek", {qlonglong(60000000)}); // beyond the end is the next one
+        CHECK(metadata()["xesam:title"] == "b");
+
+        set("Volume", 0.5);
+        CHECK(std::abs(get("Volume").toDouble() - 0.5) < 0.002 && w.findChild<QSlider*>("volume")->value() == 500);
+        set("Volume", 7.0);
+        CHECK(c->volume() == 0);
+        set("Shuffle", true);
+        CHECK(c->lists().order == core::Order::ShuffleTracks && get("LoopStatus") == "None" && until([&] { return heard.now["Shuffle"].toBool(); }));
+        set("LoopStatus", "Track");
+        CHECK(c->lists().order == core::Order::RepeatTrack && !get("Shuffle").toBool());
+        set("LoopStatus", "None");
+        CHECK(c->lists().order == core::Order::Default);
+        tell("Stop");
+        CHECK(until([&] { return heard.now["PlaybackStatus"] == "Stopped"; }) && metadata().isEmpty());
+
+        { // when we run twice, both can be told apart. A second connection stands for the other
+            delete mpris;
+            CHECK(desktop.registerService(name));
+            Mpris second(c.get(), &w);
+            CHECK(desktop.interface()->isServiceRegistered(name + ".instance" + QString::number(QCoreApplication::applicationPid())));
+            CHECK(desktop.unregisterService(name));
+        }
+        new Mpris(c.get(), &w);
+        ask("org.mpris.MediaPlayer2", "Quit");
+        CHECK(until([&] { return !w.isVisible(); }));
+        QDBusConnection::disconnectFromBus("desktop");
+    }
+    daemon.kill();
+    daemon.waitForFinished();
+    return 0;
 }
 
 static void discs() { // " CD1" only if there are more
@@ -1567,6 +1695,7 @@ int main(int argc, char** argv) {
     else if (t == "library") media();
     else if (t == "layout") layout();
     else if (t == "panels") panels();
+    else if (t == "mpris") return mpris();
     else if (t == "groups") { discs(); groups(); }
     else if (t == "components") componentPages();
     else if (t == "files") { files(); quitWhileMoving(); }
@@ -1949,3 +2078,5 @@ int main(int argc, char** argv) {
     }
     else return 2;
 }
+
+#include "ui_test.moc"

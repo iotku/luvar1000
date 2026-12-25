@@ -126,9 +126,9 @@ QIcon icon(Symbol symbol, const QColor& colour) {
 }
 
 // Loudness halves roughly every 10 dB, so the top of the range gets most of the slider.
+} // namespace
 double toDecibels(int v) { return v <= 0 ? -100 : std::round(std::max(-99.0, 50 * std::log10(v / 1000.0)) * 100) / 100; }
 int fromDecibels(double db) { return db <= -100 ? 0 : int(std::lround(1000 * std::pow(10, db / 50))); }
-} // namespace
 
 // Work in progress reports to what is still whole here
 MainWindow::~MainWindow() { qDeleteAll(findChildren<ProgressDialog*>()); }

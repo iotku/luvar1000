@@ -19,6 +19,10 @@ class PreferencesDialog;
 class LayoutView;
 class TrackView;
 
+// Of the volume slider, from 0 to 1000
+double toDecibels(int volume);
+int fromDecibels(double decibels);
+
 class MainWindow : public QMainWindow {
     Q_OBJECT
 

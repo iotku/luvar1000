@@ -18,6 +18,8 @@ finish-args:
   - --socket=pulseaudio
   - --filesystem=xdg-run/pipewire-0
   - --own-name=org.freedesktop.ReserveDevice1.*
+  - --own-name=org.mpris.MediaPlayer2.luvar1000 # media keys and the player in the panel
+  - --own-name=org.mpris.MediaPlayer2.luvar1000.*
   # Music may be anywhere: other disks, network shares mounted by the system or by the desktop
   - --filesystem=host
   - --filesystem=xdg-run/gvfs

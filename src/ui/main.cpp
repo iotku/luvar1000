@@ -1,5 +1,6 @@
 #include "dialogs.h"
 #include "main_window.h"
+#include "mpris.h"
 #include "places.h"
 
 #include <QApplication>
@@ -20,6 +21,7 @@ int main(int argc, char** argv) {
         ui::applyColours(controller.settings().value("colours").toString());
         ui::MainWindow window(&controller);
         window.show();
+        new ui::Mpris(&controller, &window); // which owns it
         if (!controller.settings().contains("layout")) window.showQuickSetup(); // the first start
         if (controller.automatic() && !controller.library().folders().empty()) controller.rescan();
         QStringList files;
