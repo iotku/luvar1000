@@ -73,13 +73,14 @@ std::string defaultWinePrefix() {
 }
 
 std::string toWinePath(const std::string& unixPath) {
+    if (!unixPath.empty() && unixPath[0] != '/' && unixPath.find("://") != unixPath.npos) return unixPath;
     std::string s = "Z:" + unixPath;
     for (char& c : s) if (c == '/') c = '\\';
     return s;
 }
 
-WorkerClient::WorkerClient(WorkerOptions options, PresetCallback cb)
-    : opt_(std::move(options)), onPreset_(std::move(cb)) {
+WorkerClient::WorkerClient(WorkerOptions options, PresetCallback cb, CommandCallback onCommand)
+    : opt_(std::move(options)), onPreset_(std::move(cb)), onCommand_(std::move(onCommand)) {
     // A dead worker must surface as a write error, not kill the player.
     struct sigaction sa{};
     if (sigaction(SIGPIPE, nullptr, &sa) == 0 && sa.sa_handler == SIG_DFL) std::signal(SIGPIPE, SIG_IGN);
@@ -189,6 +190,12 @@ void WorkerClient::readLoop() {
                     uint32_t stage = r.u32();
                     onPreset_(stage, r.blob());
                 }
+                if (Msg(h.type) == Msg::Command && onCommand_) {
+                    Reader r(payload);
+                    PlayerCommand c;
+                    get(r, c);
+                    onCommand_(std::move(c));
+                }
                 continue;
             }
             std::lock_guard lock(mutex_);
@@ -235,6 +242,29 @@ bool WorkerClient::alive() const {
     return dead_.empty();
 }
 
+std::string WorkerClient::write(Msg type, uint32_t id, const Bytes& payload) {
+    const Header h = makeHeader(type, id, payload.size());
+    Bytes frame(sizeof h + payload.size());
+    std::memcpy(frame.data(), &h, sizeof h);
+    if (!payload.empty()) std::memcpy(frame.data() + sizeof h, payload.data(), payload.size());
+
+    std::lock_guard lock(writeMutex_);
+    size_t done = 0;
+    // Writes always have a limit: a worker that stops reading is hung.
+    const auto end = Clock::now() + opt_.callTimeout;
+    while (done < frame.size()) {
+        const ssize_t n = ::write(in_, frame.data() + done, frame.size() - done);
+        if (n > 0) { done += size_t(n); continue; }
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && errno != EAGAIN) return "worker closed its input";
+        if (Clock::now() >= end) return "worker stopped reading";
+        pollfd f{in_, POLLOUT, 0};
+        poll(&f, 1, 100);
+        if (!alive()) return "worker exited";
+    }
+    return "";
+}
+
 Bytes WorkerClient::call(Msg type, const Bytes& payload, Msg expected, std::chrono::milliseconds timeout) {
     const auto deadline = timeout == kNoTimeout ? Clock::time_point::max() : Clock::now() + timeout;
     Pending pending;
@@ -248,25 +278,7 @@ Bytes WorkerClient::call(Msg type, const Bytes& payload, Msg expected, std::chro
 
     std::string writeError;
     try {
-        Header h = makeHeader(type, id, payload.size());
-        Bytes frame(sizeof h + payload.size());
-        std::memcpy(frame.data(), &h, sizeof h);
-        if (!payload.empty()) std::memcpy(frame.data() + sizeof h, payload.data(), payload.size());
-
-        std::lock_guard lock(writeMutex_);
-        size_t done = 0;
-        // Writes always have a limit: a worker that stops reading is hung.
-        auto writeEnd = Clock::now() + opt_.callTimeout;
-        while (done < frame.size() && writeError.empty()) {
-            ssize_t n = ::write(in_, frame.data() + done, frame.size() - done);
-            if (n > 0) { done += size_t(n); continue; }
-            if (n < 0 && errno == EINTR) continue;
-            if (n < 0 && errno != EAGAIN) { writeError = "worker closed its input"; break; }
-            if (Clock::now() >= writeEnd) { writeError = "worker stopped reading"; break; }
-            pollfd f{in_, POLLOUT, 0};
-            poll(&f, 1, 100);
-            if (!alive()) writeError = "worker exited";
-        }
+        writeError = write(type, id, payload);
     } catch (...) {
         std::lock_guard lock(mutex_);
         pending_.erase(id);
@@ -381,16 +393,44 @@ void WorkerClient::raiseWindow(uint32_t stage) {
     w.u32(stage);
     call(Msg::RaiseWindow, w.data, Msg::Ok, opt_.callTimeout);
 }
+void WorkerClient::closeWindow(uint32_t stage) {
+    Writer w;
+    w.u32(stage);
+    call(Msg::CloseWindow, w.data, Msg::Ok, opt_.callTimeout);
+}
 
-std::vector<std::string> WorkerClient::listSettings(const std::string& component) {
+std::vector<std::string> WorkerClient::names(Msg question, const std::string& component, Msg answer) {
     Writer w;
     w.str(component);
-    const Bytes b = call(Msg::ListSettings, w.data, Msg::SettingsList, opt_.callTimeout);
+    const Bytes b = call(question, w.data, answer, opt_.callTimeout);
     Reader r(b);
     std::vector<std::string> names(r.count(4));
     for (auto& n : names) n = r.str();
     r.end();
     return names;
+}
+
+std::vector<std::string> WorkerClient::listSettings(const std::string& component) { return names(Msg::ListSettings, component, Msg::SettingsList); }
+std::vector<std::string> WorkerClient::listViewers(const std::string& component) { return names(Msg::ListViewers, component, Msg::ViewerList); }
+
+void WorkerClient::openViewer(const std::string& component, const std::string& viewer, const std::string& title) {
+    Writer w;
+    w.str(component); w.str(viewer); w.str(title);
+    call(Msg::OpenViewer, w.data, Msg::Ok, kNoTimeout);
+}
+
+void WorkerClient::setPlayer(const PlayerState& state) {
+    if (!alive()) return;
+    Writer w;
+    put(w, state);
+    if (const std::string problem = write(Msg::SetPlayer, 0, w.data); !problem.empty()) fail(problem);
+}
+
+bool WorkerClient::plays(const std::string& component, const std::string& file) {
+    Writer w;
+    w.str(component); w.str(file);
+    try { call(Msg::Plays, w.data, Msg::Ok, opt_.callTimeout); return true; }
+    catch (const WorkerError&) { return false; }
 }
 
 bool WorkerClient::openSettings(const std::string& component, const std::string& title) {
@@ -424,10 +464,10 @@ OpenedInput WorkerClient::openInput(const std::string& component, const std::str
     o.subsongs = r.u32();
     o.canSeek = r.u32() != 0;
     for (double* v : {&o.length, &o.trackGain, &o.albumGain, &o.trackPeak, &o.albumPeak}) *v = r.f64();
-    for (auto* fields : {&o.tech, &o.tags}) {
-        fields->resize(r.count(8));
-        for (auto& [name, value] : *fields) { name = r.str(); value = r.str(); }
-    }
+    get(r, o.tech);
+    get(r, o.tags);
+    o.elsewhere = r.str();
+    o.headers = r.str();
     r.end();
     return o;
 }

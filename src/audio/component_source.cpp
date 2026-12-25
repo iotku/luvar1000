@@ -16,6 +16,52 @@ std::string extension(const std::string& path) {
     return dot == std::string::npos || path[dot] == '/' ? "" : lower(path.substr(dot + 1));
 }
 
+TrackInfo describe(const bridge::OpenedInput& o) {
+    TrackInfo i;
+    i.length = o.length;
+    i.subsongs = std::max(1u, o.subsongs);
+    i.tech = o.tech;
+    i.canSeek = o.canSeek;
+    i.tags = o.tags;
+    i.gain.read(i.tags);
+    for (auto [from, to] : {std::pair{o.trackGain, &i.gain.trackGain}, {o.albumGain, &i.gain.albumGain},
+                            {o.trackPeak, &i.gain.trackPeak}, {o.albumPeak, &i.gain.albumPeak}})
+        if (!std::isnan(from)) *to = from;
+    return i;
+}
+
+// What a component only knows the way to: it told where, and what is there is played like any other file.
+class ElsewhereSource : public Source {
+    const std::string where_;
+    std::unique_ptr<Source> source_;
+    TrackInfo info_;
+
+    // Addresses may contain keys, which are not to be shown
+    template <class F> auto named(F f) const {
+        try { return f(); }
+        catch (const std::exception& e) {
+            std::string what = e.what();
+            for (size_t at; (at = what.find(where_)) != what.npos;) what.replace(at, where_.size(), isStream(where_) ? "the stream" : "the file");
+            throw Error(what);
+        }
+    }
+
+public:
+    ElsewhereSource(const bridge::OpenedInput& o, const Track& track) : where_(o.elsewhere) {
+        if (!isStream(where_) && where_[0] != '/') throw Error("the component points to something that cannot be played");
+        source_ = named([&] { return openNative({where_, 0, 0, 0, {}, track.cancelled, o.headers}); });
+        const TrackInfo theirs = describe(o);
+        info_ = source_->info();
+        if (info_.length <= 0) info_.length = theirs.length;
+        if (!theirs.tags.empty()) info_.tags = theirs.tags;
+        for (auto gain : {&ReplayGain::trackGain, &ReplayGain::albumGain, &ReplayGain::trackPeak, &ReplayGain::albumPeak})
+            if (!std::isnan(theirs.gain.*gain)) info_.gain.*gain = theirs.gain.*gain;
+    }
+    const TrackInfo& info() const override { return info_; }
+    bool read(Block& out) override { return named([&] { return source_->read(out); }); }
+    void seek(double seconds) override { named([&] { source_->seek(seconds); }); }
+};
+
 class ComponentSource : public Source {
     std::shared_ptr<bridge::WorkerClient> worker_;
     uint32_t handle_;
@@ -33,20 +79,8 @@ class ComponentSource : public Source {
     Format format(const bridge::Chunk& c) const { return {c.rate, c.channels, c.channelMask, info_.format.bits, dop_}; }
 
 public:
-    ComponentSource(std::shared_ptr<bridge::WorkerClient> worker, const std::string& component, const Track& track, bool dsd)
-        : worker_(std::move(worker)), dop_(dsd) {
-        auto o = worker_->openInput(component, bridge::toWinePath(track.path), track.subsong,
-                                    (dsd ? bridge::kDsd : bridge::kPlayback) | bridge::kNoLooping);
-        handle_ = o.handle;
-        info_.length = o.length;
-        info_.subsongs = std::max(1u, o.subsongs);
-        info_.tech = o.tech;
-        info_.canSeek = o.canSeek;
-        info_.tags = std::move(o.tags);
-        info_.gain.read(info_.tags);
-        for (auto [from, to] : {std::pair{o.trackGain, &info_.gain.trackGain}, {o.albumGain, &info_.gain.albumGain},
-                                {o.trackPeak, &info_.gain.trackPeak}, {o.albumPeak, &info_.gain.albumPeak}})
-            if (!std::isnan(from)) *to = from;
+    ComponentSource(std::shared_ptr<bridge::WorkerClient> worker, const bridge::OpenedInput& o, bool dsd)
+        : worker_(std::move(worker)), handle_(o.handle), info_(describe(o)), dop_(dsd) {
         std::string bits, extra;
         for (auto& [name, value] : o.tech) {
             if (name == "codec") info_.codec = value;
@@ -123,6 +157,13 @@ const ComponentDecoders::Component* ComponentDecoders::find(const std::string& p
             components_.push_back(std::move(c));
         }
     }
+    if (isAddress(path)) {
+        const std::string scheme = lower(path.substr(0, path.find("://")));
+        if (const auto known = schemes_.find(scheme); known != schemes_.end()) return known->second;
+        const Component* found = nullptr;
+        for (auto& c : components_) if (!found && worker()->plays(c.path, path)) found = &c;
+        return schemes_[scheme] = found;
+    }
     const std::string ext = extension(path);
     for (auto& c : components_)
         if (std::find(c.extensions.begin(), c.extensions.end(), ext) != c.extensions.end()) return &c;
@@ -134,14 +175,33 @@ bool ComponentDecoders::handles(const std::string& path) {
     return !paths_.empty() && find(path);
 }
 
-std::unique_ptr<Source> ComponentDecoders::open(const Track& track, bool dsd) {
+std::unique_ptr<Source> ComponentDecoders::tryOpen(const Track& track, bool dsd, bridge::OpenedInput& opened) {
     std::lock_guard lock(mutex_);
     const Component* c = find(track.path);
     if (!c) throw Error("no component plays " + track.path);
-    auto source = std::make_unique<ComponentSource>(worker(), c->path, track, dsd);
-    if (dsd && !source->info().format.dop) source = std::make_unique<ComponentSource>(worker(), c->path, track, false);
+    std::unique_ptr<ComponentSource> source;
+    for (const bool keep : {true, false}) {
+        if (keep && !dsd) continue;
+        source.reset();
+        opened = worker()->openInput(c->path, bridge::toWinePath(track.path), track.subsong, (keep ? bridge::kDsd : bridge::kPlayback) | bridge::kNoLooping);
+        if (!opened.elsewhere.empty()) return nullptr;
+        source = std::make_unique<ComponentSource>(worker_, opened, keep);
+        if (source->info().format.dop) break;
+    }
     source->cameFrom(c->file);
     return source;
+}
+
+std::unique_ptr<Source> ComponentDecoders::open(const Track& track, bool dsd) {
+    bridge::OpenedInput opened;
+    auto source = tryOpen(track, dsd, opened);
+    return source ? std::move(source) : std::make_unique<ElsewhereSource>(opened, track); // which may take a while, so without the lock
+}
+
+TrackInfo ComponentDecoders::about(const Track& track) {
+    bridge::OpenedInput opened;
+    const auto source = tryOpen(track, false, opened);
+    return source ? source->info() : describe(opened);
 }
 
 } // namespace lv::audio

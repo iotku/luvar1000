@@ -6,11 +6,13 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <mutex>
 
 using namespace lv::bridge;
 using namespace std::chrono_literals;
@@ -50,7 +52,7 @@ static void decoding(WorkerClient& c, const std::string& dll) {
     const auto samples = writeTestFile(good, kFrames, 2);
 
     auto list = c.listInputs(dll);
-    CHECK(list.inputs.size() == 1 && list.inputs[0].name == "Fixture: Decoder");
+    CHECK(list.inputs.size() == 2 && list.inputs[0].name != list.inputs[1].name);
     CHECK(list.masks == std::vector<std::string>{"*.LVT"});
 
     auto a = c.openInput(dll, toWinePath(good), 0);
@@ -103,7 +105,73 @@ static void decoding(WorkerClient& c, const std::string& dll) {
     auto t = c.openInput(dll, toWinePath(root + "/cut.lvt"));
     CHECK_THROWS(readAll(t.handle), WorkerError);
     CHECK(c.alive());
+
+    // What a component leaves to the player
+    CHECK(c.plays(dll, "fixture://x") && !c.plays(dll, "other://x"));
+    const auto web = c.openInput(dll, toWinePath("fixture://web/x"));
+    CHECK(web.elsewhere == "http://host/stream?id=1" && web.headers == "X-Key: abc\r\n" && web.length == 7 && has(web.tags, "title", "web/x"));
+    const std::string unknown = root.substr(1) + "/\u00dcbung.xyz";
+    CHECK(c.openInput(dll, "fixture://local/" + unknown).elsewhere == "http://host/plain"); // there is no such file
+    std::ofstream("/" + unknown) << "something";
+    CHECK(c.openInput(dll, "fixture://local/" + unknown).elsewhere == "/" + unknown);
+    writeTestFile(root + "/plain.lvt", 10, 1); // which a component decodes itself
+    const auto decoded = c.openInput(dll, "fixture://local/" + root.substr(1) + "/plain.lvt");
+    CHECK(decoded.elsewhere.empty() && c.readInput(decoded.handle, 1)[0].frames() == 10);
     std::filesystem::remove_all(root);
+}
+
+// A component's library in its window. We are the player.
+static void viewing(const WorkerOptions& opt, const std::string& dll) {
+    using Kind = PlayerCommand;
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::vector<PlayerCommand> commands;
+    WorkerClient w(opt, {}, [&](PlayerCommand c) { std::lock_guard lock(mutex); commands.push_back(std::move(c)); changed.notify_all(); });
+    CHECK(w.listViewers(dll) == std::vector<std::string>{"Fixture library"});
+    const auto wait = [&](size_t n) { std::unique_lock lock(mutex); CHECK(changed.wait_for(lock, 20s, [&] { return commands.size() >= n; })); CHECK(commands.size() == n); return commands; };
+
+    PlayerState s;
+    s.active = 1;
+    s.lists = {{1, "First", 0, true, {}}, {2, "Second", 2, true, {}}};
+    s.lists[1].addresses = {{1, {}}};
+    s.lists[1].addresses[0].second.path = "fixture://old";
+    std::atomic<bool> closed{false};
+    std::thread window([&] { w.openViewer(dll, "Fixture library", "Fixture"); closed = true; });
+    w.setPlayer(s);
+    const auto first = wait(8);
+    const std::vector<uint32_t> kinds{Kind::Create, Kind::Insert, Kind::Erase, Kind::Insert, Kind::Rename, Kind::Activate, Kind::Focus, Kind::Play};
+    for (size_t i = 0; i < kinds.size(); ++i) CHECK(first[i].kind == kinds[i] && first[i].list == first[0].list);
+    const uint32_t key = first[0].list;
+    CHECK(key >= kWorkerKeys && first[0].name == "Old" && first[0].index == 2 && first[2].entries == (std::vector<uint32_t>{0, 1}) && first[4].name == "New" && first[7].index == 1);
+    const auto& tracks = first[3].tracks;
+    CHECK(tracks.size() == 2 && tracks[0].path == "fixture://web/a" && tracks[0].known && tracks[0].length == 7 && tracks[1].path == "/tmp/b.lvt");
+    CHECK(tracks[0].tags == (Fields{{"title", "Title of fixture://web/a"}}) || tracks[0].tags == (Fields{{"TITLE", "Title of fixture://web/a"}}));
+
+    s.lists.push_back({key, "New", 2, true, {}});
+    s.active = s.playing = key;
+    s.index = 1;
+    s.on = s.canSeek = true;
+    s.track.path = "/tmp/b.lvt";
+    s.commands = 7;
+    w.setPlayer(s); // from before the last one, so to be ignored
+    std::this_thread::sleep_for(500ms);
+    wait(8);
+    s.commands = 8;
+    w.setPlayer(s);
+    const auto all = wait(9);
+    CHECK(all[8].kind == Kind::Seek && all[8].seconds == 3);
+    const auto last = wait(10); // after its question and its work
+    CHECK(last[9].kind == Kind::Rename && last[9].name == "Worked");
+    window.join();
+    CHECK(closed && w.alive());
+
+    std::thread again([&] { w.openViewer(dll, "Fixture library", "Fixture"); });
+    for (int i = 0; i < 50; ++i) { // it may take a moment to appear
+        try { w.raiseWindow(); break; } catch (const WorkerError&) { std::this_thread::sleep_for(100ms); }
+    }
+    w.closeWindow();
+    again.join();
+    CHECK_THROWS(w.openViewer(dll, "No library", "Fixture"), WorkerError);
 }
 
 int main(int argc, char** argv) {
@@ -137,6 +205,9 @@ int main(int argc, char** argv) {
 
     decoding(c, dll);
     pass("decoder: tags, subsongs, seeking and samples are exact");
+
+    viewing(opt, dll);
+    pass("library in a window: playlists, playing, questions, work in the background");
 
     { // The fixture's page presses OK the first time, then Cancel
         char folder[] = "/tmp/luvar-settings-XXXXXX";

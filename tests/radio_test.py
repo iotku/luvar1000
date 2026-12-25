@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Plays from a radio station and a web server on this computer.
 
-    tests/radio_test.py build/luvar-play
+    tests/radio_test.py build/luvar-play build/fake-worker
 
 Needs ffmpeg to make what they send. Nothing is heard.
 """
 import concurrent.futures, http.server, os, re, subprocess, sys, tempfile, threading, time
 
-player = sys.argv[1]
+player, worker = sys.argv[1:]
 folder = tempfile.mkdtemp()
 
 
@@ -89,7 +89,9 @@ class Station(http.server.BaseHTTPRequestHandler):
                 self.head(OGG[self.path][0])
                 self.send(b"".join(OGG[self.path][1]), burst=10**9)
                 finished.wait(30)
-            elif self.path == "/file.mp3":  # with a break
+            elif self.path in ("/file.mp3", "/key.mp3?secret"):  # with a break
+                if "key" in self.path and self.headers.get("X-Key") != "abc":
+                    return self.send_error(403)
                 start = int(re.match(r"bytes=(\d+)", self.headers.get("Range", "bytes=0-")).group(1))
                 self.wfile.write(b"HTTP/1.0 206 Partial\r\nAccept-Ranges: bytes\r\nContent-Type: audio/mpeg\r\nContent-Length: %d\r\nContent-Range: bytes %d-%d/%d\r\n\r\n" % (len(MP3) - start, start, len(MP3) - 1, len(MP3)))
                 self.wfile.write(MP3[start:start + 100000])
@@ -116,9 +118,9 @@ def report(name, good, text=""):
         failed.append(name)
 
 
-def play(path, seconds, *more):
+def play(path, seconds, *more, prefix=""):
     """What it said, with the time of each line, and how long it took to stop."""
-    p = subprocess.Popen([player, "-d", "null", *more, address + path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True)
+    p = subprocess.Popen([player, "-d", "null", *more, prefix + address + path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True)
     lines, begun = [], time.time()
     reader = threading.Thread(target=lambda: lines.extend((time.time() - begun, l) for l in p.stdout))
     reader.start()
@@ -178,8 +180,18 @@ def missing():
     report("an address with nothing there gives an error", code == 1 and "404" in text, text)
 
 
+def elsewhere():
+    """A component knows where it is, and which header is wanted. The address may hold a key, so it is not shown."""
+    ours = ("--worker", worker, "--decoder", "/any.dll")
+    text, _, code = play("/key.mp3?secret", 40, "--start", "14", *ours, prefix="fake://elsewhere")
+    report("a track that a component leaves to us plays from its server", code == 0 and seen["/key.mp3?secret"] > 1, text)
+    text, _, code = play("/none?secret", 10, *ours, prefix="fake://elsewhere")
+    ours = text.replace("fake://elsewhere" + address + "/none?secret", "")
+    report("its errors do not show the address", code == 1 and "404" in text and "secret" not in ours, text)
+
+
 with concurrent.futures.ThreadPoolExecutor(20) as pool:
-    for job in [pool.submit(*j) for j in [(station, "/mp3", "MP3"), (station, "/aac", "AAC"), (station, "/old", "an old server"), (drops,), (silent,), (never,), (file,), (missing,), *((ogg, p) for p in OGG)]]:
+    for job in [pool.submit(*j) for j in [(station, "/mp3", "MP3"), (station, "/aac", "AAC"), (station, "/old", "an old server"), (drops,), (silent,), (never,), (file,), (missing,), (elsewhere,), *((ogg, p) for p in OGG)]]:
         job.result()
 report("it says who asks", re.match(r"\w+/\d", seen["agent"]) is not None, seen["agent"])
 finished.set()

@@ -4,6 +4,7 @@
 #include "replaygain.h"
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -58,13 +59,15 @@ struct Track {
     double start = 0, end = 0; // part of the file, in seconds; end 0 means all of the rest
     Fields tags{};             // replace the file's own
     std::function<bool()> cancelled{}; // asked while waiting for a server
+    std::string headers{};     // to send to it, each ending in a line break
 };
 
 uint32_t defaultMask(uint32_t channels);
 
 std::unique_ptr<Source> openNative(const Track& track); // FFmpeg
 
-bool isStream(const std::string& path); // an address on the web, not a file
+bool isStream(const std::string& path);  // an address on the web, not a file
+bool isAddress(const std::string& path); // that, or one that only a component understands
 // The text of the playlist at an address; empty if that is something else, such as audio. Throws Error.
 std::string fetchPlaylist(const std::string& address, std::function<bool()> cancelled = {});
 
@@ -74,17 +77,20 @@ public:
     ComponentDecoders(bridge::WorkerOptions options, std::vector<std::string> paths);
     bool handles(const std::string& path);
     std::unique_ptr<Source> open(const Track& track, bool dsd); // dsd: keep DSD as DoP
+    TrackInfo about(const Track& track); // without connecting to what the component leaves to the player
 
 private:
     struct Component { std::string path, file; std::vector<std::string> extensions; };
     std::shared_ptr<bridge::WorkerClient> worker(); // starts a new one if the last died
     const Component* find(const std::string& path);
+    std::unique_ptr<Source> tryOpen(const Track& track, bool dsd, bridge::OpenedInput& opened); // null if it is to be opened elsewhere
 
     const bridge::WorkerOptions options_;
     const std::vector<std::string> paths_;
     std::mutex mutex_;
     std::shared_ptr<bridge::WorkerClient> worker_;
     std::vector<Component> components_;
+    std::map<std::string, const Component*> schemes_; // which one understands addresses of a kind; null: none
 };
 
 } // namespace lv::audio

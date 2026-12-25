@@ -293,7 +293,7 @@ void MainWindow::makeMenus() {
         auto seen = std::make_shared<std::set<std::tuple<std::string, uint32_t, double>>>();
         removeWhere([seen](const core::Track& t) { return !seen->insert({t.path, t.subsong, t.start}).second; });
     });
-    add(edit, "Remove dea&d items", "", [this] { removeWhere([](const core::Track& t) { return !audio::isStream(t.path) && !QFileInfo::exists(qt(t.path)); }); });
+    add(edit, "Remove dea&d items", "", [this] { removeWhere([](const core::Track& t) { return !audio::isAddress(t.path) && !QFileInfo::exists(qt(t.path)); }); });
 
     QMenu* view = menus_->addMenu("&View");
     add(view, "&Console", "", &MainWindow::showConsole);
@@ -348,8 +348,21 @@ void MainWindow::makeMenus() {
     QMenu* library = menus_->addMenu("&Library");
     add(library, "&Album list", "", &MainWindow::showAlbumList);
     add(library, "&Search", "", [this] { (new SearchDialog(c_, false, this))->show(); });
-    add(library, "&Rescan folders", "", [this] { c_->rescan(); });
+    QAction* after = add(library, "&Rescan folders", "", [this] { c_->rescan(); });
     add(library, "&Configure", "", [this] { showPreferences("Media Library"); });
+    const auto showViewers = [this, library, after] { // those of components
+        qDeleteAll(viewers_);
+        viewers_.clear();
+        for (auto& o : c_->offers())
+            for (auto& v : o.viewers) {
+                auto* a = new QAction(qt(v).replace("&", "&&"), this);
+                connect(a, &QAction::triggered, c_, [c = c_, component = qt(o.component.name), viewer = qt(v)] { c->openViewer(component, viewer); });
+                library->insertAction(after, a);
+                viewers_.append(a);
+            }
+    };
+    connect(c_, &Controller::componentsChanged, library, showViewers);
+    showViewers();
 
     QMenu* help = menus_->addMenu("&Help");
     add(help, "&About", "", [this] {

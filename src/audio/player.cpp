@@ -189,7 +189,7 @@ void Player::decodeLoop() {
             const ReplayGainMode mode = replayGain_;
             lock.unlock();
             try {
-                auto source = isStream(which.path) ? open_(which) : cutToTrack(open_(which), which);
+                auto source = isAddress(which.path) ? open_(which) : cutToTrack(open_(which), which);
                 const double scale = source->info().format.dop ? 1 : mode.scale(source->info().gain);
                 scaled = scale != 1;
                 double position = 0;

@@ -169,6 +169,14 @@ static void decoders() {
     CHECK(tracks[1].values("artist") == (std::vector<std::string>{"A", "B1"}) && *tracks[0].information("codec") == "Fake");
     CHECK_THROWS(d.open({"/a.flac"}, false), audio::Error);
     CHECK(Decoders({}).extensions().empty());
+    // Addresses that only a component knows. What it leaves to us is named after its address, as the real one may hold a key
+    CHECK(d.handles("fake://x") && d.plays("fake://x") && !d.plays("other://x") && !d.handles("http://host/a.fake") && !Decoders({}).plays("fake://x"));
+    CHECK_THROWS(d.open({"other://x"}, false), audio::Error);
+    CHECK(d.read("fake://elsewhere/not/there.wav").size() == 1);
+    try { d.open({"fake://elsewhere/not/there.wav"}, false); CHECK(false); }
+    catch (const audio::Error& e) { CHECK(std::string(e.what()).find("/not/there") == std::string::npos); }
+    CHECK_THROWS(d.open({"fake://elsewhereconcat:x"}, false), audio::Error);
+    CHECK(offers[0].viewers == std::vector<std::string>{"Fake library"});
 }
 
 int main(int argc, char** argv) {

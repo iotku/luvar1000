@@ -1,5 +1,5 @@
 // A real component with small, predictable DSPs, one per behaviour the bridge must handle,
-// and a decoder for a trivial file format.
+// a decoder for a trivial file format, and a library of tracks that are elsewhere.
 #include <SDK/foobar2000.h>
 #include <SDK/component.h>
 #include <SDK/advconfig_impl.h>
@@ -9,7 +9,16 @@
 #include <SDK/input_file_type.h>
 #include <SDK/hasher_md5.h>
 #include <SDK/input_impl.h>
+#include <SDK/completion_notify.h>
+#include <SDK/coreversion.h>
+#include <SDK/http_client.h>
+#include <SDK/initquit.h>
 #include <SDK/metadb.h>
+#include <SDK/playback_control.h>
+#include <SDK/playlist.h>
+#include <SDK/popup_message.h>
+#include <SDK/threaded_process.h>
+#include <SDK/ui_element.h>
 #include <SDK/output.h>
 #include <SDK/tag_processor.h>
 #include <windows.h>
@@ -244,6 +253,138 @@ public:
 };
 input_factory_t<Decoder> g_decoder;
 DECLARE_FILE_TYPE("Bridge test files", "*.LVT");
+
+// Tracks that are elsewhere, as those of music servers are. "fixture://web/x": on the web, with a header;
+// "fixture://local/x": the file Z:\x if it is there, otherwise plainly on the web.
+class Redirect : public input_stubs {
+    pfc::string8 rest_;
+    input_decoder::ptr there_;
+
+public:
+    static bool g_is_our_content_type(const char*) { return false; }
+    static bool g_is_our_path(const char* path, const char*) { return !pfc::strcmp_partial(path, "fixture://"); }
+    static GUID g_get_guid() { return id(101); }
+    static const char* g_get_name() { return "Fixture: Redirect"; }
+    void open(file::ptr, const char* path, t_input_open_reason, abort_callback&) { rest_ = path + 10; }
+    void get_info(file_info& info, abort_callback&) { info.set_length(7); info.meta_set("title", rest_); }
+    t_filestats2 get_stats2(uint32_t, abort_callback&) { return filestats2_invalid; }
+    void start(file::ptr hint, const char* path, unsigned flags, abort_callback& a) {
+        input_entry::g_open_for_decoding(there_, hint, path, a, true);
+        there_->initialize(there_->get_subsong(0), flags, a);
+        file_info_impl info;
+        there_->get_info(there_->get_subsong(0), info, a);
+        if (!there_->can_seek()) throw exception_io_data("cannot seek there");
+    }
+    void decode_initialize(unsigned flags, abort_callback& a) {
+        if (rest_.startsWith("local/")) {
+            try { return start(nullptr, pfc::format("file://Z:\\", rest_.c_str() + 6), flags, a); } catch (exception_io const&) {}
+            return start(nullptr, "http://host/plain", flags, a);
+        }
+        auto request = http_client::get()->create_request("GET");
+        request->add_header("X-Key", "abc");
+        start(request->run("http://host/stream?id=1", a), "track.flac", flags, a);
+    }
+    bool decode_run(audio_chunk& c, abort_callback& a) { return there_->run(c, a); }
+    void decode_seek(double s, abort_callback& a) { there_->seek(s, a); }
+    bool decode_can_seek() { return there_->can_seek(); }
+    void retag(const file_info&, abort_callback&) { throw exception_tagging_unsupported(); }
+    void remove_tags(abort_callback&) { throw exception_tagging_unsupported(); }
+};
+input_singletrack_factory_t<Redirect, input_entry::flag_redirect> g_redirect;
+
+// A library that is shown in a window, and there does what a user might: plays two of its tracks in a new
+// playlist, seeks, works in the background, and closes. Each step has a reason to wait.
+bool g_started = false;
+class Init : public initquit { void on_init() override { g_started = true; } };
+initquit_factory_t<Init> g_init;
+
+class Library : public ui_element_instance {
+    HWND window_;
+    int step_ = 0;
+    static Library*& current() { static Library* l = nullptr; return l; }
+
+    struct Work : threaded_process_callback {
+        int ran = 0;
+        void run(threaded_process_status& status, abort_callback&) override { status.set_item("something"); status.set_progress(1, 2); Sleep(50); ran = 1; }
+        void on_done(ctx_t, bool aborted) override {
+            auto lists = playlist_manager::get();
+            if (ran && !aborted) lists->playlist_rename(lists->get_active_playlist(), "Worked", SIZE_MAX);
+            PostMessageW(GetAncestor(current()->window_, GA_ROOT), WM_CLOSE, 0, 0);
+        }
+    };
+    void next() {
+        auto lists = playlist_manager::get();
+        auto player = playback_control::get();
+        pfc::string8 name;
+        if (step_ == 0) {
+            if (!g_started || lists->get_playlist_count() != 2) return;
+            // One entry is ours, the other one a file
+            metadb_handle_list items;
+            lists->playlist_get_all_items(1, items);
+            lists->playlist_get_name(1, name);
+            if (name != "Second" || lists->playlist_get_item_count(1) != 2 || items.get_count() != 1 || strcmp(items[0]->get_path(), "fixture://old")) return;
+            if (!*core_version_info::g_get_version_string()) return;
+            metadb_handle_list tracks;
+            auto hints = metadb_io_v2::get()->create_hint_list();
+            for (const char* path : {"fixture://web/a", "file://Z:\\tmp\\b.lvt"}) {
+                tracks += metadb::get()->handle_create(path, 0);
+                file_info_impl info;
+                info.set_length(7);
+                info.meta_set("title", pfc::format("Title of ", path));
+                hints->add_hint(tracks[tracks.get_count() - 1], info, filestats_invalid, true);
+            }
+            hints->on_done();
+            file_info_impl back;
+            if (!tracks[0]->get_info(back) || strcmp(back.meta_get("title", 0), "Title of fixture://web/a")) return;
+            const t_size list = lists->create_playlist("Old", SIZE_MAX, SIZE_MAX);
+            lists->playlist_add_items(list, tracks, pfc::bit_array_false());
+            lists->playlist_clear(list);
+            lists->playlist_add_items(list, tracks, pfc::bit_array_false());
+            lists->playlist_rename(list, "New", SIZE_MAX);
+            lists->set_active_playlist(list);
+            lists->set_playing_playlist(list);
+            lists->playlist_set_focus_item(list, 1);
+            if (lists->playlist_get_item_count(list) != 2 || !lists->playlist_execute_default_action(list, 1)) return;
+        } else if (step_ == 1) {
+            if (!player->is_playing() || !player->playback_can_seek()) return;
+            t_size list = 0, index = 0;
+            metadb_handle_ptr now;
+            if (!lists->get_playing_item_location(&list, &index) || list != 2 || index != 1 || !player->get_now_playing(now)) return;
+            player->playback_seek(3);
+            popup_message_v3::query_t question;
+            question.title = "Fixture question"; question.msg = "Sure?"; question.buttons = popup_message_v3::buttonOK;
+            question.reply = fb2k::makeCompletionNotify([](unsigned) { threaded_process::g_run_modeless(new service_impl_t<Work>(), threaded_process::flag_show_progress | threaded_process::flag_show_abort, core_api::get_main_window(), "Fixture work"); });
+            SetTimer(window_, 2, 300, [](HWND w, UINT, UINT_PTR, DWORD) {
+                if (HWND box = FindWindowW(nullptr, L"Fixture question")) { KillTimer(w, 2); PostMessageW(box, WM_COMMAND, IDOK, 0); }
+            });
+            popup_message_v3::get()->show_query(question);
+        } else return;
+        ++step_;
+    }
+
+public:
+    explicit Library(HWND parent) : window_(CreateWindowExW(0, WC_STATICW, L"A library", WS_CHILD, 0, 0, 300, 150, parent, nullptr, nullptr, nullptr)) {
+        current() = this;
+        SetTimer(window_, 1, 50, [](HWND, UINT, UINT_PTR, DWORD) { if (current()) current()->next(); });
+    }
+    ~Library() { current() = nullptr; }
+    fb2k::hwnd_t get_wnd() override { return window_; }
+    void set_configuration(ui_element_config::ptr) override {}
+    ui_element_config::ptr get_configuration() override { return ui_element_config::g_create(id(102), "x", 1); }
+    GUID get_guid() override { return id(102); }
+    GUID get_subclass() override { return ui_element_subclass_media_library_viewers; }
+    void notify(const GUID&, t_size, const void*, t_size) override {}
+};
+class LibraryElement : public ui_element {
+public:
+    GUID get_guid() override { return id(102); }
+    GUID get_subclass() override { return ui_element_subclass_media_library_viewers; }
+    void get_name(pfc::string_base& out) override { out = "Fixture library"; }
+    ui_element_instance_ptr instantiate(fb2k::hwnd_t parent, ui_element_config::ptr, ui_element_instance_callback_ptr) override { return new service_impl_t<Library>(HWND(parent)); }
+    ui_element_config::ptr get_default_configuration() override { return ui_element_config::g_create_empty(id(102)); }
+    ui_element_children_enumerator_ptr enumerate_children(ui_element_config::ptr) override { return nullptr; }
+};
+service_factory_single_t<LibraryElement> g_library;
 
 dsp_factory_nopreset_t<Gain> f1;
 dsp_factory_nopreset_t<HalfRate> f2;

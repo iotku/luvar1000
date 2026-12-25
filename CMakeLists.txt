@@ -89,7 +89,7 @@ if(AUDIO)
   option(UI "Build the graphical interface (needs Qt 6.4)" ON)
   if(UI)
     find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets)
-    add_library(ui STATIC src/ui/controller.cpp src/ui/playlist_view.cpp src/ui/dialogs.cpp src/ui/album_list.cpp
+    add_library(ui STATIC src/ui/controller.cpp src/ui/component_windows.cpp src/ui/playlist_view.cpp src/ui/dialogs.cpp src/ui/album_list.cpp
                           src/ui/panels.cpp src/ui/covers.cpp src/ui/spectrum.cpp src/ui/visualisation.cpp src/ui/component_pages.cpp
                           src/ui/file_dialogs.cpp src/ui/menus.cpp src/ui/shortcuts.cpp src/ui/layout.cpp src/ui/main_window.cpp
                           src/ui/places.cpp)
@@ -140,7 +140,7 @@ if(AUDIO)
   if(FFMPEG_PROGRAM AND Python3_FOUND) # they make the test files
     add_test(NAME library.files COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/library_files_test.py $<TARGET_FILE:luvar-library>)
     add_test(NAME convert COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/convert_test.py $<TARGET_FILE:luvar-convert> $<TARGET_FILE:luvar-library>)
-    add_test(NAME radio COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/radio_test.py $<TARGET_FILE:luvar-play>)
+    add_test(NAME radio COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/radio_test.py $<TARGET_FILE:luvar-play> $<TARGET_FILE:fake-worker>)
     set_tests_properties(library.files convert radio PROPERTIES TIMEOUT 60)
     # libvorbis leaks when it sets up 5.1, with FFmpeg's own program too.
     set_tests_properties(convert PROPERTIES ENVIRONMENT "LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")

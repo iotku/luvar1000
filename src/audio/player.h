@@ -67,7 +67,7 @@ private:
     void outputLoop();
     void jump(size_t track, double position); // with mutex_ held
     void push(std::unique_lock<std::mutex>& lock, uint64_t epoch, Item item);
-    bool streams(size_t track) const { return track < queue_.size() && isStream(queue_[track].path); }
+    bool streams(size_t track) const { return track < queue_.size() && isAddress(queue_[track].path); }
     void updatePosition();
     void fail(const std::string& message);
 

@@ -1,10 +1,12 @@
-// Bridge protocol v4. Compiled by both the native client and the Wine worker,
+// Bridge protocol v5. Compiled by both the native client and the Wine worker,
 // so it must stay plain C++17 with no platform headers. See docs/bridge-protocol.md.
 #pragma once
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace lv::bridge {
@@ -15,7 +17,7 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 4;
+constexpr uint32_t kVersion = 5;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
@@ -24,8 +26,9 @@ enum class Msg : uint32_t {
     Hello = 1, ListDsps, SetChain, Process, Reset, GetPreset, SetPreset, Configure, Quit,
     ListInputs = 20, OpenInput, ReadInput, SeekInput, CloseInput,
     ListSettings = 30, OpenSettings, RaiseWindow,
-    Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed,
-    PresetChanged = 200,
+    ListViewers = 40, OpenViewer, SetPlayer, Plays, CloseWindow,
+    Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed, ViewerList,
+    PresetChanged = 200, Command,
 };
 
 enum ProcessFlags : uint32_t { kEndOfTrack = 1, kFlush = 2 };
@@ -112,6 +115,107 @@ private:
     const uint8_t* p_;
     size_t left_;
 };
+
+// What a component's window and the player tell each other. The worker keeps a copy of the playlists,
+// as components expect answers at once. Playlists go by keys: the player chooses small ones, the
+// worker those from kWorkerKeys on, for playlists that a component creates.
+constexpr uint32_t kWorkerKeys = 1u << 31, kEnd = UINT32_MAX;
+using Fields = std::vector<std::pair<std::string, std::string>>; // a tag with several values repeats
+
+struct TrackData {
+    std::string path; // of a Linux file, or an address
+    uint32_t subsong = 0;
+    bool known = false; // whether the rest says anything
+    double length = 0;  // seconds; 0 if unknown
+    double trackGain = NAN, albumGain = NAN, trackPeak = NAN, albumPeak = NAN; // decibels, linear; NaN if absent
+    Fields tech, tags;
+};
+
+struct PlayerState {
+    struct List {
+        uint32_t key = 0;
+        std::string name;
+        uint32_t count = 0;
+        bool changed = false; // since the last time; only then addresses are given
+        std::vector<std::pair<uint32_t, TrackData>> addresses; // entries that are no files, by index
+    };
+    uint32_t commands = 0; // how many of the worker's have been carried out
+    uint32_t active = 0;   // key
+    std::vector<List> lists;
+    uint32_t playing = 0, index = kEnd; // the entry, if it is in a playlist
+    bool on = false, paused = false, canSeek = false;
+    double position = 0;
+    TrackData track;
+};
+
+struct PlayerCommand {
+    enum Kind : uint32_t { Create = 1, Remove, Rename, Insert, Erase, Activate, Focus, Play, Resume, Stop, Pause, Next, Previous, Random, Seek };
+    uint32_t kind = 0, list = 0;
+    uint32_t index = kEnd;         // of the playlist (Create) or entry
+    std::string name;              // Create, Rename
+    std::vector<uint32_t> entries; // Erase
+    std::vector<TrackData> tracks; // Insert
+    double seconds = 0;            // Seek
+};
+
+inline void put(Writer& w, const Fields& f) {
+    w.u32(uint32_t(f.size()));
+    for (auto& [name, value] : f) { w.str(name); w.str(value); }
+}
+inline void get(Reader& r, Fields& f) {
+    f.resize(r.count(8));
+    for (auto& [name, value] : f) { name = r.str(); value = r.str(); }
+}
+inline void put(Writer& w, const TrackData& t) {
+    w.str(t.path); w.u32(t.subsong); w.u32(t.known);
+    if (!t.known) return;
+    for (double v : {t.length, t.trackGain, t.albumGain, t.trackPeak, t.albumPeak}) w.f64(v);
+    put(w, t.tech); put(w, t.tags);
+}
+inline void get(Reader& r, TrackData& t) {
+    t.path = r.str(); t.subsong = r.u32(); t.known = r.u32() != 0;
+    if (!t.known) return;
+    for (double* v : {&t.length, &t.trackGain, &t.albumGain, &t.trackPeak, &t.albumPeak}) *v = r.f64();
+    get(r, t.tech); get(r, t.tags);
+}
+inline void put(Writer& w, const PlayerState& s) {
+    w.u32(s.commands); w.u32(s.active);
+    w.u32(uint32_t(s.lists.size()));
+    for (auto& l : s.lists) {
+        w.u32(l.key); w.str(l.name); w.u32(l.count); w.u32(l.changed);
+        w.u32(uint32_t(l.addresses.size()));
+        for (auto& [i, t] : l.addresses) { w.u32(i); put(w, t); }
+    }
+    w.u32(s.playing); w.u32(s.index); w.u32(s.on); w.u32(s.paused); w.u32(s.canSeek); w.f64(s.position);
+    put(w, s.track);
+}
+inline void get(Reader& r, PlayerState& s) {
+    s.commands = r.u32(); s.active = r.u32();
+    s.lists.resize(r.count(20));
+    for (auto& l : s.lists) {
+        l.key = r.u32(); l.name = r.str(); l.count = r.u32(); l.changed = r.u32() != 0;
+        l.addresses.resize(r.count(16));
+        for (auto& [i, t] : l.addresses) { i = r.u32(); get(r, t); }
+    }
+    s.playing = r.u32(); s.index = r.u32(); s.on = r.u32() != 0; s.paused = r.u32() != 0; s.canSeek = r.u32() != 0; s.position = r.f64();
+    get(r, s.track);
+}
+inline void put(Writer& w, const PlayerCommand& c) {
+    w.u32(c.kind); w.u32(c.list); w.u32(c.index); w.str(c.name);
+    w.u32(uint32_t(c.entries.size()));
+    for (uint32_t i : c.entries) w.u32(i);
+    w.u32(uint32_t(c.tracks.size()));
+    for (auto& t : c.tracks) put(w, t);
+    w.f64(c.seconds);
+}
+inline void get(Reader& r, PlayerCommand& c) {
+    c.kind = r.u32(); c.list = r.u32(); c.index = r.u32(); c.name = r.str();
+    c.entries.resize(r.count(4));
+    for (uint32_t& i : c.entries) i = r.u32();
+    c.tracks.resize(r.count(12));
+    for (auto& t : c.tracks) get(r, t);
+    c.seconds = r.f64();
+}
 
 inline Header makeHeader(Msg t, uint32_t id, size_t size) {
     if (size > kMaxPayload) throw ProtocolError("message too large");

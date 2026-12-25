@@ -58,8 +58,9 @@ std::string readable(const std::string& s) {
     for (const char c : s) wide += char32_t(uint8_t(c));
     return trimmed(core::encode(wide));
 }
-AVDictionary* webOptions() {
+AVDictionary* webOptions(const std::string& headers = "") {
     AVDictionary* o = nullptr;
+    if (!headers.empty()) av_dict_set(&o, "headers", headers.c_str(), 0);
     av_dict_set(&o, "user_agent", APP_NAME "/" APP_VERSION, 0);
     av_dict_set(&o, "protocol_whitelist", "http,https,httpproxy,tcp,tls,crypto", 0); // what a server sends must not lead to files here
     return o;
@@ -205,12 +206,12 @@ public:
         if (web_) {
             const AVIOInterruptCB interrupt{asked, &stop_};
             AVIOContext* web = nullptr;
-            options = webOptions();
+            options = webOptions(track.headers);
             const int connected = avio_open2(&web, path_.c_str(), AVIO_FLAG_READ, &interrupt, &options);
             av_dict_free(&options);
             check(connected, "cannot open " + path_);
             connection_.reset(web);
-            options = webOptions();
+            options = webOptions(track.headers);
             const std::string type = lower(option(web, "mime_type"));
             if (type.find("mpegurl") != type.npos || lower(path_.substr(0, path_.find_first_of("?#"))).ends_with(".m3u8")) connection_.reset(); // many files, which FFmpeg opens itself
             else if ((type.find("ogg") != type.npos || type.find("opus") != type.npos) && avio_size(web) <= 0) tap_ = std::make_unique<Tap>(web);
@@ -308,10 +309,10 @@ public:
 } // namespace
 
 std::unique_ptr<Source> openNative(const Track& track) {
-    if (isStream(track.path)) return openStream(track.path, track.cancelled);
+    if (isStream(track.path)) return openStream(track);
     return std::make_unique<NativeSource>(track, Stop());
 }
-std::unique_ptr<Connection> connectTo(const std::string& address, Stop stop) { return std::make_unique<NativeSource>(Track{address}, std::move(stop)); }
+std::unique_ptr<Connection> connectTo(const Track& track, Stop stop) { return std::make_unique<NativeSource>(track, std::move(stop)); }
 
 std::string playlistAt(const std::string& address, Stop stop) {
     struct Close { void operator()(AVIOContext* c) const { avio_closep(&c); } };

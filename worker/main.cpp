@@ -17,6 +17,7 @@
 #include <SDK/dsp_manager.h>
 #include <SDK/file_info_impl.h>
 #include <SDK/input.h>
+#include <SDK/initquit.h>
 #include <SDK/input_file_type.h>
 #include <SDK/main_thread_callback.h>
 
@@ -40,6 +41,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "../src/bridge/protocol.h"
@@ -214,6 +216,7 @@ struct Component {
     std::vector<input_entry::ptr> inputs;
     std::vector<input_file_type::ptr> fileTypes;
     Settings settings;
+    Viewers viewers;
 };
 std::map<std::string, Component> g_components;
 
@@ -257,6 +260,12 @@ const Component& component(const std::string& path) {
     collect(c.fileTypes);
     collect(c.settings.pages);
     collect(c.settings.advanced);
+    collect(c.viewers.panels);
+    collect(c.viewers.windows);
+    auto& panels = c.viewers.panels;
+    panels.erase(std::remove_if(panels.begin(), panels.end(), [](auto& p) { return p->get_subclass() != ui_element_subclass_media_library_viewers; }), panels.end());
+    auto& windows = c.viewers.windows;
+    windows.erase(std::remove_if(windows.begin(), windows.end(), [](auto& v) { return !v->have_activate(); }), windows.end());
     auto& pages = c.settings.pages;
     pages.erase(std::remove_if(pages.begin(), pages.end(), [](auto& p) {
         service_ptr_t<preferences_page_v4> v4;
@@ -422,6 +431,22 @@ LRESULT CALLBACK shareKeys(int code, WPARAM removed, LPARAM l) {
     return CallNextHookEx(nullptr, code, removed, l);
 }
 
+// Components that show something expect to be told that the player has started.
+bool g_started = false;
+template <class F> void guarded(F f) { try { f(); } catch (std::exception const& e) { fprintf(stderr, "component: %s\n", e.what()); } }
+void announceStart() {
+    if (std::exchange(g_started, true)) return;
+    for (const uint32_t stage : {init_stages::before_config_read, init_stages::after_config_read, init_stages::before_library_init, init_stages::after_library_init, init_stages::before_ui_init})
+        for (auto s : init_stage_callback::enumerate()) guarded([&] { s->on_init_stage(stage); });
+    for (auto s : initquit::enumerate()) guarded([&] { s->on_init(); });
+    for (auto s : init_stage_callback::enumerate()) guarded([&] { s->on_init_stage(init_stages::after_ui_init); });
+}
+void announceEnd() {
+    if (!std::exchange(g_started, false)) return;
+    for (auto s : initquit::enumerate()) guarded([&] { s->on_quit(); });
+    saveConfig();
+}
+
 void configure(uint32_t id, uint32_t stage) {
     if (!windowsOf(stage).empty()) throw RequestError("the settings of this DSP are already open");
     dsp_preset_impl preset = stagePreset(stage);
@@ -535,6 +560,13 @@ void handleOnMain(const Request& q) {
         send(Msg::Ok, q.id, {});
         return;
     }
+    case Msg::CloseWindow: {
+        const uint32_t stage = r.u32();
+        r.end();
+        for (HWND w : windowsOf(stage)) if (GetWindowLongPtrW(w, GWL_STYLE) & WS_CAPTION) PostMessageW(w, WM_CLOSE, 0, 0);
+        send(Msg::Ok, q.id);
+        return;
+    }
     case Msg::ListSettings: {
         const auto names = component(r.str()).settings.names();
         w.u32(uint32_t(names.size()));
@@ -550,9 +582,49 @@ void handleOnMain(const Request& q) {
         if (!g_dialogs.empty()) throw RequestError("a settings dialog is already open");
         g_dialogs.push_back({0, openWindows()});
         struct Guard { ~Guard() { g_dialogs.pop_back(); } } guard;
+        const Talking talking;
         settings.show(title, g_window);
         w.u32(saveConfig());
         send(Msg::SettingsClosed, q.id, w.data);
+        return;
+    }
+    case Msg::ListViewers: {
+        const auto names = component(r.str()).viewers.names();
+        w.u32(uint32_t(names.size()));
+        for (auto& n : names) w.str(n);
+        send(Msg::ViewerList, q.id, w.data);
+        return;
+    }
+    case Msg::OpenViewer: {
+        const Viewers viewers = component(r.str()).viewers;
+        const std::string name = r.str(), title = r.str();
+        r.end();
+        if (!g_dialogs.empty()) throw RequestError("a window is already open");
+        const auto before = openWindows();
+        g_dialogs.push_back({0, before});
+        struct Guard { ~Guard() { g_dialogs.pop_back(); } } guard;
+        const Talking talking;
+        announceStart();
+        viewers.show(name, title);
+        waitForWindows(before); // its own, and others that are still at work
+        saveConfig();
+        send(Msg::Ok, q.id);
+        return;
+    }
+    case Msg::SetPlayer: {
+        PlayerState state;
+        get(r, state);
+        r.end();
+        usePlayer(std::move(state));
+        return; // no reply
+    }
+    case Msg::Plays: {
+        auto& inputs = component(r.str()).inputs;
+        const std::string path = r.str();
+        r.end();
+        const auto extension = pfc::string_extension(path.c_str());
+        if (std::none_of(inputs.begin(), inputs.end(), [&](auto& e) { return e->is_our_path(path.c_str(), extension); })) throw RequestError("the component does not play this");
+        send(Msg::Ok, q.id);
         return;
     }
     case Msg::OpenInput: // components load on this thread, files open on the decode thread
@@ -594,25 +666,17 @@ template <class F> auto explainMissing(F f) {
     }
 }
 
-input_decoder::ptr openDecoder(const std::vector<input_entry::ptr>& inputs, const char* path) {
+// redirects: whether it may only know the way to the music
+input_decoder::ptr openDecoder(const std::vector<input_entry::ptr>& inputs, const char* path, bool& redirects) {
     const auto extension = pfc::string_extension(path);
     pfc::list_t<input_entry::ptr> matches;
     for (auto& e : inputs) if (e->is_our_path(path, extension)) matches.add_item(e);
     if (!matches.get_count()) throw RequestError("the component does not handle this kind of file");
+    redirects = false;
+    for (size_t i = 0; i < matches.get_count(); ++i) redirects |= matches[i]->is_redirect();
     input_decoder::ptr d;
     d ^= input_entry::g_open_from_list(matches, input_decoder::class_guid, nullptr, path, nullptr, fb2k::noAbort);
     return d;
-}
-
-void writeFields(Writer& w, const file_info& info) {
-    uint32_t n = uint32_t(info.info_get_count());
-    w.u32(n);
-    for (uint32_t i = 0; i < n; ++i) { w.str(info.info_enum_name(i)); w.str(info.info_enum_value(i)); }
-    n = 0;
-    for (size_t i = 0; i < info.meta_get_count(); ++i) n += uint32_t(info.meta_enum_value_count(i));
-    w.u32(n);
-    for (size_t i = 0; i < info.meta_get_count(); ++i)
-        for (size_t v = 0; v < info.meta_enum_value_count(i); ++v) { w.str(info.meta_enum_name(i)); w.str(info.meta_enum_value(i, v)); }
 }
 
 void decodeThread() {
@@ -632,7 +696,9 @@ void decodeThread() {
                 r.end();
                 pfc::string8 path;
                 filesystem::g_get_canonical_path(file.c_str(), path);
-                auto d = explainMissing([&] { return openDecoder(job.inputs, path); });
+                bool redirects = false;
+                takeElsewhere();
+                auto d = explainMissing([&] { return openDecoder(job.inputs, path, redirects); });
                 const uint32_t count = d->get_subsong_count();
                 if (subsong >= count) throw RequestError("no such subsong");
                 subsong = d->get_subsong(subsong); // position to the decoder's own number
@@ -642,18 +708,20 @@ void decodeThread() {
                     d->initialize(subsong, flags, fb2k::noAbort);
                 });
 
-                const replaygain_info gain = info.get_replaygain();
-                auto orNan = [](bool present, double v) { return present ? v : std::nan(""); };
-                w.u32(nextHandle);
+                auto elsewhere = takeElsewhere();
+                if (!redirects) elsewhere.reset();
+
+                TrackData about;
+                describe(about, info);
+                w.u32(elsewhere ? 0 : nextHandle);
                 w.u32(count);
                 w.u32(d->can_seek());
-                w.f64(info.get_length());
-                w.f64(orNan(gain.is_track_gain_present(), gain.m_track_gain));
-                w.f64(orNan(gain.is_album_gain_present(), gain.m_album_gain));
-                w.f64(orNan(gain.is_track_peak_present(), gain.m_track_peak));
-                w.f64(orNan(gain.is_album_peak_present(), gain.m_album_peak));
-                writeFields(w, info);
-                open[nextHandle++] = {d, subsong, flags, false};
+                for (double v : {about.length, about.trackGain, about.albumGain, about.trackPeak, about.albumPeak}) w.f64(v);
+                put(w, about.tech);
+                put(w, about.tags);
+                w.str(elsewhere ? elsewhere->where : "");
+                w.str(elsewhere ? elsewhere->headers : "");
+                if (!elsewhere) open[nextHandle++] = {d, subsong, flags, false};
                 send(Msg::InputOpened, q.id, w.data);
                 return;
             }
@@ -778,6 +846,12 @@ LONG WINAPI onCrash(EXCEPTION_POINTERS* e) {
 
 } // namespace
 
+void sendCommand(const PlayerCommand& command) {
+    Writer w;
+    put(w, command);
+    send(Msg::Command, 0, w.data);
+}
+
 int main() {
     // Keep the protocol pipe private, so a component that prints cannot corrupt it.
     g_in = GetStdHandle(STD_INPUT_HANDLE);
@@ -820,5 +894,6 @@ int main() {
         TranslateMessage(&m);
         DispatchMessageW(&m);
     }
+    announceEnd();
     return 0;
 }

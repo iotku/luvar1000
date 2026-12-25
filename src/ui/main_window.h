@@ -60,6 +60,7 @@ private:
     QToolButton *decoder_, *output_; // in the status bar
     QPointer<PreferencesDialog> preferences_; // while it is open
     std::vector<QAction*> orders_, buttons_;
+    QList<QAction*> viewers_; // libraries that components show
     QAction *stopAfter_, *follow_, *undo_, *redo_, *editLayout_;
     core::TitleFormat titleFormat_, statusFormat_;
     void loadFormats();

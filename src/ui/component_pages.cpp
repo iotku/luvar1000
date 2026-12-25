@@ -64,8 +64,9 @@ void ComponentsPage::reload() {
         QStringList what;
         for (auto& d : o.dsps) what.append("DSP: " + qt(d.name));
         for (auto& d : o.decoders) what.append("Decoder: " + qt(d));
+        for (auto& v : o.viewers) what.append("Library viewer: " + qt(v));
         if (!o.problem.empty()) what = {"Cannot be used: " + qt(o.problem).simplified()};
-        else if (what.isEmpty()) what = {"Nothing that is supported (DSPs and decoders are)"};
+        else if (what.isEmpty()) what = {"Nothing that is supported (DSPs, decoders and library viewers are)"};
         auto* i = new QTreeWidgetItem(list_, {qt(o.component.name), what.join(", "), o.component.wide ? "64-bit" : "32-bit"});
         i->setData(0, Qt::UserRole, !o.settings.empty());
         QStringList files;

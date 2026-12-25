@@ -42,6 +42,11 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     pool_.setMaxThreadCount(4);
     componentPool_.setMaxThreadCount(4);
     windowPool_.setMaxThreadCount(1000);
+    tellPool_.setMaxThreadCount(1);
+    tell_.setSingleShot(true);
+    connect(&tell_, &QTimer::timeout, this, &Controller::tellViewers);
+    for (auto changed : {&Controller::listsChanged, &Controller::activeChanged, &Controller::trackChanged, &Controller::stateChanged}) connect(this, changed, &tell_, qOverload<>(&QTimer::start));
+    connect(this, &Controller::positionChanged, this, &Controller::followPlayback);
     dop_ = settings_->value("dop", false).toBool();
     loadComponents();
     connect(&tick_, &QTimer::timeout, this, &Controller::tick);
@@ -53,7 +58,7 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     connect(&fill_, &QTimer::timeout, this, &Controller::fill);
     readPool_.setMaxThreadCount(8);
     std::vector<Unread> left; // from last time
-    for (auto& p : lists_.all()) for (auto& i : p.items) if (i.track->info.empty() && !i.track->modified && !audio::isStream(i.track->path)) left.push_back({i.track, true});
+    for (auto& p : lists_.all()) for (auto& i : p.items) if (i.track->info.empty() && !i.track->modified && !audio::isAddress(i.track->path)) left.push_back({i.track, true});
     read(left);
 }
 
@@ -62,7 +67,7 @@ Controller::~Controller() {
     watcher_.reset();
     player_.reset();
     if (configuring_ && chain_) chain_->kill(); // its windows would be waited for
-    for (auto& [name, window] : settingsWindows_) if (const auto w = window.lock()) w->kill();
+    closeWindows();
     readPool_.clear();
     windowPool_.waitForDone();
     componentPool_.waitForDone();
@@ -123,7 +128,7 @@ void Controller::addFiles(const QStringList& paths, uint64_t list, size_t at) {
         std::string f = std8(p);
         for (const char* other : {"icy://", "shout://"}) if (core::lower(f).rfind(other, 0) == 0) f = "http" + f.substr(f.find("://"));
         files.push_back(f);
-        slow |= audio::isStream(f);
+        slow |= audio::isAddress(f);
     }
     (slow ? readPool_ : pool_).start([this, files, list, before] {
         // Known tracks need no reading, and the others are read after they are shown.
@@ -193,10 +198,12 @@ void Controller::addFiles(const QStringList& paths, uint64_t list, size_t at) {
                 continue;
             }
             const QUrl address = f.find("://") != f.npos ? QUrl(qt(f)) : QUrl();
-            const std::string path = address.isValid() ? std8(localPath(address)) : f;
+            std::string path = address.isValid() ? std8(localPath(address)) : f;
+            if (path.empty() && decoders()->plays(f)) path = f; // only a component knows what it is
             const std::string extension = core::lower(fs::path(path).extension().string());
             try {
                 if (path.empty()) throw std::runtime_error("Not reachable as a file: " + std8(address.toDisplayString()) + ". Network shares have to be mounted, which file managers do if gvfs-fuse (GNOME) or kio-fuse (KDE) is installed.");
+                if (audio::isAddress(path)) { addFile(path, nullptr); continue; }
                 const auto status = fs::status(path);
                 if (!fs::exists(status)) throw std::runtime_error("There is no file " + path);
                 if (fs::is_directory(status)) addFolder(path);
@@ -242,7 +249,7 @@ void Controller::read(const std::vector<Unread>& tracks) {
                 found.push_back(std::make_shared<const Track>(std::move(t)));
             }
             std::lock_guard lock(readMutex_);
-            if (!problem.isEmpty() && (!u.keep || audio::isStream(u.track->path))) readProblems_.append(problem);
+            if (!problem.isEmpty() && (!u.keep || audio::isAddress(u.track->path))) readProblems_.append(problem);
             read_.emplace(u.track.get(), std::move(found));
             readFrom_.push_back(u.track);
             if (readFrom_.size() == 1) QMetaObject::invokeMethod(this, [this] { if (!fill_.isActive()) fill_.start(); });
@@ -472,8 +479,9 @@ void Controller::loadComponents() {
             for (auto d : o["dsps"].toArray()) offer.dsps.push_back({c.path, std8(d.toObject()["guid"].toString()), std8(d.toObject()["name"].toString()), d.toObject()["config"].toBool(), bytes(d.toObject()["preset"])});
             offer.decoders = strings(o["decoders"]);
             offer.extensions = strings(o["extensions"]);
-            if (!o.contains("settings")) continue; // from an older version, which did not ask
+            if (!o.contains("viewers")) continue; // from an older version, which did not ask
             offer.settings = strings(o["settings"]);
+            offer.viewers = strings(o["viewers"]);
             known.push_back(std::move(offer));
             break;
         }
@@ -496,7 +504,7 @@ void Controller::examineComponents() {
                 if (!o.problem.empty()) { report("Component " + qt(o.component.name) + ": " + qt(o.problem)); continue; } // tried again next time
                 QJsonArray dsps;
                 for (auto& d : o.dsps) dsps.append(QJsonObject{{"guid", qt(d.guid)}, {"name", qt(d.name)}, {"config", d.hasConfig}, {"preset", QString(base64(d.defaultPreset))}});
-                all.append(QJsonObject{{"path", qt(o.component.path)}, {"changed", double(stamp(o.component))}, {"dsps", dsps}, {"decoders", strings(o.decoders)}, {"extensions", strings(o.extensions)}, {"settings", strings(o.settings)}});
+                all.append(QJsonObject{{"path", qt(o.component.path)}, {"changed", double(stamp(o.component))}, {"dsps", dsps}, {"decoders", strings(o.decoders)}, {"extensions", strings(o.extensions)}, {"settings", strings(o.settings)}, {"viewers", strings(o.viewers)}});
             }
             settings_->setValue("components", QJsonDocument(all).toJson(QJsonDocument::Compact));
             useOffers(offers);
@@ -551,7 +559,7 @@ std::unique_ptr<audio::Source> Controller::openTrack(const audio::Track& t) {
     catch (const std::exception& e) {
         const QString why = qt(e.what());
         std::unique_ptr<audio::Source> native;
-        if (library::isNativeAudioFile(t.path)) try { native = audio::openNative(t); } catch (const std::exception&) {}
+        if (!audio::isAddress(t.path) && library::isNativeAudioFile(t.path)) try { native = audio::openNative(t); } catch (const std::exception&) {}
         if (!native) throw;
         // Once for each kind: some components claim .wv, but only play a few of those
         QMetaObject::invokeMethod(this, [this, why, name = qt(t.path)] {
@@ -566,7 +574,7 @@ std::unique_ptr<audio::Source> Controller::openTrack(const audio::Track& t) {
 std::vector<Track> Controller::readTracks(const std::string& path) {
     if (audio::isStream(path)) return library::readAddress(path, [this] { return bool(quit_); });
     const auto d = decoders();
-    return library::isNativeAudioFile(path) || !d->handles(path) ? library::readTracks(path) : d->read(path);
+    return !audio::isAddress(path) && (library::isNativeAudioFile(path) || !d->handles(path)) ? library::readTracks(path) : d->read(path);
 }
 std::function<std::unique_ptr<audio::Source>(const audio::Track&)> Controller::opener() const {
     return [d = decoders()](const audio::Track& t) { return d->handles(t.path) ? d->open(t, false) : audio::openNative(t); };
@@ -660,31 +668,6 @@ void Controller::configureDsp(size_t index) {
 const components::Offer* Controller::decoder() const {
     if (!status_.info.component.empty()) for (auto& o : offers_) if (o.component.path == status_.info.component) return &o;
     return nullptr;
-}
-
-void Controller::openComponentSettings(const QString& name) {
-    const auto offer = std::find_if(offers_.begin(), offers_.end(), [&](auto& o) { return o.component.name == std8(name); });
-    if (offer == offers_.end() || offer->settings.empty()) return report(name + " has no settings");
-    const std::string key = offer->component.path; // each has a window of its own
-    if (const auto open = settingsWindows_.find(key); open != settingsWindows_.end()) { // it may be hidden behind others
-        if (const auto window = open->second.lock()) componentPool_.start([window] { try { window->raise(); } catch (const std::exception&) {} }); // gone just now
-        return; // otherwise it is about to appear
-    }
-    settingsWindows_[key];
-    windowPool_.start([this, key, component = offer->component] {
-        bool changed = false;
-        QString problem;
-        try {
-            const auto window = std::make_shared<components::SettingsWindow>(component);
-            QMetaObject::invokeMethod(this, [this, key, w = std::weak_ptr(window)] { settingsWindows_[key] = w; if (quit_) if (const auto now = w.lock()) now->kill(); });
-            changed = window->open();
-        } catch (const std::exception& e) { problem = qt(e.what()); }
-        QMetaObject::invokeMethod(this, [this, key, changed, problem] {
-            settingsWindows_.erase(key);
-            if (!problem.isEmpty()) report("Component settings: " + problem);
-            if (changed) examineComponents(); // it may play other files now. This also replaces the workers, which have the old settings
-        });
-    });
 }
 
 // Playback

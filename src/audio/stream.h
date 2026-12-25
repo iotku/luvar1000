@@ -10,10 +10,10 @@ class Connection : public Source {
 public:
     virtual bool live() const = 0; // has no end, and cannot be continued where it broke off
 };
-std::unique_ptr<Connection> connectTo(const std::string& address, Stop stop); // one attempt
+std::unique_ptr<Connection> connectTo(const Track& track, Stop stop); // one attempt
 std::string playlistAt(const std::string& address, Stop stop);
 
 // Reconnects by itself. Gives up when cancelled says so.
-std::unique_ptr<Source> openStream(const std::string& address, std::function<bool()> cancelled);
+std::unique_ptr<Source> openStream(const Track& track);
 
 } // namespace lv::audio

@@ -854,27 +854,65 @@ static void componentPages() {
         settings->click();
         QElapsedTimer waited;
         waited.start();
-        CHECK(until([&] { return waited.elapsed() > 500; }) && c->openSettings() == 1);
+        CHECK(until([&] { return waited.elapsed() > 500; }) && c->openWindows() == 1);
         settings->click();
-        CHECK(until([&] { return !c->openSettings(); }) && c->messages().size() == 1);
+        CHECK(until([&] { return !c->openWindows(); }) && c->messages().size() == 1);
         // Each component has its own
         QFile::copy(f.fileName(), qt(path("foo_other.dll")));
         c->installComponents({qt(path("foo_other.dll"))});
         CHECK(until([&] { return !c->examining() && c->offers().size() == 2; }));
         for (int i = 0; i < 2; ++i) { list->setCurrentItem(list->topLevelItem(i)); settings->click(); }
         waited.restart();
-        CHECK(until([&] { return waited.elapsed() > 500; }) && c->openSettings() == 2);
+        CHECK(until([&] { return waited.elapsed() > 500; }) && c->openWindows() == 2);
         settings->click();
-        CHECK(until([&] { return c->openSettings() == 1; }));
+        CHECK(until([&] { return c->openWindows() == 1; }));
         list->setCurrentItem(list->topLevelItem(0));
         settings->click();
-        CHECK(until([&] { return !c->openSettings(); }) && c->messages().size() == 1);
+        CHECK(until([&] { return !c->openWindows(); }) && c->messages().size() == 1);
         unsetenv("LUVAR_FAKE_HOLD");
         c->removeComponent("foo_other");
         CHECK(until([&] { return !c->examining() && c->offers().size() == 1; }));
         CHECK(c->state() == State::Playing && c->track()->subsong == 1);
         c->playItem(c->active(), 2);
         CHECK(until([&] { return level(*c) == 0.25 * 32768 && c->track()->subsong == 2; }));
+
+        // A library that the component shows is in the menu. The fake one makes a playlist and plays its second
+        // track, both with addresses that only the component knows; it leaves the third to our own decoder
+        CHECK(list->topLevelItem(0)->text(1).contains("Library viewer: Fake library"));
+        QAction* viewer = nullptr;
+        for (auto* a : w.findChildren<QAction*>()) if (a->text() == "Fake library") viewer = a;
+        CHECK(viewer);
+        setenv("LUVAR_FAKE_FILE", path("tone.wav").c_str(), 1);
+        const auto listsBefore = c->lists().all().size();
+        const uint64_t activeBefore = c->active();
+        viewer->trigger();
+        CHECK(until([&] { return c->lists().all().size() == listsBefore + 1 && c->active() == c->lists().all().back().id && c->state() == State::Playing && c->track()->path == "fake://song?2"; }));
+        const auto made = [&]() -> const core::Playlist& { return c->lists().all().back(); };
+        CHECK(made().name == "From afar" && made().items.size() == 3 && made().items[0].track->length == 7 && *made().items[1].track->values("title").data() == "Two");
+        CHECK(made().items[1].track->tags.pack().find("replaygain_track_gain") != std::string::npos);
+        CHECK(until([&] { return level(*c) == 0.25 * 32768; }));
+        // The window heard of all that, and then renames the playlist
+        CHECK(until([&] { return made().name == "Told"; }) && c->openWindows() == 1);
+        c->playItem(c->active(), 2);
+        CHECK(until([&] { return level(*c) == 257 && decoder->text() == "FFmpeg"; }));
+        viewer->trigger(); // comes to the front, on which the fake one closes
+        CHECK(until([&] { return !c->openWindows(); }) && c->messages().size() == 1);
+        // It opens anew if the settings of its component change
+        unsetenv("LUVAR_FAKE_FILE");
+        viewer->trigger();
+        CHECK(until([&] { return c->lists().all().size() == listsBefore + 2 && made().name == "Told"; }));
+        list->setCurrentItem(list->topLevelItem(0));
+        settings->click();
+        CHECK(until([&] { return c->lists().all().size() == listsBefore + 3 && c->openWindows() == 1 && !c->examining(); }));
+        for (QAction* a : w.findChildren<QAction*>()) if (a->text() == "Fake library") viewer = a; // the menu is made anew
+        CHECK(until([&] { return made().name == "Told"; }));
+        viewer->trigger();
+        CHECK(until([&] { return !c->openWindows(); }) && c->messages().size() == 1);
+        while (c->lists().all().size() > listsBefore) c->lists().remove(made().id);
+        c->edited();
+        c->setActive(activeBefore);
+        c->addFiles({"other://x"}, c->active(), SIZE_MAX); // no component knows this
+        CHECK(until([&] { return c->messages().size() == 2; }) && c->messages()[1].contains("other://x") && count(*c) == 4);
 
         // Adding a DSP is heard while playing, and cancelling takes it out again
         c->playItem(c->active(), 3);

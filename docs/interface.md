@@ -107,7 +107,7 @@ before the volume slider, and nothing for DSD sent as DoP.
 ## Components
 
 *Preferences > Components* installs Windows components (`.fb2k-component`, `.zip` or `.dll`) into
-`~/.local/share/luvar1000/components/`. DSPs and decoders work; others are listed as unsupported.
+`~/.local/share/luvar1000/components/`. DSPs, decoders and library viewers work; others are listed as unsupported.
 This needs Wine and the workers from `tools/build-worker.sh`, which are looked for in
 `$LUVAR_WORKERS`, then `../lib/luvar1000/worker`, then `../worker/build`, from the program's folder.
 A component's 64-bit version is used if it has one, else its 32-bit one. Both kinds can be mixed.
@@ -119,6 +119,12 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
 - Files that decoders play are added to the library and can be opened like any other. A component is
   preferred over the built-in decoder for the same kind of file. If it fails there, the built-in one
   plays the file, and the console says so once for each kind of file.
+- *Library* lists the libraries that components show, such as a browser for a music server. Each opens in a
+  window of its own, in the light colours of Windows. What is chosen there goes into ordinary playlists. The
+  component finds the track, and the built-in decoder plays it from the server, so DSPs, ReplayGain
+  and seeking work as usual. If the component's settings change, its open library opens anew.
+- Such tracks are not files: converting, moving and editing tags are not available for them. Components
+  are not told what is played, so they cannot report it to a server, and pictures from there are not shown.
 - Each component has a window of its own. Asking for one that is open already brings it to the front.
 - *Playback > DSP Manager*: `+` adds, `✕` removes, `…` opens the component's own window, dragging
   changes the order. Everything is heard at once, and *Cancel* takes it back. Chains can be saved

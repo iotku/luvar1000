@@ -1,17 +1,20 @@
 // Stand-ins for the parts of the player that decoders consult while opening a file:
 // the output settings, the track database, tag reading, messages and MD5.
 //
-// The database knows tracks by location only. It has no tags to offer, so decoders
-// fall back to reading the file.
+// The database knows of tracks only what components tell it. It has no tags of files to
+// offer, so decoders fall back to reading them.
+
+#include "host.h"
 
 #include <SDK/foobar2000.h>
 #include <SDK/console.h>
+#include <SDK/coreversion.h>
 #include <SDK/hasher_md5.h>
 #include <SDK/metadb.h>
 #include <SDK/metadb_handle.h>
 #include <SDK/output.h>
 #include <SDK/playable_location.h>
-#include <SDK/popup_message.h>
+#include <SDK/metadb_info_container_impl.h>
 #include <SDK/tag_processor.h>
 
 #include "../src/tags/tags.h"
@@ -50,27 +53,30 @@ using Filter = titleformat_text_filter;
 using Info = metadb_info_container::ptr;
 
 class Track : public metadb_handle {
-    playable_location_impl location_;
+    const playable_location_impl location_;
+    mutable std::mutex mutex_;
+    Info info_;
 
 public:
     explicit Track(const playable_location& l) : location_(l) {}
+    void learn(const Info& info) { std::lock_guard<std::mutex> lock(mutex_); info_ = info; }
     const playable_location& get_location() const override { return location_; }
     void metadb_lock() override {}
     void metadb_unlock() override {}
-    t_filestats get_filestats() const override { return filestats_invalid; }
-    bool is_info_loaded() const override { return false; }
-    bool is_info_loaded_async() const override { return false; }
-    bool get_info(file_info&) const override { return false; }
+    t_filestats get_filestats() const override { const Info i = get_info_ref(); return i.is_valid() ? i->stats() : filestats_invalid; }
+    bool is_info_loaded() const override { return get_info_ref().is_valid(); }
+    bool is_info_loaded_async() const override { return is_info_loaded(); }
+    bool get_info(file_info& out) const override { const Info i = get_info_ref(); if (i.is_valid()) out = i->info(); return i.is_valid(); }
     bool get_info_locked(const file_info*&) const override { return false; }
-    bool get_info_async(file_info&) const override { return false; }
+    bool get_info_async(file_info& out) const override { return get_info(out); }
     bool get_info_async_locked(const file_info*&) const override { return false; }
-    bool get_browse_info(file_info&, t_filetimestamp&) const override { return false; }
+    bool get_browse_info(file_info& out, t_filetimestamp& time) const override { time = filetimestamp_invalid; return get_info(out); }
     bool get_browse_info_locked(const file_info*&, t_filetimestamp&) const override { return false; }
-    bool get_info_ref(Info&) const override { return false; }
-    bool get_async_info_ref(Info&) const override { return false; }
-    void get_browse_info_ref(Info& info, Info& browse) const override { info.release(); browse.release(); }
-    Info get_info_ref() const override { return nullptr; }
-    Info get_async_info_ref() const override { return nullptr; }
+    bool get_info_ref(Info& out) const override { out = get_info_ref(); return out.is_valid(); }
+    bool get_async_info_ref(Info& out) const override { return get_info_ref(out); }
+    void get_browse_info_ref(Info& info, Info& browse) const override { info = get_info_ref(); browse.release(); }
+    Info get_info_ref() const override { std::lock_guard<std::mutex> lock(mutex_); return info_; }
+    Info get_async_info_ref() const override { return get_info_ref(); }
     bool format_title(Hook*, pfc::string_base& out, const Script&, Filter*) override { out.reset(); return false; }
     bool format_title_nonlocking(Hook*, pfc::string_base& out, const Script&, Filter*) override { out.reset(); return false; }
     void format_title_from_external_info(const file_info&, Hook*, pfc::string_base& out, const Script&, Filter*) override { out.reset(); }
@@ -92,6 +98,76 @@ public:
         if (track.is_empty()) track = new service_impl_t<Track>(l);
         out = track;
     }
+};
+
+// What components say of tracks, mostly of those that only they can read
+class Hints : public metadb_hint_list_v3 {
+    static Info keep(const file_info& info, const t_filestats& stats) {
+        auto c = fb2k::service_new<metadb_info_container_const_impl>();
+        c->m_info = info;
+        c->m_stats = t_filestats2::from_legacy(stats);
+        return c;
+    }
+
+public:
+    void add_hint(metadb_handle_ptr const& t, const file_info& info, const t_filestats& stats, bool) override { add_hint_v3(t, keep(info, stats), true); }
+    void add_hint_reader(const char* path, service_ptr_t<input_info_reader> const& reader, abort_callback& abort) override {
+        for (t_uint32 i = 0, n = reader->get_subsong_count(); i < n; ++i) {
+            const t_uint32 subsong = reader->get_subsong(i);
+            file_info_impl info;
+            reader->get_info(subsong, info, abort);
+            add_hint(metadb::get()->handle_create(path, subsong), info, reader->get_file_stats(abort), true);
+        }
+    }
+    void on_done() override {}
+    void add_hint_browse(metadb_handle_ptr const&, const file_info&, t_filetimestamp) override {}
+    void add_hint_v3(metadb_handle_ptr const& t, Info info, bool) override { if (t.is_valid()) static_cast<Track*>(t.get_ptr())->learn(info); } // all are ours
+    void add_hint_browse_v3(metadb_handle_ptr const&, Info) override {}
+    void add_hint_forced(metadb_handle_ptr const& t, const file_info& info, const t_filestats& stats, bool fresh) override { add_hint(t, info, stats, fresh); }
+    void add_hint_forced_v3(metadb_handle_ptr const& t, Info info, bool fresh) override { add_hint_v3(t, info, fresh); }
+    void add_hint_forced_reader(const char* path, service_ptr_t<input_info_reader> const& reader, abort_callback& abort) override { add_hint_reader(path, reader, abort); }
+};
+
+class DatabaseAccess : public metadb_io_v3 {
+    using Tracks = metadb_handle_list_cref;
+    using Notify = completion_notify_ptr;
+    using Stats = pfc::list_base_const_t<t_filestats>;
+    static void fail(Notify n) { if (n.is_valid()) n->on_completion_async(load_info_errors); } // reading and writing files is the player's
+
+public:
+    bool is_busy() override { return false; }
+    bool is_updating_disabled() override { return true; }
+    bool is_file_updating_blocked() override { return true; }
+    void highlight_running_process() override {}
+    t_load_info_state load_info_multi(Tracks, t_load_info_type, fb2k::hwnd_t, bool) override { return load_info_errors; }
+    t_update_info_state update_info_multi(Tracks, const pfc::list_base_const_t<file_info*>&, fb2k::hwnd_t, bool) override { return update_info_errors; }
+    t_update_info_state rewrite_info_multi(Tracks, fb2k::hwnd_t, bool) override { return update_info_errors; }
+    t_update_info_state remove_info_multi(Tracks, fb2k::hwnd_t, bool) override { return update_info_errors; }
+    void hint_multi(Tracks t, const pfc::list_base_const_t<const file_info*>& infos, const Stats& stats, const bit_array& fresh) override {
+        auto list = create_hint_list();
+        for (size_t i = 0; i < t.get_count(); ++i) list->add_hint(t[i], *infos[i], stats[i], fresh[i]);
+        list->on_done();
+    }
+    void hint_multi_async(Tracks t, const pfc::list_base_const_t<const file_info*>& infos, const Stats& stats, const bit_array& fresh) override { hint_multi(t, infos, stats, fresh); }
+    void hint_reader(service_ptr_t<input_info_reader> reader, const char* path, abort_callback& abort) override { create_hint_list()->add_hint_reader(path, reader, abort); }
+    void path_to_handles_simple(const char* path, metadb_handle_list_ref out) override { out.remove_all(); out.add_item(trackAt(path, 0)); }
+    void dispatch_refresh(Tracks) override {}
+    void load_info_async(Tracks, t_load_info_type, fb2k::hwnd_t, t_uint32, Notify n) override { fail(n); }
+    void update_info_async(Tracks, service_ptr_t<file_info_filter>, fb2k::hwnd_t, t_uint32, Notify n) override { fail(n); }
+    void rewrite_info_async(Tracks, fb2k::hwnd_t, t_uint32, Notify n) override { fail(n); }
+    void remove_info_async(Tracks, fb2k::hwnd_t, t_uint32, Notify n) override { fail(n); }
+    metadb_hint_list::ptr create_hint_list() override { return new service_impl_t<Hints>(); }
+    void register_callback(metadb_io_callback_dynamic*) override {} // nothing changes but by hints
+    void unregister_callback(metadb_io_callback_dynamic*) override {}
+};
+
+// The version whose services components may expect
+class Version : public core_version_info_v2 {
+public:
+    const char* get_version_string() override { return "component-worker 2.25"; }
+    const char* get_name() override { return "component-worker"; }
+    const char* get_version_as_text() override { return "2.25"; }
+    t_core_version_data get_version() override { return {2, 25, 0, 0}; }
 };
 
 void setTags(file_info& info, const lv::tags::Fields& fields) {
@@ -159,13 +235,6 @@ public:
     void truncate_to_id3v1(file_info&) override {}
 };
 
-class Popup : public popup_message {
-public:
-    void show_ex(const char* text, size_t textLength, const char* title, size_t titleLength, t_icon) override {
-        fprintf(stderr, "%.*s: %.*s\n", int(pfc::strlen_max(title, titleLength)), title, int(pfc::strlen_max(text, textLength)), text);
-    }
-};
-
 class Console : public console_receiver {
 public:
     void print(const char* text, size_t length) override { fprintf(stderr, "%.*s\n", int(pfc::strlen_max(text, length)), text); }
@@ -206,10 +275,26 @@ public:
 
 service_factory_single_t<OutputManager> g_output;
 service_factory_single_t<Database> g_database;
+service_factory_single_t<DatabaseAccess> g_databaseAccess;
+service_factory_single_t<Version> g_version;
 service_factory_single_t<Id3v2> g_id3v2;
 service_factory_single_t<TrailingTags> g_trailingTags;
-service_factory_single_t<Popup> g_popup;
 service_factory_single_t<Console> g_console;
 service_factory_single_t<Md5> g_md5;
 
 } // namespace
+
+metadb_handle_ptr trackAt(const char* path, uint32_t subsong) { return metadb::get()->handle_create(path, subsong); }
+
+void describe(lv::bridge::TrackData& t, const file_info& info) {
+    const auto gain = info.get_replaygain();
+    t.known = true;
+    t.length = info.get_length();
+    if (gain.is_track_gain_present()) t.trackGain = gain.m_track_gain;
+    if (gain.is_album_gain_present()) t.albumGain = gain.m_album_gain;
+    if (gain.is_track_peak_present()) t.trackPeak = gain.m_track_peak;
+    if (gain.is_album_peak_present()) t.albumPeak = gain.m_album_peak;
+    for (size_t i = 0; i < info.info_get_count(); ++i) t.tech.emplace_back(info.info_enum_name(i), info.info_enum_value(i));
+    for (size_t i = 0; i < info.meta_get_count(); ++i)
+        for (size_t v = 0; v < info.meta_enum_value_count(i); ++v) t.tags.emplace_back(info.meta_enum_name(i), info.meta_enum_value(i, v));
+}

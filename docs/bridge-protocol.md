@@ -1,11 +1,12 @@
-# Bridge protocol, version 3
+# Bridge protocol, version 5
 
 Framed messages over the worker's stdin (requests) and stdout (replies, events).
 stderr is free-form diagnostics. The single source of truth for constants is
 `src/bridge/protocol.h`, which both the native client and the worker compile.
 
 Version 1 is the protocol of the MIT-licensed `foobar-dsp-host`, from which the
-worker is derived. Later versions are not compatible with it. Version 3 added decoding.
+worker is derived. Later versions are not compatible with it. Version 3 added decoding,
+version 4 the settings of components, version 5 windows that show a library.
 
 ## Frame
 
@@ -41,7 +42,12 @@ payload gets an `Error` reply and the stream carries on.
 | CloseInput | u32 handle | Ok |
 | ListSettings | string component | SettingsList: u32 n, n × string page name. None if the component has no preferences |
 | OpenSettings | string component, string window title | SettingsClosed: u32 1 if something changed, once the window closes |
-| RaiseWindow | stage | Ok. Brings the window of that stage's Configure, or of OpenSettings (stage 0), to the front; Error if there is none |
+| RaiseWindow | stage | Ok. Brings the window of that stage's Configure, or of OpenSettings or OpenViewer (stage 0), to the front; Error if there is none |
+| CloseWindow | u32 stage | Ok. Asks the same window to close |
+| ListViewers | string component | ViewerList: u32 n, n × string name of a library it can show |
+| OpenViewer | string component, string name, string window title | Ok, once the window closes |
+| SetPlayer | the player's state, below | – |
+| Plays | string component, string file or address | Ok if the component would open that, going by the name; else Error |
 | Quit | – | none; the worker exits |
 
 `chunks` is u32 n, then n × { u32 rate, u32 channels, u32 channelMask, u32 frames,
@@ -55,7 +61,9 @@ Process flags: 1 = end of track, 2 = flush. These match the SDK's `dsp::run` fla
 
 InputOpened is u32 handle, u32 subsong count, u32 can seek, f64 length in seconds, f64 track
 gain, album gain, track peak and album peak (NaN if absent), then two field lists: technical
-info and tags. A field list is u32 n, n × { string name, string value }; a tag with several
+info and tags, then string elsewhere, string headers. If elsewhere is not empty, the component leaves
+the audio to the player: it is a Linux path, or an address on the web that wants those HTTP headers.
+Then the handle is 0 and nothing has to be closed. A field list is u32 n, n × { string name, string value }; a tag with several
 values appears several times.
 
 Subsongs count from 0. Input flags: 1 = no seeking, 2 = no looping, 4 = playback, 64 = DSD
@@ -67,6 +75,19 @@ frames than asked for.
 | Type | Payload |
 |---|---|
 | PresetChanged | u32 stage, blob. Sent while a dialog is open and the user changes something |
+| Command | what a component wants the player to do, below |
+
+## Playlists and playback
+
+Components expect answers at once, so the worker holds a copy of the playlists. What a component
+changes there is also sent as a Command, and the player sends SetPlayer whenever something changed.
+`PlayerState` and `PlayerCommand` in `protocol.h` are the layout of both.
+
+Playlists go by keys. The player chooses those below 2³¹, the worker the others, for playlists that a
+component creates. The state counts the commands carried out so far. The worker ignores a state that
+does not know of all it sent, so the player has to repeat, after a command, what it told since the one
+before. A playlist's entries are only given if it changed, and only those that are addresses: files
+count, but components do not see them. Playback time goes on in the worker by itself.
 
 ## Settings of components
 
@@ -80,6 +101,6 @@ Several may write: each changes only the values it was told to. Without the fold
 
 Audio requests (Process, Reset) are answered in order. So are decoder requests, on a thread
 of their own. Everything else runs on the
-worker's main thread, also in order, except that Configure and OpenSettings reply only when
+worker's main thread, also in order, except that Configure, OpenSettings and OpenViewer reply only when
 their window closes. Audio therefore keeps flowing while a dialog is open.
 Clients match replies by id, not by position.

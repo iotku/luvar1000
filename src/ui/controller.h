@@ -16,6 +16,9 @@
 #include <QThreadPool>
 #include <QTimer>
 
+#include <chrono>
+#include <set>
+
 namespace lv::ui {
 
 inline QString qt(std::string_view s) { return QString::fromUtf8(s.data(), qsizetype(s.size())); }
@@ -70,8 +73,9 @@ public:
     const components::Offer* decoder() const; // the component that decodes what is heard; null for the built-in decoder
     void setFileTypes(const QString& restrict, const QString& exclude); // of the library, as Library::setTypes() takes them
     void showFolders(); // after folders were added or removed: what was in them goes at once
-    size_t openSettings() const { return settingsWindows_.size(); } // how many components have theirs open
+    size_t openWindows() const { return windows_.size(); } // of components: preferences and libraries
     void openComponentSettings(const QString& name); // the component's; what changes holds from the next track on
+    void openViewer(const QString& component, const QString& viewer); // a library that the component shows. What is chosen there goes into playlists
     std::vector<components::Dsp> readDsps(const QJsonArray& saved) const;
     static QJsonArray writeDsps(const std::vector<components::Dsp>& dsps);
 
@@ -143,6 +147,22 @@ private:
     void loadComponents();
     void useOffers(std::vector<components::Offer> offers);
     void startChain();
+    // Windows of components: component_windows.cpp
+    using WindowKey = std::pair<std::string, std::string>; // path of the component, name of the library; that is empty for preferences
+    struct ComponentWindow {
+        std::weak_ptr<components::Window> window; // null until it has a worker
+        bool again = false;                       // opens anew once it is closed
+        // What its worker knows of playlists, by id
+        uint32_t commands = 0, nextKey = 1;
+        std::map<uint64_t, uint32_t> keys;
+        std::map<uint64_t, uint64_t> told; // revisions
+        std::set<uint64_t> unsure;         // told, but perhaps ignored
+    };
+    void openWindow(const components::Component& component, const std::string& viewer);
+    void closeWindows();
+    void obey(const WindowKey& from, const bridge::PlayerCommand& command);
+    void followPlayback();
+    void tellViewers();
     std::shared_ptr<components::Decoders> decoders() const { std::lock_guard lock(decodersMutex_); return decoders_; }
     std::string readers(const std::string& path) const; // for the library
     void loadLibrary();
@@ -173,7 +193,11 @@ private:
     uint64_t chainVersion_ = 0;
     bool chainStarting_ = false;
     int configuring_ = 0; // windows of chain_ that are open
-    std::map<std::string, std::weak_ptr<components::SettingsWindow>> settingsWindows_; // by component; null until it has a worker
+    std::map<WindowKey, ComponentWindow> windows_;
+    std::mutex workersMutex_;
+    std::vector<std::weak_ptr<components::Window>> workers_; // of those windows, at once when they start
+    QTimer tell_;
+    struct { bool canSeek = false; double position = 0; std::chrono::steady_clock::time_point at; } told_; // to the viewers
     std::optional<std::pair<core::TrackRef, double>> pending_; // plays once the DSPs are ready
 
     std::unique_ptr<audio::Player> player_;
@@ -200,6 +224,7 @@ private:
     size_t unread_ = 0;
     QThreadPool pool_, componentPool_; // what waits for Wine has its own
     QThreadPool windowPool_;           // and each window that is open
+    QThreadPool tellPool_;             // one at a time, so in order
     QThreadPool readPool_;             // and what waits for disks and networks
     QTimer fill_;
     QTimer tick_, save_;

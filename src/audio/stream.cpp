@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <condition_variable>
 #include <mutex>
 #include <optional>
@@ -56,7 +57,7 @@ template <class T> T apart(std::function<T(const LimitsRef&)> work, const std::f
 }
 
 class StreamSource : public Source {
-    const std::string address_;
+    const Track track_;
     const std::function<bool()> cancelled_;
     LimitsRef limits_;
     std::unique_ptr<Connection> connection_;
@@ -68,8 +69,8 @@ class StreamSource : public Source {
     void connect() {
         connection_.reset();
         limits_.reset();
-        auto [c, l] = apart<std::pair<std::unique_ptr<Connection>, LimitsRef>>([address = address_](const LimitsRef& limits) {
-            return std::pair{connectTo(address, [limits] { return limits->over(); }), limits};
+        auto [c, l] = apart<std::pair<std::unique_ptr<Connection>, LimitsRef>>([track = track_](const LimitsRef& limits) {
+            return std::pair{connectTo(track, [limits] { return limits->over(); }), limits};
         }, cancelled_);
         connection_ = std::move(c);
         limits_ = std::move(l);
@@ -97,7 +98,7 @@ class StreamSource : public Source {
     }
 
 public:
-    StreamSource(std::string address, std::function<bool()> cancelled) : address_(std::move(address)), cancelled_(std::move(cancelled)) {
+    explicit StreamSource(const Track& track) : track_{track.path, 0, 0, 0, {}, {}, track.headers}, cancelled_(track.cancelled) {
         connect();
         info_ = connection_->info();
         song_ = connection_->song();
@@ -133,9 +134,13 @@ public:
 
 } // namespace
 
-std::unique_ptr<Source> openStream(const std::string& address, std::function<bool()> cancelled) { return std::make_unique<StreamSource>(address, std::move(cancelled)); }
+std::unique_ptr<Source> openStream(const Track& track) { return std::make_unique<StreamSource>(track); }
 
 bool isStream(const std::string& path) { return path.rfind("http://", 0) == 0 || path.rfind("https://", 0) == 0; }
+bool isAddress(const std::string& path) {
+    const size_t end = path.find("://");
+    return end && end != path.npos && std::all_of(path.begin(), path.begin() + long(end), [](unsigned char c) { return std::isalnum(c) || c == '+' || c == '-' || c == '.' || c == '_'; });
+}
 
 std::string fetchPlaylist(const std::string& address, std::function<bool()> cancelled) {
     return apart<std::string>([address](const LimitsRef& limits) { return playlistAt(address, [limits] { return limits->over(); }); }, cancelled);

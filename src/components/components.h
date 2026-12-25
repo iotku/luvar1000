@@ -39,20 +39,26 @@ struct Offer {
     std::vector<bridge::DspInfo> dsps;
     std::vector<std::string> decoders;   // names
     std::vector<std::string> settings;   // names of its preferences pages
+    std::vector<std::string> viewers;    // names of the libraries it can show
     std::vector<std::string> extensions; // that these play, in lower case
     std::string problem;                 // why it cannot be used, if so
 };
-// Windows for a component's preferences, in a worker of its own.
-class SettingsWindow {
+// A window of a component, in a worker of its own: its preferences, or a library it shows.
+class Window {
 public:
-    explicit SettingsWindow(const Component& component);
-    bool open();                       // until it is closed; whether something changed, which workers started from then on see
+    // What the user does in it may add to playlists or play something. onCommand is told, in any thread.
+    Window(const Component& component, const std::string& viewer, bridge::WorkerClient::CommandCallback onCommand); // no viewer: the preferences
+    bool open();                       // until it is closed; whether preferences changed, which workers started from then on see
     void raise() { worker_.raiseWindow(); } // to the front, while it is open
+    void close() { worker_.closeWindow(); } // as the user does, so what it remembers is kept
     void kill() { worker_.kill(); }    // open() then throws
+    void tell(const bridge::PlayerState& state) { worker_.setPlayer(state); }
 private:
     const Component component_;
+    const std::string viewer_;
     bridge::WorkerClient worker_;
 };
+core::Track toTrack(const bridge::TrackData& data);
 std::vector<Offer> examine(const std::vector<Component>& which);
 
 struct Dsp {
@@ -86,12 +92,14 @@ class Decoders {
 public:
     explicit Decoders(const std::vector<Offer>& offers);
     ~Decoders();
-    bool handles(const std::string& path) const; // without starting anything
+    bool handles(const std::string& path) const; // without starting anything; also all addresses but those on the web, which open() may refuse
+    bool plays(const std::string& path) const;   // asks the components, which may take a while
     std::unique_ptr<audio::Source> open(const audio::Track& track, bool dsd);
     std::vector<core::Track> read(const std::string& path); // for the library
     std::vector<std::string> extensions() const;
 
 private:
+    audio::ComponentDecoders* find(const std::string& path) const; // for an address, this may start a worker
     std::map<std::string, audio::ComponentDecoders*> by_; // extension
     std::unique_ptr<audio::ComponentDecoders> wide_, narrow_;
 };

@@ -1,0 +1,281 @@
+// Playlists and playback control for components. Both live in the player, while components expect
+// answers at once. So here is a copy: a component's changes go to it and, as commands, to the player,
+// which sends its own state whenever that changes.
+
+#include "host.h"
+
+#include <SDK/play_callback.h>
+#include <SDK/playback_control.h>
+#include <SDK/playlist.h>
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cstring>
+#include <utility>
+
+using lv::bridge::kEnd;
+using lv::bridge::PlayerCommand;
+using lv::bridge::PlayerState;
+using lv::bridge::TrackData;
+
+namespace {
+
+struct List {
+    uint32_t key = 0;
+    std::string name;
+    std::vector<metadb_handle_ptr> items; // null for files, which the player does not tell about
+    size_t focus = SIZE_MAX;
+};
+std::vector<List> g_lists;
+size_t g_active = SIZE_MAX, g_start = SIZE_MAX; // start: where Play begins, if a component chose
+uint32_t g_sent = 0, g_nextKey = lv::bridge::kWorkerKeys;
+PlayerState g_now;       // its lists are not used
+ULONGLONG g_nowTime = 0; // when it was told
+
+void tell(const PlayerCommand& c) { ++g_sent; sendCommand(c); }
+void tell(PlayerCommand::Kind kind, uint32_t list = 0, uint32_t index = kEnd, double seconds = 0) {
+    PlayerCommand c;
+    c.kind = kind; c.list = list; c.index = index; c.seconds = seconds;
+    tell(c);
+}
+size_t indexOf(uint32_t key) {
+    for (size_t i = 0; i < g_lists.size(); ++i) if (g_lists[i].key == key) return i;
+    return SIZE_MAX;
+}
+List* at(size_t i) { return i < g_lists.size() ? &g_lists[i] : nullptr; }
+void play(size_t list, size_t index) {
+    g_start = SIZE_MAX;
+    g_now.on = false; // until the player says what became of it
+    tell(PlayerCommand::Play, at(list)->key, uint32_t(index));
+}
+template <class T> void keep(std::vector<T>& items, const bit_array& remove) {
+    size_t to = 0;
+    for (size_t i = 0; i < items.size(); ++i) if (!remove[i]) { if (to != i) items[to] = std::move(items[i]); ++to; }
+    items.resize(to);
+}
+
+class PlaylistManager : public playlist_manager {
+    using Script = service_ptr_t<titleformat_object>;
+    using Lock = service_ptr_t<playlist_lock>;
+    using Paths = pfc::list_base_const_t<const char*>;
+
+public:
+    t_size get_playlist_count() override { return g_lists.size(); }
+    t_size get_active_playlist() override { return g_active; }
+    void set_active_playlist(t_size i) override {
+        if (!at(i) || i == g_active) return;
+        g_active = i;
+        tell(PlayerCommand::Activate, at(i)->key);
+    }
+    t_size get_playing_playlist() override { return g_start != SIZE_MAX ? g_start : g_now.on ? indexOf(g_now.playing) : SIZE_MAX; }
+    void set_playing_playlist(t_size i) override { g_start = at(i) ? i : SIZE_MAX; }
+    bool remove_playlists(const bit_array& mask) override {
+        const uint32_t active = at(g_active) ? at(g_active)->key : 0;
+        for (size_t i = 0; i < g_lists.size(); ++i) if (mask[i]) tell(PlayerCommand::Remove, g_lists[i].key);
+        const size_t before = g_lists.size();
+        keep(g_lists, mask);
+        g_active = indexOf(active);
+        g_start = SIZE_MAX;
+        return g_lists.size() != before;
+    }
+    t_size create_playlist(const char* name, t_size length, t_size index) override {
+        index = std::min<size_t>(index, g_lists.size());
+        PlayerCommand c;
+        c.kind = PlayerCommand::Create;
+        c.list = g_nextKey++;
+        c.index = uint32_t(index);
+        c.name.assign(name, pfc::strlen_max(name, length));
+        g_lists.insert(g_lists.begin() + ptrdiff_t(index), List{c.list, c.name, {}, SIZE_MAX});
+        for (size_t* i : {&g_active, &g_start}) if (*i != SIZE_MAX && *i >= index) ++*i;
+        tell(c);
+        return index;
+    }
+    bool reorder(const t_size*, t_size) override { return false; }
+
+    t_size playlist_get_item_count(t_size i) override { return at(i) ? at(i)->items.size() : 0; }
+    void playlist_enum_items(t_size i, enum_items_callback& callback, const bit_array& mask) override {
+        if (!at(i)) return;
+        const auto items = at(i)->items;
+        for (size_t n = 0; n < items.size(); ++n) if (mask[n] && items[n].is_valid() && !callback.on_item(n, items[n], false)) return;
+    }
+    t_size playlist_get_focus_item(t_size i) override { return at(i) && at(i)->focus < at(i)->items.size() ? at(i)->focus : SIZE_MAX; }
+    bool playlist_get_name(t_size i, pfc::string_base& out) override { if (at(i)) out = at(i)->name.c_str(); return at(i) != nullptr; }
+    bool playlist_reorder_items(t_size, const t_size*, t_size) override { return false; }
+    void playlist_set_selection(t_size, const bit_array&, const bit_array&) override {} // is the player's window's
+    bool playlist_remove_items(t_size i, const bit_array& mask) override {
+        if (!at(i)) return false;
+        PlayerCommand c;
+        c.kind = PlayerCommand::Erase;
+        c.list = at(i)->key;
+        for (size_t n = 0; n < at(i)->items.size(); ++n) if (mask[n]) c.entries.push_back(uint32_t(n));
+        if (c.entries.empty()) return false;
+        keep(at(i)->items, mask);
+        at(i)->focus = SIZE_MAX;
+        tell(c);
+        return true;
+    }
+    bool playlist_replace_item(t_size i, t_size n, const metadb_handle_ptr& track) override {
+        if (!at(i) || n >= at(i)->items.size() || !playlist_remove_items(i, pfc::bit_array_one(n))) return false;
+        return playlist_insert_items(i, n, pfc::list_single_ref_t<metadb_handle_ptr>(track), pfc::bit_array_false()) != SIZE_MAX;
+    }
+    void playlist_set_focus_item(t_size i, t_size n) override {
+        if (!at(i)) return;
+        at(i)->focus = n;
+        if (n < at(i)->items.size()) tell(PlayerCommand::Focus, at(i)->key, uint32_t(n));
+    }
+    t_size playlist_insert_items(t_size i, t_size base, const pfc::list_base_const_t<metadb_handle_ptr>& tracks, const bit_array&) override {
+        if (!at(i)) return SIZE_MAX;
+        auto& items = at(i)->items;
+        base = std::min<size_t>(base, items.size());
+        PlayerCommand c;
+        c.kind = PlayerCommand::Insert;
+        c.list = at(i)->key;
+        c.index = uint32_t(base);
+        std::vector<metadb_handle_ptr> fresh;
+        for (size_t n = 0; n < tracks.get_count(); ++n) {
+            const metadb_handle_ptr track = tracks[n];
+            TrackData t;
+            t.path = playerPath(track->get_path());
+            t.subsong = track->get_subsong_index();
+            if (const auto info = track->get_info_ref(); info.is_valid()) describe(t, info->info());
+            c.tracks.push_back(std::move(t));
+            fresh.push_back(track);
+        }
+        items.insert(items.begin() + ptrdiff_t(base), fresh.begin(), fresh.end());
+        if (!fresh.empty()) tell(c);
+        return base;
+    }
+    void playlist_ensure_visible(t_size, t_size) override {}
+    bool playlist_rename(t_size i, const char* name, t_size length) override {
+        if (!at(i)) return false;
+        PlayerCommand c;
+        c.kind = PlayerCommand::Rename;
+        c.list = at(i)->key;
+        c.name = at(i)->name = std::string(name, pfc::strlen_max(name, length));
+        tell(c);
+        return true;
+    }
+    void playlist_undo_backup(t_size) override {} // the player keeps each change
+    bool playlist_undo_restore(t_size) override { return false; }
+    bool playlist_redo_restore(t_size) override { return false; }
+    bool playlist_is_undo_available(t_size) override { return false; }
+    bool playlist_is_redo_available(t_size) override { return false; }
+    void playlist_item_format_title(t_size, t_size, titleformat_hook*, pfc::string_base& out, const Script&, titleformat_text_filter*, playback_control::t_display_level) override { out.reset(); }
+    bool get_playing_item_location(t_size* list, t_size* index) override {
+        const size_t i = g_now.on ? indexOf(g_now.playing) : SIZE_MAX;
+        if (i == SIZE_MAX || g_now.index == kEnd) return false;
+        *list = i;
+        *index = g_now.index;
+        return true;
+    }
+    bool playlist_sort_by_format(t_size, const char*, bool) override { return false; }
+    void on_files_deleted_sorted(const Paths&) override {}
+    void on_files_moved_sorted(const Paths&, const Paths&) override {}
+    bool playlist_lock_install(t_size, const Lock&) override { return false; }
+    bool playlist_lock_uninstall(t_size, const Lock&) override { return false; }
+    bool playlist_lock_is_present(t_size) override { return false; }
+    bool playlist_lock_query_name(t_size, pfc::string_base&) override { return false; }
+    bool playlist_lock_show_ui(t_size) override { return false; }
+    t_uint32 playlist_lock_get_filter_mask(t_size) override { return 0; }
+    t_size playback_order_get_count() override { return 1; }
+    const char* playback_order_get_name(t_size) override { return "Default"; }
+    GUID playback_order_get_guid(t_size) override { return pfc::guid_null; }
+    t_size playback_order_get_active() override { return 0; }
+    void playback_order_set_active(t_size) override {}
+    void queue_remove_mask(const bit_array&) override {}
+    void queue_add_item_playlist(t_size, t_size) override {}
+    void queue_add_item(metadb_handle_ptr) override {}
+    t_size queue_get_count() override { return 0; }
+    void queue_get_contents(pfc::list_base_t<t_playback_queue_item>& out) override { out.remove_all(); }
+    t_size queue_find_index(const t_playback_queue_item&) override { return SIZE_MAX; }
+    void register_callback(playlist_callback*, unsigned) override {} // TODO: nothing is reported to components yet
+    void register_callback(playlist_callback_single*, unsigned) override {}
+    void unregister_callback(playlist_callback*) override {}
+    void unregister_callback(playlist_callback_single*) override {}
+    void modify_callback(playlist_callback*, unsigned) override {}
+    void modify_callback(playlist_callback_single*, unsigned) override {}
+    bool playlist_execute_default_action(t_size i, t_size n) override {
+        if (!at(i) || n >= at(i)->items.size()) return false;
+        play(i, n);
+        return true;
+    }
+};
+
+class Playback : public playback_control_v3 {
+public:
+    bool get_now_playing(metadb_handle_ptr& out) override {
+        if (g_now.on) out = trackAt(g_now.track.path.c_str(), g_now.track.subsong);
+        return g_now.on;
+    }
+    void start(t_track_command command, bool) override {
+        const size_t list = g_start != SIZE_MAX ? g_start : g_active;
+        g_start = SIZE_MAX;
+        switch (command) {
+        case track_command_next: return tell(PlayerCommand::Next);
+        case track_command_prev: return tell(PlayerCommand::Previous);
+        case track_command_rand: return tell(PlayerCommand::Random);
+        case track_command_resume: return tell(PlayerCommand::Pause, 0, 0);
+        default:
+            if (at(list) && !at(list)->items.empty()) return play(list, at(list)->focus < at(list)->items.size() ? at(list)->focus : 0);
+            tell(PlayerCommand::Resume);
+        }
+    }
+    void stop() override { tell(PlayerCommand::Stop); }
+    bool is_playing() override { return g_now.on; }
+    bool is_paused() override { return g_now.on && g_now.paused; }
+    void pause(bool on) override { tell(PlayerCommand::Pause, 0, on); }
+    bool get_stop_after_current() override { return false; }
+    void set_stop_after_current(bool) override {}
+    void set_volume(float) override {} // the user's
+    float get_volume() override { return 0; }
+    void volume_up() override {}
+    void volume_down() override {}
+    void volume_mute_toggle() override {}
+    void playback_seek(double seconds) override { tell(PlayerCommand::Seek, 0, kEnd, seconds); }
+    void playback_seek_delta(double by) override { playback_seek(std::max(0.0, playback_get_position() + by)); }
+    bool playback_can_seek() override { return g_now.on && g_now.canSeek; }
+    double playback_get_position() override { return g_now.on ? g_now.position + (g_now.paused ? 0 : double(GetTickCount64() - g_nowTime) / 1000) : 0; }
+    bool playback_format_title(titleformat_hook*, pfc::string_base& out, const service_ptr_t<titleformat_object>&, titleformat_text_filter*, t_display_level) override { out.reset(); return false; }
+    float get_volume_step() override { return 1; }
+    bool custom_volume_is_active() override { return false; }
+    int custom_volume_get() override { return 0; }
+    void custom_volume_set(int) override {}
+    int custom_volume_min() override { return 0; }
+    int custom_volume_max() override { return 0; }
+    void restart() override {}
+};
+
+class PlaybackCallbacks : public play_callback_manager { // TODO: nothing is reported to components yet
+public:
+    void register_callback(play_callback*, unsigned, bool) override {}
+    void unregister_callback(play_callback*) override {}
+};
+
+service_factory_single_t<PlaylistManager> g_playlistManager;
+service_factory_single_t<Playback> g_playback;
+service_factory_single_t<PlaybackCallbacks> g_playbackCallbacks;
+
+} // namespace
+
+void usePlayer(PlayerState state) {
+    if (state.commands != g_sent) return; // it does not know yet what was changed here, and will write again
+    std::vector<List> fresh;
+    for (auto& l : state.lists) {
+        const size_t before = indexOf(l.key);
+        List now;
+        if (before != SIZE_MAX) now = std::move(g_lists[before]);
+        now.key = l.key;
+        now.name = l.name;
+        if (l.changed) now.items.assign(l.count, metadb_handle_ptr());
+        now.items.resize(l.count);
+        for (auto& [i, t] : l.addresses) if (i < now.items.size()) now.items[i] = trackAt(t.path.c_str(), t.subsong);
+        fresh.push_back(std::move(now));
+    }
+    g_lists = std::move(fresh);
+    g_active = indexOf(state.active);
+    g_start = SIZE_MAX;
+    state.lists.clear();
+    g_now = std::move(state);
+    g_nowTime = GetTickCount64();
+}

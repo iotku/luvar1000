@@ -58,8 +58,11 @@ struct OpenedInput {
     double length = 0; // seconds; 0 if unknown
     // Decibels and linear peaks; NaN if absent.
     double trackGain = 0, albumGain = 0, trackPeak = 0, albumPeak = 0;
-    using Fields = std::vector<std::pair<std::string, std::string>>; // a tag with several values repeats
+    using Fields = bridge::Fields;
     Fields tech, tags;
+    // Set if the component leaves this to a decoder of the player: a file, or an address on the web with
+    // the headers to send, each ending in a line break. Then there is no handle.
+    std::string elsewhere, headers;
 };
 
 struct WorkerOptions {
@@ -75,8 +78,9 @@ struct WorkerOptions {
 class WorkerClient : public Processor {
 public:
     using PresetCallback = std::function<void(uint32_t stage, const Bytes& preset)>;
+    using CommandCallback = std::function<void(PlayerCommand command)>; // of a component to the player; in a thread of the client
 
-    explicit WorkerClient(WorkerOptions options, PresetCallback onPresetChanged = {});
+    explicit WorkerClient(WorkerOptions options, PresetCallback onPresetChanged = {}, CommandCallback onCommand = {});
     ~WorkerClient() override;
     WorkerClient(const WorkerClient&) = delete;
     WorkerClient& operator=(const WorkerClient&) = delete;
@@ -88,13 +92,20 @@ public:
     Bytes preset(uint32_t stage);
     void setPreset(uint32_t stage, const Bytes& preset);
     Bytes configure(uint32_t stage); // blocks until the user closes the dialog
-    void raiseWindow(uint32_t stage = 0); // brings its open dialog, or that of openSettings(), to the front; throws if there is none
+    void raiseWindow(uint32_t stage = 0); // brings its open dialog, or that of openSettings() or openViewer(), to the front; throws if there is none
+    void closeWindow(uint32_t stage = 0); // asks the same window to close
 
     // Preferences of a component. Workers that already run do not see changes.
     std::vector<std::string> listSettings(const std::string& component); // the names of its pages
     bool openSettings(const std::string& component, const std::string& title); // blocks until the user closes the window; whether something changed
 
-    // Decoding. file is a Windows path (see toWinePath); subsong counts from 0.
+    // Windows in which a component shows a library of its own.
+    std::vector<std::string> listViewers(const std::string& component); // names
+    void openViewer(const std::string& component, const std::string& viewer, const std::string& title); // blocks until the user closes it
+    void setPlayer(const PlayerState& state); // does not wait for the worker
+
+    // Decoding. file is a Windows path (see toWinePath) or an address; subsong counts from 0.
+    bool plays(const std::string& component, const std::string& file); // goes by the name only
     InputList listInputs(const std::string& component);
     OpenedInput openInput(const std::string& component, const std::string& file, uint32_t subsong = 0, uint32_t flags = kPlayback);
     std::vector<Chunk> readInput(uint32_t handle, uint32_t minFrames); // empty at the end
@@ -115,10 +126,13 @@ private:
     void readLoop();
     void fail(const std::string& why);
     void shutdown();
+    std::string write(Msg type, uint32_t id, const Bytes& payload); // what went wrong, if so
+    std::vector<std::string> names(Msg question, const std::string& component, Msg answer);
     Bytes call(Msg type, const Bytes& payload, Msg expected, std::chrono::milliseconds timeout);
 
     WorkerOptions opt_;
     PresetCallback onPreset_;
+    CommandCallback onCommand_;
     pid_t pid_ = -1;
     int in_ = -1, out_ = -1;
     std::string ident_;
@@ -131,7 +145,7 @@ private:
     std::string dead_; // reason; empty while the worker is usable
 };
 
-// Z:\ path for a Unix path, which every default Wine prefix maps to /.
+// Z:\ path for a Unix path, which every default Wine prefix maps to /. Addresses stay as they are.
 std::string toWinePath(const std::string& unixPath);
 
 } // namespace lv::bridge

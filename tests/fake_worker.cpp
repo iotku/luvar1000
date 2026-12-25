@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <string>
 #include <thread>
+#include <utility>
 #include <unistd.h>
 
 using namespace lv::bridge;
@@ -19,13 +20,50 @@ static void send(Msg t, uint32_t id, const Bytes& b) {
 }
 static void sendError(uint32_t id, const std::string& m) { Writer w; w.str(m); send(Msg::Error, id, w.data); }
 
+// A window that shows a library: what the user might do in it
+static const uint32_t kKey = kWorkerKeys + 5;
+static uint32_t commands = 0;
+static void command(PlayerCommand c) {
+    ++commands;
+    Writer w;
+    put(w, c);
+    send(Msg::Command, 0, w.data);
+}
+static void browse() {
+    commands = 0;
+    PlayerCommand c;
+    c.kind = PlayerCommand::Create; c.list = kKey; c.name = "From afar";
+    command(c);
+    c.kind = PlayerCommand::Insert;
+    for (const char* title : {"One", "Two"}) {
+        TrackData t;
+        t.path = "fake://song?" + std::to_string(c.tracks.size() + 1);
+        t.known = true; t.length = 7; t.trackGain = 0; t.tags = {{"TITLE", title}};
+        c.tracks.push_back(t);
+    }
+    const char* file = std::getenv("LUVAR_FAKE_FILE");
+    c.tracks.push_back({});
+    c.tracks.back().path = "fake://elsewhere" + std::string(file ? file : "/nothing");
+    command(c);
+    c = {};
+    c.list = kKey;
+    c.kind = PlayerCommand::Activate; command(c);
+    c.kind = PlayerCommand::Play; c.index = 1; command(c);
+}
+// Whether the player has done all that, and says so
+static bool told(const PlayerState& s) {
+    if (s.commands != commands || s.active != kKey || !s.on || s.playing != kKey || s.index != 1 || s.track.path != "fake://song?2" || !s.canSeek) return false;
+    for (auto& l : s.lists) if (l.key == kKey) return l.count == 3;
+    return false;
+}
+
 int main(int argc, char** argv) {
     const std::string mode = argc > 1 ? argv[1] : "gain";
     if (mode == "exit") return 1;
     if (mode == "hang-start") for (;;) pause();
 
     Bytes preset(20, 7);
-    uint32_t configureId = 0, heldId = 0;
+    uint32_t configureId = 0, heldId = 0, viewerId = 0;
     int processed = 0, readsLeft = 0;
     Header h;
     while (fread(&h, sizeof h, 1, stdin) == 1) {
@@ -100,7 +138,29 @@ int main(int argc, char** argv) {
                 if (std::getenv("LUVAR_FAKE_HOLD")) { heldId = h.id; break; } // until it is raised
                 send(Msg::SettingsClosed, h.id, w.data);
                 break;
+            case Msg::ListViewers: w.u32(1); w.str("Fake library"); send(Msg::ViewerList, h.id, w.data); break;
+            case Msg::OpenViewer:
+                r.str(); r.str(); r.str(); r.end();
+                viewerId = h.id;
+                browse();
+                break;
+            case Msg::SetPlayer: { // has no reply
+                PlayerState s;
+                get(r, s);
+                r.end();
+                if (!viewerId || commands != 4 || !told(s)) break;
+                PlayerCommand c;
+                c.kind = PlayerCommand::Rename; c.list = kKey; c.name = "Told";
+                command(c);
+                break;
+            }
+            case Msg::Plays:
+                r.str();
+                if (r.str().rfind("fake://", 0) == 0) send(Msg::Ok, h.id, {}); else sendError(h.id, "not ours");
+                break;
+            case Msg::CloseWindow:
             case Msg::RaiseWindow:
+                if (viewerId) { send(Msg::Ok, h.id, {}); send(Msg::Ok, std::exchange(viewerId, 0), {}); break; }
                 if (!heldId) { sendError(h.id, "no settings are open"); break; }
                 send(Msg::Ok, h.id, {});
                 if (heldId) { w.u32(0); send(Msg::SettingsClosed, heldId, w.data); heldId = 0; }
@@ -111,11 +171,13 @@ int main(int argc, char** argv) {
                 uint32_t subsong = r.u32();
                 r.u32(); r.end();
                 if (file == "missing") { sendError(h.id, "Object not found"); break; }
-                w.u32(7); w.u32(3); w.u32(1); w.f64(2.5);
+                const bool elsewhere = file.rfind("fake://elsewhere", 0) == 0, afar = file.rfind("fake://", 0) == 0;
+                w.u32(elsewhere ? 0 : 7); w.u32(afar ? 1 : 3); w.u32(1); w.f64(2.5);
                 for (double v : {-6.5, double(NAN), 0.5, double(NAN)}) w.f64(v);
                 w.u32(1); w.str("codec"); w.str("Fake");
                 w.u32(2); w.str("artist"); w.str("A"); w.str("artist"); w.str("B" + std::to_string(subsong));
-                readsLeft = file.find("long.fake") != file.npos ? 200 : 2; // long enough to look at while it plays
+                readsLeft = file.find("long.fake") != file.npos || (afar && !elsewhere) ? 200 : 2; // long enough to look at while it plays
+                w.str(elsewhere ? file.substr(16) : ""); w.str(file.find("http://") != file.npos ? "X-Key: abc\r\n" : "");
                 send(Msg::InputOpened, h.id, w.data);
                 break;
             }

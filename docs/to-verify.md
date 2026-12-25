@@ -158,6 +158,13 @@ bypasses the desktop volume.
 - [ ] Cancel in Preferences brings the old sound back; OK keeps it after a restart
 - [ ] Quitting while a component's window is open
 - [ ] Files that only a component plays (.dsf, .miniusf) appear in the library
+- [ ] After `tools/build-worker.sh`: a component with a library of its own, such as foo_navidrome. It has
+      only been tried with a test component so far, not with this one:
+  - [ ] Preferences > Components names the library, and it is in the *Library* menu
+  - [ ] Its window shows your server's albums, and searching there works
+  - [ ] Playing or adding an album puts it into a playlist with titles and lengths, and it plays
+  - [ ] Seeking, the next track without a gap, and the playlist after a restart
+  - [ ] The window comes back where it was, and changing the component's settings opens it anew
 - [ ] With a DAC that supports DoP: the option under Preferences > Output
 
 ## Converting, moving and keys in the interface (on copies first)

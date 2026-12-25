@@ -199,7 +199,7 @@ QMimeData* TrackModel::mimeData(const QModelIndexList& indexes) const {
     for (const size_t r : rows) {
         out << qulonglong(items_[r].id);
         const QString path = qt(items_[r].track->path);
-        const QUrl url = audio::isStream(std8(path)) ? QUrl(path) : QUrl::fromLocalFile(path);
+        const QUrl url = audio::isAddress(std8(path)) ? QUrl(path) : QUrl::fromLocalFile(path);
         if (urls.isEmpty() || urls.back() != url) urls.append(url);
     }
     auto* m = new QMimeData;
@@ -520,7 +520,7 @@ void TrackView::addTrackActions(QMenu* menu) {
     add("Send to new playlist", &TrackView::copyToNewPlaylist);
     menu->addSeparator();
     const auto chosen = selectedTracks();
-    const bool local = any && std::none_of(chosen.begin(), chosen.end(), [](auto& t) { return audio::isStream(t->path); });
+    const bool local = any && std::none_of(chosen.begin(), chosen.end(), [](auto& t) { return audio::isAddress(t->path); });
     add("Open containing folder", [this] {
         const std::string path = selectedTracks().at(0)->path;
         QDesktopServices::openUrl(QUrl::fromLocalFile(qt(path.substr(0, path.rfind('/')))));

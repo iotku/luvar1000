@@ -5,9 +5,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <charconv>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <tuple>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -161,6 +163,8 @@ std::vector<Offer> examine(const std::vector<Component>& which) {
             const auto inputs = worker->listInputs(path);
             try { o.settings = worker->listSettings(path); }
             catch (const bridge::WorkerError&) {} // the rest works without
+            try { o.viewers = worker->listViewers(path); }
+            catch (const bridge::WorkerError&) {}
             for (auto& i : inputs.inputs) o.decoders.push_back(i.name);
             for (auto& mask : inputs.masks)
                 for (size_t at = 0; at < mask.size();) {
@@ -179,8 +183,14 @@ std::vector<Offer> examine(const std::vector<Component>& which) {
     return out;
 }
 
-SettingsWindow::SettingsWindow(const Component& c) : component_(c), worker_(workerOptions(c.wide)) {}
-bool SettingsWindow::open() { return worker_.openSettings(bridge::toWinePath(component_.path), component_.name + " settings"); }
+Window::Window(const Component& c, const std::string& viewer, bridge::WorkerClient::CommandCallback onCommand)
+    : component_(c), viewer_(viewer), worker_(workerOptions(c.wide), {}, std::move(onCommand)) {}
+bool Window::open() {
+    const std::string path = bridge::toWinePath(component_.path);
+    if (viewer_.empty()) return worker_.openSettings(path, component_.name + " settings");
+    worker_.openViewer(path, viewer_, viewer_);
+    return false;
+}
 
 // DSPs
 
@@ -224,7 +234,7 @@ std::string Chain::lastError() const {
 Decoders::Decoders(const std::vector<Offer>& offers) {
     for (const bool wide : {true, false}) {
         std::vector<std::string> paths;
-        for (auto& o : offers) if (o.component.wide == wide && !o.extensions.empty()) paths.push_back(o.component.path);
+        for (auto& o : offers) if (o.component.wide == wide && !o.decoders.empty()) paths.push_back(o.component.path);
         if (paths.empty()) continue;
         try {
             auto& to = wide ? wide_ : narrow_;
@@ -239,41 +249,66 @@ static std::string extensionOf(const std::string& path) {
     const std::string e = fs::path(path).extension().string();
     return e.empty() ? "" : core::lower(e.substr(1));
 }
-bool Decoders::handles(const std::string& path) const { return !by_.empty() && by_.count(extensionOf(path)); }
+bool Decoders::handles(const std::string& path) const { return audio::isAddress(path) ? !audio::isStream(path) : by_.count(extensionOf(path)) > 0; }
+bool Decoders::plays(const std::string& path) const { try { return handles(path) && find(path); } catch (const std::exception&) { return false; } }
 std::vector<std::string> Decoders::extensions() const {
     std::vector<std::string> out;
     for (auto& [e, d] : by_) out.push_back(e);
     return out;
 }
-std::unique_ptr<audio::Source> Decoders::open(const audio::Track& track, bool dsd) {
-    const auto found = by_.find(extensionOf(track.path));
-    if (found == by_.end()) throw audio::Error("no component plays " + track.path);
-    return found->second->open(track, dsd);
+audio::ComponentDecoders* Decoders::find(const std::string& path) const {
+    if (audio::isAddress(path)) {
+        for (auto* d : {wide_.get(), narrow_.get()}) if (d && d->handles(path)) return d;
+    } else if (const auto found = by_.find(extensionOf(path)); found != by_.end()) return found->second;
+    throw audio::Error("no component plays " + path);
+}
+std::unique_ptr<audio::Source> Decoders::open(const audio::Track& track, bool dsd) { return find(track.path)->open(track, dsd); }
+
+static void describe(core::Track& t, const bridge::Fields& tech, const bridge::Fields& theirs) {
+    core::Fields::List about, tags;
+    for (auto& [name, value] : tech)
+        for (const char* known : {"codec", "codec_profile", "bitrate", "samplerate", "channels", "bitspersample", "encoding"})
+            if (core::lower(name) == known && !value.empty()) about.emplace_back(known, value);
+    for (auto& [name, value] : theirs) tags.emplace_back(core::lower(name), value);
+    t.info = about;
+    t.tags = tags;
 }
 
 std::vector<core::Track> Decoders::read(const std::string& path) {
     std::vector<core::Track> out;
     struct stat s{};
     const bool there = stat(path.c_str(), &s) == 0;
+    auto* decoders = find(path);
     for (uint32_t i = 0, count = 1; i < count; ++i) {
-        const auto source = open({path, i}, false);
-        const audio::TrackInfo& info = source->info();
+        const audio::TrackInfo info = decoders->about({path, i});
         count = std::min(info.subsongs, 10000u);
         core::Track t;
         t.path = path;
         t.subsong = i;
         t.length = info.length;
         if (there) { t.size = int64_t(s.st_size); t.modified = int64_t(s.st_mtime); }
-        core::Fields::List about, tags;
-        for (auto& [name, value] : info.tech)
-            for (const char* known : {"codec", "codec_profile", "bitrate", "samplerate", "channels", "bitspersample", "encoding"})
-                if (core::lower(name) == known && !value.empty()) about.emplace_back(known, value);
-        for (auto& [name, value] : info.tags) tags.emplace_back(core::lower(name), value);
-        t.info = about;
-        t.tags = tags;
+        describe(t, info.tech, info.tags);
         out.push_back(std::move(t));
     }
     return out;
+}
+
+core::Track toTrack(const bridge::TrackData& data) {
+    core::Track t;
+    t.path = data.path;
+    t.subsong = data.subsong;
+    if (!data.known) return t;
+    t.length = std::isfinite(data.length) && data.length > 0 ? data.length : 0;
+    bridge::Fields tags = data.tags;
+    for (auto [name, value, unit] : {std::tuple{"replaygain_track_gain", data.trackGain, " dB"}, {"replaygain_track_peak", data.trackPeak, ""},
+                                     {"replaygain_album_gain", data.albumGain, " dB"}, {"replaygain_album_peak", data.albumPeak, ""}})
+        if (std::isfinite(value)) {
+            char text[400];
+            const auto end = std::to_chars(text, text + sizeof text, value, std::chars_format::fixed, *unit ? 2 : 6).ptr;
+            tags.emplace_back(name, std::string(text, end) + unit);
+        }
+    describe(t, data.tech, tags);
+    return t;
 }
 
 } // namespace lv::components

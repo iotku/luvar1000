@@ -3,6 +3,8 @@
 //
 // Writing is refused on purpose. Tag editing belongs to the player, not to a component.
 
+#include "host.h"
+
 #include <SDK/foobar2000.h>
 #include <SDK/filesystem.h>
 #include <SDK/input.h>
@@ -34,16 +36,18 @@ t_filestats2 makeStats(const Data& d) {
     return s;
 }
 
-std::wstring nativePath(const char* path) {
+std::wstring nativePath(const char* given) {
     pfc::string8 native;
+    std::string path = given;
+    std::replace(path.begin() + (matchProtocol(given, "file") ? 7 : 0), path.end(), '/', '\\'); // the long form of a path knows only these
     // Linux names may hold characters that Windows paths cannot, such as "Why?.flac".
     // Wine opens those through its own prefix. Z: is always the Linux root.
-    if (extract_native_path(path, native) && pfc::ascii_tolower(native[0]) == 'z' && native[1] == ':' && strpbrk(native.c_str(), "?*\"<>|")) {
+    if (extract_native_path(path.c_str(), native) && pfc::ascii_tolower(native[0]) == 'z' && native[1] == ':' && strpbrk(native.c_str(), "?*\"<>|")) {
         pfc::string8 unixPath = "\\\\?\\unix";
         unixPath += native.c_str() + 2;
         return pfc::stringcvt::string_wide_from_utf8(unixPath.c_str()).get_ptr();
     }
-    if (!extract_native_path_ex(path, native)) throw exception_io_no_handler_for_path();
+    if (!extract_native_path_ex(path.c_str(), native)) throw exception_io_no_handler_for_path();
     return pfc::stringcvt::string_wide_from_utf8(native.c_str()).get_ptr();
 }
 
@@ -251,6 +255,8 @@ public:
     service_ptr open_v3(const GUID& what, file::ptr hint, const char* path, uint32_t flags, event_logger::ptr log, abort_callback& abort, GUID* used) override {
         pfc::list_t<input_entry::ptr> list;
         input_entry::g_find_inputs_by_path_ex(list, path, [&](input_entry::ptr e) { return usable(e, flags); });
+        if (what == input_decoder::class_guid && (flags & flagFromRedirect))
+            if (service_ptr left = leaveToPlayer(hint, path, list.get_count() > 0, abort); left.is_valid()) return left;
         return input_entry::g_open_from_list(list, what, hint, path, log, abort, used);
     }
     void get_enabled_inputs(pfc::list_base_t<input_entry::ptr>& out) override {
@@ -285,6 +291,19 @@ service_factory_single_t<InputManager> g_inputManager;
 service_factory_single_t<ReadAhead> g_readAhead;
 
 } // namespace
+
+std::string playerPath(const char* path) {
+    if (!matchProtocol(path, "file")) return path;
+    using ToUnix = char*(__cdecl*)(const wchar_t*);
+    static const auto toUnix = ToUnix(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "wine_get_unix_file_name"));
+    const std::wstring native = nativePath(path);
+    if (char* name = toUnix ? toUnix(native.c_str()) : nullptr) {
+        const std::string out = name;
+        HeapFree(GetProcessHeap(), 0, name);
+        return out;
+    }
+    throw exception_io_no_handler_for_path();
+}
 
 // The last file a component asked for that does not exist, since the previous call.
 // Components often hide this behind a message of their own.

@@ -186,7 +186,7 @@ std::vector<Track> parseCue(std::string text, const std::string& path, bool embe
 }
 
 std::vector<Track> cueTracks(const std::string& path) {
-    if (isStream(path)) return {};
+    if (isAddress(path)) return {};
     if (lower(fs::path(path).extension()) == ".cue") {
         std::ifstream in(path, std::ios::binary);
         if (!in) throw Error("cannot open " + path);
