@@ -282,7 +282,7 @@ TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent) : S
     resized_.setInterval(150);
     connect(&resized_, &QTimer::timeout, this, &TrackView::showStyle);
     connect(c_, &Controller::libraryChanged, &covers_, &Covers::clear); // files may have changed
-    connect(c_, &Controller::componentsChanged, this, [this] { covers_.clear(); viewport()->update(); }); // they may know more now
+    for (auto changed : {&Controller::componentsChanged, &Controller::artworkChanged}) connect(c_, changed, this, [this] { covers_.clear(); viewport()->update(); }); // there may be others now
     connect(&covers_, &Covers::ready, this, &TrackView::coverKnown);
     connect(header(), &QHeaderView::sectionClicked, this, [this](int i) {
         if (!playlist_ || i == model_->coverColumn()) return;

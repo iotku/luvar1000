@@ -71,6 +71,8 @@ std::unique_ptr<Source> openNative(const Track& track); // FFmpeg
 struct Network {
     std::optional<std::string> proxy{}; // as "server:port", perhaps with "user:password@" before; empty: none. Not set: as the environment has it
     bool checkCertificates = true;
+    int patience = 15; // seconds without any answer
+    int attempts = 10; // to connect again, in a row
 };
 void setNetwork(Network network); // thread-safe
 

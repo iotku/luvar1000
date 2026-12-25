@@ -18,6 +18,12 @@ extern "C" {
 #include <sstream>
 
 namespace lv::audio {
+
+static std::mutex networkMutex;
+static Network network;
+Network networkNow() { std::lock_guard lock(networkMutex); return network; }
+void setNetwork(Network n) { std::lock_guard lock(networkMutex); network = std::move(n); }
+
 namespace {
 
 void check(int code, const std::string& what) {
@@ -61,9 +67,6 @@ std::string readable(const std::string& s) {
     for (const char c : s) wide += char32_t(uint8_t(c));
     return trimmed(core::encode(wide));
 }
-std::mutex networkMutex;
-Network network;
-Network networkNow() { std::lock_guard lock(networkMutex); return network; }
 
 // Not each FFmpeg finds the authorities that the system trusts.
 std::string authorities() {
@@ -369,8 +372,6 @@ std::unique_ptr<Source> openNative(const Track& track) {
     return std::make_unique<NativeSource>(track, Stop());
 }
 std::unique_ptr<Connection> connectTo(const Track& track, Stop stop) { return std::make_unique<NativeSource>(track, std::move(stop)); }
-
-void setNetwork(Network n) { std::lock_guard lock(networkMutex); network = std::move(n); }
 
 std::string playlistAt(const std::string& address, Stop stop) {
     struct Close { void operator()(AVIOContext* c) const { avio_closep(&c); } };

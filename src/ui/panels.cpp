@@ -135,6 +135,7 @@ ArtworkPanel::ArtworkPanel(Controller* controller, QWidget* parent) : QWidget(pa
     connect(c_, &Controller::selectionChanged, this, &ArtworkPanel::load);
     connect(c_, &Controller::styleChanged, this, &ArtworkPanel::load);
     connect(c_, &Controller::componentsChanged, this, [this] { if (image_.isNull()) { path_.clear(); load(); } }); // they may know more now
+    connect(c_, &Controller::artworkChanged, this, [this] { path_.clear(); load(); });
     load();
 }
 void ArtworkPanel::load() {

@@ -16,6 +16,10 @@ namespace lv::ui {
 // until unwanted() says so.
 QImage findArtwork(const core::Track& track, const components::Decoders* components = nullptr, const std::function<bool()>& unwanted = {});
 
+// Which files beside a track are its cover: names in title formatting, separated by ;, and whether they come before pictures inside it.
+// True if that is new.
+bool setArtworkFiles(const QString& names, bool first);
+
 // Scaled covers for painting. What is not there yet is loaded in the background, one at a time and
 // the most recently wanted first, so that scrolling past many albums does not leave a backlog.
 class Covers : public QObject {

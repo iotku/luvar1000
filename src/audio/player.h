@@ -55,6 +55,7 @@ public:
     // While settings of the DSPs may change: processes only shortly ahead, so that they are heard soon.
     // Otherwise more is ready, in case Wine is held up.
     void setAdjusting(bool on);
+    void setAhead(double files, double servers); // seconds to decode ahead; from servers more than what it waits for at first
     Status status() const;
     // For visualisations: the latest frames that reached the ear, before the volume. Zeros where there are none.
     struct Sound { uint32_t rate = 0, channels = 0, mask = 0; std::vector<float> samples; }; // interleaved
@@ -74,14 +75,13 @@ private:
     void jump(size_t track, double position); // with mutex_ held
     void processAgain();                    // what is not heard yet, without the source; with mutex_ held
     void forget();                          // of done_, what is heard
-    double ahead(size_t track) const { return std::max(streams(track) ? kStreamBuffer : kBuffer, fill_ + 1); }
+    double ahead(size_t track) const { return std::max(streams(track) ? aheadServers_ : aheadFiles_, fill_ + 1); }
     bool streams(size_t track) const { return track < queue_.size() && isAddress(queue_[track].path); }
     void updatePosition();
     void fail(const std::string& message);
 
-    static constexpr double kBuffer = 2.0; // seconds decoded ahead
+    static constexpr double kBuffer = 2.0; // seconds ahead that have been through the DSPs
     static constexpr double kAdjusting = 0.3; // of that, through the DSPs while their settings may change
-    static constexpr double kStreamBuffer = 10.0; // the same, from a server
     static constexpr double kFirstFill = 1.0, kRefill = 3.0; // of that, before it is heard, and after it ran out
     static constexpr size_t kSlice = 2048; // frames per device write, so commands act quickly
 
@@ -96,6 +96,7 @@ private:
     std::map<size_t, TrackInfo> infos_;
     std::deque<Item> buffer_;
     double buffered_ = 0;
+    double aheadFiles_ = 2, aheadServers_ = 10;
     std::deque<Raw> raw_, done_; // to be processed; processed, but not all of it given to the device
     double given_ = 0;           // how far the device was given audio, by the clock in Raw
     uint64_t batch_ = 0;         // changes with every jump and whenever audio is processed again

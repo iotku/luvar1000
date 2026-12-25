@@ -5,6 +5,10 @@
 #include "audio/ring_output.h"
 #include "check.h"
 
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -293,6 +297,40 @@ static void changingDsps() {
     const double soon = heardAfter(0.125, [&] { chain->gain = 0.25; });
     if (soon >= 0.6) std::printf("heard after %.2f s\n", soon);
     CHECK(soon < 0.6 && p.status().buffered > 8 && opened == 1);
+}
+
+// How much is read before it is heard, and how long a server may take, as set
+static void ahead() {
+    auto r = std::make_shared<Record>();
+    const std::string file = wav("long.wav", Samples(44100 * 2 * 40, 0.5), 44100, 2, 16);
+    Player p([&](const Track&) { return openNative({file}); }, std::make_unique<Recorder>(r, 1), nullptr);
+    const auto rests = [&](double at) { // no more than that
+        eventually([&] { return p.status().buffered > at - 0.5; });
+        std::this_thread::sleep_for(300ms);
+        CHECK(p.status().buffered < at + 0.5);
+    };
+    p.play({{file, 0}});
+    rests(2);
+    p.setAhead(12, 20);
+    rests(12);
+    p.play({{"fake://far", 0}});
+    rests(20);
+
+    const int listening = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t size = sizeof a;
+    CHECK(!bind(listening, reinterpret_cast<sockaddr*>(&a), size) && !listen(listening, 5) && !getsockname(listening, reinterpret_cast<sockaddr*>(&a), &size));
+    Network n;
+    n.proxy = "";
+    n.patience = 1;
+    setNetwork(n);
+    const auto begun = std::chrono::steady_clock::now();
+    CHECK_THROWS(openNative({"http://127.0.0.1:" + std::to_string(ntohs(a.sin_port)) + "/"}), Error);
+    const auto took = std::chrono::steady_clock::now() - begun;
+    CHECK(took > 900ms && took < 5s);
+    close(listening);
 }
 
 static void controls() {
@@ -703,6 +741,7 @@ int main(int argc, char** argv) {
     else if (t == "files") files();
     else if (t == "gapless") gapless();
     else if (t == "controls") controls();
+    else if (t == "ahead") ahead();
     else if (t == "dsps") dsps();
     else if (t == "changing-dsps") changingDsps();
     else if (t == "formats") formats();

@@ -1,4 +1,5 @@
 #include "dialogs.h"
+#include "advanced.h"
 #include "component_pages.h"
 #include "layout.h"
 #include "notifications.h"
@@ -374,6 +375,9 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
     apply_.push_back([dsp] { dsp->keep(); });
     connect(this, &QDialog::rejected, dsp, &DspPage::revert);
     add("Output", outputPage(), playback);
+    auto* advanced = new AdvancedPage(c_);
+    add("Advanced", advanced); // last, see showComponentPages()
+    apply_.push_back([advanced] { advanced->apply(); });
     stack_->addWidget(componentPage_);
     apply_.push_back([this] { componentPage_->apply(); });
     branch_ = new QLabel("Its pages are below it.");

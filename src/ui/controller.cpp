@@ -1,4 +1,6 @@
 #include "controller.h"
+#include "advanced.h"
+#include "covers.h"
 #include "core/moved_files.h"
 #include "core/text.h"
 #include "places.h"
@@ -49,7 +51,7 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     for (auto changed : {&Controller::listsChanged, &Controller::activeChanged, &Controller::trackChanged, &Controller::songChanged, &Controller::stateChanged}) connect(this, changed, &tell_, qOverload<>(&QTimer::start));
     connect(this, &Controller::positionChanged, this, &Controller::followPlayback);
     dop_ = settings_->value("dop", false).toBool();
-    applyNetwork();
+    applyAdvanced();
     qApp->installEventFilter(this);
     showColours();
     loadComponents();
@@ -672,7 +674,14 @@ void Controller::applyNetwork() {
     if (mode == "none") n.proxy = "";
     if (mode == "http") n.proxy = server.isEmpty() ? "" : std8(server) + ":" + std::to_string(settings_->value("proxy_port", 8080).toInt());
     n.checkCertificates = settings_->value("check_certificates", true).toBool();
+    n.patience = advanced(*settings_, "patience").toInt();
+    n.attempts = advanced(*settings_, "attempts").toInt();
     audio::setNetwork(n);
+}
+void Controller::applyAdvanced() {
+    applyNetwork();
+    if (player_) player_->setAhead(advanced(*settings_, "ahead_files").toDouble(), advanced(*settings_, "ahead_servers").toDouble());
+    if (setArtworkFiles(advanced(*settings_, "cover_names").toString(), advanced(*settings_, "cover_files_first").toBool())) emit artworkChanged();
 }
 
 // DSPs
@@ -781,6 +790,7 @@ audio::Player* Controller::player() {
         player_ = std::make_unique<audio::Player>([this](const audio::Track& t) { return openTrack(t); }, std::move(output), chain_);
         errors_ = 0;
         player_->setGain(volume_);
+        player_->setAhead(advanced(*settings_, "ahead_files").toDouble(), advanced(*settings_, "ahead_servers").toDouble());
         player_->setAdjusting(configuring_ > 0);
         applyReplayGain();
     }

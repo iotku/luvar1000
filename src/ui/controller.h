@@ -111,6 +111,7 @@ public:
     void applyReplayGain();
     void applyDop();
     void applyNetwork();
+    void applyAdvanced();
     const QStringList& messages() const { return messages_; }
 
 public slots:
@@ -138,6 +139,7 @@ signals:
     void selectionChanged();
     void componentsChanged();
     void dspsChanged();
+    void artworkChanged(); // where it is looked for
     void styleChanged(); // how playlists look, or what the viewers follow
     void stateChanged();
     void positionChanged();

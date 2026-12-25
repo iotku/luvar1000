@@ -91,6 +91,7 @@ void Player::setChain(std::shared_ptr<bridge::Processor> chain) {
     processAgain();
 }
 void Player::setAdjusting(bool on) { std::lock_guard lock(mutex_); adjusting_ = on; changed_.notify_all(); }
+void Player::setAhead(double files, double servers) { std::lock_guard lock(mutex_); aheadFiles_ = files; aheadServers_ = servers; changed_.notify_all(); }
 void Player::setReplayGain(const ReplayGainMode& mode) {
     std::lock_guard lock(mutex_);
     replayGain_ = mode;

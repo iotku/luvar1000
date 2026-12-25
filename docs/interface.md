@@ -103,6 +103,11 @@ a colour of one's own for text, background and selection. These three are for li
 keeps the theme's. The playlist, the album list, the playlist tabs and everything else can each have a font.
 *Default* takes a choice back. Quick setup offers the three themes too, and choosing one there removes the colours, not the fonts.
 
+## Advanced options
+
+*Preferences > Advanced* lists what few people need: how much is read ahead, how long to wait for servers, and which
+files are covers. Click a value to change it. What differs from the default is bold.
+
 ## Layout
 
 Everything between the toolbar and the status bar can be rearranged. With *View > Layout > Enable
@@ -116,7 +121,7 @@ meanwhile; splitters and tabs do. *Undo layout change* takes back any of it.
 | Tabs | Holds any number of others, one shown at a time. |
 | Playlist tabs | One tab per playlist, around one other element. |
 | Playlist view, playlist manager, album list | |
-| Artwork | Embedded pictures, else cover, front, folder or album (.jpg, .png, .gif, .bmp) next to the file. For tracks of a music server, what its component provides. |
+| Artwork | Embedded pictures, else front, cover, folder or album (.jpg, .png, .gif, .bmp) next to the file; *Preferences > Advanced* changes names and order. For tracks of a music server, what its component provides. |
 | Selection properties | Tags and details. This and artwork prefer the selection, or the playing track if so set; right-click them. |
 | Spectrum | What is being heard, 50 Hz to 20 kHz, 0 to -60 dB, with falling peaks. |
 | Oscilloscope | The waveform, 25 ms of it, one line per channel. |

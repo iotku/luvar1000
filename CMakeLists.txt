@@ -94,7 +94,7 @@ if(AUDIO)
     add_library(ui STATIC src/ui/controller.cpp src/ui/component_windows.cpp src/ui/component_view.cpp src/ui/playlist_view.cpp src/ui/dialogs.cpp src/ui/album_list.cpp
                           src/ui/panels.cpp src/ui/covers.cpp src/ui/spectrum.cpp src/ui/visualisation.cpp src/ui/component_pages.cpp
                           src/ui/file_dialogs.cpp src/ui/menus.cpp src/ui/shortcuts.cpp src/ui/layout.cpp src/ui/main_window.cpp
-                          src/ui/places.cpp src/ui/mpris.cpp src/ui/tray.cpp src/ui/global_keys.cpp src/ui/look.cpp src/ui/notifications.cpp)
+                          src/ui/places.cpp src/ui/mpris.cpp src/ui/tray.cpp src/ui/global_keys.cpp src/ui/look.cpp src/ui/notifications.cpp src/ui/advanced.cpp)
     set_target_properties(ui PROPERTIES AUTOMOC ON)
     qt_add_resources(ui pictures PREFIX / BASE packaging FILES packaging/icon.png) # made from icon.svg
     target_link_libraries(ui PUBLIC convert components Qt6::Widgets Qt6::DBus PRIVATE PkgConfig::DBUS)
@@ -124,7 +124,7 @@ enable_testing()
 if(AUDIO)
   add_executable(audio-test tests/audio_test.cpp)
   target_link_libraries(audio-test PRIVATE audio)
-  foreach(t samples files gapless controls dsps changing-dsps formats errors broken-outputs gain replaygain loudness cue resampling usb next volume ogg)
+  foreach(t samples files gapless controls ahead dsps changing-dsps formats errors broken-outputs gain replaygain loudness cue resampling usb next volume ogg)
     add_test(NAME audio.${t} COMMAND audio-test ${t})
     set_tests_properties(audio.${t} PROPERTIES TIMEOUT 60)
   endforeach()
@@ -154,7 +154,7 @@ if(AUDIO AND UI AND NOT SANITIZE_THREAD)
   add_executable(ui-test tests/ui_test.cpp)
   target_link_libraries(ui-test PRIVATE ui)
   set_target_properties(ui-test PROPERTIES AUTOMOC ON)
-  foreach(t menus arrows radio network unread foreign_playlist playlists opening filtering playback output_failure folders toolbar counts same_album_list library layout panels groups visualisation components quiet_decoder files gain places look shortcuts global_keys mpris tray notifications)
+  foreach(t menus arrows radio network unread foreign_playlist playlists opening filtering playback output_failure folders toolbar counts same_album_list library layout panels groups visualisation components quiet_decoder files gain places look advanced shortcuts global_keys mpris tray notifications)
     add_test(NAME ui.${t} COMMAND ui-test ${t} ${CMAKE_SOURCE_DIR}/docs/parity/menus.yaml $<TARGET_FILE:fake-worker>)
     set_tests_properties(ui.${t} PROPERTIES TIMEOUT 60 ENVIRONMENT
       "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")

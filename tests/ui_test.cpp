@@ -1,6 +1,7 @@
 // Drives the real windows without a screen, playing into silence.
 #include "../src/ui/component_pages.h"
 #include "check.h"
+#include "ui/advanced.h"
 #include "ui/album_list.h"
 #include "ui/covers.h"
 #include "ui/dialogs.h"
@@ -362,6 +363,74 @@ public:
     ~Radio() { quit_ = true; shutdown(listen_, SHUT_RDWR); thread_.join(); close(listen_); }
 };
 
+static void advancedPage() {
+    CHECK(QDir(g_dir->path()).mkpath("album"));
+    const auto picture = [](const char* name, Qt::GlobalColor colour) { QImage i(64, 64, QImage::Format_RGB32); i.fill(colour); CHECK(i.save(qt(path(name)))); };
+    picture("album/cover.png", Qt::red);
+    picture("album/scan.png", Qt::blue);
+    const auto file = wav("album/1.wav", 1);
+    {
+        auto c = open();
+        MainWindow w(c.get());
+        w.show();
+        w.layout()->setLayout(QJsonObject{{"type", "artwork"}});
+        c->addFiles({file}, c->active(), 0);
+        CHECK(until([&] { return count(*c) == 1; }));
+        c->setSelection({c->lists().find(c->active())->items[0].track});
+        auto* art = w.layout()->findChild<ArtworkPanel*>();
+        const auto shows = [&](Qt::GlobalColor colour) { return until([&] { return art->grab().toImage().pixelColor(art->width() / 2, art->height() / 2) == QColor(colour); }); };
+        CHECK(shows(Qt::red));
+
+        PreferencesDialog p(c.get(), &w);
+        p.setAttribute(Qt::WA_DeleteOnClose, false);
+        p.showPage("Advanced");
+        p.show();
+        auto* tree = p.findChild<QTreeWidget*>("advanced");
+        auto* filter = p.findChild<QLineEdit*>("advanced_filter");
+        const auto item = [&](const QString& name) { const auto found = tree->findItems(name, Qt::MatchStartsWith | Qt::MatchRecursive); CHECK(found.size() == 1); return found[0]; };
+        const auto apply = [&] { p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click(); };
+        const auto edit = [&](const QString& name) { // as a click on the value does
+            emit tree->itemClicked(item(name), 1);
+            for (auto* e : tree->viewport()->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly)) if (e->isVisible()) return e;
+            CHECK(!"an editor");
+            return static_cast<QWidget*>(nullptr);
+        };
+        CHECK(item("Files")->text(1) == "2 s" && item("Wait")->text(1) == "15 s" && !item("Files")->font(0).bold());
+        auto* names = qobject_cast<QLineEdit*>(edit("Names of"));
+        CHECK(names && names->text() == "front;cover;%filename%;%album%;folder");
+        names->setText("scan; cover");
+        apply(); // with the editor still open
+        CHECK(c->settings().value("advanced/cover_names") == "scan; cover" && item("Names of")->font(0).bold() && shows(Qt::blue));
+        auto* wait = qobject_cast<QSpinBox*>(edit("Wait"));
+        CHECK(wait && wait->maximum() == 120);
+        wait->setValue(33);
+        apply();
+        CHECK(advanced(c->settings(), "patience") == 33 && item("Wait")->text(1) == "33 s");
+        item("Prefer picture")->setCheckState(0, Qt::Checked);
+        apply();
+        CHECK(advanced(c->settings(), "cover_files_first").toBool());
+
+        filter->setText("SERVER");
+        CHECK(!item("Wait")->isHidden() && item("Files")->isHidden() && item("Display")->isHidden() && !item("Stations")->isHidden());
+        filter->setText("networking");
+        CHECK(!item("Attempts")->isHidden() && item("Playback")->isHidden());
+        filter->clear();
+        CHECK(!item("Files")->isHidden());
+
+        p.findChild<QPushButton*>("advanced_defaults")->click();
+        CHECK(item("Wait")->text(1) == "15 s" && item("Prefer picture")->checkState(0) == Qt::Unchecked && advanced(c->settings(), "patience") == 33);
+        apply();
+        c->settings().beginGroup("advanced");
+        CHECK(c->settings().allKeys().isEmpty());
+        c->settings().endGroup();
+        CHECK(shows(Qt::red));
+        for (auto& [value, read] : {std::pair<QVariant, QVariant>{1000, 120}, {-5, 3}, {"text", 15}}) {
+            c->settings().setValue("advanced/patience", value);
+            CHECK(advanced(c->settings(), "patience") == read);
+        }
+        c->settings().remove("advanced/patience");
+    }
+}
 static void network() {
     Radio station;
     auto c = open();
@@ -2496,6 +2565,7 @@ int main(int argc, char** argv) {
     }
     if (t == "unread") unread();
     else if (t == "network") network();
+    else if (t == "advanced") advancedPage();
     else if (t == "foreign_playlist") foreignPlaylist();
     else if (t == "look") looks();
     else if (t == "global_keys") return globalKeys();
@@ -2584,7 +2654,7 @@ int main(int argc, char** argv) {
         p.setAttribute(Qt::WA_DeleteOnClose, false);
         p.show();
         CHECK(p.grab().save(QString(argv[2]) + "/preferences.png"));
-        for (auto* name : {"Components", "DSP Manager", "Keyboard Shortcuts", "Media Library", "Networking", "Background and Notifications", "Colours and fonts"}) {
+        for (auto* name : {"Components", "DSP Manager", "Keyboard Shortcuts", "Media Library", "Networking", "Advanced", "Background and Notifications", "Colours and fonts"}) {
             p.showPage(name);
             CHECK(p.grab().save(QString(argv[2]) + "/" + QString(name).section(' ', 0, 0).toLower() + ".png"));
         }

@@ -7,28 +7,49 @@
 
 namespace lv::ui {
 
-QImage findArtwork(const core::Track& track, const components::Decoders* components, const std::function<bool()>& unwanted) {
+namespace {
+struct ArtworkFiles { QString names; bool first; std::vector<core::TitleFormat> patterns; };
+std::shared_ptr<const ArtworkFiles> readNames(const QString& names, bool first) {
+    auto f = std::make_shared<ArtworkFiles>(ArtworkFiles{names, first, {}});
+    for (auto& n : names.split(';', Qt::SkipEmptyParts)) if (!n.trimmed().isEmpty()) f->patterns.emplace_back(std8(n.trimmed()));
+    return f;
+}
+std::shared_ptr<const ArtworkFiles> artworkFiles = readNames("front;cover;%filename%;%album%;folder", false); // read in several threads
+
+QImage beside(const core::Track& track, const ArtworkFiles& wanted) { // whatever the case of the name
     namespace fs = std::filesystem;
+    std::map<std::string, std::string> files;
+    std::error_code e;
+    for (fs::directory_iterator i(fs::path(track.path.str()).parent_path(), e), end; !e && i != end; i.increment(e)) files[core::lower(i->path().filename().string())] = i->path().string();
+    for (auto& name : wanted.patterns)
+        for (auto* type : {".jpg", ".jpeg", ".png", ".gif", ".bmp"})
+            if (const auto f = files.find(core::lower(name(track)) + type); f != files.end())
+                if (const QImage i(qt(f->second)); !i.isNull()) return i;
+    return {};
+}
+} // namespace
+
+bool setArtworkFiles(const QString& names, bool first) {
+    const auto now = std::atomic_load(&artworkFiles);
+    if (now->names == names && now->first == first) return false;
+    std::atomic_store(&artworkFiles, readNames(names, first));
+    return true;
+}
+
+QImage findArtwork(const core::Track& track, const components::Decoders* components, const std::function<bool()>& unwanted) {
     if (audio::isAddress(track.path)) {
         const auto bytes = components ? components->artwork(track.path, unwanted) : bridge::Bytes{};
         return QImage::fromData(bytes.data(), int(bytes.size()));
     }
+    const auto files = std::atomic_load(&artworkFiles);
+    if (files->first) if (const QImage i = beside(track, *files); !i.isNull()) return i;
     try {
         auto inside = library::readPictures(track.path);
         std::stable_sort(inside.begin(), inside.end(), [](auto& a, auto& b) { return a.front > b.front; });
         for (auto& p : inside)
             if (const QImage i = QImage::fromData(QByteArray::fromRawData(p.bytes.data(), qsizetype(p.bytes.size()))); !i.isNull()) return i;
     } catch (const std::exception&) {} // no tags to read
-    // Next to the file, whatever the case of the name
-    std::map<std::string, std::string> files;
-    std::error_code e;
-    for (fs::directory_iterator i(fs::path(track.path).parent_path(), e), end; !e && i != end; i.increment(e)) files[core::lower(i->path().filename().string())] = i->path().string();
-    static const core::TitleFormat patterns[] = {core::TitleFormat("front"), core::TitleFormat("cover"), core::TitleFormat("%filename%"), core::TitleFormat("%album%"), core::TitleFormat("folder")};
-    for (auto& name : patterns)
-        for (auto* type : {".jpg", ".jpeg", ".png", ".gif", ".bmp"})
-            if (const auto f = files.find(core::lower(name(track)) + type); f != files.end())
-                if (const QImage i(qt(f->second)); !i.isNull()) return i;
-    return {};
+    return files->first ? QImage() : beside(track, *files);
 }
 
 Covers::Covers(Controller* controller, QObject* parent) : QObject(parent), c_(controller) { pool_.setMaxThreadCount(1); }

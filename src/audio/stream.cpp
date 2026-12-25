@@ -12,8 +12,6 @@ namespace lv::audio {
 namespace {
 
 using Clock = std::chrono::steady_clock;
-constexpr auto kPatience = std::chrono::seconds(15); // without any answer
-constexpr int kAttempts = 10;                        // to connect again, in a row
 
 struct Cancelled : Error { Cancelled() : Error("stopped") {} };
 
@@ -22,8 +20,9 @@ struct Limits {
     std::atomic<bool> abandoned{false};
     std::atomic<Clock::rep> until{0};
     std::function<bool()> cancelled; // set once that thread is done
+    const int patience = networkNow().patience;
     Limits() { again(); }
-    void again() { until = (Clock::now() + kPatience).time_since_epoch().count(); }
+    void again() { until = (Clock::now() + std::chrono::seconds(patience)).time_since_epoch().count(); }
     bool late() const { return Clock::now().time_since_epoch().count() > until; }
     bool over() const { return abandoned || late() || (cancelled && cancelled()); }
 };
@@ -85,7 +84,7 @@ class StreamSource : public Source {
     }
     void reconnect(std::string why) {
         const bool resume = connection_ && !connection_->live();
-        while (failures_ < kAttempts) {
+        while (failures_ < networkNow().attempts) {
             pause(std::min(10, failures_ ? 1 << (failures_ - 1) : 0)); // the first time at once
             ++failures_;
             try {
