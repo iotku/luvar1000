@@ -176,7 +176,8 @@ static void decoders() {
     try { d.open({"fake://elsewhere/not/there.wav"}, false); CHECK(false); }
     catch (const audio::Error& e) { CHECK(std::string(e.what()).find("/not/there") == std::string::npos); }
     CHECK_THROWS(d.open({"fake://elsewhereconcat:x"}, false), audio::Error);
-    CHECK(!offers[0].listens && examine({{"foo_fake", "/c/foo_fake.dll", true}})[0].listens);
+    const auto listeners = examine({{"foo_fake", "/c/foo_fake.dll", true}});
+    CHECK(!offers[0].listens && listeners[0].listens);
     CHECK(offers[0].viewers == std::vector<std::string>{"Fake library"});
 }
 
