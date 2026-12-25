@@ -330,7 +330,7 @@ static void radio() {
     CHECK(c->status().position < 2.7); // the next song has arrived, but is not heard yet
     CHECK(until([&] { return cell(3) == "Test Radio" && cell(1).isEmpty(); }) && c->status().position > 2.5);
     CHECK(until([&] { return cell(3) == "Second" && cell(1) == "[Test Radio]"; }) && c->status().position > 5);
-    CHECK(songs == 3 && item(0)->values("title")[0] == "Test Radio"); // the playlist keeps the station
+    CHECK((songs == 3 || songs == 4) && item(0)->values("title")[0] == "Test Radio"); // the playlist keeps the station, which may be known a moment before its first song
     const double at = c->status().position;
     c->seek(1);
     CHECK(until([&] { return c->status().position > at + 0.3; })); // which a station cannot
