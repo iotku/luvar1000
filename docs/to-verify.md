@@ -100,6 +100,7 @@ bypasses the desktop volume.
       Tracks without a cover should leave no gap
 - [ ] A double-click fills the right screen with a visualisation, also with two screens, and Escape or
       another double-click ends it. The oscilloscope and VU meter move smoothly there
+- [ ] The gaps between the spectrum's bars are all the same, also with a scaled desktop (125%, 150%)
 - [ ] The spectrum moves in time with the music, through PipeWire and with `hw:`
 - [ ] Preferences > Output lists your devices with their full names
 - [ ] The toolbar's parts are in one row, menus included, and can be dragged around

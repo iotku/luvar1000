@@ -16,6 +16,8 @@ class Spectrum : public Visualisation {
 public:
     Spectrum(Controller* controller, bool small, QWidget* parent = nullptr); // small: for the toolbar, without a scale
     const std::vector<double>& levels() const { return levels_; }
+    QRectF bar(int i, double level) const; // where it is drawn
+    QRectF area() const; // of the bars
     QSize sizeHint() const override { return small_ ? QSize(92, 22) : Visualisation::sizeHint(); }
 
 protected:
@@ -24,7 +26,6 @@ protected:
 
 private:
     int bars() const;
-    QRectF area() const; // of the bars
     const bool small_;
     std::vector<double> levels_, peaks_;
 };

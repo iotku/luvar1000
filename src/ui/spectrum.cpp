@@ -76,7 +76,16 @@ Spectrum::Spectrum(Controller* controller, bool small, QWidget* parent) : Visual
 QRectF Spectrum::area() const {
     if (small_) return QRectF(rect()).adjusted(1, 1, -1, -1);
     const QFontMetrics m(small());
-    return QRectF(rect()).adjusted(0, m.height() * 0.7, 0, -m.height() * 1.4);
+    return QRectF(rect()).adjusted(0, m.height() * 0.7, -m.horizontalAdvance("-60dB") - 5 * unit(), -m.height() * 1.4);
+}
+// On whole pixels of the screen, as gaps would look uneven otherwise
+QRectF Spectrum::bar(int i, double level) const {
+    const QRectF a = area();
+    const double scale = devicePixelRatioF(), count = double(levels_.size());
+    const double gap = std::max(1.0, std::round((small_ ? 1 : 1.5 * unit()) * scale));
+    const auto left = [&](int n) { return std::round(a.left() * scale) + (small_ ? n * std::floor(a.width() * scale / count) : std::round(n * a.width() * scale / count)); };
+    const double top = a.bottom() - (level - kFloor) / -kFloor * a.height();
+    return {left(i) / scale, top, std::max(1.0, left(i + 1) - left(i) - gap) / scale, a.bottom() - top};
 }
 int Spectrum::bars() const { return small_ ? std::clamp(width() / 4, 4, 22) : std::clamp(int(width() / 16 / std::sqrt(unit())), 4, 80); }
 
@@ -111,7 +120,7 @@ void Spectrum::paintEvent(QPaintEvent*) {
             p.setPen(faint);
             p.drawLine(QPointF(a.left(), y(level)), QPointF(a.right(), y(level)));
             p.setPen(text);
-            p.drawText(QRectF(a.left(), y(level) - tall / 2, a.width() - 2, tall), Qt::AlignRight | Qt::AlignVCenter, QString("%1dB").arg(level));
+            p.drawText(QRectF(a.right(), y(level) - tall / 2, width() - a.right() - 2 * unit(), tall), Qt::AlignRight | Qt::AlignVCenter, QString("%1dB").arg(level));
         }
     }
     const int count = int(levels_.size());
@@ -119,20 +128,24 @@ void Spectrum::paintEvent(QPaintEvent*) {
     QLinearGradient colours(a.topLeft(), a.bottomLeft());
     colours.setColorAt(0, palette().color(QPalette::Highlight));
     colours.setColorAt(1, QColor(190, 190, 190));
-    const double width = a.width() / count;
+    const QString end = hertz(kHighest);
+    const double last = a.right() - p.fontMetrics().horizontalAdvance(end);
     double labelled = -100;
     for (int i = 0; i < count; ++i) {
-        const double x = a.left() + i * width, gap = small_ ? 1 : 1.5 * unit();
-        p.fillRect(QRectF(x, y(levels_[size_t(i)]), width - gap, a.bottom() - y(levels_[size_t(i)])), colours);
+        p.fillRect(bar(i, levels_[size_t(i)]), colours);
         if (small_) continue;
-        if (peaks_[size_t(i)] > kFloor) p.fillRect(QRectF(x, y(peaks_[size_t(i)]), width - gap, unit()), text);
+        QRectF peak = bar(i, peaks_[size_t(i)]);
+        peak.setHeight(unit());
+        if (peaks_[size_t(i)] > kFloor) p.fillRect(peak, text);
         const QString name = hertz(edge(i, count));
-        if (x > labelled) {
+        const double x = peak.left(), after = x + p.fontMetrics().horizontalAdvance(name) + 3;
+        if (x > labelled && after < last) {
             p.setPen(text);
             p.drawText(QPointF(x + 1, height() - 3 * unit()), name);
-            labelled = x + p.fontMetrics().horizontalAdvance(name) + 3;
+            labelled = after;
         }
     }
+    if (!small_) p.drawText(QPointF(last, height() - 3 * unit()), end); // where the last bar ends
 }
 
 } // namespace lv::ui

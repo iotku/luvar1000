@@ -542,6 +542,24 @@ static void visualisation() {
     CHECK(bands[loudest - 3] < -60 && bands[loudest + 3] < -60);
     CHECK(spectrum(tone, 8000, 40).back() == -200); // more than that rate can hold
     CHECK(spectrum({}, 44100, 3) == std::vector<double>(3, -200));
+    { // The scale is beside the bars, and all gaps are the same
+        auto c = open();
+        for (const bool small : {false, true}) for (int width = 60; width < 1400; width += 37) {
+            Spectrum v(c.get(), small);
+            v.resize(small ? std::min(width, 92) : width, small ? 22 : 200);
+            v.show();
+            CHECK(until([&] { return !v.levels().empty(); }));
+            const int count = int(v.levels().size());
+            const double scale = v.devicePixelRatioF(), gap = (v.bar(1, 0).left() - v.bar(0, 0).right()) * scale;
+            CHECK(gap > 0.999);
+            for (int i = 0; i < count; ++i) {
+                const QRectF b = v.bar(i, 0);
+                CHECK(std::fabs(b.left() * scale - std::round(b.left() * scale)) < 1e-6 && b.right() <= v.area().right() + 0.5);
+                if (i) CHECK(std::fabs((b.left() - v.bar(i - 1, 0).right()) * scale - gap) < 1e-6);
+            }
+            if (!small) CHECK(v.area().right() < v.width() - 20 && v.bar(count - 1, 0).right() > v.area().right() - 4);
+        }
+    }
 
     auto c = open();
     MainWindow w(c.get());
