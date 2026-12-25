@@ -1203,6 +1203,27 @@ static int trayIcon(bool shown) { // shown: on a platform where Qt can show it, 
         QObject::connect(w.get(), &MainWindow::finished, [&] { ++ends; });
         w->show();
         CHECK(!w->windowIcon().isNull() && !w->tray()->icon()->icon().isNull() && Tray::available() == shown);
+        { // Its own icon, not that of another version which is installed
+            CHECK(QDir(g_dir->path()).mkpath("icons/hicolor/32x32/apps"));
+            QFile index(qt(path("icons/hicolor/index.theme")));
+            CHECK(index.open(QIODevice::WriteOnly) && index.write("[Icon Theme]\nName=hicolor\nDirectories=32x32/apps\n[32x32/apps]\nSize=32\n") > 0);
+            index.close();
+            QImage old(32, 32, QImage::Format_RGB32);
+            old.fill(Qt::blue);
+            CHECK(old.save(qt(path("icons/hicolor/32x32/apps/test.installed.png"))));
+            const auto paths = QIcon::themeSearchPaths();
+            const auto id = QGuiApplication::desktopFileName();
+            const auto theme = QIcon::themeName();
+            QIcon::setThemeSearchPaths({qt(path("icons"))});
+            QIcon::setThemeName("hicolor");
+            QGuiApplication::setDesktopFileName("test.installed");
+            CHECK(!QIcon::fromTheme("test.installed").isNull());
+            w->tray()->showIcon();
+            CHECK(w->tray()->icon()->icon().pixmap(32).toImage() == w->windowIcon().pixmap(32).toImage());
+            QGuiApplication::setDesktopFileName(id);
+            QIcon::setThemeSearchPaths(paths);
+            QIcon::setThemeName(theme);
+        }
         const auto item = [&](const QString& name) -> QAction* { for (auto* a : w->tray()->menu()->actions()) if (a->text() == name) return a; return nullptr; };
         c->addFiles({wav("a.wav", 30), wav("b.wav", 30)}, c->active(), 0);
         CHECK(until([&] { return count(*c) == 2; }));

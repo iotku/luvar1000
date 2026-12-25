@@ -2,7 +2,6 @@
 #include "main_window.h"
 
 #include <QEvent>
-#include <QGuiApplication>
 
 namespace lv::ui {
 
@@ -42,7 +41,7 @@ void Tray::showIcon() {
     const bool hidden = !window_->isVisible() && window_->wasShown() && !window_->leaves();
     window_action_->setText(hidden ? "Show window" : "Hide window");
     const QPixmap own(c_->settings().value("tray_icon").toString());
-    icon_.setIcon(own.isNull() ? QIcon::fromTheme(QGuiApplication::desktopFileName(), window_->windowIcon()) : QIcon(own));
+    icon_.setIcon(own.isNull() ? window_->windowIcon() : QIcon(own));
     icon_.setVisible(always(c_->settings()) || hidden);
 }
 
