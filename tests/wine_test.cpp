@@ -185,8 +185,19 @@ static void mirroring(const WorkerOptions& opt, const std::string& dll) {
     settled();
     w.applyPages();
     CHECK(controls() == "1|h\xC3\xA4llo|2|0" || controls() == "1|h\xC3\xA4llo|2|1");
-    // Other pages, and back: what was typed is still there
     w.resetPage();
+    // In the colours of the player, there and back
+    const auto colour = [&](uint32_t x, uint32_t y) { std::lock_guard lock(mutex); return shown[size_t(y) * width + x] & 0xFFFFFF; };
+    w.showPage(dll, uint32_t(pages.size()) - 1, 300, 200);
+    CHECK(wait([&] { return width >= 300 && height >= 200 && width != 400; }));
+    for (const bool dark : {true, false, true, false}) {
+        const uint32_t list = dark ? 0x181818 : 0xFFFFF0, face = dark ? 0x202020 : 0xF0F0E0, text = dark ? 0xE0E0E0 : 0x101010;
+        setColours({dark, {{5, list}, {8, text}, {15, face}, {18, text}, {20, face}, {22, face}, {16, text}, {21, text}, {17, text}}});
+        CHECK(wait([&] { return (shown[size_t(150) * width + 100] & 0xFFFFFF) == list; }));
+        settled();
+        CHECK((colour(100, 3) == face) == dark); // the head of the list is a picture unless it is dark
+    }
+    // Other pages, and back: what was typed is still there
     w.showPage(dll, 0, 200, 100);
     w.showPage(dll, page, 100, 100);
     CHECK(wait([&] { return width == least.first; }));

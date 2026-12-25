@@ -138,9 +138,13 @@ signals:
     void message(const QString& text);
     void outputFailed(const QString& why); // paused; play() and playOrPause() try again
 
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 private:
     void tick();
     void hear(); // brings heard_ up to date
+    void showColours(); // to components
     void chooseNext();
     void start(const core::TrackRef& track, double position = 0);
     void ended();

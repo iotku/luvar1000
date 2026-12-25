@@ -645,6 +645,13 @@ void handleOnMain(const Request& q) {
         resetMirror();
         send(Msg::Ok, q.id);
         return;
+    case Msg::SetColours: {
+        Colours colours;
+        get(r, colours);
+        r.end();
+        useColours(colours);
+        return; // no reply
+    }
     case Msg::ListViewers: {
         const std::string path = r.str();
         const auto names = component(path).viewers.names();

@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <poll.h>
+#include <set>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -79,6 +80,27 @@ std::string toWinePath(const std::string& unixPath) {
     return s;
 }
 
+// The colours, and who is to know them
+struct Look {
+    std::mutex mutex;
+    Colours colours;
+    std::set<WorkerClient*> workers;
+};
+static Look& look() { static Look l; return l; }
+
+void setColours(const Colours& colours) {
+    std::lock_guard l(look().mutex);
+    if (look().colours == colours) return;
+    look().colours = colours;
+    for (auto* w : look().workers) w->sendColours(colours);
+}
+void WorkerClient::sendColours(const Colours& colours) {
+    if (!alive()) return;
+    Writer w;
+    put(w, colours);
+    if (const std::string problem = write(Msg::SetColours, 0, w.data); !problem.empty()) fail(problem);
+}
+
 WorkerClient::WorkerClient(WorkerOptions options, PresetCallback cb, CommandCallback onCommand, PageCallbacks pages)
     : opt_(std::move(options)), onPreset_(std::move(cb)), onCommand_(std::move(onCommand)), pages_(std::move(pages)) {
     // A dead worker must surface as a write error, not kill the player.
@@ -103,9 +125,15 @@ WorkerClient::WorkerClient(WorkerOptions options, PresetCallback cb, CommandCall
         shutdown();
         throw;
     }
+    std::lock_guard l(look().mutex);
+    look().workers.insert(this);
+    if (!look().colours.system.empty()) sendColours(look().colours);
 }
 
-WorkerClient::~WorkerClient() { shutdown(); }
+WorkerClient::~WorkerClient() {
+    { std::lock_guard l(look().mutex); look().workers.erase(this); }
+    shutdown();
+}
 
 void WorkerClient::spawn() {
     if (opt_.command.empty()) throw WorkerGone("no worker command");

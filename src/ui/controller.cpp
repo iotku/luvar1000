@@ -5,7 +5,7 @@
 #include "library/tag_file.h"
 
 #include <malloc.h>
-#include <QCoreApplication>
+#include <QApplication>
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QFileInfo>
@@ -48,6 +48,8 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     for (auto changed : {&Controller::listsChanged, &Controller::activeChanged, &Controller::trackChanged, &Controller::songChanged, &Controller::stateChanged}) connect(this, changed, &tell_, qOverload<>(&QTimer::start));
     connect(this, &Controller::positionChanged, this, &Controller::followPlayback);
     dop_ = settings_->value("dop", false).toBool();
+    qApp->installEventFilter(this);
+    showColours();
     loadComponents();
     connect(&tick_, &QTimer::timeout, this, &Controller::tick);
     save_.setSingleShot(true);

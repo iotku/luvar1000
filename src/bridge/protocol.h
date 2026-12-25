@@ -17,7 +17,7 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 7;
+constexpr uint32_t kVersion = 8;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
@@ -27,7 +27,7 @@ enum class Msg : uint32_t {
     ListInputs = 20, OpenInput, ReadInput, SeekInput, CloseInput,
     ListSettings = 30, OpenSettings, RaiseWindow,
     ListViewers = 40, OpenViewer, SetPlayer, Plays, CloseWindow, Listens, Listen, ListFolder,
-    ShowPage = 60, PageInput, ApplyPages, ResetPage,
+    ShowPage = 60, PageInput, ApplyPages, ResetPage, SetColours,
     Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed, ViewerList, FolderList, PageShown,
     PresetChanged = 200, Command, Picture, Choices, Copied,
 };
@@ -147,6 +147,23 @@ inline void get(Reader& r, PagePicture& p) {
 }
 // A drop-down list, which the player shows itself. PageInput::Choose answers
 struct PageChoices { uint32_t page = 0; int32_t x = 0, y = 0, width = 0, current = -1; std::vector<std::string> names; };
+
+// How the player looks, for the windows of components
+struct Colours {
+    bool dark = false;
+    std::vector<std::pair<uint32_t, uint32_t>> system; // the number that Windows has for a colour (COLOR_...), and 0xRRGGBB
+    bool operator==(const Colours& o) const { return dark == o.dark && system == o.system; }
+};
+inline void put(Writer& w, const Colours& c) {
+    w.u32(c.dark);
+    w.u32(uint32_t(c.system.size()));
+    for (auto& [which, colour] : c.system) { w.u32(which); w.u32(colour); }
+}
+inline void get(Reader& r, Colours& c) {
+    c.dark = r.u32() != 0;
+    c.system.resize(r.count(8));
+    for (auto& [which, colour] : c.system) { which = r.u32(); colour = r.u32(); }
+}
 
 // What a component's window and the player tell each other. The worker keeps a copy of the playlists,
 // as components expect answers at once. Playlists go by keys: the player chooses small ones, the

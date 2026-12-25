@@ -157,6 +157,8 @@ bypasses the desktop volume.
   - [ ] OK and Apply keep the changes, Cancel does not; they are heard from the next track on
   - [ ] Copying and pasting in text fields
   - [ ] With a display scale other than 100 % they are readable, if less sharp than the rest
+  - [ ] They have the colours of the player, with a dark theme of the desktop and with Quick setup's Light and Dark,
+        and follow at once when that changes. The same for DSP windows and the settings in a window
   - [ ] "Open in a window..." shows the same page in a window, and it is back in place once that is closed
 - [ ] Settings... on a second component opens that one's window beside the first
 - [x] DSP Manager: add one while music plays. It is heard within a moment; `…` opens its window, and

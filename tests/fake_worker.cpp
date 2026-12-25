@@ -205,6 +205,12 @@ int main(int argc, char** argv) {
             }
             case Msg::ApplyPages: noteInput("apply"); w.u32(1); send(Msg::SettingsClosed, h.id, w.data); break;
             case Msg::ResetPage: noteInput("reset"); send(Msg::Ok, h.id, {}); break;
+            case Msg::SetColours: {
+                Colours c;
+                get(r, c);
+                for (auto& [which, colour] : c.system) if (which == 15 && c.dark) noteInput("dark" + std::to_string(colour));
+                break;
+            }
             case Msg::ListViewers: w.u32(1); w.str("Fake library"); w.str("fake://"); send(Msg::ViewerList, h.id, w.data); break;
             case Msg::OpenViewer:
                 r.str(); r.str(); r.str(); r.end();

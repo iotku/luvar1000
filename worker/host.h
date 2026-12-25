@@ -71,6 +71,8 @@ void applyMirror();
 void resetMirror();
 void sendEvent(lv::bridge::Msg type, const lv::bridge::Bytes& payload); // main.cpp
 
+void useColours(const lv::bridge::Colours& colours); // for all windows, also those that are open. colours.cpp
+
 // Windows in which a component shows a library of its own. viewer.cpp
 struct Viewers {
     std::vector<ui_element::ptr> panels;       // for the player's window; here they get one of their own

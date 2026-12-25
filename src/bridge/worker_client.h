@@ -86,6 +86,9 @@ struct WorkerOptions {
     std::chrono::milliseconds callTimeout{10000};
 };
 
+// For the windows of all workers, those that run and those that start later. May wait for them, but not for long
+void setColours(const Colours& colours);
+
 // Thread-safe. Any number of threads may have requests in flight.
 class WorkerClient : public Processor {
 public:
@@ -147,6 +150,8 @@ private:
     struct Reply { Msg type; Bytes payload; };
     struct Pending { std::condition_variable cv; std::unique_ptr<Reply> reply; };
 
+    friend void setColours(const Colours& colours);
+    void sendColours(const Colours& colours);
     void spawn();
     void readLoop();
     void fail(const std::string& why);

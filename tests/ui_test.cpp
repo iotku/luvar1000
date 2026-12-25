@@ -931,6 +931,10 @@ static void componentPages() {
         CHECK(until([&] { return noted("choice-1 "); }) && pagesOpened().count("choice") == 2);
         const auto picture = [&](const char* name) { if (const auto to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) CHECK(p.grab().save(to + "/" + name + ".png")); };
         picture("component-page");
+        CHECK(!pagesOpened().contains("dark"));
+        applyColours("dark"); // which its window follows at once
+        CHECK(until([&] { return noted("dark2105376 "); })); // 0x202020
+        applyColours("");
         // Another page is in the same worker, and all are applied at once
         tree->setCurrentItem(at("Tools/Fake/More"));
         CHECK(until([&] { return noted("show0 ") && !view->picture().isNull(); }));

@@ -2,6 +2,10 @@
 // its own, which gets a copy of what the playlists and the player do, and sends commands for them.
 #include "controller.h"
 
+#include <QApplication>
+#include <QEvent>
+#include <QPalette>
+
 #include <algorithm>
 #include <cmath>
 
@@ -286,6 +290,40 @@ void Controller::obey(uint64_t from, const bridge::PlayerCommand& c) {
     case Kind::Random: return playRandom();
     case Kind::Seek: if (std::isfinite(c.seconds)) seek(c.seconds); return;
     }
+}
+
+// Their windows look like ours
+
+bool Controller::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == qApp && event->type() == QEvent::ApplicationPaletteChange) showColours();
+    return QObject::eventFilter(watched, event);
+}
+
+void Controller::showColours() {
+    const QPalette p = QApplication::palette();
+    const QColor window = p.color(QPalette::Window), text = p.color(QPalette::WindowText);
+    const auto number = [](const QColor& c) { return uint32_t(c.rgb() & 0xFFFFFF); };
+    const auto over = [&](const QColor& c, double part) { // so much of it on the background
+        const auto mix = [&](int a, int b) { return int(std::lround(a + (b - a) * part)); };
+        return number(QColor(mix(window.red(), c.red()), mix(window.green(), c.green()), mix(window.blue(), c.blue())));
+    };
+    const auto of = [&](QPalette::ColorRole role) { return number(p.color(role)); };
+    const QColor faint = p.color(QPalette::Disabled, QPalette::WindowText);
+    bridge::Colours c;
+    c.dark = window.lightness() < 128;
+    // Edges are lines a little apart from the background, as those with light and shade look out of place in the dark
+    const uint32_t bright = c.dark ? over(text, 0.15) : of(QPalette::Base), shade = over(text, c.dark ? 0.25 : 0.3), outline = over(text, c.dark ? 0.4 : 0.5);
+    const uint32_t back = number(window), front = number(text), chosen = of(QPalette::Highlight), onChosen = of(QPalette::HighlightedText);
+    c.system = {
+        {0, over(text, 0.05)}, // scroll bar
+        {2, chosen}, {27, chosen}, {9, onChosen}, {3, back}, {28, back}, {19, front}, {10, back}, {11, back}, // title bars and borders
+        {4, back}, {30, back}, {7, front}, {29, chosen}, // menus
+        {5, of(QPalette::Base)}, {8, of(QPalette::Text)}, {6, outline}, {12, back}, // fields and lists
+        {13, chosen}, {14, onChosen}, {17, over(faint, faint.alphaF())}, {26, of(QPalette::Link)},
+        {15, back}, {18, front}, {20, bright}, {22, c.dark ? over(text, 0.1) : back}, {16, shade}, {21, outline}, // dialogs and buttons
+        {24, of(QPalette::ToolTipBase)}, {23, of(QPalette::ToolTipText)},
+    };
+    tellPool_.start([c = std::move(c)] { bridge::setColours(c); });
 }
 
 // What the workers know of us

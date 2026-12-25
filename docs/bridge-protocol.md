@@ -1,4 +1,4 @@
-# Bridge protocol, version 7
+# Bridge protocol, version 8
 
 Framed messages over the worker's stdin (requests) and stdout (replies, events).
 stderr is free-form diagnostics. The single source of truth for constants is
@@ -8,7 +8,7 @@ Version 1 is the protocol of the MIT-licensed `foobar-dsp-host`, from which the
 worker is derived. Later versions are not compatible with it. Version 3 added decoding,
 version 4 the settings of components, version 5 windows that show a library,
 version 6 the places of preferences pages,
-version 7 pages inside the player's own window.
+version 7 pages inside the player's own window, version 8 its colours.
 
 ## Frame
 
@@ -50,6 +50,7 @@ payload gets an `Error` reply and the stream carries on.
 | PageInput | u32 kind, i32 x, y, u32 what is held, i32 code, string text (see `PageInput` in protocol.h) | none |
 | ApplyPages | | SettingsClosed: u32 1 if something changed. Applies all pages shown so far |
 | ResetPage | | Ok. Sets the page shown to its defaults, not applied yet |
+| SetColours | u32 1 if dark, u32 count, count times: u32 number of a Windows colour (COLOR_...), u32 0xRRGGBB | none. For all windows of components, also those that are open |
 | ListViewers | string component | ViewerList: u32 n, n × string name of a library it can show, string how addresses begin that ListFolder takes (empty if unknown) |
 | OpenViewer | string component, string name, string window title | Ok, once the window closes |
 | SetPlayer | the player's state, below | – |
