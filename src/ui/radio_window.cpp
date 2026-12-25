@@ -3,7 +3,6 @@
 
 #include <QApplication>
 #include <QClipboard>
-#include <QComboBox>
 #include <QDesktopServices>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -52,6 +51,8 @@ public:
     const Station station;
 };
 
+QString country(QString name) { return name.startsWith("The ") ? name.mid(4) : name; } // which is where one looks for it
+
 core::TrackRef toTrack(const Station& s) {
     core::Track t;
     t.path = std8(s.address);
@@ -70,7 +71,7 @@ std::vector<Station> readStations(const QByteArray& json) {
     for (auto v : document.array()) {
         const QJsonObject o = v.toObject();
         const auto text = [&](const char* key) { return o[key].toString().simplified(); };
-        Station s{text("stationuuid"), text("name"), text("url"), text("homepage"), text("tags").replace(",", ", "), text("country"), text("language").replace(",", ", "), text("codec"), std::max(0, o["bitrate"].toInt()), std::max(0, o["clickcount"].toInt())};
+        Station s{text("stationuuid"), text("name"), text("url"), text("homepage"), text("tags").replace(",", ", "), country(text("country")), text("language").replace(",", ", "), text("codec"), std::max(0, o["bitrate"].toInt()), std::max(0, o["clickcount"].toInt())};
         // The address of a playlist would give several entries. Others are better as they are, as what they lead to may change
         const QString path = QUrl(s.address).path().toLower();
         for (auto* end : {".m3u", ".pls", ".asx", ".xspf"}) if (path.endsWith(end) && onWeb(text("url_resolved"))) s.address = text("url_resolved");
@@ -85,41 +86,48 @@ std::vector<Station> readStations(const QByteArray& json) {
 QJsonObject toJson(const Station& s) {
     return {{"stationuuid", s.id}, {"name", s.name}, {"url", s.address}, {"homepage", s.homepage}, {"tags", s.tags}, {"country", s.country}, {"language", s.language}, {"codec", s.codec}, {"bitrate", s.bitrate}, {"clickcount", s.clicks}};
 }
-QString stationQuery(const QString& field, const QString& words) {
+QString stationQuery(const StationSearch& search) {
     QUrlQuery q{{"order", "clickcount"}, {"reverse", "true"}, {"hidebroken", "true"}, {"limit", QString::number(RadioWindow::kMost)}};
-    if (!words.isEmpty()) q.addQueryItem(field, QString::fromLatin1(QUrl::toPercentEncoding(words)));
+    const auto add = [&](const QString& key, const QString& what) { if (!what.isEmpty()) q.addQueryItem(key, QString::fromLatin1(QUrl::toPercentEncoding(what))); };
+    add("name", search.name);
+    if (search.country.value.isEmpty()) add("country", search.country.words); else add("countrycode", search.country.value);
+    for (auto [key, choice] : {std::pair{QString("language"), &search.language}, {QString("tag"), &search.tag}}) {
+        add(key, choice->value.isEmpty() ? choice->words : choice->value);
+        if (!choice->value.isEmpty()) add(key + "Exact", "true");
+    }
     return "/json/stations/search?" + q.toString(QUrl::FullyEncoded);
 }
 
 RadioWindow::RadioWindow(Controller* controller, QWidget* parent)
-    : QDialog(parent), c_(controller), words_(new QLineEdit), field_(new QComboBox), tabs_(new QTabWidget), found_(new Steady<QTreeWidget>), known_(new Steady<QTreeWidget>), note_(new QLabel),
+    : QDialog(parent), c_(controller), words_(new QLineEdit), country_(new FuzzyBox("Any country")), language_(new FuzzyBox("Any language")), tag_(new FuzzyBox("Any tag")), tabs_(new QTabWidget), found_(new Steady<QTreeWidget>), known_(new Steady<QTreeWidget>), note_(new QLabel),
       play_(new QPushButton("Play")), add_(new QPushButton("Add to playlist")), remove_(new QPushButton("Remove")) {
     setAttribute(Qt::WA_DeleteOnClose);
     setObjectName("internet_radio");
     setWindowTitle("Internet radio");
     resize(900, 520);
     words_->setObjectName("words");
-    words_->setPlaceholderText("Search");
+    words_->setPlaceholderText("Name");
     words_->setClearButtonEnabled(true);
-    for (auto [name, id] : {std::pair{"Name", "name"}, {"Genre", "tag"}, {"Country", "country"}, {"Language", "language"}}) field_->addItem(name, id);
-    field_->setObjectName("field");
+    country_->setObjectName("country");
+    language_->setObjectName("language");
+    tag_->setObjectName("tag");
     note_->setObjectName("note");
     note_->setTextFormat(Qt::PlainText);
     note_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred); // a long problem must not widen the window
     note_->setWordWrap(true);
     auto* top = new QHBoxLayout;
-    top->addWidget(words_, 1);
-    top->addWidget(field_);
-    auto* first = new QWidget;
-    auto* page = new QVBoxLayout(first);
+    top->addWidget(words_, 2);
+    for (auto* b : {country_, language_, tag_}) top->addWidget(b, 1);
+    auto* finding = new QWidget;
+    auto* page = new QVBoxLayout(finding);
     page->addLayout(top);
     page->addWidget(found_, 1);
-    tabs_->addTab(first, "Search");
     tabs_->addTab(known_, "Known stations");
+    tabs_->addTab(finding, "Search");
     found_->setObjectName("found");
     known_->setObjectName("known");
     for (auto* list : {found_, known_}) {
-        list->setHeaderLabels({"Name", "Genre", "Country", "Language", "Codec", "Bitrate", "Listeners"});
+        list->setHeaderLabels({"Name", "Tags", "Country", "Language", "Codec", "Bitrate", "Listeners"});
         list->setRootIsDecorated(false);
         list->setUniformRowHeights(true);
         list->setAlternatingRowColors(true);
@@ -139,7 +147,6 @@ RadioWindow::RadioWindow(Controller* controller, QWidget* parent)
     bottom->addWidget(note_, 1);
     bottom->addWidget(source);
     for (auto* b : {remove_, add_, play_}) { b->setAutoDefault(false); b->setEnabled(false); bottom->addWidget(b); }
-    remove_->hide();
     auto* all = new QVBoxLayout(this);
     all->addWidget(tabs_, 1);
     all->addLayout(bottom);
@@ -148,43 +155,86 @@ RadioWindow::RadioWindow(Controller* controller, QWidget* parent)
     connect(add_, &QPushButton::clicked, this, &RadioWindow::addToPlaylist);
     connect(remove_, &QPushButton::clicked, this, &RadioWindow::forget);
     connect(new QShortcut(QKeySequence::Delete, known_, nullptr, nullptr, Qt::WidgetShortcut), &QShortcut::activated, this, &RadioWindow::forget);
-    connect(tabs_, &QTabWidget::currentChanged, this, [this](int i) { remove_->setVisible(i == 1); ready(); });
+    connect(tabs_, &QTabWidget::currentChanged, this, [this] {
+        remove_->setVisible(onKnown());
+        note_->setText(onKnown() ? "" : said_);
+        note_->setToolTip(onKnown() ? "" : saidMore_);
+        ready();
+        if (onKnown()) return;
+        words_->setFocus();
+        if (!stop_) search(); // only once it is looked at
+    });
     typed_.setSingleShot(true);
     typed_.setInterval(600); // the server need not hear of every letter
     connect(&typed_, &QTimer::timeout, this, &RadioWindow::search);
     connect(words_, &QLineEdit::textEdited, &typed_, qOverload<>(&QTimer::start));
     connect(words_, &QLineEdit::textChanged, this, [this](const QString& t) { if (t.isEmpty()) typed_.start(); }); // by the button, too
     connect(words_, &QLineEdit::returnPressed, this, &RadioWindow::search);
-    connect(field_, &QComboBox::activated, this, &RadioWindow::search);
-    show(known_, known());
-    words_->setFocus();
-    search();
+    for (auto* b : {country_, language_, tag_}) connect(b, &FuzzyBox::chosen, this, &RadioWindow::search);
+    const auto stations = known();
+    show(known_, stations);
+    if (stations.empty()) tabs_->setCurrentIndex(1);
 }
-RadioWindow::~RadioWindow() { if (stop_) *stop_ = true; }
+RadioWindow::~RadioWindow() {
+    *closed_ = true;
+    if (stop_) *stop_ = true;
+}
+bool RadioWindow::onKnown() const { return tabs_->currentIndex() == 0; }
+void RadioWindow::say(const QString& text, const QString& more) {
+    said_ = text;
+    saidMore_ = more;
+    if (onKnown()) return;
+    note_->setText(text);
+    note_->setToolTip(more);
+}
+
+void RadioWindow::fill() {
+    static std::map<QString, std::vector<FuzzyBox::Entry>> lists; // they hardly change, so one time is enough
+    for (auto [box, what] : {std::pair{country_, QString("countries")}, {language_, QString("languages")}, {tag_, QString("tags")}}) {
+        if (box->filled() || asked_.contains(what)) continue;
+        if (const auto l = lists.find(what); l != lists.end()) { box->setEntries(l->second, box != tag_); continue; }
+        asked_.append(what);
+        // The most common first; there are many thousand tags, most of which only one station has
+        c_->fetch(servers(c_), "/json/" + what + "?order=stationcount&reverse=true&hidebroken=true&limit=2000", closed_, [self = QPointer(this), stop = closed_, box, what, c = c_](const QByteArray& text, const QString& problem) {
+            if (*stop || !self) return;
+            self->asked_.removeAll(what); // again with the next search, if there is nothing
+            std::vector<FuzzyBox::Entry> entries;
+            for (auto v : QJsonDocument::fromJson(text).array()) {
+                const QJsonObject o = v.toObject();
+                const QString name = o["name"].toString().simplified(), code = o["iso_3166_1"].toString();
+                if (!name.isEmpty()) entries.push_back(what == "countries" ? FuzzyBox::Entry{country(name), code} : FuzzyBox::Entry{name, name});
+            }
+            if (entries.empty()) return c->log("Internet radio: no list of " + what + (problem.isEmpty() ? "" : ": " + problem));
+            box->setEntries(entries, box != self->tag_);
+            lists[what] = std::move(entries);
+        });
+    }
+}
 
 void RadioWindow::search() {
     typed_.stop();
     if (stop_) *stop_ = true;
     stop_ = std::make_shared<std::atomic<bool>>(false);
-    const QString words = words_->text().simplified(), query = stationQuery(field_->currentData().toString(), words);
-    note_->setText("Searching...");
+    const auto choice = [](const FuzzyBox* b) { return StationSearch::Choice{b->words(), b->value()}; };
+    const StationSearch search{words_->text().simplified(), choice(country_), choice(language_), choice(tag_)};
+    say("Searching...");
+    fill();
     QElapsedTimer clock;
     clock.start();
-    c_->fetch(servers(c_), query, stop_, [self = QPointer(this), c = c_, stop = stop_, words, clock](const QByteArray& text, const QString& problem) {
+    c_->fetch(servers(c_), stationQuery(search), stop_, [self = QPointer(this), c = c_, stop = stop_, all = search.empty(), clock](const QByteArray& text, const QString& problem) {
         if (*stop || !self) return;
         std::vector<Station> stations;
         QString why = problem;
         if (why.isEmpty()) try { stations = readStations(text); } catch (const std::exception& e) { why = qt(e.what()); }
         if (!why.isEmpty()) {
             c->log("Internet radio: " + why);
-            self->note_->setText("The list of stations cannot be reached: " + withoutSecrets(why));
-            self->note_->setToolTip(self->note_->text().toHtmlEscaped());
+            const QString text = "The list of stations cannot be reached: " + withoutSecrets(why);
+            self->say(text, text.toHtmlEscaped());
             return;
         }
         c->log(QString("Internet radio: %1 stations after %2 s").arg(stations.size()).arg(double(clock.elapsed()) / 1000, 0, 'f', 1));
         self->show(self->found_, stations);
-        self->note_->setToolTip({});
-        self->note_->setText(stations.empty() ? "Nothing found" : words.isEmpty() ? QString("The %1 most popular stations").arg(stations.size())
+        self->say(stations.empty() ? "Nothing found" : all ? QString("The %1 most popular stations").arg(stations.size())
             : int(stations.size()) >= kMost ? QString("The first %1 stations").arg(stations.size()) : QString("%1 stations").arg(stations.size()));
     });
 }
@@ -200,12 +250,12 @@ void RadioWindow::show(QTreeWidget* list, const std::vector<Station>& stations) 
 }
 
 void RadioWindow::ready() { // not chosen(), as this is also called while rows are going away
-    const bool any = !(tabs_->currentIndex() ? known_ : found_)->selectedItems().isEmpty();
+    const bool any = !(onKnown() ? known_ : found_)->selectedItems().isEmpty();
     for (auto* b : {play_, add_, remove_}) b->setEnabled(any);
 }
 std::vector<Station> RadioWindow::chosen() const {
     std::vector<Station> out;
-    const auto* list = tabs_->currentIndex() ? known_ : found_;
+    const auto* list = onKnown() ? known_ : found_;
     for (int i = 0; i < list->topLevelItemCount(); ++i) if (auto* r = static_cast<Row*>(list->topLevelItem(i)); r->isSelected()) out.push_back(r->station);
     return out;
 }
@@ -253,10 +303,10 @@ void RadioWindow::remember(const std::vector<Station>& stations) { // the newest
     auto now = stations;
     for (auto& k : known()) if (std::none_of(stations.begin(), stations.end(), [&](auto& s) { return s.address == k.address; })) now.push_back(k);
     setKnown(now);
-    if (tabs_->currentIndex() == 0) show(known_, now); // not under the mouse
+    if (!onKnown()) show(known_, now); // not under the mouse
 }
 void RadioWindow::forget() {
-    if (tabs_->currentIndex() != 1) return;
+    if (!onKnown()) return;
     const auto gone = chosen();
     auto left = known();
     std::erase_if(left, [&](auto& k) { return std::any_of(gone.begin(), gone.end(), [&](auto& s) { return s.address == k.address; }); });

@@ -122,7 +122,8 @@ bypasses the desktop volume.
       File > Exit ends it. With "Show only when hidden" the icon comes and goes with the window. An own icon is shown
 - [ ] View > DSP > Equalizer: moving a band is heard within half a second, without clicks. "Load preset..." reads a
       `.feq` file saved by the original (written from what is known of the format, not tried with a real one)
-- [ ] View > Internet radio: stations are found and play, with their names; "Known stations" has them after a restart
+- [ ] View > Internet radio: stations are found and play, with their names; "Known stations" has them after a restart,
+      and is then the first page. Typing "germ" or "uk" as the country suggests the right one, by mouse and by keyboard
 - [ ] View > Always on top works under Plasma with Wayland, also after hiding the window in the notification area and after a restart
 - [ ] Playback > Playback follows cursor: a click on another track makes it the next one, once
 - [ ] File operations: a saved preset is in the menu of a track, and opens the window with its settings and the right preview

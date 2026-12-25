@@ -342,6 +342,9 @@ class Radio {
         }
         if (what.rfind("GET /json/", 0) == 0) {
             { std::lock_guard lock(mutex_); asked_.append(QString::fromStdString(what.substr(4, what.find(' ', 4) - 4))); }
+            for (auto& [kind, answer] : {std::pair<std::string, std::string>{"countries", R"([{"name":"Germany","iso_3166_1":"DE"},{"name":"The United Kingdom Of Great Britain","iso_3166_1":"GB"},{"name":"Norway","iso_3166_1":"NO"}])"},
+                                         {"languages", R"([{"name":"norwegian"},{"name":"english"}])"}, {"tags", R"([{"name":"jazz"},{"name":"acid jazz"},{"name":"r&b"}])"}})
+                if (what.rfind("GET /json/" + kind, 0) == 0) { say("HTTP/1.0 200 OK\r\n\r\n" + answer); return; }
             std::string list = "[";
             const auto station = [&](const std::string& name, const std::string& url, int bitrate, int clicks) {
                 list += (list.size() > 1 ? "," : "") + std::string("{\"stationuuid\":\"id-") + name + "\",\"name\":\" " + name + "\\n\",\"url\":\"" + url + "\",\"url_resolved\":\"" + std8(address) + "live\",\"homepage\":\"javascript:x\",\"tags\":\"jazz,<b>soul</b>\",\"country\":\"Norway\",\"codec\":\"MP3\",\"bitrate\":" + std::to_string(bitrate) + ",\"clickcount\":" + std::to_string(clicks) + "}";
@@ -683,7 +686,14 @@ static void equalizerWindow() {
 }
 static void stations() {
     Radio server;
-    CHECK(stationQuery("tag", "r&b soul").contains("tag=r%26b%20soul") && !stationQuery("tag", "").contains("tag"));
+    CHECK(stationQuery({"", {}, {}, {"r&b soul", ""}}).contains("tag=r%26b%20soul") && !stationQuery({}).contains("tag") && !stationQuery({"", {}, {}, {"x", ""}}).contains("Exact"));
+    CHECK(stationQuery({"a", {"Norway", "NO"}, {"norwegian", "norwegian"}, {}}).endsWith("name=a&countrycode=NO&language=norwegian&languageExact=true"));
+    // From the best to what does not fit
+    const char* uk = "United Kingdom Of Great Britain And Northern Ireland";
+    const std::vector<std::pair<QString, QString>> fits{{"jazz", "Jazz"}, {"ger", "Germany"}, {"kingdom", uk}, {"orwa", "Norway"}, {"brit unit", uk}, {"usa", "United States Of America"}, {"gemrany", "Germany"}, {"nrwy", "Norway"}};
+    for (size_t i = 0, last = 99; i < fits.size(); ++i) { const auto f = size_t(fuzzy(fits[i].first, fits[i].second)); CHECK(f && f < last); last = f; }
+    CHECK(fuzzy("uk", uk) == fuzzy("uk", "Ukraine") && fuzzy("cote", QString::fromUtf8("C\xC3\xB4te D'Ivoire")) && fuzzy("norwegain", "norwegian") && fuzzy("r&b", "r&b"));
+    CHECK(!fuzzy("usa", "Germany") && !fuzzy("xyz", uk) && !fuzzy("jazz", "metal") && !fuzzy("", "a") && !fuzzy("&", "r&b"));
     CHECK_THROWS(readStations("{}"), std::runtime_error);
     auto c = open();
     c->settings().setValue("radio/server", server.address.chopped(1));
@@ -699,16 +709,36 @@ static void stations() {
     auto* words = r->findChild<QLineEdit*>("words");
     const auto note = [&] { return r->findChild<QLabel*>("note")->text(); };
     const auto button = [&](const char* text) -> QPushButton* { for (auto* b : r->findChildren<QPushButton*>()) if (b->text() == text) return b; return nullptr; };
+    CHECK(r->findChild<QTabWidget*>()->currentIndex() == 1 && r->findChild<QTabWidget*>()->tabText(0) == "Known stations"); // as none is known
     CHECK(until([&] { return found->topLevelItemCount() == 2; }) && note() == "The 2 most popular stations" && !button("Play")->isEnabled());
     CHECK(found->topLevelItem(0)->text(0) == "B" && found->topLevelItem(0)->text(1) == "jazz, <b>soul</b>" && found->topLevelItem(1)->text(5) == "320 kbps");
     found->sortItems(5, Qt::AscendingOrder);
     CHECK(found->topLevelItem(0)->text(0) == "B");
     found->sortItems(0, Qt::AscendingOrder);
     CHECK(found->topLevelItem(0)->text(0) == "A");
-    r->findChild<QComboBox*>("field")->setCurrentIndex(0);
+    // The lists: chosen in them, found while typing, combined, and emptied again
+    auto *land = r->findChild<FuzzyBox*>("country"), *language = r->findChild<FuzzyBox*>("language"), *tag = r->findChild<FuzzyBox*>("tag");
+    CHECK(until([&] { return land->filled() && language->filled() && tag->filled(); }));
+    const auto asked = [&](const char* what) { return until([&] { return server.asked().last().endsWith(what); }); };
+    CHECK(land->itemText(0) == "Any country" && land->itemText(3) == "United Kingdom Of Great Britain" && tag->itemText(1) == "jazz" && land->currentIndex() == -1);
+    land->setCurrentIndex(2);
+    emit land->activated(2);
+    CHECK(land->words() == "Norway" && asked("&countrycode=NO"));
+    const auto press = [](QWidget* w, int key, const QString& text) { QKeyEvent down(QEvent::KeyPress, key, Qt::NoModifier, text); QApplication::sendEvent(w, &down); };
+    for (const QChar ch : QString("acd jaz")) press(tag->lineEdit(), 0, ch);
+    CHECK(tag->suggestions("jaz").size() == 2 && tag->suggestions("jaz")[0].text == "jazz");
+    press(tag->lineEdit(), Qt::Key_Return, "\r");
+    CHECK(tag->words() == "acid jazz" && asked("&countrycode=NO&tag=acid%20jazz&tagExact=true"));
+    land->lineEdit()->clear();
+    CHECK(land->value().isEmpty() && asked("limit=500&tag=acid%20jazz&tagExact=true"));
+    emit tag->activated(0);
+    CHECK(tag->words().isEmpty() && asked("limit=500"));
+    language->choose("klingon"); // not in the list, so as it is
+    CHECK(asked("&language=klingon"));
+    language->choose("");
     words->setText("nobody");
     emit words->returnPressed();
-    CHECK(until([&] { return note() == "Nothing found"; }) && server.asked().last().contains("name=nobody"));
+    CHECK(until([&] { return note() == "Nothing found"; }) && !server.asked().filter("name=nobody").isEmpty());
     words->setText("broken");
     emit words->returnPressed();
     CHECK(until([&] { return note().contains("cannot be reached"); }));
@@ -738,13 +768,12 @@ static void stations() {
     r = w.findChild<RadioWindow*>();
     known = r->findChild<QTreeWidget*>("known");
     CHECK(known->topLevelItemCount() == 1 && known->topLevelItem(0)->text(0) == "A");
-    r->findChild<QTabWidget*>()->setCurrentIndex(1);
+    CHECK(r->findChild<QTabWidget*>()->currentIndex() == 0 && note().isEmpty()); // what is known comes first, and nothing is asked for it
     known->setCurrentItem(known->topLevelItem(0));
     button("Remove")->click();
     CHECK(known->topLevelItemCount() == 0);
     c->settings().setValue("radio/server", "http://127.0.0.1:1");
-    r->findChild<QTabWidget*>()->setCurrentIndex(0);
-    emit r->findChild<QLineEdit*>("words")->returnPressed();
+    r->findChild<QTabWidget*>()->setCurrentIndex(1);
     CHECK(until([&] { return note().contains("cannot be reached"); }) && !c->console().filter("Internet radio: ").isEmpty());
 }
 
@@ -3099,9 +3128,13 @@ int main(int argc, char** argv) {
         RadioWindow r(c.get());
         r.setAttribute(Qt::WA_DeleteOnClose, false);
         r.QDialog::show();
-        r.findChild<QLineEdit*>("words")->setText("jazz");
-        emit r.findChild<QLineEdit*>("words")->returnPressed();
-        until([&] { return r.findChild<QTreeWidget*>("found")->topLevelItemCount() > 0; }, 30000);
+        auto *land = r.findChild<FuzzyBox*>("country"), *tag = r.findChild<FuzzyBox*>("tag");
+        until([&] { return land->filled() && tag->filled(); }, 30000);
+        for (const char* t : {"uk", "usa", "germny", "swiz"}) { std::printf("%s:", t); const auto s = land->suggestions(t); for (size_t i = 0; i < s.size() && i < 4; ++i) std::printf(" [%s]", qPrintable(s[i].text)); std::puts(""); }
+        for (const char* t : {"jaz", "drum bass", "clasical", "80"}) { std::printf("%s:", t); const auto s = tag->suggestions(t); for (size_t i = 0; i < s.size() && i < 6; ++i) std::printf(" [%s]", qPrintable(s[i].text)); std::puts(""); }
+        land->choose("norwy");
+        tag->choose("jazz");
+        until([&] { return r.findChild<QLabel*>("note")->text().endsWith(" stations") && !r.findChild<QLabel*>("note")->text().contains("popular"); }, 30000);
         CHECK(r.grab().save(argv[2]));
         std::puts(qPrintable(c->console().join("\n")));
     }

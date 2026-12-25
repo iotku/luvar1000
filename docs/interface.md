@@ -40,9 +40,11 @@ found at the next start or by *Library > Rescan folders*, not at once.
 
 ## Internet radio
 
-*View > Internet radio* searches the public list of [radio-browser.info](https://www.radio-browser.info) by name, genre,
-country or language, the most popular first. *Play*, Enter or a double-click puts a station into the playlist *Internet
-radio* and plays it; *Add to playlist* uses the current one. *Known stations* keeps those that were used. What is searched
+*View > Internet radio* has the stations that were used under *Known stations*. *Search* looks in the public list of
+[radio-browser.info](https://www.radio-browser.info), the most popular first, by name, country, language and tag, or
+several of them together. The last three are lists that one can also type into: initials such as "uk", missing letters
+and small mistakes find the entry, and Enter takes the best one. *Play*, Enter or a double-click puts a station into the playlist *Internet
+radio* and plays it; *Add to playlist* uses the current one. What is searched
 for goes to that service, and which station is played, as it asks for that to count listeners.
 
 *File > Add location...* (Ctrl+U) takes the address of a station (`http://` or `https://`), of its `.pls`

@@ -748,6 +748,7 @@ void Controller::fetch(const QStringList& servers, const QString& what, std::sha
         QByteArray text;
         QString problem;
         for (auto& s : servers) {
+            if (quit_ || *stop) return; // it may have waited for others
             problem.clear();
             try { text = QByteArray::fromStdString(audio::fetchText(std8(s + what), [this, stop] { return quit_ || *stop; })); }
             catch (const std::exception& e) { problem = qt(e.what()); }
