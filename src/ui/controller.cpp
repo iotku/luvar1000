@@ -44,8 +44,8 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     windowPool_.setMaxThreadCount(1000);
     tellPool_.setMaxThreadCount(1);
     tell_.setSingleShot(true);
-    connect(&tell_, &QTimer::timeout, this, &Controller::tellViewers);
-    for (auto changed : {&Controller::listsChanged, &Controller::activeChanged, &Controller::trackChanged, &Controller::stateChanged}) connect(this, changed, &tell_, qOverload<>(&QTimer::start));
+    connect(&tell_, &QTimer::timeout, this, &Controller::tellFollowers);
+    for (auto changed : {&Controller::listsChanged, &Controller::activeChanged, &Controller::trackChanged, &Controller::songChanged, &Controller::stateChanged}) connect(this, changed, &tell_, qOverload<>(&QTimer::start));
     connect(this, &Controller::positionChanged, this, &Controller::followPlayback);
     dop_ = settings_->value("dop", false).toBool();
     loadComponents();
@@ -479,9 +479,10 @@ void Controller::loadComponents() {
             for (auto d : o["dsps"].toArray()) offer.dsps.push_back({c.path, std8(d.toObject()["guid"].toString()), std8(d.toObject()["name"].toString()), d.toObject()["config"].toBool(), bytes(d.toObject()["preset"])});
             offer.decoders = strings(o["decoders"]);
             offer.extensions = strings(o["extensions"]);
-            if (!o.contains("viewers")) continue; // from an older version, which did not ask
+            if (!o.contains("listens")) continue; // from an older version, which did not ask
             offer.settings = strings(o["settings"]);
             offer.viewers = strings(o["viewers"]);
+            offer.listens = o["listens"].toBool();
             known.push_back(std::move(offer));
             break;
         }
@@ -504,7 +505,7 @@ void Controller::examineComponents() {
                 if (!o.problem.empty()) { report("Component " + qt(o.component.name) + ": " + qt(o.problem)); continue; } // tried again next time
                 QJsonArray dsps;
                 for (auto& d : o.dsps) dsps.append(QJsonObject{{"guid", qt(d.guid)}, {"name", qt(d.name)}, {"config", d.hasConfig}, {"preset", QString(base64(d.defaultPreset))}});
-                all.append(QJsonObject{{"path", qt(o.component.path)}, {"changed", double(stamp(o.component))}, {"dsps", dsps}, {"decoders", strings(o.decoders)}, {"extensions", strings(o.extensions)}, {"settings", strings(o.settings)}, {"viewers", strings(o.viewers)}});
+                all.append(QJsonObject{{"path", qt(o.component.path)}, {"changed", double(stamp(o.component))}, {"dsps", dsps}, {"decoders", strings(o.decoders)}, {"extensions", strings(o.extensions)}, {"settings", strings(o.settings)}, {"viewers", strings(o.viewers)}, {"listens", o.listens}});
             }
             settings_->setValue("components", QJsonDocument(all).toJson(QJsonDocument::Compact));
             useOffers(offers);
@@ -525,6 +526,7 @@ void Controller::useOffers(std::vector<components::Offer> offers) {
     library::setMoreAudioFiles(now);
     dsps_ = readDsps(writeDsps(dsps_)); // finds the components again
     startChain();
+    listenAll();
     emit componentsChanged();
     emit dspsChanged();
     if (!first && now != before && automatic() && !library_.folders().empty()) QMetaObject::invokeMethod(this, [this] { rescan(); }, Qt::QueuedConnection);
@@ -540,11 +542,13 @@ void Controller::installComponents(const QStringList& files) {
         QMetaObject::invokeMethod(this, [this, problems] {
             for (auto& p : problems) report(p);
             --examining_;
+            restartListeners(); // they may be older versions
             examineComponents();
         });
     });
 }
 void Controller::removeComponent(const QString& name) {
+    for (auto& o : offers_) if (o.component.name == std8(name)) restartListeners(o.component.path);
     try { componentStore_.remove(std8(name)); }
     catch (const std::exception& e) { report(qt(e.what())); }
     auto left = offers_;
@@ -723,9 +727,11 @@ void Controller::start(const TrackRef& track, double position) {
     audio::Player* p = player();
     failureTold_ = false;
     p->play({forPlayer(*track)}, 0, position, true);
+    if (position <= 0) ++started_; // otherwise it goes on, with another output
     errors_ = 0;
     queued_ = 0;
     playing_ = true;
+    listenAll();
     track_ = track;
     status_ = p->status();
     hear();
@@ -779,6 +785,8 @@ void Controller::tick() {
     if (at > queued_) {
         if (std::exchange(stopAfter_, false)) { emit optionsChanged(); return ended(); } // it was asked for too late to prevent this
         queued_ = at;
+        ++started_;
+        listenAll();
         lists_.advance(choice_);
         track_ = choice_.track;
         hear();

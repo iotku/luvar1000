@@ -47,6 +47,8 @@ payload gets an `Error` reply and the stream carries on.
 | ListViewers | string component | ViewerList: u32 n, n × string name of a library it can show |
 | OpenViewer | string component, string name, string window title | Ok, once the window closes |
 | SetPlayer | the player's state, below | – |
+| Listens | string component | Ok if the component wants to know what is played; else Error |
+| Listen | string component | Ok. From then on it hears of what SetPlayer says |
 | Plays | string component, string file or address | Ok if the component would open that, going by the name; else Error |
 | Quit | – | none; the worker exits |
 
@@ -89,13 +91,19 @@ does not know of all it sent, so the player has to repeat, after a command, what
 before. A playlist's entries are only given if it changed, and only those that are addresses: files
 count, but components do not see them. Playback time goes on in the worker by itself.
 
+The worker derives what components are told of playback from one state to the next. `started` counts the
+tracks, so that a repeated one is new. If `reported` is set, another worker heard of this track already,
+and components are told nothing up to the next one. On Quit, components that were told of the start
+get up to 1.5 seconds to end.
+
 ## Settings of components
 
 `LUVAR_COMPONENT_SETTINGS` names the folder where workers keep them, as a Unix path. `settings` holds
 the values of all components of SDK 2: "LVC1", u32 n, n × { string type and name, blob }. The type is a
 letter: i for 64-bit integers, f for f64, s for text, b for data. `NAME.cfg` is what an older component
 writes itself. A worker reads both when it starts, so changes reach only workers started afterwards.
-Several may write: each changes only the values it was told to. Without the folder nothing is kept.
+Several may write: each changes only the values it was told to. Without the folder nothing is kept. Files
+that components write to their profile folder go into `profile` in there.
 
 ## Ordering
 

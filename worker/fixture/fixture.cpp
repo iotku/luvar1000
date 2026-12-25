@@ -14,6 +14,7 @@
 #include <SDK/http_client.h>
 #include <SDK/initquit.h>
 #include <SDK/metadb.h>
+#include <SDK/play_callback.h>
 #include <SDK/playback_control.h>
 #include <SDK/playlist.h>
 #include <SDK/popup_message.h>
@@ -297,6 +298,34 @@ input_singletrack_factory_t<Redirect, input_entry::flag_redirect> g_redirect;
 bool g_started = false;
 class Init : public initquit { void on_init() override { g_started = true; } };
 initquit_factory_t<Init> g_init;
+
+// Writes down what it hears of playback, in the folder for such files
+class Listener : public play_callback_static {
+    double last_ = -1;
+    static void note(const char* what) {
+        FILE* f = nullptr;
+        fopen_s(&f, filesystem::g_get_native_path(core_api::pathInProfile("heard.txt")), "a");
+        if (f) { fprintf(f, "%s\n", what); fclose(f); }
+    }
+public:
+    unsigned get_flags() override { return flag_on_playback_all; }
+    void on_playback_starting(play_control::t_track_command, bool) override { note("starting"); }
+    void on_playback_new_track(metadb_handle_ptr t) override {
+        file_info_impl info;
+        const bool known = t->get_info(info);
+        last_ = -1;
+        note(pfc::format("new ", t->get_path(), "|", known && info.meta_get_count_by_name("title") ? info.meta_get("title", 0) : "?", "|", int(t->get_length() + 0.5)));
+    }
+    void on_playback_stop(play_control::t_stop_reason) override { note("stop"); }
+    void on_playback_seek(double t) override { note(pfc::format("seek ", int(t + 0.5))); }
+    void on_playback_pause(bool on) override { note(on ? "pause" : "go on"); }
+    void on_playback_edited(metadb_handle_ptr) override {}
+    void on_playback_dynamic_info(const file_info&) override {}
+    void on_playback_dynamic_info_track(const file_info& info) override { note(pfc::format("song ", info.meta_get("title", 0))); }
+    void on_playback_time(double t) override { if (last_ < 5 && t >= 5) note("half"); last_ = t; }
+    void on_volume_change(float) override {}
+};
+play_callback_static_factory_t<Listener> g_listener;
 
 class Library : public ui_element_instance {
     HWND window_;

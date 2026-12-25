@@ -17,12 +17,7 @@
 
 using lv::bridge::Bytes;
 
-namespace {
-
-constexpr uint32_t kFormat = 0x3143564C; // "LVC1"
-
-// Empty if nothing is kept
-std::wstring configFile(const std::string& name) {
+std::wstring configFile(const std::string& name) { // also before anything else is ready
     static const std::wstring folder = [] {
         wchar_t path[4096] = {};
         const DWORD n = GetEnvironmentVariableW(L"LUVAR_COMPONENT_SETTINGS", path, 4096);
@@ -33,6 +28,11 @@ std::wstring configFile(const std::string& name) {
     return folder.empty() ? L"" : folder + pfc::stringcvt::string_wide_from_utf8(name.c_str()).get_ptr();
 }
 
+namespace {
+
+constexpr uint32_t kFormat = 0x3143564C; // "LVC1"
+
+// Empty if nothing is kept
 Bytes read(const std::wstring& path) {
     Bytes out;
     const HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);

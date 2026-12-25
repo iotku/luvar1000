@@ -31,6 +31,7 @@
 #include <io.h>
 
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <cmath>
 #include <cstdio>
@@ -54,7 +55,7 @@ using namespace lv::bridge;
 namespace {
 
 constexpr UINT WM_REQUEST = WM_APP + 1;
-constexpr UINT WM_CALLBACKS = WM_APP + 2;
+constexpr UINT WM_CALLBACKS = WM_APP + 2, WM_END = WM_APP + 9;
 
 HWND g_window = nullptr;
 DWORD g_mainThread = 0;
@@ -130,9 +131,16 @@ class HostApi : public foobar2000_api {
 
 public:
     HostApi() {
-        char dir[MAX_PATH] = {};
-        GetTempPathA(MAX_PATH, dir);
-        profile_ = std::string("file://") + dir + "component-profile";
+        // Where components keep files of their own, such as what is still to be reported to a server
+        std::wstring dir = configFile("profile");
+        if (dir.empty()) {
+            wchar_t temporary[MAX_PATH] = {};
+            GetTempPathW(MAX_PATH, temporary);
+            dir = std::wstring(temporary) + L"component-profile";
+        }
+        CreateDirectoryW(dir.substr(0, dir.rfind(L'\\')).c_str(), nullptr);
+        CreateDirectoryW(dir.c_str(), nullptr);
+        profile_ = std::string("file://") + pfc::stringcvt::string_utf8_from_wide(dir.c_str()).get_ptr();
     }
     void add(service_factory_base* head) {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -217,6 +225,7 @@ struct Component {
     std::vector<input_file_type::ptr> fileTypes;
     Settings settings;
     Viewers viewers;
+    std::vector<play_callback_static::ptr> listeners;
 };
 std::map<std::string, Component> g_components;
 
@@ -262,6 +271,7 @@ const Component& component(const std::string& path) {
     collect(c.settings.advanced);
     collect(c.viewers.panels);
     collect(c.viewers.windows);
+    collect(c.listeners);
     auto& panels = c.viewers.panels;
     panels.erase(std::remove_if(panels.begin(), panels.end(), [](auto& p) { return p->get_subclass() != ui_element_subclass_media_library_viewers; }), panels.end());
     auto& windows = c.viewers.windows;
@@ -432,17 +442,18 @@ LRESULT CALLBACK shareKeys(int code, WPARAM removed, LPARAM l) {
 }
 
 // Components that show something expect to be told that the player has started.
-bool g_started = false;
+std::atomic<bool> g_started{false};
 template <class F> void guarded(F f) { try { f(); } catch (std::exception const& e) { fprintf(stderr, "component: %s\n", e.what()); } }
 void announceStart() {
-    if (std::exchange(g_started, true)) return;
+    if (g_started.exchange(true)) return;
     for (const uint32_t stage : {init_stages::before_config_read, init_stages::after_config_read, init_stages::before_library_init, init_stages::after_library_init, init_stages::before_ui_init})
         for (auto s : init_stage_callback::enumerate()) guarded([&] { s->on_init_stage(stage); });
     for (auto s : initquit::enumerate()) guarded([&] { s->on_init(); });
     for (auto s : init_stage_callback::enumerate()) guarded([&] { s->on_init_stage(init_stages::after_ui_init); });
 }
 void announceEnd() {
-    if (!std::exchange(g_started, false)) return;
+    playerGone();
+    if (!g_started.exchange(false)) return;
     for (auto s : initquit::enumerate()) guarded([&] { s->on_quit(); });
     saveConfig();
 }
@@ -617,6 +628,21 @@ void handleOnMain(const Request& q) {
         r.end();
         usePlayer(std::move(state));
         return; // no reply
+    }
+    case Msg::Listens: {
+        const bool any = !component(r.str()).listeners.empty();
+        r.end();
+        if (!any) throw RequestError("the component does not care what is played");
+        send(Msg::Ok, q.id);
+        return;
+    }
+    case Msg::Listen: {
+        const auto& c = component(r.str());
+        r.end();
+        announceStart();
+        listenToPlayer(c.listeners);
+        send(Msg::Ok, q.id);
+        return;
     }
     case Msg::Plays: {
         auto& inputs = component(r.str()).inputs;
@@ -823,8 +849,12 @@ void readerThread() {
             q.release();
         }
     }
-    // The player is gone or asked us to stop. Component teardown is a common source of
-    // crashes and there is nothing left to save, so skip it.
+    // The player is gone or asked us to stop. Components that were told of the start hear of the end, if
+    // they are quick. Their teardown is a common source of crashes, so skip that.
+    if (g_started) {
+        const HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (PostMessageW(g_window, WM_END, 0, LPARAM(done))) WaitForSingleObject(done, 1500);
+    }
     TerminateProcess(GetCurrentProcess(), 0);
 }
 
@@ -835,6 +865,7 @@ LRESULT CALLBACK windowProc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (m == WM_CALLBACKS) { runCallbacks(); return 0; }
+    if (m == WM_END) { announceEnd(); SetEvent(HANDLE(lp)); return 0; }
     return DefWindowProcW(w, m, wp, lp);
 }
 
@@ -894,6 +925,5 @@ int main() {
         TranslateMessage(&m);
         DispatchMessageW(&m);
     }
-    announceEnd();
     return 0;
 }

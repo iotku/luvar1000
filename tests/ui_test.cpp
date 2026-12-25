@@ -765,6 +765,8 @@ static void visualisation() {
 }
 
 static void componentPages() {
+    setenv("LUVAR_FAKE_LOG", path("heard").c_str(), 1);
+    setenv("LUVAR_FAKE_FILE", path("tone.wav").c_str(), 1);
     std::string dll = "MZ"; // as much of a 64-bit library as is looked at
     dll.resize(0x3C);
     dll += std::string("\x40\0\0\0PE\0\0\x64\x86", 10) + std::string(100, 'x');
@@ -882,7 +884,6 @@ static void componentPages() {
         QAction* viewer = nullptr;
         for (auto* a : w.findChildren<QAction*>()) if (a->text() == "Fake library") viewer = a;
         CHECK(viewer);
-        setenv("LUVAR_FAKE_FILE", path("tone.wav").c_str(), 1);
         const auto listsBefore = c->lists().all().size();
         const uint64_t activeBefore = c->active();
         viewer->trigger();
@@ -898,7 +899,6 @@ static void componentPages() {
         viewer->trigger(); // comes to the front, on which the fake one closes
         CHECK(until([&] { return !c->openWindows(); }) && c->messages().size() == 1);
         // It opens anew if the settings of its component change
-        unsetenv("LUVAR_FAKE_FILE");
         viewer->trigger();
         CHECK(until([&] { return c->lists().all().size() == listsBefore + 2 && made().name == "Told"; }));
         list->setCurrentItem(list->topLevelItem(0));
@@ -913,6 +913,29 @@ static void componentPages() {
         c->setActive(activeBefore);
         c->addFiles({"other://x"}, c->active(), SIZE_MAX); // no component knows this
         CHECK(until([&] { return c->messages().size() == 2; }) && c->messages()[1].contains("other://x") && count(*c) == 4);
+
+        // It wants to know what is played, so a worker is told of each track once. After its settings changed
+        // another one takes over, and is not to report the same track again
+        const auto heard = [&] { QFile log(qt(path("heard"))); return log.open(QIODevice::ReadOnly) ? log.readAll().split('\n') : QList<QByteArray>{}; };
+        CHECK(list->topLevelItem(0)->text(1).contains("Is told what is played"));
+        until([] { return false; }, 500); // it may still hear of what was played before
+        const auto before = heard().size(); // with an empty line at the end
+        c->playItem(c->active(), 3);
+        CHECK(until([&] { return heard().size() == before + 1; }));
+        QByteArray last = heard()[before - 1];
+        CHECK(last.startsWith("Z:\\") && last.contains("tone.wav|") && last.endsWith("|60|0"));
+        c->playItem(c->active(), 3); // again is another time
+        CHECK(until([&] { return heard().size() == before + 2; }));
+        c->seek(20);
+        c->restartOutput();
+        until([] { return false; }, 300);
+        CHECK(heard().size() == before + 2);
+        list->setCurrentItem(list->topLevelItem(0));
+        settings->click();
+        CHECK(until([&] { return heard().size() == before + 3; }));
+        last = heard()[before + 1];
+        CHECK(last.contains("tone.wav|") && last.endsWith("|60|1"));
+        CHECK(until([&] { return !c->examining() && !c->openWindows(); }) && c->messages().size() == 2);
 
         // Adding a DSP is heard while playing, and cancelling takes it out again
         c->playItem(c->active(), 3);

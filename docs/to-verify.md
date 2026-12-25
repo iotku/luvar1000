@@ -164,6 +164,10 @@ bypasses the desktop volume.
   - [ ] Its window shows your server's albums, and searching there works
   - [ ] Playing or adding an album puts it into a playlist with titles and lengths, and it plays
   - [ ] Seeking, the next track without a gap, and the playlist after a restart
+  - [ ] With scrobbling on in the component's settings: the server shows a song as now playing, and counts
+        it once after about half of it, also with the library's window closed. With last.fm or ListenBrainz
+        linked there, it arrives there once too
+  - [ ] Songs heard while the server cannot be reached are reported later
   - [ ] The window comes back where it was, and changing the component's settings opens it anew
 - [ ] With a DAC that supports DoP: the option under Preferences > Output
 

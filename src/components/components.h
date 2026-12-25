@@ -40,24 +40,28 @@ struct Offer {
     std::vector<std::string> decoders;   // names
     std::vector<std::string> settings;   // names of its preferences pages
     std::vector<std::string> viewers;    // names of the libraries it can show
+    bool listens = false;                // wants to know what is played
     std::vector<std::string> extensions; // that these play, in lower case
     std::string problem;                 // why it cannot be used, if so
 };
-// A window of a component, in a worker of its own: its preferences, or a library it shows.
-class Window {
+// A worker for one component, to show its windows and to tell it what is played.
+class Host {
 public:
-    // What the user does in it may add to playlists or play something. onCommand is told, in any thread.
-    Window(const Component& component, const std::string& viewer, bridge::WorkerClient::CommandCallback onCommand); // no viewer: the preferences
-    bool open();                       // until it is closed; whether preferences changed, which workers started from then on see
-    void raise() { worker_.raiseWindow(); } // to the front, while it is open
-    void close() { worker_.closeWindow(); } // as the user does, so what it remembers is kept
-    void kill() { worker_.kill(); }    // open() then throws
+    // What the user does in a library may add to playlists or play something. onCommand is told, in any thread.
+    explicit Host(const Component& component, bridge::WorkerClient::CommandCallback onCommand = {});
+    bool openSettings();                          // until they are closed; whether something changed, which workers started from then on see
+    void openViewer(const std::string& viewer);   // a library, until its window is closed
+    void listen();                                // what tell() says of playback goes to the component from now on
     void tell(const bridge::PlayerState& state) { worker_.setPlayer(state); }
+    void raise() { worker_.raiseWindow(); }       // the open window, to the front
+    void close() { worker_.closeWindow(); }       // it, as the user does, so what it remembers is kept
+    void kill() { worker_.kill(); }               // an open window then throws
+    bool alive() const { return worker_.alive(); }
 private:
     const Component component_;
-    const std::string viewer_;
     bridge::WorkerClient worker_;
 };
+bridge::TrackData fromTrack(const core::Track& track); // for tell()
 core::Track toTrack(const bridge::TrackData& data);
 std::vector<Offer> examine(const std::vector<Component>& which);
 

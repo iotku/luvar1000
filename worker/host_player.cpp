@@ -284,7 +284,12 @@ service_factory_single_t<Md5> g_md5;
 
 } // namespace
 
-metadb_handle_ptr trackAt(const char* path, uint32_t subsong) { return metadb::get()->handle_create(path, subsong); }
+metadb_handle_ptr trackAt(const char* path, uint32_t subsong) {
+    pfc::string8 full;
+    filesystem::g_get_canonical_path(path, full);
+    return metadb::get()->handle_create(full, subsong);
+}
+void learn(const metadb_handle_ptr& track, const file_info& info) { metadb_io_v2::get()->create_hint_list()->add_hint(track, info, filestats_invalid, true); }
 
 void describe(lv::bridge::TrackData& t, const file_info& info) {
     const auto gain = info.get_replaygain();

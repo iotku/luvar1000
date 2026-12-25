@@ -174,6 +174,79 @@ static void viewing(const WorkerOptions& opt, const std::string& dll) {
     CHECK_THROWS(w.openViewer(dll, "No library", "Fixture"), WorkerError);
 }
 
+// What a component hears of playback, for reporting it to a server
+static void listening(WorkerOptions opt, const std::string& dll) {
+    char folder[] = "/tmp/luvar-listen-XXXXXX";
+    CHECK(mkdtemp(folder));
+    opt.settingsFolder = folder;
+    std::string expected;
+    const auto hears = [&](const std::string& more) {
+        expected += more;
+        std::string now;
+        for (int i = 0; i < 80; ++i) {
+            std::ifstream f(std::string(folder) + "/profile/heard.txt");
+            now.assign(std::istreambuf_iterator<char>(f), {});
+            now.erase(std::remove(now.begin(), now.end(), '\r'), now.end());
+            if (now.size() >= expected.size()) break;
+            std::this_thread::sleep_for(100ms);
+        }
+        if (now != expected) std::cerr << "heard:\n" << now << "expected:\n" << expected;
+        CHECK(now == expected);
+    };
+    PlayerState s;
+    {
+        WorkerClient w(opt);
+        CHECK(w.listens(dll));
+        w.listen(dll);
+        s.on = s.canSeek = true;
+        s.started = 1;
+        s.position = 3.5;
+        s.track = {"Z:\\music\\a.flac", 0, true, 10, -6, NAN, NAN, NAN, {{"codec", "FLAC"}}, {{"title", "\u00dcbung"}, {"replaygain_track_gain", "-6 dB"}}};
+        w.setPlayer(s);
+        hears("starting\nnew file://Z:\\music\\a.flac|\u00dcbung|10\nhalf\n"); // time goes on by itself
+        s.position = 5.5;
+        s.paused = true;
+        w.setPlayer(s);
+        hears("pause\n");
+        s.paused = false;
+        w.setPlayer(s);
+        hears("go on\n");
+        s.position = 1;
+        w.setPlayer(s);
+        hears("seek 1\n");
+        s.track.tags = {{"title", "Other song"}};
+        w.setPlayer(s);
+        hears("song Other song\n");
+        s.started = 2; // the same once more
+        s.position = 0;
+        w.setPlayer(s);
+        hears("new file://Z:\\music\\a.flac|Other song|10\n");
+        s.on = false;
+        w.setPlayer(s);
+        hears("stop\n");
+        s.on = true;
+        s.started = 3;
+        s.track.path = "fixture://web/a";
+        w.setPlayer(s);
+        hears("starting\nnew fixture://web/a|Other song|10\n");
+    }
+    hears("stop\n"); // as the worker ended
+    {   // Another worker takes over, which is only told of the next track
+        WorkerClient w(opt);
+        w.listen(dll);
+        s.reported = true;
+        s.position = 4.5;
+        w.setPlayer(s);
+        std::this_thread::sleep_for(2500ms);
+        s.reported = false;
+        s.started = 4;
+        s.position = 0;
+        w.setPlayer(s);
+        hears("new fixture://web/a|Other song|10\n");
+    }
+    std::filesystem::remove_all(folder);
+}
+
 int main(int argc, char** argv) {
     CHECK(argc >= 2);
     char* full = realpath(argv[1], nullptr);
@@ -208,6 +281,9 @@ int main(int argc, char** argv) {
 
     viewing(opt, dll);
     pass("library in a window: playlists, playing, questions, work in the background");
+
+    listening(opt, dll);
+    pass("a component hears what is played, once");
 
     { // The fixture's page presses OK the first time, then Cancel
         char folder[] = "/tmp/luvar-settings-XXXXXX";

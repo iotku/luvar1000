@@ -6,6 +6,7 @@
 #include <SDK/filesystem.h>
 #include <SDK/library_manager.h>
 #include <SDK/metadb_handle.h>
+#include <SDK/play_callback.h>
 #include <SDK/preferences_page.h>
 #include <SDK/ui_element.h>
 
@@ -28,15 +29,19 @@ std::optional<Elsewhere> takeElsewhere(); // what this thread opened last, since
 service_ptr leaveToPlayer(file::ptr hint, const char* path, bool decodable, abort_callback& abort);
 
 // host_player.cpp
-metadb_handle_ptr trackAt(const char* path, uint32_t subsong);
+metadb_handle_ptr trackAt(const char* path, uint32_t subsong); // path: as components or as Windows write it
+void learn(const metadb_handle_ptr& track, const file_info& info); // what get_info() says from then on
 void describe(lv::bridge::TrackData& out, const file_info& info);
 
 // The player's playlists and playback, as components see them. host_playlists.cpp, main thread only
 void sendCommand(const lv::bridge::PlayerCommand& command); // to the player; main.cpp
-void usePlayer(lv::bridge::PlayerState state);              // what the player says of itself
+void usePlayer(lv::bridge::PlayerState state);              // what the player says of itself. Tells components what is new
+void listenToPlayer(const std::vector<play_callback_static::ptr>& listeners); // these too, from now on
+void playerGone();                                         // tells them that playback stopped
 
 // Settings that components keep, in the folder named by $LUVAR_COMPONENT_SETTINGS, where all workers
 // find them. Without it they last as long as the process. host_config.cpp, main thread only.
+std::wstring configFile(const std::string& name); // a path in that folder, or empty
 void loadConfig(foobar2000_client* component, const std::string& name); // when the component is loaded
 bool saveConfig(); // of all components; true if something was new
 

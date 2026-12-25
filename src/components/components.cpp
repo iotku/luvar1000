@@ -165,6 +165,7 @@ std::vector<Offer> examine(const std::vector<Component>& which) {
             catch (const bridge::WorkerError&) {} // the rest works without
             try { o.viewers = worker->listViewers(path); }
             catch (const bridge::WorkerError&) {}
+            o.listens = worker->listens(path);
             for (auto& i : inputs.inputs) o.decoders.push_back(i.name);
             for (auto& mask : inputs.masks)
                 for (size_t at = 0; at < mask.size();) {
@@ -183,14 +184,10 @@ std::vector<Offer> examine(const std::vector<Component>& which) {
     return out;
 }
 
-Window::Window(const Component& c, const std::string& viewer, bridge::WorkerClient::CommandCallback onCommand)
-    : component_(c), viewer_(viewer), worker_(workerOptions(c.wide), {}, std::move(onCommand)) {}
-bool Window::open() {
-    const std::string path = bridge::toWinePath(component_.path);
-    if (viewer_.empty()) return worker_.openSettings(path, component_.name + " settings");
-    worker_.openViewer(path, viewer_, viewer_);
-    return false;
-}
+Host::Host(const Component& c, bridge::WorkerClient::CommandCallback onCommand) : component_(c), worker_(workerOptions(c.wide), {}, std::move(onCommand)) {}
+bool Host::openSettings() { return worker_.openSettings(bridge::toWinePath(component_.path), component_.name + " settings"); }
+void Host::openViewer(const std::string& viewer) { worker_.openViewer(bridge::toWinePath(component_.path), viewer, viewer); }
+void Host::listen() { worker_.listen(bridge::toWinePath(component_.path)); }
 
 // DSPs
 
@@ -309,6 +306,17 @@ core::Track toTrack(const bridge::TrackData& data) {
         }
     describe(t, data.tech, tags);
     return t;
+}
+
+bridge::TrackData fromTrack(const core::Track& t) {
+    bridge::TrackData out;
+    out.path = bridge::toWinePath(t.path);
+    out.subsong = t.subsong;
+    out.known = true;
+    out.length = t.length;
+    for (auto& [name, value] : t.info) out.tech.emplace_back(name, value);
+    for (auto& [name, value] : t.tags) out.tags.emplace_back(name, value);
+    return out;
 }
 
 } // namespace lv::components

@@ -426,6 +426,18 @@ void WorkerClient::setPlayer(const PlayerState& state) {
     if (const std::string problem = write(Msg::SetPlayer, 0, w.data); !problem.empty()) fail(problem);
 }
 
+bool WorkerClient::listens(const std::string& component) {
+    Writer w;
+    w.str(component);
+    try { call(Msg::Listens, w.data, Msg::Ok, opt_.callTimeout); return true; }
+    catch (const WorkerError&) { return false; }
+}
+void WorkerClient::listen(const std::string& component) {
+    Writer w;
+    w.str(component);
+    call(Msg::Listen, w.data, Msg::Ok, opt_.callTimeout);
+}
+
 bool WorkerClient::plays(const std::string& component, const std::string& file) {
     Writer w;
     w.str(component); w.str(file);

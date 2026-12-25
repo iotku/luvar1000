@@ -246,11 +246,82 @@ public:
     void restart() override {}
 };
 
-class PlaybackCallbacks : public play_callback_manager { // TODO: nothing is reported to components yet
+// Who wants to know what is played: what components registered, and their static ones once they listen
+struct Listener { play_callback* callback; unsigned flags; };
+std::vector<Listener> g_listeners;
+
+template <class F> void tellEach(unsigned flag, F f) {
+    const auto now = g_listeners; // they may come and go meanwhile
+    for (auto& l : now) {
+        const bool there = std::any_of(g_listeners.begin(), g_listeners.end(), [&](auto& other) { return other.callback == l.callback; });
+        if (!there || !(l.flags & flag)) continue;
+        try { f(*l.callback); } catch (std::exception const& e) { fprintf(stderr, "playback listener: %s\n", e.what()); }
+    }
+}
+
+class PlaybackCallbacks : public play_callback_manager {
 public:
-    void register_callback(play_callback*, unsigned, bool) override {}
-    void unregister_callback(play_callback*) override {}
+    void register_callback(play_callback* c, unsigned flags, bool now) override {
+        unregister_callback(c);
+        g_listeners.push_back({c, flags});
+        metadb_handle_ptr track;
+        if (!now || !playback_control::get()->get_now_playing(track)) return;
+        if (flags & play_callback::flag_on_playback_new_track) c->on_playback_new_track(track);
+        if ((flags & play_callback::flag_on_playback_pause) && g_now.paused) c->on_playback_pause(true);
+    }
+    void unregister_callback(play_callback* c) override {
+        g_listeners.erase(std::remove_if(g_listeners.begin(), g_listeners.end(), [&](auto& l) { return l.callback == c; }), g_listeners.end());
+    }
 };
+
+// What they were told last
+struct {
+    bool on = false, paused = false, reported = false;
+    uint32_t started = 0;
+    lv::bridge::Fields tags;
+} g_told;
+
+void fill(file_info& info, const TrackData& t) {
+    info.set_length(t.length);
+    for (auto& [name, value] : t.tech) info.info_set(name.c_str(), value.c_str());
+    for (auto& [name, value] : t.tags) if (!info.info_set_replaygain(name.c_str(), value.c_str())) info.meta_add(name.c_str(), value.c_str());
+}
+
+void CALLBACK everySecond(HWND, UINT, UINT_PTR, DWORD) {
+    if (!g_told.on || g_told.reported || !g_now.on || g_now.paused) return;
+    const double at = playback_control::get()->playback_get_position();
+    tellEach(play_callback::flag_on_playback_time, [&](play_callback& c) { c.on_playback_time(at); });
+}
+
+void stopped() {
+    if (!std::exchange(g_told.on, false) || g_told.reported) return;
+    tellEach(play_callback::flag_on_playback_stop, [](play_callback& c) { c.on_playback_stop(playback_control::stop_reason_user); });
+}
+
+// expected: where playback would be if nobody had moved it
+void report(double expected) {
+    using Callback = play_callback;
+    if (!g_now.on) return stopped();
+    const bool fresh = !g_told.on || g_told.started != g_now.started, first = !g_told.on;
+    const metadb_handle_ptr track = trackAt(g_now.track.path.c_str(), g_now.track.subsong);
+    const bool otherTags = g_told.tags != g_now.track.tags;
+    file_info_impl info;
+    if (g_now.track.known && (fresh || otherTags)) { fill(info, g_now.track); learn(track, info); }
+    const bool wasPaused = g_told.paused;
+    g_told = {true, g_now.paused, g_now.reported, g_now.started, g_now.track.tags};
+    if (g_now.reported) return; // up to the next track
+    if (fresh) {
+        const bool paused = g_now.paused;
+        if (first) tellEach(Callback::flag_on_playback_starting, [&](Callback& c) { c.on_playback_starting(playback_control::track_command_play, paused); });
+        tellEach(Callback::flag_on_playback_new_track, [&](Callback& c) { c.on_playback_new_track(track); });
+        if (paused) tellEach(Callback::flag_on_playback_pause, [](Callback& c) { c.on_playback_pause(true); });
+        return;
+    }
+    if (g_told.paused != wasPaused) tellEach(Callback::flag_on_playback_pause, [on = g_told.paused](Callback& c) { c.on_playback_pause(on); });
+    const double at = g_now.position;
+    if (at - expected > 1.5 || expected - at > 1.5) tellEach(Callback::flag_on_playback_seek, [&](Callback& c) { c.on_playback_seek(at); });
+    if (otherTags && g_now.track.known) tellEach(Callback::flag_on_playback_dynamic_info_track, [&](Callback& c) { c.on_playback_dynamic_info_track(info); });
+}
 
 service_factory_single_t<PlaylistManager> g_playlistManager;
 service_factory_single_t<Playback> g_playback;
@@ -260,6 +331,7 @@ service_factory_single_t<PlaybackCallbacks> g_playbackCallbacks;
 
 void usePlayer(PlayerState state) {
     if (state.commands != g_sent) return; // it does not know yet what was changed here, and will write again
+    const double expected = playback_control::get()->playback_get_position();
     std::vector<List> fresh;
     for (auto& l : state.lists) {
         const size_t before = indexOf(l.key);
@@ -278,4 +350,12 @@ void usePlayer(PlayerState state) {
     state.lists.clear();
     g_now = std::move(state);
     g_nowTime = GetTickCount64();
+    static const UINT_PTR timer = SetTimer(nullptr, 0, 1000, everySecond);
+    (void)timer;
+    report(expected);
 }
+
+void listenToPlayer(const std::vector<play_callback_static::ptr>& listeners) {
+    for (auto& l : listeners) play_callback_manager::get()->register_callback(l.get_ptr(), l->get_flags(), false); // services stay
+}
+void playerGone() { stopped(); }

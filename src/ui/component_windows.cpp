@@ -23,69 +23,152 @@ void Controller::openViewer(const QString& component, const QString& viewer) {
 void Controller::openWindow(const components::Component& component, const std::string& viewer) {
     const WindowKey key{component.path, viewer};
     if (const auto open = windows_.find(key); open != windows_.end()) { // it may be hidden behind others
-        if (const auto window = open->second.window.lock()) componentPool_.start([window] { try { window->raise(); } catch (const std::exception&) {} }); // gone just now
+        if (const auto host = open->second.host.lock()) componentPool_.start([host] { try { host->raise(); } catch (const std::exception&) {} }); // gone just now
         return; // otherwise it is about to appear
     }
-    windows_[key];
-    windowPool_.start([this, key, component, viewer] {
+    const bool listens = !viewer.empty() && std::any_of(offers_.begin(), offers_.end(), [&](auto& o) { return o.listens && o.component.path == component.path; });
+    // Each worker shows one library
+    const bool busy = std::any_of(windows_.begin(), windows_.end(), [&](auto& w) { return w.first.first == component.path && !w.first.second.empty(); });
+    if (!listens || busy) return openWindow(component, viewer, nullptr);
+    Listener& l = listeners_[component.path];
+    if (l.host && l.host->alive()) return openWindow(component, viewer, l.host);
+    l.host.reset();
+    if (std::find(l.waiting.begin(), l.waiting.end(), viewer) == l.waiting.end()) l.waiting.push_back(viewer);
+    listen(component);
+}
+
+Controller::HostRef Controller::makeHost(const components::Component& component, uint64_t id) {
+    auto host = std::make_shared<components::Host>(component, [this, id](bridge::PlayerCommand command) {
+        QMetaObject::invokeMethod(this, [this, id, command = std::move(command)] { obey(id, command); });
+    });
+    std::lock_guard lock(hostsMutex_);
+    if (quit_) return nullptr;
+    std::erase_if(hosts_, [](auto& h) { return h.expired(); });
+    hosts_.push_back(host);
+        return host;
+}
+
+void Controller::openWindow(const components::Component& component, const std::string& viewer, HostRef in) {
+    const WindowKey key{component.path, viewer};
+    windows_[key].host = in;
+    windowPool_.start([this, key, component, viewer, host = std::move(in)]() mutable {
         bool changed = false;
         QString problem;
         try {
-            const auto window = std::make_shared<components::Window>(component, viewer, [this, key](bridge::PlayerCommand command) {
-                QMetaObject::invokeMethod(this, [this, key, command = std::move(command)] { obey(key, command); });
-            });
-            {
-                std::lock_guard lock(workersMutex_);
-                if (quit_) return;
-                std::erase_if(workers_, [](auto& w) { return w.expired(); });
-                workers_.push_back(window);
+            if (!host) {
+                const uint64_t id = nextFollower_++;
+                if (!(host = makeHost(component, id))) return;
+                QMetaObject::invokeMethod(this, [this, key, id, w = std::weak_ptr(host)] {
+                    windows_[key].host = w;
+                    if (const auto host = w.lock(); host && !key.second.empty()) follow(id, host, 0);
+                });
             }
-            QMetaObject::invokeMethod(this, [this, key, w = std::weak_ptr(window)] { windows_[key].window = w; tell_.start(); });
-            changed = window->open();
+            if (viewer.empty()) changed = host->openSettings();
+            else host->openViewer(viewer);
         } catch (const std::exception& e) { problem = qt(e.what()); }
+        host.reset(); // before what follows, so that its commands have all come
         QMetaObject::invokeMethod(this, [this, key, component, viewer, changed, problem] {
             const bool again = windows_[key].again;
             windows_.erase(key);
             if (!problem.isEmpty()) report((viewer.empty() ? "Component settings: " : qt(viewer) + ": ") + problem);
             if (again) openWindow(component, viewer);
             if (!changed) return;
-            for (auto& [other, w] : windows_) { // libraries of the same component have the old settings
+            // Its other workers have the old settings
+            restartListeners(component.path);
+            for (auto& [other, w] : windows_) {
                 if (other.first != key.first) continue;
-                const auto window = w.window.lock();
-                if (!window) continue;
+                const auto host = w.host.lock();
+                if (!host) continue;
                 w.again = true;
-                componentPool_.start([window] { try { window->close(); } catch (const std::exception&) {} });
+                componentPool_.start([host] { try { host->close(); } catch (const std::exception&) {} });
             }
-            examineComponents(); // it may play other files now. This also replaces the workers, which have the old settings
+            examineComponents(); // it may play other files now. This also replaces the workers for that
         });
     });
 }
 
+// Components that are told what is played
+
+void Controller::listenAll() {
+    if (!playing_) return;
+    for (auto& o : offers_) {
+        if (!o.listens) continue;
+        Listener& l = listeners_[o.component.path];
+        if (l.host && l.host->alive()) continue;
+        if (l.host) { // it crashed
+            l.host.reset();
+            if (++l.failures == 3) report(qt(o.component.name) + " stopped working several times, so it is not told any more what is played");
+        }
+        if (l.failures < 3) listen(o.component);
+    }
+}
+
+void Controller::listen(const components::Component& component) {
+    Listener& now = listeners_[component.path];
+    if (std::exchange(now.starting, true)) return;
+    componentPool_.start([this, component] {
+        HostRef host;
+        QString problem;
+        const uint64_t id = nextFollower_++;
+        try {
+            if (!(host = makeHost(component, id))) return;
+            host->listen();
+        } catch (const std::exception& e) { problem = qt(e.what()); host.reset(); }
+        QMetaObject::invokeMethod(this, [this, component, id, problem, host = std::move(host)] {
+            Listener& l = listeners_[component.path];
+            l.starting = false;
+            if (std::exchange(l.stale, false)) {
+                if (host) componentPool_.start([old = host]() mutable { old.reset(); });
+                return listen(component);
+            }
+            const auto waiting = std::exchange(l.waiting, {});
+            if (host) {
+                l.host = host;
+                follow(id, host, l.reported);
+            } else {
+                l.failures = 3; // it would be no better with the next track
+                report(qt(component.name) + " cannot be told what is played: " + problem);
+            }
+            for (size_t i = 0; i < waiting.size(); ++i) openWindow(component, waiting[i], i ? nullptr : l.host); // a worker shows one
+        });
+    });
+}
+
+void Controller::restartListeners(const std::string& path) {
+    for (auto& [component, l] : listeners_) {
+        if (!path.empty() && component != path) continue;
+        l.failures = 0;
+        l.stale = l.starting;
+        if (l.host) componentPool_.start([old = std::exchange(l.host, nullptr)]() mutable { old.reset(); }); // may take a moment. An open library keeps it
+    }
+    // Others start once the components have been looked at
+}
+
 // When the program ends. What a library's window remembers is worth a moment; preferences are like cancelled.
 void Controller::closeWindows() {
-    std::vector<std::shared_ptr<components::Window>> all;
+    std::vector<HostRef> all;
     {
-        std::lock_guard lock(workersMutex_);
+        std::lock_guard lock(hostsMutex_);
         quit_ = true; // so no more are added
-        for (auto& w : workers_) if (auto window = w.lock()) all.push_back(std::move(window));
+        for (auto& h : hosts_) if (auto host = h.lock()) all.push_back(std::move(host));
     }
     tellPool_.clear();
-    for (auto& w : all) {
-        const bool viewer = std::any_of(windows_.begin(), windows_.end(), [&](auto& known) { return !known.first.second.empty() && known.second.window.lock() == w; });
-        if (viewer) componentPool_.start([w] { try { w->close(); } catch (const std::exception&) {} });
-        else w->kill();
-    }
-    if (!all.empty() && !windowPool_.waitForDone(3000)) for (auto& w : all) w->kill();
     tellPool_.waitForDone();
+    for (auto& [key, w] : windows_)
+        if (const auto host = w.host.lock()) {
+            if (key.second.empty()) host->kill();
+            else componentPool_.start([host] { try { host->close(); } catch (const std::exception&) {} });
+        }
+    if (!windows_.empty() && !windowPool_.waitForDone(3000)) for (auto& h : all) h->kill();
+    listeners_.clear();
+    for (auto& h : all) componentPool_.start([old = std::move(h)]() mutable { old.reset(); }); // each ends its worker
 }
 
 // Commands from a library's window
 
-void Controller::obey(const WindowKey& from, const bridge::PlayerCommand& c) {
+void Controller::obey(uint64_t from, const bridge::PlayerCommand& c) {
     using Kind = bridge::PlayerCommand;
-    const auto found = windows_.find(from);
-    if (found == windows_.end()) return;
-    ComponentWindow& w = found->second;
+    Follower& w = followers_[from]; // the first command may be faster than follow()
     // Its worker ignores what was written before we knew of this, so that has to be told again
     ++w.commands;
     for (const uint64_t id : w.unsure) w.told.erase(id);
@@ -134,33 +217,43 @@ void Controller::obey(const WindowKey& from, const bridge::PlayerCommand& c) {
     }
 }
 
-// What the libraries' windows know of us
+// What the workers know of us
+
+void Controller::follow(uint64_t id, const HostRef& host, uint32_t skip) {
+    Follower& f = followers_[id];
+    f.host = host;
+    f.known = true;
+    f.skip = skip;
+    tell_.start();
+}
 
 void Controller::followPlayback() { // between other events, time goes on there by itself
-    if (windows_.empty()) return;
+    if (followers_.empty()) return;
     const double passed = status_.state == State::Playing ? std::chrono::duration<double>(Clock::now() - told_.at).count() : 0;
     if (told_.canSeek != status_.info.canSeek || std::abs(told_.position + passed - status_.position) > 1) tell_.start();
 }
 
-void Controller::tellViewers() {
+void Controller::tellFollowers() {
     told_ = {status_.info.canSeek, status_.position, Clock::now()};
-    for (auto& [key, w] : windows_) {
-        if (key.second.empty() || w.window.expired()) continue;
-        std::erase_if(w.keys, [&](auto& k) { return !lists_.find(k.first); });
-        const auto keyOf = [&w = w](uint64_t id) { const auto i = w.keys.find(id); return i == w.keys.end() ? 0 : i->second; };
+    std::erase_if(followers_, [](auto& f) { return f.second.known && f.second.host.expired(); });
+    if (playing_) for (auto& [path, l] : listeners_) if (l.host) l.reported = started_;
+    for (auto& [id, f] : followers_) {
+        if (f.host.expired()) continue;
+        std::erase_if(f.keys, [&](auto& k) { return !lists_.find(k.first); });
+        const auto keyOf = [&f = f](uint64_t list) { const auto i = f.keys.find(list); return i == f.keys.end() ? 0 : i->second; };
         bridge::PlayerState s;
-        s.commands = w.commands;
+        s.commands = f.commands;
         for (auto& p : lists_.all()) {
-            if (!w.keys.count(p.id)) w.keys[p.id] = w.nextKey++;
+            if (!f.keys.count(p.id)) f.keys[p.id] = f.nextKey++;
             bridge::PlayerState::List l;
             l.key = keyOf(p.id);
             l.name = p.name;
             l.count = uint32_t(p.items.size());
-            const auto before = w.told.find(p.id);
-            if (before == w.told.end() || before->second != p.revision) {
+            const auto before = f.told.find(p.id);
+            if (before == f.told.end() || before->second != p.revision) {
                 l.changed = true;
-                w.told[p.id] = p.revision;
-                w.unsure.insert(p.id);
+                f.told[p.id] = p.revision;
+                f.unsure.insert(p.id);
                 for (size_t i = 0; i < p.items.size(); ++i) {
                     const core::Track& t = *p.items[i].track;
                     if (!audio::isAddress(t.path)) continue;
@@ -181,13 +274,14 @@ void Controller::tellViewers() {
             s.paused = status_.state == State::Paused;
             s.canSeek = status_.info.canSeek && status_.info.format.rate;
             s.position = status_.position;
-            s.track.path = track_->path;
-            s.track.subsong = track_->subsong;
+            s.started = started_;
+            s.reported = f.skip == started_;
+            s.track = components::fromTrack(*track());
         }
-        tellPool_.start([window = w.window, s = std::move(s)] {
-            const auto w = window.lock();
-            if (!w) return;
-            try { w->tell(s); } catch (const std::exception&) {} // it ended
+        tellPool_.start([host = f.host, s = std::move(s)] {
+            const auto h = host.lock();
+            if (!h) return;
+            try { h->tell(s); } catch (const std::exception&) {} // it ended
         });
     }
 }

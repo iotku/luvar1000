@@ -21,7 +21,7 @@ static void send(Msg t, uint32_t id, const Bytes& b) {
 static void sendError(uint32_t id, const std::string& m) { Writer w; w.str(m); send(Msg::Error, id, w.data); }
 
 // A window that shows a library: what the user might do in it
-static const uint32_t kKey = kWorkerKeys + 5;
+static uint32_t key = kWorkerKeys + 5; // of the playlist it made last
 static uint32_t commands = 0;
 static void command(PlayerCommand c) {
     ++commands;
@@ -30,9 +30,9 @@ static void command(PlayerCommand c) {
     send(Msg::Command, 0, w.data);
 }
 static void browse() {
-    commands = 0;
+    ++key;
     PlayerCommand c;
-    c.kind = PlayerCommand::Create; c.list = kKey; c.name = "From afar";
+    c.kind = PlayerCommand::Create; c.list = key; c.name = "From afar";
     command(c);
     c.kind = PlayerCommand::Insert;
     for (const char* title : {"One", "Two"}) {
@@ -46,14 +46,26 @@ static void browse() {
     c.tracks.back().path = "fake://elsewhere" + std::string(file ? file : "/nothing");
     command(c);
     c = {};
-    c.list = kKey;
+    c.list = key;
     c.kind = PlayerCommand::Activate; command(c);
     c.kind = PlayerCommand::Play; c.index = 1; command(c);
 }
+// Writes down each track it is told of
+static void heard(const PlayerState& s) {
+    static uint32_t last = 0;
+    const char* log = std::getenv("LUVAR_FAKE_LOG");
+    if (!log || !s.on || s.started == last) return;
+    last = s.started;
+    std::string title;
+    for (auto& [name, value] : s.track.tags) if (name == "title") title = value;
+    FILE* f = fopen(log, "a");
+    fprintf(f, "%s|%s|%g|%d\n", s.track.path.c_str(), title.c_str(), s.track.length, int(s.reported));
+    fclose(f);
+}
 // Whether the player has done all that, and says so
 static bool told(const PlayerState& s) {
-    if (s.commands != commands || s.active != kKey || !s.on || s.playing != kKey || s.index != 1 || s.track.path != "fake://song?2" || !s.canSeek) return false;
-    for (auto& l : s.lists) if (l.key == kKey) return l.count == 3;
+    if (s.commands != commands || s.active != key || !s.on || s.playing != key || s.index != 1 || s.track.path != "fake://song?2" || !s.canSeek) return false;
+    for (auto& l : s.lists) if (l.key == key) return l.count == 3;
     return false;
 }
 
@@ -64,6 +76,8 @@ int main(int argc, char** argv) {
 
     Bytes preset(20, 7);
     uint32_t configureId = 0, heldId = 0, viewerId = 0;
+    bool listening = false;
+    uint32_t renamed = 0;
     int processed = 0, readsLeft = 0;
     Header h;
     while (fread(&h, sizeof h, 1, stdin) == 1) {
@@ -148,12 +162,17 @@ int main(int argc, char** argv) {
                 PlayerState s;
                 get(r, s);
                 r.end();
-                if (!viewerId || commands != 4 || !told(s)) break;
+                if (listening) heard(s);
+                if (!viewerId || !told(s) || std::exchange(renamed, key) == key) break;
                 PlayerCommand c;
-                c.kind = PlayerCommand::Rename; c.list = kKey; c.name = "Told";
+                c.kind = PlayerCommand::Rename; c.list = key; c.name = "Told";
                 command(c);
                 break;
             }
+            case Msg::Listens:
+                if (r.str().find("foo_fake") != std::string::npos) send(Msg::Ok, h.id, {}); else sendError(h.id, "no");
+                break;
+            case Msg::Listen: listening = true; send(Msg::Ok, h.id, {}); break;
             case Msg::Plays:
                 r.str();
                 if (r.str().rfind("fake://", 0) == 0) send(Msg::Ok, h.id, {}); else sendError(h.id, "not ours");

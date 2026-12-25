@@ -102,6 +102,9 @@ public:
     // Windows in which a component shows a library of its own.
     std::vector<std::string> listViewers(const std::string& component); // names
     void openViewer(const std::string& component, const std::string& viewer, const std::string& title); // blocks until the user closes it
+    // Components that want to know what is played, such as those that report it to a server
+    bool listens(const std::string& component);
+    void listen(const std::string& component); // from now on it is told
     void setPlayer(const PlayerState& state); // does not wait for the worker
 
     // Decoding. file is a Windows path (see toWinePath) or an address; subsong counts from 0.

@@ -123,8 +123,12 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
   window of its own, in the light colours of Windows. What is chosen there goes into ordinary playlists. The
   component finds the track, and the built-in decoder plays it from the server, so DSPs, ReplayGain
   and seeking work as usual. If the component's settings change, its open library opens anew.
-- Such tracks are not files: converting, moving and editing tags are not available for them. Components
-  are not told what is played, so they cannot report it to a server, and pictures from there are not shown.
+- Such tracks are not files: converting, moving and editing tags are not available for them. Pictures
+  from their server are not shown.
+- Components that want to know what is played are told, for example to report it to a music server.
+  *Preferences > Components* says which do. Such a component has a worker from the first track until the
+  player is closed. Whether and when it reports something is up to its own settings; after they
+  changed, that starts with the next track.
 - Each component has a window of its own. Asking for one that is open already brings it to the front.
 - *Playback > DSP Manager*: `+` adds, `✕` removes, `…` opens the component's own window, dragging
   changes the order. Everything is heard at once, and *Cancel* takes it back. Chains can be saved

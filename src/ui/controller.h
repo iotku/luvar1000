@@ -147,22 +147,43 @@ private:
     void loadComponents();
     void useOffers(std::vector<components::Offer> offers);
     void startChain();
-    // Windows of components: component_windows.cpp
+    // Windows of components, and those that listen to playback: component_windows.cpp
+    using HostRef = std::shared_ptr<components::Host>;
     using WindowKey = std::pair<std::string, std::string>; // path of the component, name of the library; that is empty for preferences
     struct ComponentWindow {
-        std::weak_ptr<components::Window> window; // null until it has a worker
-        bool again = false;                       // opens anew once it is closed
-        // What its worker knows of playlists, by id
+        std::weak_ptr<components::Host> host; // null until it has a worker
+        bool again = false;                   // opens anew once it is closed
+    };
+    // What the worker of a library or listener knows of us
+    struct Follower {
+        std::weak_ptr<components::Host> host;
+        bool known = false; // follow() was called
+        uint32_t skip = 0; // the track that an earlier worker heard of
         uint32_t commands = 0, nextKey = 1;
-        std::map<uint64_t, uint32_t> keys;
-        std::map<uint64_t, uint64_t> told; // revisions
+        std::map<uint64_t, uint32_t> keys; // of playlists, by id
+        std::map<uint64_t, uint64_t> told; // their revisions
         std::set<uint64_t> unsure;         // told, but perhaps ignored
     };
+    // A component that wants to know what is played has a worker as long as we run, from the first track on.
+    // It also shows the component's library, so that there is only one that talks to a server.
+    struct Listener {
+        HostRef host;                     // null while it starts
+        std::vector<std::string> waiting; // libraries to open then
+        uint32_t reported = 0;            // the track it was told of last
+        int failures = 0;
+        bool starting = false, stale = false; // stale: to be started once more, as something changed
+    };
+    HostRef makeHost(const components::Component& component, uint64_t id); // in another thread; null if we are quitting
+    void follow(uint64_t id, const HostRef& host, uint32_t skip);
     void openWindow(const components::Component& component, const std::string& viewer);
+    void openWindow(const components::Component& component, const std::string& viewer, HostRef in); // null: in a worker of its own
+    void listen(const components::Component& component);
+    void listenAll();                                // those that are missing
+    void restartListeners(const std::string& path = ""); // of this component, or all
     void closeWindows();
-    void obey(const WindowKey& from, const bridge::PlayerCommand& command);
+    void obey(uint64_t from, const bridge::PlayerCommand& command);
     void followPlayback();
-    void tellViewers();
+    void tellFollowers();
     std::shared_ptr<components::Decoders> decoders() const { std::lock_guard lock(decodersMutex_); return decoders_; }
     std::string readers(const std::string& path) const; // for the library
     void loadLibrary();
@@ -194,10 +215,14 @@ private:
     bool chainStarting_ = false;
     int configuring_ = 0; // windows of chain_ that are open
     std::map<WindowKey, ComponentWindow> windows_;
-    std::mutex workersMutex_;
-    std::vector<std::weak_ptr<components::Window>> workers_; // of those windows, at once when they start
+    std::map<std::string, Listener> listeners_; // by component
+    std::map<uint64_t, Follower> followers_;
+    std::atomic<uint64_t> nextFollower_{1};
+    std::mutex hostsMutex_;
+    std::vector<std::weak_ptr<components::Host>> hosts_; // all, at once when they start
     QTimer tell_;
-    struct { bool canSeek = false; double position = 0; std::chrono::steady_clock::time_point at; } told_; // to the viewers
+    struct { bool canSeek = false; double position = 0; std::chrono::steady_clock::time_point at; } told_; // to the followers
+    uint32_t started_ = 0; // counts the tracks
     std::optional<std::pair<core::TrackRef, double>> pending_; // plays once the DSPs are ready
 
     std::unique_ptr<audio::Player> player_;

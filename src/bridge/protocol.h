@@ -26,7 +26,7 @@ enum class Msg : uint32_t {
     Hello = 1, ListDsps, SetChain, Process, Reset, GetPreset, SetPreset, Configure, Quit,
     ListInputs = 20, OpenInput, ReadInput, SeekInput, CloseInput,
     ListSettings = 30, OpenSettings, RaiseWindow,
-    ListViewers = 40, OpenViewer, SetPlayer, Plays, CloseWindow,
+    ListViewers = 40, OpenViewer, SetPlayer, Plays, CloseWindow, Listens, Listen,
     Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed, ViewerList,
     PresetChanged = 200, Command,
 };
@@ -145,7 +145,9 @@ struct PlayerState {
     uint32_t playing = 0, index = kEnd; // the entry, if it is in a playlist
     bool on = false, paused = false, canSeek = false;
     double position = 0;
-    TrackData track;
+    uint32_t started = 0; // counts the tracks, so that one that is repeated is a new one
+    bool reported = false; // another worker heard of this one already
+    TrackData track; // a file has its Windows path here
 };
 
 struct PlayerCommand {
@@ -186,7 +188,7 @@ inline void put(Writer& w, const PlayerState& s) {
         w.u32(uint32_t(l.addresses.size()));
         for (auto& [i, t] : l.addresses) { w.u32(i); put(w, t); }
     }
-    w.u32(s.playing); w.u32(s.index); w.u32(s.on); w.u32(s.paused); w.u32(s.canSeek); w.f64(s.position);
+    w.u32(s.playing); w.u32(s.index); w.u32(s.on); w.u32(s.paused); w.u32(s.canSeek); w.f64(s.position); w.u32(s.started); w.u32(s.reported);
     put(w, s.track);
 }
 inline void get(Reader& r, PlayerState& s) {
@@ -197,7 +199,7 @@ inline void get(Reader& r, PlayerState& s) {
         l.addresses.resize(r.count(16));
         for (auto& [i, t] : l.addresses) { i = r.u32(); get(r, t); }
     }
-    s.playing = r.u32(); s.index = r.u32(); s.on = r.u32() != 0; s.paused = r.u32() != 0; s.canSeek = r.u32() != 0; s.position = r.f64();
+    s.playing = r.u32(); s.index = r.u32(); s.on = r.u32() != 0; s.paused = r.u32() != 0; s.canSeek = r.u32() != 0; s.position = r.f64(); s.started = r.u32(); s.reported = r.u32() != 0;
     get(r, s.track);
 }
 inline void put(Writer& w, const PlayerCommand& c) {
