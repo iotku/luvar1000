@@ -192,6 +192,29 @@ static void unread() {
     CHECK(until([&] { return !c->unread(); }) && c->lists().find(c->active())->items[1].track->length == 5);
 }
 
+// A cue sheet's tracks are not counted besides the file they play from
+static void counts() {
+    CHECK(QDir(g_dir->path()).mkpath("music/disc"));
+    wav("music/disc/disc.wav", 3);
+    wav("music/other.wav", 1);
+    QFile sheet(qt(path("music/disc/disc.cue")));
+    CHECK(sheet.open(QIODevice::WriteOnly) && sheet.write("PERFORMER \"P\"\nTITLE \"D\"\nFILE \"disc.wav\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"A\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"B\"\n    INDEX 01 00:01:00\n") > 0);
+    sheet.close();
+    auto c = open();
+    c->settings().setValue("album_list/view", 1); // by artist
+    MainWindow w(c.get());
+    c->library().addFolder(path("music"));
+    c->rescan();
+    CHECK(until([&] { return !c->scanning(); }) && c->library().tracks()->size() == 4 && library::countFiles(*c->library().tracks()) == 2);
+    auto* root = albums(w)->tree()->topLevelItem(0);
+    CHECK(root->text(0) == "All Music (2)");
+    QStringList names;
+    for (int i = 0; i < root->childCount(); ++i) names.append(root->child(i)->text(0));
+    CHECK(names.contains("P (1)"));
+    root->setSelected(true);
+    CHECK(albums(w)->selectedTracks().size() == 4); // all are still there
+}
+
 // The playback buttons are the last to go when the window gets narrow
 static void toolbar() {
     auto c = open();
@@ -807,6 +830,49 @@ static QString shape(const QJsonObject& o) { // such as horizontal(album_list,pl
     return o["type"].toString() + (inside.isEmpty() ? "" : "(" + inside.join(',') + ")");
 }
 
+// The album list is not filled again for each layout
+static void sameAlbumList() {
+    CHECK(QDir(g_dir->path()).mkpath("kept"));
+    for (auto* n : {"kept/1.wav", "kept/2.wav"}) wav(n, 1);
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    c->library().addFolder(path("kept"));
+    c->rescan();
+    CHECK(until([&] { return !c->scanning(); }));
+    AlbumList* a = albums(w);
+    const auto* top = a->tree()->topLevelItem(0);
+    CHECK(top->text(0) == "All Music (2)");
+    LayoutView* l = w.layout();
+    const QJsonObject list{{"type", "album_list"}}, empty{{"type", "empty"}};
+    const auto with = [](const char* type, QJsonArray children) { return QJsonObject{{"type", type}, {"children", children}}; };
+    const auto shown = [&](const QJsonObject& layout) {
+        l->setLayout(layout);
+        QApplication::processEvents();
+        return a->isVisible() && a->width() > 50 && a->tree()->topLevelItem(0) == top && l->isAncestorOf(a);
+    };
+    for (auto& p : presets()) {
+        const bool has = shape(p.layout).contains("album_list");
+        const bool visible = shown(p.layout);
+        CHECK(l->findChildren<AlbumList*>().size() == 1 && albums(w) == a && (has || !visible));
+        if (has && !shape(p.layout).contains("tabs(album_list") && !p.name.contains("tabs")) CHECK(visible);
+    }
+    CHECK(shown(list) && shown(with("horizontal", {empty, list})) && shown(list)); // also as the only panel
+    CHECK(!shown(with("tabs", {empty, list})) && shown(with("vertical", {list, empty}))); // from a tab behind another
+    l->setLayout(empty);
+    w.hide();
+    w.show(); // the spare one stays out of sight
+    QApplication::processEvents();
+    CHECK(!a->isVisible() && shown(with("tabs", {list, empty})));
+    // With two, one is kept
+    l->setLayout(with("horizontal", {list, list}));
+    CHECK(l->findChildren<AlbumList*>().size() == 2);
+    l->setLayout(empty);
+    until([] { return false; }, 50);
+    CHECK(l->findChildren<AlbumList*>().size() == 1);
+    CHECK(until([&] { return true; }) && l->undo() && l->findChildren<AlbumList*>().size() == 2);
+}
+
 static void layout() {
     QByteArray saved;
     {
@@ -970,6 +1036,8 @@ int main(int argc, char** argv) {
     else if (t == "output_failure") outputFailure();
     else if (t == "folders") folders();
     else if (t == "toolbar") toolbar();
+    else if (t == "counts") counts();
+    else if (t == "same_album_list") sameAlbumList();
     else if (t == "library") media();
     else if (t == "layout") layout();
     else if (t == "panels") panels();
@@ -1174,6 +1242,21 @@ int main(int argc, char** argv) {
         lap("draw");
         c->save();
         lap("save");
+        for (int round = 0; round < 2; ++round)
+            for (auto& preset : presets()) { // as Quick setup does
+                clock.restart();
+                w.layout()->setLayout(preset.layout);
+                const qint64 set = clock.restart();
+                QApplication::processEvents();
+                const qint64 drawn = clock.restart();
+                qint64 hang = 0;
+                QElapsedTimer all;
+                all.start();
+                const auto there = [&] { hang = std::max(hang, clock.restart()); const auto* top = albums(w) ? albums(w)->tree()->topLevelItem(0) : nullptr; return !albums(w) || (top && top->text(0) == QString("All Music (%1)").arg(n)); };
+                CHECK(until(there, 60000));
+                std::printf("layout %s: %lld ms, drawn in %lld ms, album list %lld ms later, hanging for %lld ms\n", qPrintable(preset.name), set, drawn, all.elapsed(), hang);
+                std::fflush(stdout);
+            }
         window.reset();
         c.reset();
         clock.restart();

@@ -178,10 +178,21 @@ bool LayoutView::undo() {
 
 void LayoutView::rebuild() {
     outline(nullptr);
+    // Album lists move to the new layout as they are: filling them takes a while if the library is large
+    if (content_) {
+        auto lists = content_->findChildren<AlbumList*>();
+        if (auto* a = qobject_cast<AlbumList*>(content_)) { lists.append(a); content_ = nullptr; }
+        for (auto* a : lists) { a->hide(); a->setParent(this); }
+        spare_.insert(spare_.begin(), lists.begin(), lists.end()); // before an older one
+    }
     if (content_) { content_->hide(); content_->setParent(nullptr); content_->deleteLater(); std::erase(old_, nullptr); old_.push_back(content_); }
     widgets_.clear();
     content_ = build(root_, {});
     static_cast<QVBoxLayout*>(QWidget::layout())->addWidget(content_);
+    while (spare_.size() > 1) { // perhaps still handling an event
+        spare_.back()->deleteLater();
+        spare_.pop_back();
+    }
     emit rebuilt();
 }
 
@@ -220,7 +231,15 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
         l->addWidget(child(0), 1);
     } else if (type == "playlist") w = new TrackView(c_, true);
     else if (type == "playlist_manager") w = new PlaylistManager(c_);
-    else if (type == "album_list") w = new AlbumList(c_);
+    else if (type == "album_list") {
+        if (spare_.empty()) w = new AlbumList(c_);
+        else {
+            w = spare_.front();
+            spare_.erase(spare_.begin());
+            w->setParent(nullptr);
+            w->setAttribute(Qt::WA_WState_ExplicitShowHide, false); // so that what it is put into shows it
+        }
+    }
     else if (type == "artwork") w = new ArtworkPanel(c_);
     else if (type == "properties") w = new PropertiesPanel(c_);
     else if (auto* v = Visualisation::make(type, c_)) w = v;

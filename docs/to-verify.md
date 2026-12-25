@@ -83,6 +83,8 @@ bypasses the desktop volume.
 
 - [ ] It starts under your desktop (Wayland or X11), and text and icons look right
 - [ ] Preferences > Media Library: add your music folder; the album list fills
+- [ ] With the large library: choosing layouts in Quick setup is quick, and the album list stays filled
+- [ ] The number next to "All Music" is that of your music files, `.cue` files not included
 - [ ] With the library on the NAS: the window opens at once, also right after a reboot, and stays usable
       while a scan runs. Note how long adding the folder and a later start take until the scan ends
 - [ ] A second scan of it reads nothing again: the status bar only says "looking for files"

@@ -72,6 +72,10 @@ private:
 bool onNetwork(const std::string& path);
 bool onNetwork(const std::string& path, const std::string& mounts);
 
+// Numbers the files that tracks play from. Tracks of one file, as from a cue sheet, share its number.
+std::vector<uint32_t> fileNumbers(const std::vector<core::Track>& tracks);
+size_t countFiles(const std::vector<core::Track>& tracks);
+
 bool isReadable(const std::string& path); // whether its contents can be had at all, whatever they are
 
 bool isAudioFile(const std::string& path); // by extension

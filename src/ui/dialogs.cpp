@@ -451,7 +451,7 @@ QWidget* PreferencesDialog::libraryPage() {
     for (auto* b : {add, remove, scan}) row->addWidget(b);
     row->addStretch();
     layout->addLayout(row);
-    auto* note = new QLabel(QString("%1 tracks").arg(c_->library().tracks()->size()));
+    auto* note = new QLabel(QString("%1 files").arg(library::countFiles(*c_->library().tracks())));
     layout->addWidget(note);
     auto* automatic = new QCheckBox("Autoscan library for changes");
     automatic->setObjectName("automatic");
@@ -476,7 +476,7 @@ QWidget* PreferencesDialog::libraryPage() {
         c_->rescan(scope);
     });
     connect(c_, &Controller::scanProgress, note, [this, note](qulonglong done, qulonglong total) {
-        note->setText(done && !total ? QString("Looking for files, %1 so far").arg(done) : total ? QString("Reading %1 of %2 files").arg(done).arg(total) : QString("%1 tracks").arg(c_->library().tracks()->size()));
+        note->setText(done && !total ? QString("Looking for files, %1 so far").arg(done) : total ? QString("Reading %1 of %2 files").arg(done).arg(total) : QString("%1 files").arg(library::countFiles(*c_->library().tracks())));
     });
     apply_.push_back([this, list, automatic] {
         std::vector<std::string> now;

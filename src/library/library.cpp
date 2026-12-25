@@ -2,6 +2,7 @@
 #include "core/text.h"
 #include "database.h"
 
+#include <unordered_map>
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -422,6 +423,18 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
     }
     if (result.added || result.updated || result.removed) read();
     return result;
+}
+
+std::vector<uint32_t> fileNumbers(const std::vector<Track>& tracks) {
+    std::unordered_map<std::string_view, uint32_t> numbers;
+    std::vector<uint32_t> out;
+    out.reserve(tracks.size());
+    for (auto& t : tracks) out.push_back(numbers.emplace(t.path, uint32_t(numbers.size())).first->second);
+    return out;
+}
+size_t countFiles(const std::vector<Track>& tracks) {
+    const auto n = fileNumbers(tracks);
+    return n.empty() ? 0 : size_t(*std::max_element(n.begin(), n.end())) + 1;
 }
 
 void Library::moved(const std::map<std::string, std::string>& paths) {

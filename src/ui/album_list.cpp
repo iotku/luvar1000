@@ -178,7 +178,8 @@ AlbumList::Built AlbumList::build(std::shared_ptr<const std::vector<core::Track>
         }
         node->tracks.push_back(track);
     }
-    return {std::move(library), std::move(top)};
+    auto files = library::fileNumbers(*library);
+    return {std::move(library), std::move(top), std::move(files)};
 }
 
 void AlbumList::show(Built built) {
@@ -195,6 +196,7 @@ void AlbumList::show(Built built) {
     tree_->clear(); // its items point into top_
     library_ = std::move(built.library);
     top_ = std::move(built.top);
+    files_ = std::move(built.files);
     fill(tree_->invisibleRootItem(), top_);
     if (!c_->libraryLoaded()) tree_->topLevelItem(0)->setText(0, "Loading...");
     tree_->topLevelItem(0)->setExpanded(true);
@@ -213,8 +215,11 @@ void AlbumList::fill(QTreeWidgetItem* item, const Node& node) {
     for (auto& child : node.children) {
         std::vector<uint32_t> inside;
         QString label = qt(child.name);
-        if (!child.children.empty()) { collect(child, inside); label += QString(" (%1)").arg(inside.size()); }
-        else if (child.tracks.size() > 1) label += QString(" (%1)").arg(child.tracks.size());
+        collect(child, inside);
+        for (auto& track : inside) track = files_[track]; // counts files, as a cue sheet lists them once more
+        std::sort(inside.begin(), inside.end());
+        const auto count = std::unique(inside.begin(), inside.end()) - inside.begin();
+        if (!child.children.empty() || count > 1) label += QString(" (%1)").arg(count);
         auto* i = new QTreeWidgetItem({label});
         i->setData(0, Qt::UserRole, QVariant::fromValue(static_cast<void*>(const_cast<Node*>(&child))));
         i->setData(0, Qt::UserRole + 1, qt(child.name));
