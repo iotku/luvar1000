@@ -171,6 +171,14 @@ static void mirroring(const WorkerOptions& opt, const std::string& dll) {
     click(50, 80);
     CHECK(wait([&] { return choices.size() == 1; }));
     CHECK(choices[0].names == (std::vector<std::string>{"One", "Two", "Three"}) && choices[0].current == 0 && choices[0].x == 10 && choices[0].page == page);
+    for (size_t i = 2; i <= 60; ++i) { // right after a click elsewhere, which must not get this one too
+        send(I::Choose, 0, 0, 0, -1);
+        click(50, 50);
+        std::this_thread::sleep_for(std::chrono::microseconds(i * 50));
+        click(50, 80);
+        if (!wait([&] { return choices.size() == i; })) std::fprintf(stderr, "lost click %zu\n", i);
+        CHECK(choices.size() == i);
+    }
     send(I::Choose, 0, 0, 0, 2);
     send(I::KeyDown, 0, 0, 0, 0x09); // tab, to the slider
     send(I::KeyUp, 0, 0, 0, 0x09);

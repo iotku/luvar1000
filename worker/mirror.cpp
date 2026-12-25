@@ -193,6 +193,13 @@ class Mirror : public Handler {
         POINT p = {i.x + kAway, i.y + kAway};
         LRESULT part = HTCLIENT;
         HWND to = GetCapture();
+        // A control that was let go of keeps the mouse until it gets to know, which may be after this
+        const uint32_t buttons = i.held & (PageInput::Left | PageInput::Right | PageInput::Middle);
+        const bool fresh = i.kind == PageInput::Move ? !buttons : (i.kind == PageInput::Press || i.kind == PageInput::DoubleClick) && buttons == uint32_t(i.code);
+        if (to && fresh) {
+            MSG m;
+            for (const UINT up : {WM_LBUTTONUP, WM_RBUTTONUP, WM_MBUTTONUP}) if (PeekMessageW(&m, to, up, up, PM_NOREMOVE)) { to = nullptr; break; }
+        }
         if (!to || i.kind == PageInput::Wheel) to = at(window, p, part);
         if (!to) return;
         const WPARAM held = i.held & 0x1F;
