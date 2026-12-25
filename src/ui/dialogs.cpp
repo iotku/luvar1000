@@ -833,9 +833,29 @@ QWidget* PreferencesDialog::playbackPage() {
     form->addRow("Preamp with ReplayGain info", with);
     form->addRow("Preamp without", without);
     form->addRow(clipping);
-    form->addRow(playbackFollows);
-    form->addRow(follow);
-    apply_.push_back([this, mode, with, without, clipping, playbackFollows, follow] {
+    const auto option = [&](const char* name, const QString& text, bool on) {
+        auto* b = new QCheckBox(text);
+        b->setObjectName(name);
+        b->setChecked(on);
+        return b;
+    };
+    auto* resume = option("save_playback_state", "Save playback state when closing " APP_NAME " and resume on next startup", s.value("save_playback_state", false).toBool());
+    auto* stop = option("stop_after_current", "Stop playback after the current track", c_->stopAfter());
+    auto* reset = option("reset_stop_after", "Reset the above when stopping", s.value("reset_stop_after", true).toBool());
+    auto* awake = option("keep_awake", "Prevent screensaver and monitor standby when playing", s.value("keep_awake", false).toBool());
+    connect(c_, &Controller::optionsChanged, stop, [this, stop, last = c_->stopAfter()]() mutable { if (std::exchange(last, c_->stopAfter()) != c_->stopAfter()) stop->setChecked(c_->stopAfter()); }); // as when it has just stopped
+    auto* others = new QGroupBox("Other");
+    auto* column = new QVBoxLayout(others);
+    for (auto* b : {resume, follow, playbackFollows, stop}) column->addWidget(b);
+    auto* below = new QHBoxLayout;
+    below->addSpacing(20);
+    below->addWidget(reset);
+    column->addLayout(below);
+    column->addWidget(awake);
+    form->addRow(others);
+    apply_.push_back([this, mode, with, without, clipping, playbackFollows, follow, resume, stop, reset, awake] {
+        for (auto* b : {resume, reset, awake}) if (c_->settings().value(b->objectName(), b == reset).toBool() != b->isChecked()) c_->setOption(b->objectName(), b->isChecked());
+        if (stop->isChecked() != c_->stopAfter()) c_->setStopAfter(stop->isChecked());
         QSettings& now = c_->settings();
         const QVariantList before{now.value("replaygain/mode", 0).toInt(), now.value("replaygain/preamp", 0).toDouble(), now.value("replaygain/preamp_without", 0).toDouble(), now.value("replaygain/prevent_clipping", true).toBool()};
         const QVariantList after{mode->currentIndex(), with->value(), without->value(), clipping->isChecked()};

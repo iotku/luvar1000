@@ -236,6 +236,10 @@ The queue goes first. Then, with *Playback > Playback follows cursor*, the track
 current one began, also in another playlist. Otherwise the playback order decides. *Cursor follows playback* moves the
 cursor to each track that begins. Both are also in *Preferences > Playback*.
 
+The same page has more: going on at the next start where the player was closed, paused if it was; whether *Stop after
+current* turns itself off once playback stops; and keeping the screen on while something plays. For the last, the player asks
+the desktop, which KDE Plasma and GNOME understand; the console says if yours does not. It ends when playback is paused.
+
 ## Always on top
 
 *View > Always on top* keeps the window above others, also after a restart. Under Wayland only the desktop can do that. KDE

@@ -53,6 +53,7 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     connect(&tell_, &QTimer::timeout, this, &Controller::tellFollowers);
     for (auto changed : {&Controller::listsChanged, &Controller::activeChanged, &Controller::trackChanged, &Controller::songChanged, &Controller::stateChanged}) connect(this, changed, &tell_, qOverload<>(&QTimer::start));
     connect(this, &Controller::positionChanged, this, &Controller::followPlayback);
+    stopAfter_ = settings_->value("stop_after_current", false).toBool();
     dop_ = settings_->value("dop", false).toBool();
     log(QString(APP_NAME " " APP_VERSION ", Qt %1, %2, %3").arg(qVersion(), QGuiApplication::platformName(), QSysInfo::prettyProductName()));
     applyAdvanced();
@@ -75,6 +76,7 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
 }
 
 Controller::~Controller() {
+    keepPlace();
     quit_ = true;
     watcher_.reset();
     player_.reset();
@@ -382,7 +384,7 @@ void Controller::fill() {
     lists_.fill(now);
     const auto newer = [&](TrackRef& t) { const auto i = now.find(t.get()); return i != now.end() && !i->second.empty() && i->second[0] != t && (t = i->second[0], true); };
     newer(choice_.track);
-    if (pending_) newer(pending_->first);
+    if (pending_) newer(pending_->track);
     if (newer(track_)) { hear(); emit trackChanged(); }
     edited();
     fill_.setInterval(std::max(200, int(clock.elapsed()) * 5)); // a long playlist takes a while to show
@@ -414,7 +416,7 @@ void Controller::loadLibrary() {
 
 void Controller::refreshLists() {
     std::vector<TrackRef*> ours{&track_, &choice_.track};
-    if (pending_) ours.push_back(&pending_->first);
+    if (pending_) ours.push_back(&pending_->track);
     for (auto& t : selection_) ours.push_back(&t);
     lists_.refresh(library_.tracks(), int64_t(time(nullptr)), ours);
     giveBackMemory();
@@ -832,7 +834,7 @@ void Controller::startChain() {
         for (size_t i = 0; chain_ && i < where.size(); ++i) chain_->set(i, dsps_[where[i]].preset); // may have changed while it started
         if (player_) player_->setChain(chain_);
         if (chain) componentPool_.start([old = std::move(chain)]() mutable { old.reset(); }); // waits for its worker
-        if (const auto waiting = std::exchange(pending_, {})) start(waiting->first, waiting->second);
+        if (const auto waiting = std::exchange(pending_, {})) start(waiting->track, waiting->position, waiting->paused);
     };
     if (usable.empty()) { if (chain_ || chainStarting_) { log("No DSPs any more"); use(nullptr); } return; }
     chainStarting_ = true; // what is active stays so until the new ones are ready
@@ -922,6 +924,37 @@ void Controller::applyReplayGain() {
     player_->setReplayGain(m);
 }
 
+void Controller::keepPlace() {
+    settings_->remove("resume");
+    if (!settings_->value("save_playback_state", false).toBool()) {
+        if (playing_ && stopAfter_ && settings_->value("reset_stop_after", true).toBool()) settings_->setValue("stop_after_current", false); // this stops it, too
+        return;
+    }
+    const TrackRef track = pending_ ? pending_->track : playing_ ? track_ : nullptr;
+    if (!track) return;
+    const auto at = lists_.playing();
+    if (player_) status_ = player_->status();
+    const QJsonObject o{{"list", QString::number(at.list)}, {"index", double(at.index == SIZE_MAX ? 0 : at.index)}, {"path", QString(QByteArray::fromStdString(track->path.str()).toBase64())}, {"subsong", double(track->subsong)}, {"start", track->start},
+                        {"position", pending_ ? pending_->position : status_.position}, {"paused", pending_ ? pending_->paused : status_.state == State::Paused}};
+    settings_->setValue("resume", QJsonDocument(o).toJson(QJsonDocument::Compact));
+}
+void Controller::resume() {
+    const QJsonObject o = QJsonDocument::fromJson(settings_->value("resume").toByteArray()).object();
+    settings_->remove("resume"); // not again and again, should it be what ends the program
+    if (o.isEmpty() || !settings_->value("save_playback_state", false).toBool()) return;
+    const auto* list = lists_.find(o["list"].toString().toULongLong());
+    if (!list) return;
+    const std::string path = QByteArray::fromBase64(o["path"].toString().toLatin1()).toStdString();
+    const auto same = [&](size_t i) { const auto& t = *list->items[i].track; return t.path == path && t.subsong == uint32_t(o["subsong"].toInt()) && t.start == o["start"].toDouble(); };
+    size_t index = size_t(std::max(0.0, o["index"].toDouble()));
+    if (index >= list->items.size() || !same(index)) for (index = 0; index < list->items.size() && !same(index);) ++index;
+    if (index == list->items.size()) return;
+    const double position = audio::isStream(path) && list->items[index].track->length <= 0 ? 0 : std::max(0.0, o["position"].toDouble());
+    const TrackRef t = lists_.play(list->id, index);
+    if (position > 0) ++started_; // which start() leaves out, as it takes it for the same track with another output
+    start(t, position, o["paused"].toBool());
+}
+
 void Controller::restartOutput() {
     const bool was = playing_;
     const TrackRef track = track_;
@@ -932,17 +965,17 @@ void Controller::restartOutput() {
 
 static audio::Track forPlayer(const Track& t) { return {t.path, t.subsong, t.start, t.end, t.tags}; }
 
-void Controller::start(const TrackRef& track, double position) {
+void Controller::start(const TrackRef& track, double position, bool paused) {
     if (!track) return ended();
     pending_.reset();
     if (chainStarting_ && !chain_ && !player_) { // rather than play a few seconds without them
-        pending_ = {track, position};
+        pending_ = {track, position, paused};
         report("Starting the DSP components...");
         return;
     }
     audio::Player* p = player();
     failureTold_ = false;
-    p->play({forPlayer(*track)}, 0, position, true);
+    p->play({forPlayer(*track)}, 0, position, true, paused);
     log("Playing " + qt(track->path) + (position > 0 ? QString(" from %1 s").arg(position, 0, 'f', 1) : QString()));
     if (position <= 0) ++started_; // otherwise it goes on, with another output
     errors_ = 0;
@@ -968,6 +1001,7 @@ void Controller::chooseNext() {
 
 void Controller::ended() {
     pending_.reset();
+    const bool reset = playing_ && stopAfter_ && settings_->value("reset_stop_after", true).toBool();
     if (playing_) log("Stopped");
     sound_.clear();
     buffering_ = false;
@@ -978,6 +1012,7 @@ void Controller::ended() {
     status_ = {};
     track_ = heard_ = nullptr;
     choice_ = {};
+    if (reset) setStopAfter(false);
     emit trackChanged();
     emit stateChanged();
     emit positionChanged();
@@ -998,7 +1033,7 @@ void Controller::tick() {
     if (failures_ >= 20) { report("Stopped, as nothing could be played"); return ended(); }
     if (status_.state == State::Stopped) {
         // The end, or a track failed before the next was known.
-        if (std::exchange(stopAfter_, false)) { emit optionsChanged(); return ended(); }
+        if (stopAfter_) return ended();
         const auto c = choose(false);
         if (!c.track) return ended();
         lists_.advance(c);
@@ -1006,7 +1041,7 @@ void Controller::tick() {
     }
     const size_t at = status_.waiting ? status_.decoding : status_.track;
     if (at > queued_) {
-        if (std::exchange(stopAfter_, false)) { emit optionsChanged(); return ended(); } // it was asked for too late to prevent this
+        if (stopAfter_) return ended(); // it was asked for too late to prevent this
         queued_ = at;
         ++started_;
         lists_.advance(choice_);
@@ -1101,6 +1136,7 @@ void Controller::setPlaybackFollowsCursor(bool on) {
 }
 void Controller::setStopAfter(bool on) {
     stopAfter_ = on;
+    settings_->setValue("stop_after_current", on);
     chooseNext();
     emit optionsChanged();
 }

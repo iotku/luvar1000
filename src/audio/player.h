@@ -41,7 +41,7 @@ public:
     ~Player();
 
     // more: at the end of the queue, wait for setNext() instead of ending.
-    void play(std::vector<Track> queue, size_t first = 0, double start = 0, bool more = false);
+    void play(std::vector<Track> queue, size_t first = 0, double start = 0, bool more = false, bool paused = false);
     // Replaces what follows the track being decoded; null ends playback there. False if it is too late:
     // the track after the one being heard is being decoded already, or playback is ending.
     bool setNext(const std::optional<Track>& next);

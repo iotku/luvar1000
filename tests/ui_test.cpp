@@ -18,6 +18,7 @@
 #include "ui/places.h"
 #include "ui/playlist_view.h"
 #include "ui/shortcuts.h"
+#include "ui/awake.h"
 #include "ui/equalizer_window.h"
 #include "ui/on_top.h"
 #include "ui/radio_window.h"
@@ -1427,6 +1428,145 @@ static int trayWatcher() {
     std::puts("ready");
     std::fflush(stdout);
     return QApplication::exec();
+}
+
+static void resuming() {
+    {
+        auto c = open();
+        c->addFiles({wav("a.wav", 30), wav("b.wav", 30), wav("c.wav", 30)}, c->active(), 0);
+        CHECK(until([&] { return count(*c) == 3 && !c->unread(); }));
+        c->playItem(c->active(), 1);
+        c->seek(12);
+        CHECK(until([&] { return c->status().position > 12.1; }));
+    }
+    { // Not unless it is wanted
+        auto c = open();
+        c->resume();
+        CHECK(c->state() == State::Stopped);
+        PreferencesDialog p(c.get(), nullptr);
+        p.setAttribute(Qt::WA_DeleteOnClose, false);
+        const auto box = [&](const char* name) { return p.findChild<QCheckBox*>(name); };
+        CHECK(!box("save_playback_state")->isChecked() && !box("stop_after_current")->isChecked() && box("reset_stop_after")->isChecked() && !box("keep_awake")->isChecked());
+        box("save_playback_state")->setChecked(true);
+        p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+        CHECK(c->settings().value("save_playback_state").toBool());
+        c->playItem(c->active(), 1);
+        c->seek(12);
+        CHECK(until([&] { return c->status().position > 12.1; }));
+    }
+    { // The same entry, also if others came before it
+        auto c = open();
+        c->lists().insert(c->active(), 0, {c->lists().find(c->active())->items[2].track});
+        c->resume();
+        CHECK(c->state() == State::Playing && c->lists().playing().index == 2 && c->status().position >= 12 && c->status().position < 14);
+        CHECK(until([&] { return c->status().position > 13; }));
+        c->playOrPause();
+    }
+    { // Paused, it stays so, silently, and can go on. Once is enough
+        auto c = open();
+        c->resume();
+        CHECK(c->state() == State::Paused);
+        const double at = c->status().position;
+        until([] { return false; }, 400);
+        CHECK(at > 12.9 && at < 15 && c->status().position == at && c->state() == State::Paused);
+        CHECK(!c->settings().contains("resume"));
+        c->playOrPause();
+        CHECK(until([&] { return c->status().position > at + 0.2; }));
+        c->stop();
+    }
+    {
+        auto c = open();
+        c->resume();
+        CHECK(c->state() == State::Stopped); // as it was
+        // Stopping after each track, which stays that way if wanted
+        c->setOption("reset_stop_after", false);
+        c->setStopAfter(true);
+        c->playItem(c->active(), 0);
+        c->seek(29.7);
+        CHECK(until([&] { return c->state() == State::Stopped; }) && c->stopAfter());
+    }
+    {
+        auto c = open();
+        CHECK(c->stopAfter());
+        c->setOption("reset_stop_after", true);
+        PreferencesDialog p(c.get(), nullptr);
+        p.setAttribute(Qt::WA_DeleteOnClose, false);
+        CHECK(p.findChild<QCheckBox*>("stop_after_current")->isChecked());
+        c->playItem(c->active(), 0);
+        c->stop(); // by hand, too
+        CHECK(!c->stopAfter() && !c->settings().value("stop_after_current").toBool() && !p.findChild<QCheckBox*>("stop_after_current")->isChecked());
+        c->playItem(c->active(), 0);
+    }
+    auto c = open(); // the entry is gone
+    c->lists().erase(c->active(), {0, 1, 2, 3});
+    c->resume();
+    CHECK(c->state() == State::Stopped);
+}
+
+class Saver : public QObject { // the desktop's, and the portal
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.ScreenSaver")
+public:
+    int on = 0, asked = 0;
+public slots:
+    uint Inhibit(const QString& who, const QString&) { ++on; ++asked; return who == APP_NAME ? 0 : 1; } // 0 is a cookie like others
+    void UnInhibit(uint cookie) { if (!cookie) --on; }
+};
+class Portal : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.portal.Inhibit")
+public:
+    int asked = 0;
+public slots:
+    QDBusObjectPath Inhibit(const QString&, uint flags, const QVariantMap& options) { if (flags == 8 && options.contains("reason")) ++asked; return QDBusObjectPath("/request/1"); }
+};
+class PortalRequest : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.portal.Request")
+public:
+    int closed = 0;
+public slots:
+    void Close() { ++closed; }
+};
+static int awake() {
+    QProcess daemon;
+    const QString address = startBus(daemon);
+    if (address.isEmpty()) return 77;
+    {
+        auto c = open();
+        Awake a(c.get(), nullptr);
+        c->addFiles({wav("a.wav", 30)}, c->active(), 0);
+        CHECK(until([&] { return count(*c) == 1; }));
+        c->setOption("keep_awake", true);
+        c->playItem(c->active(), 0); // nobody is there to ask
+        CHECK(until([&] { return !c->console().filter("no way to keep the screen on").isEmpty(); }));
+        c->stop();
+
+        auto desktop = QDBusConnection::connectToBus(address, "saver");
+        Portal portal;
+        PortalRequest request;
+        CHECK(desktop.registerObject("/org/freedesktop/portal/desktop", &portal, QDBusConnection::ExportAllSlots) && desktop.registerObject("/request/1", &request, QDBusConnection::ExportAllSlots) && desktop.registerService("org.freedesktop.portal.Desktop"));
+        c->setOption("keep_awake", true); // tries again
+        c->playItem(c->active(), 0);
+        CHECK(until([&] { return portal.asked == 1; }));
+        until([] { return false; }, 100);
+        c->playOrPause();
+        CHECK(until([&] { return request.closed == 1; }));
+
+        Saver saver;
+        CHECK(desktop.registerObject("/org/freedesktop/ScreenSaver", &saver, QDBusConnection::ExportAllSlots) && desktop.registerService("org.freedesktop.ScreenSaver"));
+        c->playOrPause();
+        CHECK(until([&] { return saver.on == 1; }));
+        c->setOption("keep_awake", false);
+        CHECK(until([&] { return saver.on == 0; }));
+        c->setOption("keep_awake", true);
+        c->stop(); // before there was an answer
+        until([] { return false; }, 300);
+        CHECK(saver.on == 0 && saver.asked == 2 && portal.asked == 1);
+    }
+    daemon.kill();
+    daemon.waitForFinished();
+    return 0;
 }
 
 class NotificationServer : public QObject {
@@ -3121,6 +3261,8 @@ int main(int argc, char** argv) {
     else if (t == "arrows") arrows();
     else if (t == "radio") radio();
     else if (t == "stations") stations();
+    else if (t == "resuming") resuming();
+    else if (t == "awake") return awake();
     else if (t == "equalizer") equalizerWindow();
     else if (t == "equalizer_picture") { auto c = open(); EqualizerWindow e(c.get()); e.setAttribute(Qt::WA_DeleteOnClose, false); e.show({}); e.findChildren<QSlider*>()[5]->setValue(7); CHECK(e.grab().save(argv[2])); }
     else if (t == "stations_picture") { // of the real list: ui-test stations_picture OUT

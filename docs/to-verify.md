@@ -125,6 +125,9 @@ bypasses the desktop volume.
 - [ ] View > Internet radio: stations are found and play, with their names; "Known stations" has them after a restart,
       and is then the first page. Typing "germ" or "uk" as the country suggests the right one, by mouse and by keyboard
 - [ ] View > Always on top works under Plasma with Wayland, also after hiding the window in the notification area and after a restart
+- [ ] Preferences > Playback, "Save playback state": quit while something plays, start again, and it goes on there. The same
+      when logging out with the player open
+- [ ] "Prevent screensaver and monitor standby": the screen stays on while playing, not while paused. In the Flatpak, too
 - [ ] Playback > Playback follows cursor: a click on another track makes it the next one, once
 - [ ] File operations: a saved preset is in the menu of a track, and opens the window with its settings and the right preview
 - [ ] Tagging > MP3 tag types, in the menu of a track: on a copy of a real album, other programs or devices still show all tags

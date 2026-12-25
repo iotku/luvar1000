@@ -50,14 +50,14 @@ void Player::jump(size_t track, double position) {
     changed_.notify_all();
 }
 
-void Player::play(std::vector<Track> queue, size_t first, double start, bool more) {
+void Player::play(std::vector<Track> queue, size_t first, double start, bool more, bool paused) {
     std::lock_guard lock(mutex_);
     queue_ = std::move(queue);
     more_ = more;
     infos_.clear();
     status_.errors.clear();
     status_.outputError.clear();
-    status_.state = State::Playing;
+    status_.state = paused ? State::Paused : State::Playing;
     jump(first, start);
 }
 bool Player::setNext(const std::optional<Track>& next) {

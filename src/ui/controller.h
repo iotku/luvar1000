@@ -138,6 +138,8 @@ public slots:
     void setVolume(double decibels);
     void setOrder(int order);
     void setStopAfter(bool on);
+    void setOption(const QString& key, bool on) { settings_->setValue(key, on); emit optionsChanged(); }
+    void resume(); // once, at the start: goes on where the program was closed, if that is wanted
     void setPlaybackFollowsCursor(bool on);
     void save();
 
@@ -169,7 +171,8 @@ private:
     void hear(); // brings heard_ up to date
     void showColours(); // to components
     void chooseNext();
-    void start(const core::TrackRef& track, double position = 0);
+    void start(const core::TrackRef& track, double position = 0, bool paused = false);
+    void keepPlace(); // for resume()
     void ended();
     void report(const QString& text);
     audio::Player* player();
@@ -269,7 +272,8 @@ private:
     QTimer tell_;
     struct { bool canSeek = false; double position = 0; std::chrono::steady_clock::time_point at; } told_; // to the followers
     uint32_t started_ = 0; // counts the tracks
-    std::optional<std::pair<core::TrackRef, double>> pending_; // plays once the DSPs are ready
+    struct Pending { core::TrackRef track; double position; bool paused; };
+    std::optional<Pending> pending_; // plays once the DSPs are ready
 
     std::unique_ptr<audio::Player> player_;
     audio::Player::Status status_;
