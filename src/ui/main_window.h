@@ -14,6 +14,8 @@ class QToolButton;
 
 namespace lv::ui {
 
+class PreferencesDialog;
+
 class LayoutView;
 class TrackView;
 
@@ -56,6 +58,7 @@ private:
     QComboBox* order_;
     QLabel* status_;
     QToolButton *decoder_, *output_; // in the status bar
+    QPointer<PreferencesDialog> preferences_; // while it is open
     std::vector<QAction*> orders_, buttons_;
     QAction *stopAfter_, *follow_, *undo_, *redo_, *editLayout_;
     core::TitleFormat titleFormat_, statusFormat_;

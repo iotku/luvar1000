@@ -357,6 +357,16 @@ std::set<HWND> openWindows() {
     return all;
 }
 
+// To the front. Window managers may ignore a window that merely asks for that, but not one that is restored.
+void raiseWindows() {
+    for (HWND w : openWindows()) {
+        if (!(GetWindowLongPtrW(w, GWL_STYLE) & WS_CAPTION) || !IsWindowEnabled(w)) continue; // lists and tips; those that wait for another
+        if (!IsIconic(w)) ShowWindow(w, SW_MINIMIZE); // hiding it instead would lose its place and size
+        ShowWindow(w, SW_RESTORE);
+        SetForegroundWindow(w);
+    }
+}
+
 // Most settings dialogs return when they are closed. Some open a window and return at once.
 void waitForWindows(const std::set<HWND>& before) {
     for (;;) {
@@ -492,6 +502,11 @@ void handleOnMain(const Request& q) {
         send(Msg::InputList, q.id, w.data);
         return;
     }
+    case Msg::RaiseWindow:
+        r.end();
+        raiseWindows();
+        send(Msg::Ok, q.id, {});
+        return;
     case Msg::ListSettings: {
         const auto names = component(r.str()).settings.names();
         w.u32(uint32_t(names.size()));

@@ -87,6 +87,7 @@ bypasses the desktop volume.
 - [ ] It starts under your desktop (Wayland or X11), and text and icons look right
 - [ ] Preferences > Media Library: add your music folder; the album list fills
 - [ ] With the large library: choosing layouts in Quick setup is quick, and the album list stays filled
+- [ ] Removing a large music folder in the preferences empties the album list as soon as you press Apply
 - [ ] The number next to "All Music" is that of your music files, `.cue` files not included
 - [ ] With the library on the NAS: the window opens at once, also right after a reboot, and stays usable
       while a scan runs. Note how long adding the folder and a later start take until the scan ends
@@ -135,6 +136,8 @@ bypasses the desktop volume.
 - [ ] While a file of that decoder plays, click its name at the bottom right: the same window opens.
       Click the output next to it: the output preferences open. With PipeWire, does the buffer size
       agree with `pw-top` (QUANT)?
+- [ ] With a component's window hidden behind another one, or minimized, press its button again: it
+      comes to the front. The same for Preferences and for the windows of DSPs
 - [ ] DSP Manager: add one while music plays. It is heard within a moment; `…` opens its window, and
       changes there are heard while it is open
 - [ ] After `tools/build-worker.sh`: drop-down lists in Graphic Equalizer's window show all their

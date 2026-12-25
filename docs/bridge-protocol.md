@@ -41,6 +41,7 @@ payload gets an `Error` reply and the stream carries on.
 | CloseInput | u32 handle | Ok |
 | ListSettings | string component | SettingsList: u32 n, n × string page name. None if the component has no preferences |
 | OpenSettings | string component, string window title | SettingsClosed: u32 1 if something changed, once the window closes |
+| RaiseWindow | – | Ok. Brings the window of Configure or OpenSettings to the front, if one is open |
 | Quit | – | none; the worker exits |
 
 `chunks` is u32 n, then n × { u32 rate, u32 channels, u32 channelMask, u32 frames,

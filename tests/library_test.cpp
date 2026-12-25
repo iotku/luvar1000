@@ -91,7 +91,18 @@ int main() {
 
     l.removeFolder(drive);
     CHECK_THROWS(l.removeFolder(drive), Error);
-    CHECK(l.scan(fake).removed == 1 && l.tracks()->size() == 2);
+    CHECK(l.tracks()->size() == 2 && t->size() == 3); // at once, before any scan
+    CHECK(Library(db).tracks()->size() == 2);
+    l.addFolder(drive); // added again before that, they come back without being read
+    const int readsSoFar = g_reads;
+    put(drive + "/d.wav", "x");
+    { const auto again = l.scan(fake); CHECK(l.tracks()->size() == 3 && (again.returned || g_reads > readsSoFar)); }
+    l.removeFolder(drive);
+    l.removeFolder(music);
+    CHECK(l.tracks()->empty());
+    l.addFolder(music);
+    r = l.scan(fake);
+    CHECK(r.unchanged == 2 && !r.added && r.returned && r.removed == 1 && l.tracks()->size() == 2);
 
     for (int i = 0; i < 1000; ++i) put(music + "/many/" + std::to_string(i) + ".flac", "M" + std::to_string(i));
     std::atomic<bool> cancel{false};
@@ -232,6 +243,7 @@ int main() {
         CHECK(sqlite3_exec(raw, "CREATE TABLE folders (path BLOB PRIMARY KEY) WITHOUT ROWID;"
                                 "CREATE TABLE tracks (path BLOB, number INTEGER, subsong INTEGER, start REAL, finish REAL, length REAL,"
                                 " size INTEGER, modified INTEGER, added INTEGER, tags BLOB, info BLOB, PRIMARY KEY (path, number)) WITHOUT ROWID;"
+                                "INSERT INTO folders VALUES (CAST('/' AS BLOB));"
                                 "INSERT INTO tracks VALUES (CAST('/a.flac' AS BLOB), 0, 0, 0, 0, 5, 6, 7, 8, x'', x''); PRAGMA user_version = 1", nullptr, nullptr, nullptr) == SQLITE_OK);
         sqlite3_close(raw);
         for (int i = 0; i < 2; ++i) CHECK(Library(old).tracks()->at(0).added == 8);

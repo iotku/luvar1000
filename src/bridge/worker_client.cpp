@@ -376,6 +376,8 @@ Bytes WorkerClient::configure(uint32_t stage) {
     return parsePreset(call(Msg::Configure, w.data, Msg::Preset, kNoTimeout));
 }
 
+void WorkerClient::raiseWindow() { call(Msg::RaiseWindow, {}, Msg::Ok, opt_.callTimeout); }
+
 std::vector<std::string> WorkerClient::listSettings(const std::string& component) {
     Writer w;
     w.str(component);

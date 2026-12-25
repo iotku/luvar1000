@@ -23,7 +23,7 @@ constexpr size_t kGuidSize = 16;
 enum class Msg : uint32_t {
     Hello = 1, ListDsps, SetChain, Process, Reset, GetPreset, SetPreset, Configure, Quit,
     ListInputs = 20, OpenInput, ReadInput, SeekInput, CloseInput,
-    ListSettings = 30, OpenSettings,
+    ListSettings = 30, OpenSettings, RaiseWindow,
     Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed,
     PresetChanged = 200,
 };

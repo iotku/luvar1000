@@ -68,6 +68,8 @@ public:
     void setDsps(std::vector<components::Dsp> dsps);
     void configureDsp(size_t index); // opens its window
     const components::Offer* decoder() const; // the component that decodes what is heard; null for the built-in decoder
+    void showFolders(); // after folders were added or removed: what was in them goes at once
+    bool settingsOpen() const { return settingsOpen_; }
     void openComponentSettings(const QString& name); // the component's; what changes holds from the next track on
     std::vector<components::Dsp> readDsps(const QJsonArray& saved) const;
     static QJsonArray writeDsps(const std::vector<components::Dsp>& dsps);

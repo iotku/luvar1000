@@ -212,6 +212,7 @@ bridge::ProcessResult Chain::process(const std::vector<bridge::Chunk>& in, uint3
 }
 void Chain::reset() { for (auto& p : parts_) p->reset(); }
 bridge::Bytes Chain::configure(size_t dsp) { return where_.at(dsp).first->configure(where_.at(dsp).second); }
+void Chain::raiseWindow() { for (auto* h : hosts_) h->raiseWindow(); }
 void Chain::kill() { for (auto* h : hosts_) h->kill(); }
 std::string Chain::lastError() const {
     for (auto* h : hosts_) if (h->state() != bridge::ChainHost::State::Running) return h->lastError();

@@ -188,9 +188,13 @@ void Library::read() {
     { Statement count(db_, "SELECT count(*) FROM tracks"); if (count.step()) all->reserve(size_t(count.integer(0))); }
     core::Packer packer;
     Statement s(db_, "SELECT path, subsong, start, finish, length, size, modified, added, tags, info, audio, audio_size, audio_modified FROM tracks ORDER BY path, number");
+    const auto roots = folders();
+    bool hidden = false;
     while (s.step()) {
+        const std::string file = s.text(0);
+        if (std::none_of(roots.begin(), roots.end(), [&](auto& f) { return inside(file, f); })) { hidden = true; continue; }
         Track t;
-        t.path = packer.path(s.text(0));
+        t.path = packer.path(file);
         t.subsong = uint32_t(s.integer(1));
         t.start = s.real(2);
         t.end = s.real(3);
@@ -219,6 +223,7 @@ void Library::read() {
     std::lock_guard lock(mutex_);
     tracks_ = std::move(all);
     sheets_ = std::move(sheets);
+    hidden_ = hidden;
 }
 
 void Library::readFolders() {
@@ -254,6 +259,18 @@ void Library::removeFolder(const std::string& path) {
     Statement(db_, "DELETE FROM folders WHERE path = ?").run(normal(path));
     if (!sqlite3_changes(db_)) throw Error(normal(path) + " is not in the library");
     readFolders();
+    // Reading the database again would take too long here
+    const auto roots = folders();
+    const auto before = tracks();
+    auto left = std::make_shared<std::vector<Track>>();
+    left->reserve(before->size());
+    for (auto& t : *before) {
+        const std::string file = (t.sheet.empty() ? t.path : t.sheet).str();
+        if (std::any_of(roots.begin(), roots.end(), [&](auto& f) { return inside(file, f); })) left->push_back(t);
+    }
+    std::lock_guard now(mutex_);
+    hidden_ |= left->size() < before->size();
+    tracks_ = std::move(left);
 }
 
 bool isReadable(const std::string& path) {
@@ -435,7 +452,11 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
         t.commit();
         result.removed += gone.size() - goneFailures;
     }
-    if (result.added || result.updated || result.removed) read();
+    bool hidden;
+    { std::lock_guard quiet(mutex_); hidden = hidden_; }
+    const size_t before = tracks()->size();
+    if (result.added || result.updated || result.removed || hidden) read();
+    result.returned = hidden && tracks()->size() != before;
     return result;
 }
 

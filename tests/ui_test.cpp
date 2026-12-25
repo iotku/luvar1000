@@ -224,8 +224,17 @@ static void counts() {
     // The same when the folder is added itself, whether the library knows it or not
     c->addFiles({qt(path("music"))}, c->active(), 0);
     CHECK(until([&] { return count(*c) == 3 && !c->unread(); }));
-    c->library().removeFolder(path("music"));
-    c->rescan();
+    { // in the preferences, where they are gone from the list as soon as that is applied
+        PreferencesDialog p(c.get(), &w);
+        p.setAttribute(Qt::WA_DeleteOnClose, false);
+        auto* folders = p.findChild<QListWidget*>("folders");
+        folders->item(0)->setSelected(true);
+        for (auto* b : p.findChildren<QPushButton*>()) if (b->text() == "Remove" && b->parentWidget() == folders->parentWidget()) b->click();
+        CHECK(folders->count() == 0);
+        p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+        CHECK(c->library().tracks()->empty() && !albums(w)->tree()->topLevelItem(0)->childCount()); // the scan has not even begun
+        p.reject();
+    }
     CHECK(until([&] { return !c->scanning(); }) && c->library().tracks()->empty());
     c->addFiles({qt(path("music"))}, c->active(), 0);
     CHECK(until([&] { return count(*c) == 6 && !c->unread(); }));
@@ -692,8 +701,20 @@ static void componentPages() {
         QObject::disconnect(examined);
         output->click();
         auto* shown = w.findChildren<PreferencesDialog*>().back();
-        CHECK(shown != &p && shown->findChild<QTreeWidget*>()->currentItem()->text(0) == "Output");
+        const auto page = [&] { return shown->findChild<QTreeWidget*>()->currentItem()->text(0); };
+        CHECK(shown != &p && page() == "Output");
+        // Asked for again, the same window comes back, at the page wanted
+        const auto windows = w.findChildren<PreferencesDialog*>().size();
+        shown->showPage("Display");
+        shown->showMinimized();
+        output->click();
+        CHECK(w.findChildren<PreferencesDialog*>().size() == windows && page() == "Output" && !shown->isMinimized() && shown->isVisible());
         shown->reject();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        CHECK(w.findChildren<PreferencesDialog*>().size() == windows - 1);
+        output->click(); // and a new one once it was closed
+        CHECK(w.findChildren<PreferencesDialog*>().size() == windows);
+        w.findChildren<PreferencesDialog*>().back()->reject();
 
         // Its preferences. The fake worker reports a change, so new workers take over; the music goes on
         auto* settings = p.findChild<QPushButton*>("component_settings");
@@ -705,6 +726,15 @@ static void componentPages() {
         settings->click();
         CHECK(until([&] { return swapped >= 2 && !c->examining(); }) && settings->isEnabled() && c->messages().size() == 1);
         QObject::disconnect(counting);
+        // While its window is open, the button brings it to the front, on which this one closes
+        setenv("LUVAR_FAKE_HOLD", "1", 1);
+        settings->click();
+        QElapsedTimer waited;
+        waited.start();
+        CHECK(until([&] { return waited.elapsed() > 500; }) && c->settingsOpen());
+        settings->click();
+        CHECK(until([&] { return !c->settingsOpen(); }) && c->messages().size() == 1);
+        unsetenv("LUVAR_FAKE_HOLD");
         CHECK(c->state() == State::Playing && c->track()->subsong == 1);
         c->playItem(c->active(), 2);
         CHECK(until([&] { return level(*c) == 0.25 * 32768 && c->track()->subsong == 2; }));

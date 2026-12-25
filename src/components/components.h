@@ -47,6 +47,7 @@ class SettingsWindow {
 public:
     explicit SettingsWindow(const Component& component);
     bool open();                       // until it is closed; whether something changed, which workers started from then on see
+    void raise() { worker_.raiseWindow(); } // to the front, while it is open
     void kill() { worker_.kill(); }    // open() then throws
 private:
     const Component component_;
@@ -70,6 +71,7 @@ public:
     bridge::ProcessResult process(const std::vector<bridge::Chunk>& in, uint32_t flags = 0) override;
     void reset() override;
     bridge::Bytes configure(size_t dsp); // opens its window and waits until it is closed; not if strict
+    void raiseWindow();                  // to the front, if one is open
     void kill();                         // ends the workers at once, and so configure()
     std::string lastError() const;       // of the workers
 

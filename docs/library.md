@@ -20,6 +20,7 @@ Whatever refers to a track refers to its whole snapshot, so after a scan everyth
 - Hidden files and folders are skipped. Links are followed, each folder once.
 - If a library folder is missing, empty or partly unreadable, none of its tracks are removed. It is
   probably a drive that is not connected.
+- The tracks of a folder that is removed are hidden at once. The next scan deletes them from the database.
 - A file with a cue sheet in its tags gives one entry per track.
 - A file that cannot be read is reported once, and tried again when it changes. A `.cue` file is also
   tried again when something was added to its folder. Files that need a component get another try each

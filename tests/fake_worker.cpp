@@ -25,7 +25,7 @@ int main(int argc, char** argv) {
     if (mode == "hang-start") for (;;) pause();
 
     Bytes preset(20, 7);
-    uint32_t configureId = 0;
+    uint32_t configureId = 0, heldId = 0;
     int processed = 0, readsLeft = 0;
     Header h;
     while (fread(&h, sizeof h, 1, stdin) == 1) {
@@ -94,7 +94,16 @@ int main(int argc, char** argv) {
                 send(Msg::InputList, h.id, w.data);
                 break;
             case Msg::ListSettings: w.u32(1); w.str("Fake page"); send(Msg::SettingsList, h.id, w.data); break;
-            case Msg::OpenSettings: r.str(); w.u32(r.str() == "foo_fake settings"); send(Msg::SettingsClosed, h.id, w.data); break;
+            case Msg::OpenSettings:
+                r.str();
+                w.u32(r.str() == "foo_fake settings");
+                if (std::getenv("LUVAR_FAKE_HOLD")) { heldId = h.id; break; } // until it is raised
+                send(Msg::SettingsClosed, h.id, w.data);
+                break;
+            case Msg::RaiseWindow:
+                send(Msg::Ok, h.id, {});
+                if (heldId) { w.u32(0); send(Msg::SettingsClosed, heldId, w.data); heldId = 0; }
+                break;
             case Msg::OpenInput: {
                 r.str();
                 std::string file = r.str();

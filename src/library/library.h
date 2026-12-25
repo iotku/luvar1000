@@ -19,7 +19,7 @@ struct Error : std::runtime_error { using std::runtime_error::runtime_error; };
 using Reader = std::function<std::vector<core::Track>(const std::string& path)>;
 std::vector<core::Track> readTracks(const std::string& path); // tags and length, through FFmpeg
 
-struct ScanResult { size_t added = 0, updated = 0, removed = 0, unchanged = 0, failedBefore = 0; std::vector<std::string> errors; };
+struct ScanResult { size_t added = 0, updated = 0, removed = 0, unchanged = 0, failedBefore = 0; bool returned = false; /* tracks that removeFolder() hid, as their folder was added again */ std::vector<std::string> errors; };
 
 struct ScanOptions {
     bool all = true;                         // every folder; otherwise these folders and files of the library
@@ -44,7 +44,7 @@ public:
 
     std::vector<std::string> folders() const;
     void addFolder(const std::string& path);
-    void removeFolder(const std::string& path); // its tracks go at the next scan
+    void removeFolder(const std::string& path); // tracks() lacks its tracks at once; the database, from the next scan on
 
     void load(); // reads the database, which takes a while if there is much in it
 
@@ -70,6 +70,7 @@ private:
     std::mutex scanning_;      // one scan at a time
     std::vector<std::string> folders_;
     std::shared_ptr<const std::vector<core::Track>> tracks_ = std::make_shared<const std::vector<core::Track>>();
+    bool hidden_ = false; // the database has tracks that are in no folder
     std::shared_ptr<const Sheets> sheets_ = std::make_shared<const Sheets>();
 };
 

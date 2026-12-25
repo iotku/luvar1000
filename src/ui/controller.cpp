@@ -297,6 +297,11 @@ std::string Controller::readers(const std::string& path) const {
     return run_ + decoderNames_; // a component may fail for reasons that pass
 }
 
+void Controller::showFolders() {
+    refreshLists();
+    emit libraryChanged();
+    edited();
+}
 void Controller::rescan(const Scope& scope) {
     if (loaded_ && !scanning_) return scan(scope);
     join(nextScan_, scope);
@@ -367,7 +372,7 @@ void Controller::scan(const Scope& scope) {
             for (size_t i = 0; i < std::min(kShown, r.errors.size()); ++i) report("Skipped " + qt(r.errors[i]));
             if (r.errors.size() > kShown) report(QString("Skipped %1 more files").arg(r.errors.size() - kShown));
             emit scanProgress(0, 0);
-            if (r.added || r.updated || r.removed) {
+            if (r.added || r.updated || r.removed || r.returned) {
                 refreshLists();
                 emit libraryChanged();
                 edited();
@@ -592,7 +597,10 @@ void Controller::startChain() {
 void Controller::configureDsp(size_t index) {
     const auto at = std::find(inChain_.begin(), inChain_.end(), index);
     if (chainStarting_ || !chain_ || at == inChain_.end()) return report("The DSPs are not ready yet");
-    if (configuring_) return report("Another DSP's window is open");
+    if (configuring_) { // it may be hidden behind others
+        componentPool_.start([chain = chain_] { try { chain->raiseWindow(); } catch (const std::exception&) {} }); // gone just now
+        return;
+    }
     configuring_ = true;
     componentPool_.start([this, chain = chain_, index, n = size_t(at - inChain_.begin())]() mutable {
         std::optional<bridge::Bytes> preset;
@@ -620,7 +628,10 @@ const components::Offer* Controller::decoder() const {
 void Controller::openComponentSettings(const QString& name) {
     const auto offer = std::find_if(offers_.begin(), offers_.end(), [&](auto& o) { return o.component.name == std8(name); });
     if (offer == offers_.end() || offer->settings.empty()) return report(name + " has no settings");
-    if (settingsOpen_) return report("Another component's settings are open");
+    if (settingsOpen_) { // one at a time, and it may be hidden behind others
+        if (const auto window = settingsWindow_.lock()) componentPool_.start([window] { try { window->raise(); } catch (const std::exception&) {} }); // gone just now
+        return; // otherwise it is about to appear
+    }
     settingsOpen_ = true;
     componentPool_.start([this, component = offer->component] {
         bool changed = false;

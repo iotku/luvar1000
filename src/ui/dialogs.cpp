@@ -478,6 +478,7 @@ QWidget* PreferencesDialog::libraryPage() {
     connect(c_, &Controller::scanProgress, note, [this, note](qulonglong done, qulonglong total) {
         note->setText(done && !total ? QString("Looking for files, %1 so far").arg(done) : total ? QString("Reading %1 of %2 files").arg(done).arg(total) : QString("%1 files").arg(library::countFiles(*c_->library().tracks())));
     });
+    connect(c_, &Controller::libraryChanged, note, [this, note] { note->setText(QString("%1 files").arg(library::countFiles(*c_->library().tracks()))); });
     apply_.push_back([this, list, automatic] {
         std::vector<std::string> now;
         for (int i = 0; i < list->count(); ++i) now.push_back(std8(list->item(i)->text()));
@@ -494,6 +495,7 @@ QWidget* PreferencesDialog::libraryPage() {
         if (changed) { // as the library has them
             list->clear();
             for (auto& f : c_->library().folders()) list->addItem(qt(f));
+            c_->showFolders();
         }
         if (wasAutomatic != c_->automatic()) { c_->watchFolders(); if (c_->automatic()) return c_->rescan(); }
         if (changed) { c_->watchFolders(); c_->rescan({false, fresh, {}}); }

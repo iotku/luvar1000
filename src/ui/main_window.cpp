@@ -458,7 +458,16 @@ void MainWindow::showOutputFailure(const QString& why) {
 }
 
 void MainWindow::showPreferences(const QString& page) {
+    if (preferences_) { // one is enough: two could undo each other's changes
+        if (!page.isEmpty()) preferences_->showPage(page);
+        preferences_->setWindowState(preferences_->windowState() & ~Qt::WindowMinimized);
+        preferences_->show();
+        preferences_->raise();
+        preferences_->activateWindow();
+        return;
+    }
     auto* d = new PreferencesDialog(c_, this);
+    preferences_ = d;
     if (!page.isEmpty()) d->showPage(page);
     connect(d, &PreferencesDialog::displayChanged, this, [this] {
         emit c_->styleChanged();
