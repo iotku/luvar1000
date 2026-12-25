@@ -5,7 +5,7 @@ set(APP_NAME "luvar1000" CACHE STRING "Product name shown to users")
 set(APP_DEVELOPER "io.github.iotku")
 set(APP_ID "${APP_DEVELOPER}.${APP_NAME}") # names the menu entry, icon and Flatpak
 
-project(player VERSION 0.0.2 LANGUAGES CXX)
+project(player VERSION 0.0.3 LANGUAGES CXX)
 get_property(multi GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
 if(NOT multi AND NOT CMAKE_BUILD_TYPE) # otherwise nothing would be optimised
   set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Debug, Release, RelWithDebInfo or MinSizeRel" FORCE)

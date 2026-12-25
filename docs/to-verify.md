@@ -133,6 +133,7 @@ bypasses the desktop volume.
 
 ## Internet radio
 
+- [x] Network streams work well in general (2026-12-24)
 - [ ] File > Add location... with a station you like, and with its .pls or .m3u address. The song shows
       in the playlist and the window title, and changes about when you hear it change
 - [ ] Unplug the network for some seconds while it plays: it goes on by itself
