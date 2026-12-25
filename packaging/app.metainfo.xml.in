@@ -14,5 +14,8 @@
   <url type="homepage">https://github.com/iotku/luvar1000</url>
   <provides><binary>@APP_NAME@</binary></provides>
   <content_rating type="oars-1.1"/>
-  <releases><release version="@PROJECT_VERSION@" date="2026-12-24"/></releases>
+  <releases>
+    <release version="@PROJECT_VERSION@" date="2026-12-25"/>
+    <release version="0.0.1" date="2026-12-24"/>
+  </releases>
 </component>
