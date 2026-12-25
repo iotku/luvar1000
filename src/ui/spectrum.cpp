@@ -1,5 +1,6 @@
 #include "spectrum.h"
 
+#include <QEvent>
 #include <QPainter>
 
 #include <algorithm>
@@ -146,6 +147,101 @@ void Spectrum::paintEvent(QPaintEvent*) {
         }
     }
     if (!small_) p.drawText(QPointF(last, height() - 3 * unit()), end); // where the last bar ends
+}
+
+// Spectrogram
+
+Spectrogram::Spectrogram(Controller* controller, QWidget* parent) : Visualisation("spectrogram", controller, parent) { setMinimumSize(60, 40); }
+
+QRect Spectrogram::area() const { return rect().adjusted(0, 0, -int(std::ceil(QFontMetricsF(small()).horizontalAdvance("500") + 7 * unit())), 0); }
+
+QImage Spectrogram::picture() const {
+    if (ring_.isNull()) return {};
+    QImage out(ring_.size(), ring_.format());
+    QPainter p(&out);
+    p.drawImage(-next_, 0, ring_);
+    p.drawImage(ring_.width() - next_, 0, ring_);
+    return out;
+}
+
+void Spectrogram::fit() {
+    if (colours_.empty()) {
+        const QColor stops[] = {palette().color(QPalette::Base), palette().color(QPalette::Highlight), palette().color(QPalette::Text)};
+        for (int i = 0; i < 256; ++i) {
+            const double at = std::pow(i / 255.0, 1.5) * 2, part = at - std::min(1, int(at));
+            const QColor &a = stops[std::min(1, int(at))], &b = stops[std::min(1, int(at)) + 1];
+            const auto mix = [&](int x, int y) { return int(std::lround(x + (y - x) * part)); };
+            colours_.push_back(qRgb(mix(a.red(), b.red()), mix(a.green(), b.green()), mix(a.blue(), b.blue())));
+        }
+        ring_ = {};
+    }
+    const double scale = devicePixelRatioF();
+    const QSize size = QSize(int(std::ceil(area().width() * scale)), int(std::ceil(area().height() * scale))).expandedTo({1, 1});
+    if (ring_.size() == size) return;
+    const QImage before = picture();
+    ring_ = QImage(size, QImage::Format_RGB32);
+    ring_.fill(colours_[0]);
+    if (!before.isNull()) QPainter(&ring_).drawImage(QRect(size.width() - before.width(), 0, before.width(), size.height()), before);
+    next_ = 0;
+    last_.clear();
+}
+
+bool Spectrogram::step() {
+    fit();
+    if (!playing()) { clock_.invalidate(); return false; }
+    // By the clock, so that it moves as fast however often it is drawn
+    const double passed = clock_.isValid() ? std::min(0.25, double(clock_.nsecsElapsed()) / 1e9) : 0;
+    clock_.start();
+    due_ += passed * kSpeed * unit() * devicePixelRatioF();
+    const int columns = std::min(int(due_), ring_.width()), rows = ring_.height();
+    due_ -= int(due_);
+    if (!columns) return true;
+    uint32_t rate = 0;
+    const auto samples = c_->heard(kSpectrumFrames, rate);
+    const auto now = spectrum(samples, rate, rows);
+    if (last_.size() != now.size()) last_ = now;
+    for (int y = 0; y < rows; ++y) {
+        auto* line = reinterpret_cast<QRgb*>(ring_.scanLine(y));
+        const size_t band = size_t(rows - 1 - y);
+        const double from = std::clamp(last_[band], kQuiet, 0.0), to = std::clamp(now[band], kQuiet, 0.0);
+        for (int i = 1; i <= columns; ++i) // evenly from the last picture to this one
+            line[(next_ + i - 1) % ring_.width()] = colours_[size_t((from + (to - from) * i / columns - kQuiet) / -kQuiet * 255)];
+    }
+    next_ = (next_ + columns) % ring_.width();
+    last_ = now;
+    return true;
+}
+
+void Spectrogram::changeEvent(QEvent* e) {
+    if (e->type() == QEvent::PaletteChange) { colours_.clear(); update(); }
+    Visualisation::changeEvent(e);
+}
+
+void Spectrogram::paintEvent(QPaintEvent*) {
+    QElapsedTimer clock;
+    clock.start();
+    fit();
+    QPainter p(this);
+    p.fillRect(rect(), palette().color(QPalette::Base));
+    p.save();
+    p.scale(1 / devicePixelRatioF(), 1 / devicePixelRatioF());
+    p.drawImage(0, 0, ring_, next_, 0, ring_.width() - next_, ring_.height());
+    if (next_) p.drawImage(ring_.width() - next_, 0, ring_, 0, 0, next_, ring_.height());
+    p.restore();
+    const QRect a = area();
+    const QColor text = palette().color(QPalette::Text);
+    p.setFont(small());
+    p.setPen(text);
+    const double tall = p.fontMetrics().height();
+    double above = height() + tall;
+    for (const int f : {50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000}) {
+        const double y = a.bottom() + 1 - std::log(f / kLowest) / std::log(kHighest / kLowest) * a.height(), top = std::clamp(y - tall / 2, 0.0, std::max(0.0, height() - tall));
+        if (top + tall > above) continue; // no room
+        above = top;
+        p.fillRect(QRectF(a.right() + 1, std::clamp(y - unit() / 2, 0.0, height() - unit()), 3 * unit(), unit()), text);
+        p.drawText(QRectF(a.right() + 1, top, width() - a.right() - 1 - unit(), tall), Qt::AlignRight | Qt::AlignVCenter, f < 1000 ? QString::number(f) : QString("%1K").arg(f / 1000));
+    }
+    pace(double(clock.nsecsElapsed()) / 1e6);
 }
 
 } // namespace lv::ui

@@ -41,6 +41,7 @@ constexpr Type kTypes[] = {
     {"artwork", "Artwork", Type::Panel},
     {"properties", "Selection properties", Type::Panel},
     {"spectrum", "Spectrum", Type::Panel},
+    {"spectrogram", "Spectrogram", Type::Panel},
     {"oscilloscope", "Oscilloscope", Type::Panel},
     {"vu_meter", "VU meter", Type::Panel},
     {"empty", "Empty", Type::Panel}};

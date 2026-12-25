@@ -124,6 +124,7 @@ meanwhile; splitters and tabs do. *Undo layout change* takes back any of it.
 | Artwork | Embedded pictures, else front, cover, folder or album (.jpg, .png, .gif, .bmp) next to the file; *Preferences > Advanced* changes names and order. For tracks of a music server, what its component provides. |
 | Selection properties | Tags and details. This and artwork prefer the selection, or the playing track if so set; right-click them. |
 | Spectrum | What is being heard, 50 Hz to 20 kHz, 0 to -60 dB, with falling peaks. |
+| Spectrogram | The same notes over time, low ones at the bottom, the brighter the louder (down to -90 dB). It moves to the left, and stands still while nothing plays. |
 | Oscilloscope | The waveform, 25 ms of it, one line per channel. |
 | VU meter | Loudness of each channel over 300 ms, and the highest sample as a line that falls slowly. A full-scale sine is 0 dB in both. |
 

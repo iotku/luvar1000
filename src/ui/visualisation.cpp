@@ -14,11 +14,12 @@
 namespace lv::ui {
 
 const std::vector<Visualisation::Kind>& Visualisation::kinds() {
-    static const std::vector<Kind> all{{"spectrum", "Spectrum"}, {"oscilloscope", "Oscilloscope"}, {"vu_meter", "VU meter"}};
+    static const std::vector<Kind> all{{"spectrum", "Spectrum"}, {"spectrogram", "Spectrogram"}, {"oscilloscope", "Oscilloscope"}, {"vu_meter", "VU meter"}};
     return all;
 }
 Visualisation* Visualisation::make(const QString& id, Controller* controller, QWidget* parent) {
     if (id == "spectrum") return new Spectrum(controller, false, parent);
+    if (id == "spectrogram") return new Spectrogram(controller, parent);
     if (id == "oscilloscope") return new Oscilloscope(controller, parent);
     if (id == "vu_meter") return new VuMeter(controller, parent);
     return nullptr;

@@ -1520,6 +1520,54 @@ static void visualisation() {
         CHECK(all > 0 && off < most * all);
     }
 
+    { // The spectrogram: a tone is a line at its height, which moves at an even speed and stays when paused
+        const auto file = path("tone1k.wav");
+        std::vector<int16_t> pcm(44100 * 30);
+        for (size_t i = 0; i < pcm.size(); ++i) pcm[i] = int16_t(16000 * std::sin(2 * M_PI * 1000 * double(i) / 44100));
+        QFile f(qt(file));
+        CHECK(f.open(QIODevice::WriteOnly));
+        const uint32_t bytes = uint32_t(pcm.size() * 2), head[] = {0x46464952, bytes + 36, 0x45564157, 0x20746d66, 16, 0x00010001, 44100, 88200, 0x00100002, 0x61746164, bytes};
+        f.write(reinterpret_cast<const char*>(head), sizeof head);
+        f.write(reinterpret_cast<const char*>(pcm.data()), bytes);
+        f.close();
+        auto other = open();
+        other->addFiles({qt(file)}, other->active(), 0);
+        CHECK(until([&] { return count(*other) == 1; }));
+        Spectrogram v(other.get());
+        v.resize(400, 300);
+        v.show();
+        until([] { return false; }, 100);
+        const QRgb quiet = v.palette().color(QPalette::Base).rgb();
+        const auto columns = [&] { const QImage p = v.picture(); int n = 0; for (int x = 0; x < p.width(); ++x) { bool any = false; for (int y = 0; y < p.height(); ++y) any |= p.pixel(x, y) != quiet; n += any; } return n; };
+        CHECK(v.picture().width() == v.area().width() && columns() == 0);
+        other->playItem(other->active(), 0);
+        CHECK(until([&] { return columns() > 20; }));
+        QElapsedTimer t;
+        t.start();
+        const int before = columns();
+        until([] { return false; }, 2000);
+        const double speed = (columns() - before) / (double(t.elapsed()) / 1000);
+        CHECK(std::fabs(speed - Spectrogram::kSpeed) < 8);
+        const QImage p = v.picture();
+        const int at = int(std::lround(p.height() * (1 - std::log(1000 / kLowest) / std::log(kHighest / kLowest))));
+        for (const int x : {p.width() - 1, p.width() - 30}) CHECK(p.pixel(x, at) != quiet && p.pixel(x, at + 40) == quiet && p.pixel(x, at - 40) == quiet);
+        CHECK(p.pixel(0, at) == quiet); // not there yet
+        other->playOrPause();
+        until([] { return false; }, 150);
+        const QImage still = v.picture();
+        until([] { return false; }, 200);
+        CHECK(v.picture() == still);
+        v.resize(300, 200); // keeps what fits
+        until([] { return false; }, 50);
+        CHECK(v.picture().size() == v.area().size() && columns() > 100);
+        QPalette dark = v.palette();
+        dark.setColor(QPalette::Base, Qt::black);
+        v.setPalette(dark);
+        v.grab();
+        CHECK(v.picture().pixel(0, 0) == QColor(Qt::black).rgb());
+        other->stop();
+    }
+
     // Each kind works as a panel, and fills the screen from a double-click to the next, or to Escape
     c->addFiles({wav("long.wav", 60)}, c->active(), 0);
     CHECK(until([&] { return count(*c) == 1; }));
@@ -2816,11 +2864,26 @@ int main(int argc, char** argv) {
             until([] { return false; }, 1200);
             v->resize(1920, 1080);
             CHECK(v->grab().save(QString(argv[2]) + "/full-" + kind.id + ".png"));
+            v->resize(3840, 2160);
+            QImage onto(v->size(), QImage::Format_RGB32);
+            v->render(&onto);
+            QElapsedTimer t;
+            t.start();
+            for (int i = 0; i < 20; ++i) v->render(&onto);
+            std::printf("%s: %.1f ms a picture at 3840 x 2160\n", kind.id, double(t.nsecsElapsed()) / 2e7);
             v->close();
         }
-        w.layout()->setLayout(QJsonObject{{"type", "horizontal"}, {"children", QJsonArray{QJsonObject{{"type", "oscilloscope"}}, QJsonObject{{"type", "vu_meter"}}, QJsonObject{{"type", "vertical"}, {"children", QJsonArray{QJsonObject{{"type", "vu_meter"}}, QJsonObject{{"type", "spectrum"}}}}}}}, {"sizes", QJsonArray{500, 150, 500}}});
-        until([] { return false; }, 1200);
+        w.layout()->setLayout(QJsonObject{{"type", "horizontal"}, {"children", QJsonArray{QJsonObject{{"type", "oscilloscope"}}, QJsonObject{{"type", "vu_meter"}}, QJsonObject{{"type", "vertical"}, {"children", QJsonArray{QJsonObject{{"type", "vu_meter"}}, QJsonObject{{"type", "spectrum"}}, QJsonObject{{"type", "spectrogram"}}}}}}}, {"sizes", QJsonArray{500, 150, 500}}});
+        until([] { return false; }, 6000);
         CHECK(w.grab().save(QString(argv[2]) + "/panels.png"));
+        {
+            uint32_t rate = 0;
+            const auto samples = c->heard(kSpectrumFrames, rate);
+            QElapsedTimer t;
+            t.start();
+            for (int i = 0; i < 100; ++i) spectrum(samples, rate, 2160);
+            std::printf("spectrum of 2160 bands: %.2f ms\n", double(t.nsecsElapsed()) / 1e8);
+        }
         applyLook({"", {}, {}});
         QuickSetup q(c.get(), w.layout(), &w);
         q.setAttribute(Qt::WA_DeleteOnClose, false);

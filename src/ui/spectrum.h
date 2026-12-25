@@ -1,6 +1,8 @@
-// What is being heard, as bars from low to high notes.
+// What is being heard, from low to high notes: as bars, and over time.
 #pragma once
 #include "visualisation.h"
+
+#include <QElapsedTimer>
 
 namespace lv::ui {
 
@@ -28,6 +30,33 @@ private:
     int bars() const;
     const bool small_;
     std::vector<double> levels_, peaks_;
+};
+
+// Notes from bottom to top, the brighter the louder, moving to the left. It stands still while nothing plays.
+class Spectrogram : public Visualisation {
+    Q_OBJECT
+
+public:
+    static constexpr double kQuiet = -90; // decibels; this and less is the background
+    static constexpr int kSpeed = 50;     // pixels a second, more on a full screen
+
+    explicit Spectrogram(Controller* controller, QWidget* parent = nullptr);
+    QRect area() const;     // of the picture
+    QImage picture() const; // the newest at its right, in pixels of the screen
+
+protected:
+    bool step() override;
+    void paintEvent(QPaintEvent* e) override;
+    void changeEvent(QEvent* e) override;
+
+private:
+    void fit(); // the picture to the size and colours of now
+    QImage ring_;  // each new column replaces the oldest
+    int next_ = 0; // that one
+    std::vector<QRgb> colours_; // from quiet to loud
+    std::vector<double> last_;  // the levels of the newest column
+    QElapsedTimer clock_;
+    double due_ = 0; // columns, of which the whole ones are drawn
 };
 
 } // namespace lv::ui

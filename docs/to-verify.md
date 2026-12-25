@@ -105,6 +105,7 @@ bypasses the desktop volume.
 - [ ] While a song from Navidrome plays, change something in a DSP's window: it is heard within a second. Adding, removing
       and reordering DSPs does not interrupt the music
 - [ ] The oscilloscope moves smoothly on the whole screen
+- [ ] The spectrogram (View > Visualisations, or as a panel) moves smoothly, also on the whole screen, and its colours suit your theme
 - [ ] Seeking and pausing while playing
 - [ ] File > Open... replaces the playlist and plays at once, also while something plays; Edit > Undo brings the old
       one back. Add files... and Add folder... only add
