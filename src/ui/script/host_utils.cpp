@@ -200,7 +200,7 @@ void Host::addUtilities(Members m) {
         if (a.whole(1, 0) != 0) return Value(nullptr);
         try {
             auto inside = library::readPictures(file);
-            std::stable_sort(inside.begin(), inside.end(), [](auto& x, auto& y) { return x.front > y.front; });
+            std::stable_sort(inside.begin(), inside.end(), [](auto& x, auto& y) { return x.front() > y.front(); });
             for (auto& p : inside) if (const QImage i = QImage::fromData(QByteArray::fromStdString(p.bytes)); !i.isNull()) return Value(std::make_shared<Bitmap>(i, pictures_));
         } catch (const Error&) { throw; } catch (const std::exception&) {} // no tags to read
         return Value(nullptr);

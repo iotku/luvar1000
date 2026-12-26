@@ -139,6 +139,8 @@ private:
     QPushButton* run_;
     bool touched_ = false;
 };
+// In all these files, with a way back. change says which
+ProgressDialog* changePictures(Controller* c, const Tracks& tracks, const library::PictureChange& change, QWidget* parent);
 void addTaggingActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent);
 
 class FileOperationsDialog : public QDialog {

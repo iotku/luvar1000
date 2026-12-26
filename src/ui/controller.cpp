@@ -624,9 +624,6 @@ std::vector<Track> Controller::changeNow(const Track& t, const std::function<voi
     }
     return fresh;
 }
-std::vector<Track> Controller::writeTagsNow(const Track& t, const TagChanges& changes) const {
-    return changeNow(t, [&](const std::string& path) { library::writeTags(path, changes); });
-}
 void Controller::tagsWritten(const std::vector<Track>& fresh) {
     if (fresh.empty()) return;
     std::set<std::string> files;
@@ -640,22 +637,28 @@ void Controller::writeTags(const std::vector<Track>& tracks, const TagChanges& c
     for (auto& t : tracks) work.push_back({t, changes});
     writeEach(std::move(work));
 }
-void Controller::writeEach(std::vector<std::pair<Track, TagChanges>> work) {
-    later([this, work = std::move(work), step = history_.begin("Edit tags")]() mutable {
+void Controller::writeEach(std::vector<std::pair<Track, TagChanges>> work, std::vector<library::PictureChange> pictures) {
+    const bool tags = std::any_of(work.begin(), work.end(), [](auto& w) { return !w.second.empty(); });
+    later([this, work = std::move(work), pictures = std::move(pictures), step = history_.begin(tags ? "Edit tags" : "Change pictures")]() mutable {
         std::vector<Track> fresh;
         QStringList problems;
         std::set<std::string> done;
         for (auto& [track, changes] : work) {
             const Track& t = track;
             if (!done.insert(t.path).second) continue;
-            try { step->change(t, [&] { for (auto& again : writeTagsNow(t, changes)) fresh.push_back(std::move(again)); }); }
+            const auto write = [&](const std::string& path) {
+                if (!pictures.empty()) library::writePictures(path, library::changed(library::readPictures(path), pictures)); // first, as not every kind of file has room for them
+                if (!changes.empty()) library::writeTags(path, changes);
+            };
+            try { step->change(t, [&] { for (auto& again : changeNow(t, write)) fresh.push_back(std::move(again)); }, !pictures.empty()); }
             catch (const std::exception& e) { problems.append(qt(e.what())); }
         }
         if (!step->problem().empty()) problems.append(qt(step->problem()));
         step.reset();
-        QMetaObject::invokeMethod(this, [this, fresh, problems] {
+        QMetaObject::invokeMethod(this, [this, fresh, problems, shown = !pictures.empty()] {
             for (auto& p : problems) report(p);
             tagsWritten(fresh);
+            if (shown) emit artworkChanged();
         });
     });
 }

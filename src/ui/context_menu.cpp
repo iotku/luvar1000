@@ -23,7 +23,7 @@ const std::vector<ContextItem>& contextItems() {
         {"clear_queue", "Clear playback queue"},
         {"play", "Play"},
         {"folder", "Open containing folder"},
-        {"tagging", "Tagging", true, {"MP3 tag types..."}},
+        {"tagging", "Tagging", true, {"Attach picture", "Remove pictures...", "MP3 tag types..."}},
         {"files", "File Operations", true, {"Copy to...", "Move to...", "Rename to..."}},
         {"convert", "Convert", true, {"Quick convert", "Choose format and folder..."}},
         {"replaygain", "ReplayGain", true, {"Scan per-file track gain", "Scan selection as a single album", "Scan selection as albums (by tags)", "Remove ReplayGain information from files"}},

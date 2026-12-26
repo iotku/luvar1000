@@ -62,7 +62,7 @@ QImage findArtwork(const core::Track& track, const components::Decoders* compone
     if (files->first) if (const QImage i = beside(track, *files); !i.isNull()) return i;
     try {
         auto inside = library::readPictures(track.path);
-        std::stable_sort(inside.begin(), inside.end(), [](auto& a, auto& b) { return a.front > b.front; });
+        std::stable_sort(inside.begin(), inside.end(), [](auto& a, auto& b) { return a.front() > b.front(); });
         for (auto& p : inside)
             if (const QImage i = QImage::fromData(QByteArray::fromRawData(p.bytes.data(), qsizetype(p.bytes.size()))); !i.isNull()) return i;
     } catch (const std::exception&) {} // no tags to read

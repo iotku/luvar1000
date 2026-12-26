@@ -2,17 +2,24 @@
 #include "check.h"
 #include "ui/dialogs.h"
 #include "ui/layout.h"
+#include "ui/file_dialogs.h"
+#include "ui/properties.h"
+#include "library/tag_file.h"
 #include "ui/main_window.h"
 #include "ui/panels.h"
 #include "ui/playlist_columns.h"
 #include "ui/preference_pages.h"
 #include "ui/file_history.h"
+#include "ui/file_pictures.h"
 #include "ui/look.h"
 #include "ui/spectrum.h"
 #include "ui/theme.h"
 
 #include <QAbstractButton>
 #include <QApplication>
+#include <QMessageBox>
+#include <QTreeWidget>
+#include <QBuffer>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QDialogButtonBox>
@@ -576,6 +583,109 @@ static void autoplaylists() {
     CHECK(names() == "c" && !c->lists().find(c->active())->automatic() && c->lists().erase(c->active(), {0}));
 }
 
+// Pictures inside files: the menus, the Artwork tab, and the way back
+static void filePictures() {
+    using library::kFront, library::kBack, library::kDisc;
+    const auto image = [](Qt::GlobalColor color, const char* format, int size = 40) {
+        QImage i(size, size, QImage::Format_RGB32);
+        i.fill(color);
+        QByteArray out;
+        QBuffer b(&out);
+        CHECK(i.save(&b, format));
+        return std::make_shared<const std::string>(out.toStdString());
+    };
+    const auto red = image(Qt::red, "PNG"), blue = image(Qt::blue, "PNG", 300), green = image(Qt::green, "BMP");
+    const auto a = wav("lib/a.wav"), b = wav("lib/b.wav");
+    for (auto& f : {a, b}) library::writeTags(f, {{"title", {f == a ? "A" : "B"}}});
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    c->addFiles({qt(a), qt(b)}, c->active(), 0);
+    CHECK(until([&] { return c->lists().find(c->active())->items.size() == 2 && !c->unread(); }));
+    const auto tracks = [&] { std::vector<core::TrackRef> t; for (auto& i : c->lists().find(c->active())->items) t.push_back(i.track); return t; };
+    const auto finish = [&](ProgressDialog* p) { CHECK(p); p->setAttribute(Qt::WA_DeleteOnClose, false); CHECK(until([&] { return p->finished(); })); const QString s = p->problems(); delete p; return s; };
+    const auto undo = [&] { return finish(undoFiles(c.get(), true, &w)); };
+    const auto redo = [&] { return finish(undoFiles(c.get(), false, &w)); };
+    const auto next = [&](bool back) { const auto e = c->fileHistory().next(back); return e ? QString("%1 %2").arg(e->what).arg(e->files) : QString(); };
+    const auto inside = [](const std::string& f) { std::map<int, std::string> out; for (auto& p : library::readPictures(f)) out[p.type] = p.bytes; return out; };
+    const auto stored = [&] { return QDir(qt(path("undo/pictures"))).entryList(QDir::Files).size(); };
+    using Inside = std::map<int, std::string>;
+    int shown = 0;
+    QObject::connect(c.get(), &Controller::artworkChanged, c.get(), [&] { ++shown; });
+
+    // For all files at once
+    CHECK(finish(changePictures(c.get(), tracks(), {kFront, red}, &w)).isEmpty() && inside(a) == (Inside{{kFront, *red}}) && inside(b) == inside(a));
+    CHECK(shown == 1 && next(true) == "Attach picture 2" && stored() == 1 && library::readTracks(a)[0].values("title") == std::vector<std::string>{"A"});
+    CHECK(finish(changePictures(c.get(), {tracks()[0]}, {kBack, blue}, &w)).isEmpty() && inside(a).size() == 2 && inside(b).size() == 1 && stored() == 2);
+    CHECK(undo().isEmpty() && inside(a) == (Inside{{kFront, *red}}) && shown == 3);
+    CHECK(redo().isEmpty() && inside(a) == (Inside{{kFront, *red}, {kBack, *blue}}));
+    CHECK(finish(changePictures(c.get(), tracks(), {kFront, red}, &w)).isEmpty() && next(true) == "Attach picture 1"); // changed nothing
+    // Everything, asked before
+    {
+        QMenu m;
+        addTaggingActions(&m, c.get(), tracks(), &w);
+        entry(m, {"Attach picture", "Front cover..."});
+        entry(m, {"Remove pictures..."})->trigger();
+        auto* ask = w.findChild<QMessageBox*>("remove_pictures");
+        CHECK(ask && ask->text().contains("2 files") && inside(a).size() == 2);
+        for (auto* button : ask->buttons()) if (button->text().remove('&') == "Remove") { button->click(); break; }
+        CHECK(until([&] { return next(true) == "Remove pictures 2"; }) && inside(a).empty() && inside(b).empty());
+    }
+    CHECK(undo().isEmpty() && inside(a) == (Inside{{kFront, *red}, {kBack, *blue}}) && inside(b) == (Inside{{kFront, *red}}));
+    // One that was changed since stays; the other goes on
+    library::writePictures(b, {{*green, kDisc, "", ""}});
+    CHECK(redo().contains("changed since") && inside(a).empty() && inside(b) == (Inside{{kDisc, *green}}));
+    // What cannot be put back is said
+    {
+        FileHistory again(path("undo"));
+        const auto step = again.read(*again.next(true));
+        CHECK(step.tags.size() == 2 && step.tags[0].path == a && step.tags[0].pictures && step.tags[0].pictures->before.size() == 2 && step.tags[0].before.empty());
+        for (auto& p : step.tags[0].pictures->before) CHECK(QFile::rename(qt(path("undo/pictures/" + p.file)), qt(path(p.file))));
+        CHECK(undo().contains("is gone") && inside(a).empty());
+        for (auto& p : step.tags[0].pictures->before) CHECK(QFile::rename(qt(path(p.file)), qt(path("undo/pictures/" + p.file))));
+    }
+    CHECK(undo().contains("changed since") && inside(a).size() == 2 && inside(b) == (Inside{{kDisc, *green}})); // b, as before
+
+    // The Artwork tab: nothing is written before OK or Apply, then with the tags as one step
+    PropertiesDialog d(c.get(), tracks(), &w);
+    d.setAttribute(Qt::WA_DeleteOnClose, false);
+    auto* page = d.findChild<PicturesPage*>();
+    auto* tabs = d.findChild<QTabWidget*>();
+    CHECK(page && tabs && !page->loaded());
+    d.show();
+    tabs->setCurrentWidget(page);
+    CHECK(until([&] { return page->loaded(); }));
+    auto* list = page->findChild<QTreeWidget*>("pictures");
+    const auto rows = [&] { QStringList out; for (int i = 0; i < list->topLevelItemCount(); ++i) out.append(list->topLevelItem(i)->text(0) + ": " + list->topLevelItem(i)->text(1).section('\n', 1).replace('\n', ", ")); out.sort(); return out; };
+    CHECK(rows() == QStringList({"Back cover: In 1 of 2 files", "Disc: In 1 of 2 files", "Front cover: In 1 of 2 files"}));
+    CHECK(list->findItems("Back cover", Qt::MatchExactly)[0]->text(1).startsWith("300 × 300, PNG"));
+    page->set(kFront, blue);
+    page->set(kBack, nullptr);
+    page->set(library::kArtist, red);
+    CHECK(rows() == QStringList({"Artist: Will be added", "Back cover: Will be removed", "Disc: In 1 of 2 files", "Front cover: Will replace the one there"}));
+    picture(d, "artwork");
+    CHECK(inside(a) == (Inside{{kFront, *red}, {kBack, *blue}}));
+    d.setValues("album", {"New", "New"});
+    d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+    CHECK(until([&] { return next(true) == "Edit tags 2"; }));
+    CHECK(inside(a) == (Inside{{kFront, *blue}, {library::kArtist, *red}}) && inside(b) == (Inside{{kFront, *blue}, {kDisc, *green}, {library::kArtist, *red}}));
+    CHECK(library::readTracks(b)[0].values("album") == std::vector<std::string>{"New"} && rows() == QStringList({"Artist: ", "Disc: In 1 of 2 files", "Front cover: "}));
+    CHECK(until([&] { return tracks()[0]->values("album").size() == 1; }) && undo().isEmpty());
+    CHECK(inside(a) == (Inside{{kFront, *red}, {kBack, *blue}}) && inside(b) == (Inside{{kDisc, *green}}) && library::readTracks(b)[0].values("album").empty());
+    // Only pictures
+    page->set(kFront, green);
+    d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+    CHECK(until([&] { return next(true) == "Change pictures 2"; }) && inside(b).at(kFront) == *green);
+
+    // Files that are no pictures, and stored ones that no step needs
+    QString problem;
+    CHECK(!loadPicture(qt(a), problem) && problem.contains("not a picture"));
+    CHECK(!loadPicture(qt(path("none.png")), problem) && stored() > 0);
+    while (const auto e = c->fileHistory().next(true)) c->fileHistory().forget(*e);
+    while (const auto e = c->fileHistory().next(false)) c->fileHistory().forget(*e);
+    CHECK(stored() == 0);
+}
+
 int main(int argc, char** argv) {
     CHECK(argc >= 2);
     for (auto* name : {"XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "KDE_FULL_SESSION", "KDE_SESSION_VERSION", "GNOME_DESKTOP_SESSION_ID", "QT_QPA_PLATFORMTHEME", "QT_STYLE_OVERRIDE"}) qunsetenv(name);
@@ -591,5 +701,6 @@ int main(int argc, char** argv) {
     else if (t == "themes") themes();
     else if (t == "visuals") visuals();
     else if (t == "autoplaylists") autoplaylists();
+    else if (t == "file_pictures") filePictures();
     else return 2;
 }

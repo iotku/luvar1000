@@ -7,6 +7,10 @@
 #include "library/tag_file.h"
 #include "library/watcher.h"
 
+#include <memory>
+#include <map>
+#include <iterator>
+#include <fstream>
 #include <algorithm>
 #include <sstream>
 #include <csignal>
@@ -38,6 +42,8 @@ int usage(int code) {
                "  tag NAME=VALUE... FILE...  change them; repeat a name for several values, NAME= removes it\n"
                "  mp3-tags [KINDS] FILE...   put the tags of MP3 files into these forms, joined with +:\n"
                "       id3v1, id3v2.3, id3v2.4, ape. With files only, show which they have\n"
+               "  pictures FILE...           the pictures in files: what each shows, its kind and size\n"
+               "  picture WHAT IMAGE FILE... put this one into the files; none: remove it. WHAT is front, back, disc, artist, or all to remove all\n"
                "  replaygain [--album | --albums] [--write] FILE...   measure the loudness; --album: all files\n"
                "       are one album, --albums: by their tags. --write saves it in the tags\n", code ? stderr : stdout);
     return code;
@@ -97,6 +103,32 @@ int main(int argc, char** argv) try {
                 std::string text;
                 for (auto& [name, t] : names) if ((has.kinds & t.kinds) && (t.kinds != library::kId3v2 || t.version == has.version)) text += (text.empty() ? "" : "+") + std::string(name);
                 std::printf("%s\t%s\n", text.empty() ? "none" : text.c_str(), f.c_str());
+            } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); failed = 1; }
+        }
+        return failed;
+    }
+    if (command == "pictures" || command == "picture") {
+        const std::map<std::string, int> kinds{{"front", library::kFront}, {"back", library::kBack}, {"disc", library::kDisc}, {"artist", library::kArtist}, {"all", -1}};
+        const auto name = [&](int type) { for (auto& [n, k] : kinds) if (library::sameType(type, k)) return n; return std::to_string(type); };
+        library::PictureChange change;
+        if (command == "picture") {
+            if (a.size() < 3 || !kinds.count(a[0]) || (a[0] == "all" && a[1] != "none")) return usage(2);
+            change.type = kinds.at(a[0]);
+            if (a[1] != "none") {
+                std::ifstream in(a[1], std::ios::binary);
+                auto bytes = std::make_shared<std::string>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+                if (!in || bytes->empty()) { std::fprintf(stderr, "error: cannot read %s\n", a[1].c_str()); return 1; }
+                change.bytes = bytes;
+            }
+            a.erase(a.begin(), a.begin() + 2);
+        }
+        if (a.empty()) return usage(2);
+        int failed = 0;
+        for (auto& f : a) {
+            try {
+                const auto now = library::readPictures(f);
+                if (command == "picture") library::writePictures(f, library::changed(now, {change}));
+                else for (auto& p : now) std::printf("%s\t%s\t%zu\t%s\n", name(p.type).c_str(), p.mime.c_str(), p.bytes.size(), f.c_str());
             } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); failed = 1; }
         }
         return failed;

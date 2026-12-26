@@ -14,7 +14,7 @@ State: *done*, *partly*, or *missing* with the reason.
 | Properties: Apply, Tools | done | Values of each track, auto track number, filling from file names, copy, paste and remove fields |
 | Playlist menu: autoplaylist properties, converting, duplicating | done | |
 | Playlist manager: keys, and which one plays | done | F2, Enter, Delete |
-| Pictures inside files: adding, replacing and removing them | missing | Shown, but not changed here. Undoing tag changes does not cover pictures yet, and that should come first |
+| Pictures inside files: adding, replacing and removing them | done | *Tagging* in the menu of tracks, and *Artwork* in Properties. Front, back, disc and artist. Can be undone |
 | Artwork: choice of picture | done | Front, back, disc, artist; for each panel. No icons |
 | Selection properties: editing in place, choice of parts | done | Two parts, Metadata and General, where the original has more |
 | Status bar: double-click, length of the selection, volume | done | The last two are off at first |

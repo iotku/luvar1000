@@ -283,8 +283,8 @@ bypasses the desktop volume.
 - [x] Geiss and foo_vis_matrix: a double-click fills a screen (2026-12-26)
 - [ ] After building the player and `tools/build-worker.sh`, with two monitors and the player on the one that is not the first:
   - [ ] Geiss and foo_vis_matrix: the right-click menu opens where you clicked, not at the right edge of the player
-  - [ ] A double-click fills the monitor that the player is on, in front of it, and Escape or another double-click ends it
-        (it still filled the primary one on 2026-12-26; changed after that, so build the worker again)
+  - [x] A double-click fills the monitor that the player is on (2026-12-26)
+  - [ ] It is in front of the player, and Escape or another double-click ends it
   - [ ] Geiss: right-click > Configure, and foo_vis_matrix: right-click > Tuning... (which stopped it before) open on that monitor,
         in front of the player. So do the settings of components in a window, and library windows
   - [ ] The same after moving the player to the other monitor
@@ -376,6 +376,8 @@ bypasses the desktop volume.
 - [ ] A double-click on the status bar shows the playing track; its right-click menu adds the selection's length and the volume
 - [ ] Preferences > Display > Default User Interface: export a theme, change the look and layout, import it again
 - [ ] In layout editing, lock a part of a splitter: it keeps its size when the window changes
+- [ ] On copies: Tagging > Attach picture for an album, and the Artwork tab of Properties. The panels show the new picture at once,
+      other programs show it too, and Library > Undo file changes... brings the old one back
 - [ ] The artwork panel with another picture chosen, for files that have a back cover
 - [ ] With music playing: the options in the right-click menus of the spectrum, oscilloscope and spectrogram look right
 

@@ -86,6 +86,77 @@ def format_test(d, ext):
     check(f"{ext}: same pictures", pictures(path) == had, pictures(path))
     check(f"{ext}: same permissions", stat.S_IMODE(path.stat().st_mode) == 0o640)
 
+HOLDS = {"m4a": {"front"}, "wv": {"front", "back"}, "tta": set()}  # the others: all
+
+def inside(path):
+    return sorted(tuple(line.split("\t")[:3]) for line in run(TOOL, "pictures", str(path)).stdout.splitlines()) # WMA files have an order of their own
+
+def picture_test(d, ext):
+    path = d / f"picture.{ext}"
+    ffmpeg("-f", "lavfi", "-i", "aevalsrc=0.1*sin(2764*t):d=1:s=48000", *CODEC.get(ext, []), "-metadata", "title=Old", "-metadata", "artist=Someone", path)
+    if ext == "tta":
+        ffmpeg("-i", path, "-map_metadata", "-1", "-fflags", "+bitexact", "-c", "copy", d / "picture-plain.tta")
+        path = d / "picture-plain.tta"
+    before, had = audio(path), tags(path)
+    png, jpg = d / "cover.png", d / "large.jpg"
+    entry = lambda what, file: (what, "image/png" if file == png else "image/jpeg", str(file.stat().st_size))
+    holds = HOLDS.get(ext, {"front", "back", "disc", "artist"})
+    want = []
+    for what, file in (("front", png), ("back", jpg), ("disc", png), ("artist", jpg)):
+        content = path.read_bytes()
+        r = run(TOOL, "picture", what, str(file), str(path), ok=False)
+        if what in holds:
+            want.append(entry(what, file))
+            check(f"{ext}: {what} added", r.returncode == 0 and path.read_bytes().count(file.read_bytes()) == sum(w[2] == want[-1][2] for w in want) or ext in ("ogg", "opus"), r)
+        else:
+            check(f"{ext}: {what} refused", r.returncode == 1 and "hold" in r.stderr and path.read_bytes() == content, r)
+    check(f"{ext}: all pictures", inside(path) == sorted(want), inside(path))
+    if not want:
+        return
+    if ext in ("flac", "mp3", "m4a", "ogg", "opus", "wma", "aiff"):
+        seen_by_others = len(pictures(path))  # FFmpeg before 8 does not show all large ones in WMA files
+        check(f"{ext}: others see them", seen_by_others == len(want) or (ext == "wma" and seen_by_others), pictures(path))
+    run(TOOL, "picture", "front", str(jpg), str(path))
+    want[0] = entry("front", jpg)
+    check(f"{ext}: one replaced", inside(path) == sorted(want), inside(path))
+    check(f"{ext}: tags stay", tags(path) == had, tags(path))
+    run(TOOL, "tag", "title=New", str(path))
+    check(f"{ext}: pictures stay", inside(path) == sorted(want), inside(path))
+    run(TOOL, "picture", "front", "none", str(path))
+    check(f"{ext}: one removed", inside(path) == sorted(want[1:]), inside(path))
+    run(TOOL, "picture", "all", "none", str(path))
+    check(f"{ext}: all removed", inside(path) == [] and jpg.read_bytes() not in path.read_bytes() and tags(path) == {**had, "title": ["New"]}, inside(path))
+    check(f"{ext}: same audio with pictures", audio(path) == before)
+
+def mp3_picture_test(d):
+    folder = d / "mp3-pictures"
+    folder.mkdir()
+    png = str(d / "cover.png")
+    for form, after, back in (("id3v1", "id3v1+id3v2.4", True), ("ape", "ape", True), ("id3v2.3", "id3v2.3", True), ("id3v1+id3v2.4+ape", "id3v1+id3v2.4+ape", True)):
+        m = tone(folder / f"{form}.mp3", "-metadata", "title=T")
+        run(TOOL, "mp3-tags", form, str(m))
+        run(TOOL, "picture", "back", png, str(m))
+        run(TOOL, "picture", "front", png, str(m))
+        check(f"mp3: pictures with {form}", kinds(m) == after and sorted(p[0] for p in inside(m)) == ["back", "front"] and tags(m)["title"] == ["T"], (kinds(m), inside(m), tags(m)))
+        r = run(TOOL, "picture", "disc", png, str(m), ok=False)
+        check(f"mp3: a disc with {form}", (r.returncode == 1) == (form == "ape"), r)
+        run(TOOL, "picture", "all", "none", str(m))
+        check(f"mp3: no pictures with {form}", inside(m) == [] and tags(m)["title"] == ["T"])
+    n = tone(folder / "none.mp3", "-id3v2_version", "0", "-map_metadata", "-1")
+    run(TOOL, "picture", "all", "none", str(n))
+    check("mp3: nothing removed makes no tags", kinds(n) == "none", kinds(n))
+    # A cover only in the APE tag, beside ID3v2, does not come back
+    both = tone(folder / "both.mp3", "-metadata", "title=T")
+    run(TOOL, "mp3-tags", "ape", str(both))
+    run(TOOL, "picture", "front", png, str(both))
+    ape = both.read_bytes()
+    plain = tone(folder / "plain.mp3", "-metadata", "title=T", "-id3v2_version", "4", "-write_id3v1", "0").read_bytes()
+    size = 10 + sum(b << s for b, s in zip(plain[6:10], (21, 14, 7, 0)))
+    both.write_bytes(plain[:size] + ape)
+    check("mp3: found in the APE tag", [p[0] for p in inside(both)] == ["front"] and "id3v2" in kinds(both) and "ape" in kinds(both), (inside(both), kinds(both)))
+    run(TOOL, "picture", "front", "none", str(both))
+    check("mp3: gone from both", inside(both) == [], inside(both))
+
 def tone(path, *more):
     ffmpeg("-f", "lavfi", "-i", "sine=d=0.5", *more, path)
     return path
@@ -208,8 +279,10 @@ def cue_test(d):
 with tempfile.TemporaryDirectory() as t:
     d = pathlib.Path(t).resolve()
     ffmpeg("-f", "lavfi", "-i", "color=red:s=16x16", "-frames:v", "1", d / "cover.png")
+    ffmpeg("-f", "lavfi", "-i", "nullsrc=s=600x600,geq=random(1)*255:128:128", "-frames:v", "1", "-q:v", "2", d / "large.jpg")
     with ThreadPoolExecutor(4) as pool:
         jobs = [pool.submit(format_test, d, e) for e in ("flac", "mp3", "ogg", "opus", "m4a", "wav", "aiff", "wv", "tta", "wma")]
+        jobs += [pool.submit(picture_test, d, e) for e in ("flac", "mp3", "ogg", "opus", "m4a", "wav", "aiff", "wv", "tta", "wma")] + [pool.submit(mp3_picture_test, d)]
         jobs += [pool.submit(safety_test, d), pool.submit(cue_test, d), pool.submit(mp3_test, d)]
         for j in jobs:
             try:

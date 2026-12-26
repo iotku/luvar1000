@@ -1,4 +1,5 @@
 #include "file_dialogs.h"
+#include "file_pictures.h"
 #include "advanced.h"
 #include "convert/batch.h"
 #include "steady.h"
@@ -387,22 +388,23 @@ GainDialog::GainDialog(Controller* controller, std::vector<convert::ScannedTrack
 }
 
 using Work = std::vector<std::pair<core::Track, std::function<void(const std::string& path)>>>;
-static ProgressDialog* changeFiles(Controller* c, Work work, const QString& title, const QString& step, QWidget* parent) { // step: its name in the history, or empty
+static ProgressDialog* changeFiles(Controller* c, Work work, const QString& title, const QString& step, QWidget* parent, bool pictures = false) { // step: its name in the history, or empty
     const auto fresh = std::make_shared<std::vector<core::Track>>();
     auto* p = new ProgressDialog(title, parent);
-    p->run([p, c, fresh, work = std::move(work), record = step.isEmpty() ? nullptr : c->fileHistory().begin(step)]() mutable {
+    p->run([p, c, fresh, pictures, work = std::move(work), record = step.isEmpty() ? nullptr : c->fileHistory().begin(step)]() mutable {
         const auto recorded = std::move(record); // until this is done
         size_t done = 0;
         for (auto& [track, change] : work) {
             if (*p->cancelled()) return;
             const auto now = [&] { for (auto& t : c->changeNow(track, change)) fresh->push_back(std::move(t)); };
-            try { if (recorded) recorded->change(track, now); else now(); }
+            try { if (recorded) recorded->change(track, now, pictures); else now(); }
             catch (const std::exception& e) { p->problem(qt(e.what())); }
             p->step(++done, work.size(), qt(track.path));
         }
         if (recorded && !recorded->problem().empty()) p->problem(qt(recorded->problem()));
-    }, [p, c, fresh] {
+    }, [p, c, fresh, pictures] {
         c->tagsWritten(*fresh);
+        if (pictures) emit c->artworkChanged();
         if (p->problems().isEmpty()) p->close();
     });
     p->show();
@@ -565,7 +567,35 @@ ProgressDialog* TagTypesDialog::start() {
     return changeFiles(c_, std::move(work), "MP3 tag types", "", parentWidget());
 }
 
+ProgressDialog* changePictures(Controller* c, const Tracks& tracks, const library::PictureChange& change, QWidget* parent) {
+    Work work;
+    std::set<std::string> files;
+    for (auto& t : tracks)
+        if (!audio::isAddress(t->path) && files.insert(t->path).second)
+            work.emplace_back(*t, [change](const std::string& path) {
+                const auto now = library::readPictures(path);
+                if (const auto then = library::changed(now, {change}); then != now) library::writePictures(path, then);
+            });
+    const QString what = change.bytes ? "Attach picture" : "Remove pictures";
+    return changeFiles(c, std::move(work), what, what, parent, true);
+}
+
 void addTaggingActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent) {
+    const bool local = std::any_of(tracks.begin(), tracks.end(), [](auto& t) { return !audio::isAddress(t->path); });
+    auto* attach = menu->addMenu("Attach picture");
+    for (const int type : kPictureTypes)
+        attach->addAction(pictureName(type) + "...", c, [=] { if (const auto bytes = askForPicture(tracks, parent)) changePictures(c, tracks, {type, bytes}, parent); });
+    attach->setEnabled(local);
+    menu->addAction("Remove pictures...", c, [=] {
+        std::set<std::string> files;
+        for (auto& t : tracks) files.insert(t->path);
+        auto* ask = new QMessageBox(QMessageBox::Question, "Remove pictures", files.size() == 1 ? QString("Remove all pictures from this file?") : QString("Remove all pictures from %1 files?").arg(files.size()), QMessageBox::Cancel, parent);
+        ask->setObjectName("remove_pictures");
+        ask->setAttribute(Qt::WA_DeleteOnClose);
+        ask->setInformativeText("Library > Undo file changes puts them back. Pictures beside the files stay.");
+        QObject::connect(ask->addButton("Remove", QMessageBox::AcceptRole), &QPushButton::clicked, c, [=] { changePictures(c, tracks, {-1, nullptr}, parent); });
+        ask->open();
+    })->setEnabled(local);
     menu->addAction("MP3 tag types...", c, [=] { (new TagTypesDialog(c, tracks, parent))->show(); })
         ->setEnabled(std::any_of(tracks.begin(), tracks.end(), [](auto& t) { return TagTypesDialog::suits(*t); }));
 }

@@ -97,7 +97,7 @@ if(AUDIO)
     find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets DBus)
     add_library(ui STATIC src/ui/controller.cpp src/ui/component_windows.cpp src/ui/component_view.cpp src/ui/component_visual.cpp src/ui/playlist_view.cpp src/ui/playlist_columns.cpp src/ui/dialogs.cpp src/ui/properties.cpp src/ui/album_list.cpp src/ui/facets.cpp src/ui/library_actions.cpp
                           src/ui/panels.cpp src/ui/covers.cpp src/ui/spectrum.cpp src/ui/visualisation.cpp src/ui/waveform.cpp src/ui/on_top.cpp src/ui/radio_window.cpp src/ui/fuzzy_box.cpp src/ui/equalizer_window.cpp src/ui/resampler_window.cpp src/ui/dsp_windows.cpp src/ui/native_dsp_window.cpp src/ui/component_pages.cpp
-                          src/ui/file_dialogs.cpp src/ui/file_history.cpp src/ui/context_menu.cpp src/ui/menus.cpp src/ui/shortcuts.cpp src/ui/layout.cpp src/ui/main_window.cpp
+                          src/ui/file_dialogs.cpp src/ui/file_history.cpp src/ui/file_pictures.cpp src/ui/context_menu.cpp src/ui/menus.cpp src/ui/shortcuts.cpp src/ui/layout.cpp src/ui/main_window.cpp
                           src/ui/places.cpp src/ui/mpris.cpp src/ui/tray.cpp src/ui/global_keys.cpp src/ui/look.cpp src/ui/theme.cpp src/ui/notifications.cpp src/ui/awake.cpp src/ui/advanced.cpp src/ui/preference_pages.cpp src/ui/file_types.cpp src/ui/secrets.cpp
                           src/ui/columns/fcl.cpp src/ui/columns/frame.cpp src/ui/columns/import.cpp src/ui/columns/interface.cpp src/ui/columns/item_details.cpp
                           src/ui/columns/styling.cpp)
@@ -162,7 +162,7 @@ if(AUDIO AND UI AND NOT SANITIZE_THREAD)
   set_target_properties(ui-test PROPERTIES AUTOMOC ON)
   add_executable(default-ui-test tests/default_ui_test.cpp) # columns, playlists, properties and the elements of layouts
   target_link_libraries(default-ui-test PRIVATE ui)
-  foreach(t columns dropping properties elements themes visuals autoplaylists)
+  foreach(t columns dropping properties elements themes visuals autoplaylists file_pictures)
     add_test(NAME ui.default_${t} COMMAND default-ui-test ${t})
     set_tests_properties(ui.default_${t} PROPERTIES TIMEOUT 60 ENVIRONMENT
       "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")

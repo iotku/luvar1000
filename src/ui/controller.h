@@ -74,11 +74,10 @@ public:
     void watchFolders(); // after they or the setting changed; begins with the next scan
     using TagChanges = std::map<std::string, std::vector<std::string>>;
     void writeTags(const std::vector<core::Track>& tracks, const TagChanges& changes);
-    void writeEach(std::vector<std::pair<core::Track, TagChanges>> work); // different ones for each, as one step to undo
+    void writeEach(std::vector<std::pair<core::Track, TagChanges>> work, std::vector<library::PictureChange> pictures = {}); // different ones for each, as one step to undo; the pictures are for all
     // The same step by step, for work with a progress window: the first from any thread, giving the file's tracks as they are now
     // Changes the file of a track, and reads it again. Throws
     std::vector<core::Track> changeNow(const core::Track& track, const std::function<void(const std::string& path)>& change) const;
-    std::vector<core::Track> writeTagsNow(const core::Track& track, const TagChanges& changes) const; // throws
     void tagsWritten(const std::vector<core::Track>& fresh);
     FileHistory& fileHistory() { return history_; } // what was done to files
 
@@ -221,7 +220,7 @@ signals:
     void dspsChanged();
     void dspPresetChanged(size_t index); // by setDspPreset()
     void statisticsChanged(); // some time after changeStatistics(), once for many
-    void artworkChanged(); // where it is looked for
+    void artworkChanged(); // where it is looked for, or pictures in files
     void proxyChanged(); // its password is known, or where that is kept
     void styleChanged(); // how playlists look, or what the viewers follow
     void preferencesWanted(const QString& page);

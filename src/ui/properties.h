@@ -11,6 +11,8 @@ class QTableWidget;
 
 namespace lv::ui {
 
+class PicturesPage;
+
 struct Property { QString name, value; bool mixed = false; };
 std::vector<Property> metadata(const std::vector<core::TrackRef>& tracks); // the common fields, also if empty, then the others
 std::vector<Property> details(const std::vector<core::TrackRef>& tracks);  // files and audio
@@ -51,6 +53,7 @@ private:
     size_t files_ = 0;
     std::vector<Field> fields_; // as the rows
     QTableWidget* table_;
+    PicturesPage* pictures_;
 };
 
 // Fills fields from the name of each file, or from other fields

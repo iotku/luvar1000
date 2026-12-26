@@ -1,5 +1,6 @@
 #include "properties.h"
 #include "core/statistics.h"
+#include "file_pictures.h"
 
 #include <QAction>
 #include <QClipboard>
@@ -105,7 +106,7 @@ std::vector<std::pair<int, int>> numbered(const std::vector<core::TrackRef>& tra
 }
 
 PropertiesDialog::PropertiesDialog(Controller* controller, std::vector<core::TrackRef> tracks, QWidget* parent)
-    : QDialog(parent), c_(controller), tracks_(std::move(tracks)), table_(new QTableWidget(0, 2)) {
+    : QDialog(parent), c_(controller), tracks_(std::move(tracks)), table_(new QTableWidget(0, 2)), pictures_(new PicturesPage(tracks_)) {
     setAttribute(Qt::WA_DeleteOnClose);
     setObjectName("properties");
     setWindowTitle(tracks_.size() == 1 ? "Properties" : QString("Properties of %1 tracks").arg(tracks_.size()));
@@ -166,6 +167,7 @@ PropertiesDialog::PropertiesDialog(Controller* controller, std::vector<core::Tra
     auto* tabs = new QTabWidget;
     tabs->addTab(metadata, "Metadata");
     tabs->addTab(details, "Details");
+    tabs->addTab(pictures_, "Artwork");
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::Apply);
     auto* tools = new QPushButton("Tools");
     tools->setObjectName("tools");
@@ -337,6 +339,7 @@ void PropertiesDialog::fillFrom() {
 
 void PropertiesDialog::apply() {
     if (auto* editor = focusWidget(); editor && table_->isAncestorOf(editor)) table_->setFocus(); // finishes an open edit
+    auto pictures = pictures_->take();
     std::vector<std::pair<core::Track, Controller::TagChanges>> work;
     for (size_t i = 0; i < tracks_.size(); ++i) {
         Controller::TagChanges changes;
@@ -345,10 +348,10 @@ void PropertiesDialog::apply() {
             if (f.name.isEmpty() || value == f.before[qsizetype(i)]) continue;
             changes[std8(f.name)] = splitValues(std8(f.name), value);
         }
-        if (!changes.empty()) work.push_back({*tracks_[i], std::move(changes)});
+        if (!changes.empty() || !pictures.empty()) work.push_back({*tracks_[i], std::move(changes)});
     }
     for (size_t i = 0; i < fields_.size(); ++i) if (!fields_[i].name.isEmpty()) { fields_[i].before = fields_[i].now; showRow(int(i)); }
-    if (!work.empty()) c_->writeEach(std::move(work));
+    if (!work.empty()) c_->writeEach(std::move(work), std::move(pictures));
 }
 
 // Filling in

@@ -569,8 +569,8 @@ static void tagging() {
         for (auto i : which) t.push_back(track(i));
         QMenu menu;
         addTaggingActions(&menu, c.get(), t, &w);
-        CHECK(menu.actions().size() == 1);
-        return menu.actions()[0]->isEnabled();
+        CHECK(menu.actions().size() == 3 && menu.actions()[0]->isEnabled() && menu.actions()[1]->isEnabled());
+        return menu.actions()[2]->isEnabled();
     };
     CHECK(offered({0}) && offered({0, 2}) && !offered({2}));
 
@@ -3934,7 +3934,7 @@ static void componentVisuals() {
         const auto gaps = notes().count("gap ");
         c->seek(30);
         pause(500);
-        CHECK(notes().count("gap ") <= gaps + 1); // a slow computer may not have sent the last piece. A pause below always leaves one, as this output drops what it had
+        CHECK(notes().count("gap ") <= gaps + 2); // one for each panel: a slow computer may not have sent the last piece. A pause below always leaves one, as this output drops what it had
         c->playOrPause();
         pause(300);
         const QRgb still = corner();

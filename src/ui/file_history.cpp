@@ -2,11 +2,14 @@
 #include "file_dialogs.h"
 #include "library/file_operations.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSaveFile>
+#include <QSet>
 
 namespace lv::ui {
 
@@ -32,6 +35,16 @@ library::TagChanges readChanges(const QJsonObject& o) {
     }
     return c;
 }
+QJsonArray write(const std::vector<FileHistory::Picture>& all) {
+    QJsonArray a;
+    for (auto& p : all) a.append(QJsonObject{{"file", whole(p.file)}, {"type", p.type}, {"description", whole(p.description)}, {"mime", whole(p.mime)}});
+    return a;
+}
+std::vector<FileHistory::Picture> readPictures(const QJsonValue& v) {
+    std::vector<FileHistory::Picture> out;
+    for (const QJsonValue p : v.toArray()) out.push_back({bytes(p["file"]), bytes(p["description"]), bytes(p["mime"]), p["type"].toInt()});
+    return out;
+}
 QByteArray line(const QJsonObject& o) { return QJsonDocument(o).toJson(QJsonDocument::Compact) + '\n'; }
 // WMA files keep several values as one
 bool same(const library::TagChanges& a, const library::TagChanges& b) {
@@ -51,6 +64,42 @@ FileHistory::FileHistory(const std::string& folder) : folder_(qt(folder)) {
         if (count > 0) f.rename(folder_ + "/" + i.baseName() + "." + QString::number(count) + ".done");
         else f.remove();
     }
+    tidy();
+}
+FileHistory::Picture FileHistory::store(const library::PictureData& p) {
+    const QByteArray data = QByteArray::fromRawData(p.bytes.data(), qsizetype(p.bytes.size()));
+    const QString name = QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex();
+    const std::lock_guard lock(mutex_);
+    QDir().mkpath(pictures());
+    if (const QFileInfo there(pictures() + name); !there.exists() || there.size() != data.size()) {
+        QSaveFile f(pictures() + name);
+        if (!f.open(QIODevice::WriteOnly) || !f.setPermissions(QFile::ReadOwner | QFile::WriteOwner) || f.write(data) != data.size() || !f.commit())
+            throw library::Error(f.fileName().toStdString() + ": " + f.errorString().toStdString());
+    }
+    return {name.toStdString(), p.description, p.mime, p.type};
+}
+std::vector<library::PictureData> FileHistory::load(const std::vector<Picture>& all) const {
+    std::vector<library::PictureData> out;
+    for (auto& p : all) {
+        QFile f(pictures() + qt(p.file));
+        if (!f.open(QIODevice::ReadOnly)) throw library::Error("the picture to put back is gone: " + f.fileName().toStdString());
+        out.push_back({f.readAll().toStdString(), p.type, p.description, p.mime});
+    }
+    return out;
+}
+void FileHistory::tidy() {
+    const QStringList kept = QDir(pictures()).entryList(QDir::Files);
+    if (kept.isEmpty()) return;
+    QSet<QString> used;
+    for (auto& i : QDir(folder_).entryInfoList(QDir::Files)) {
+        QFile f(i.filePath());
+        if (!f.open(QIODevice::ReadOnly)) return; // it may need any of them
+        while (!f.atEnd()) {
+            const QJsonObject o = QJsonDocument::fromJson(f.readLine()).object();
+            for (auto* key : {"pictures_before", "pictures_after"}) for (const QJsonValue p : o[key].toArray()) used.insert(p["file"].toString());
+        }
+    }
+    for (auto& name : kept) if (!used.contains(name)) QFile::remove(pictures() + name);
 }
 std::vector<FileHistory::Entry> FileHistory::entries() const {
     std::vector<Entry> all;
@@ -80,7 +129,10 @@ FileHistory::Contents FileHistory::read(const Entry& e) const {
     while (!f.atEnd()) {
         const QJsonObject o = QJsonDocument::fromJson(f.readLine()).object();
         if (o.contains("to")) c.moved[bytes(o["from"])] = bytes(o["to"]);
-        else if (o.contains("path")) c.tags.push_back({bytes(o["path"]), int64_t(o["added"].toDouble()), readChanges(o["before"].toObject()), readChanges(o["after"].toObject())});
+        else if (o.contains("path")) {
+            c.tags.push_back({bytes(o["path"]), int64_t(o["added"].toDouble()), readChanges(o["before"].toObject()), readChanges(o["after"].toObject()), {}});
+            if (o.contains("pictures_before")) c.tags.back().pictures = Pictures{readPictures(o["pictures_before"]), readPictures(o["pictures_after"])};
+        }
     }
     return c;
 }
@@ -95,6 +147,7 @@ void FileHistory::forget(const Entry& e) {
     {
         const std::lock_guard lock(mutex_);
         QFile::remove(e.path);
+        if (!busy_) tidy(); // else a step may have stored what it did not write down yet
     }
     emit changed();
 }
@@ -118,13 +171,31 @@ void FileHistory::Step::add(const QByteArray& text) {
     if (file_.write(text) != text.size() || !file_.flush()) problem_ = "Not all of this can be undone: " + file_.errorString().toStdString();
     else ++count_;
 }
-void FileHistory::Step::change(const core::Track& t, const std::function<void()>& work) {
+void FileHistory::Step::change(const core::Track& t, const std::function<void()>& work, bool pictures) {
     const auto before = library::readTags(t.path);
-    work();
+    const auto shown = pictures ? library::readPictures(t.path) : std::vector<library::PictureData>{};
+    std::exception_ptr failed; // perhaps halfway
+    try { work(); } catch (...) { failed = std::current_exception(); }
     const auto after = library::readTags(t.path);
-    if (!before || !after) return;
-    if (const auto now = library::difference(*before, *after); !now.empty())
-        add(line({{"path", whole(t.path)}, {"added", double(t.added)}, {"before", write(library::difference(*after, *before))}, {"after", write(now)}}));
+    QJsonObject o;
+    if (before && after)
+        if (const auto now = library::difference(*before, *after); !now.empty()) o = {{"before", write(library::difference(*after, *before))}, {"after", write(now)}};
+    if (pictures)
+        if (const auto now = library::readPictures(t.path); !library::samePictures(shown, now)) {
+            Pictures p;
+            try {
+                for (auto& x : shown) p.before.push_back(h_->store(x));
+                for (auto& x : now) p.after.push_back(h_->store(x));
+                o["pictures_before"] = write(p.before);
+                o["pictures_after"] = write(p.after);
+            } catch (const std::exception& e) { problem_ = std::string("Not all of this can be undone: ") + e.what(); }
+        }
+    if (!o.isEmpty()) {
+        o["path"] = whole(t.path);
+        o["added"] = double(t.added);
+        add(line(o));
+    }
+    if (failed) std::rethrow_exception(failed);
 }
 void FileHistory::Step::moved(const std::map<std::string, std::string>& paths) {
     if (file_.isOpen()) { file_.close(); file_.remove(); }
@@ -142,7 +213,10 @@ FileHistory::Step::~Step() {
             for (size_t i = 0; i + size_t(kSteps) < all.size(); ++i) QFile::remove(all[i].path);
         } else file_.remove();
     }
-    --h_->busy_;
+    {
+        const std::lock_guard lock(h_->mutex_);
+        if (!--h_->busy_) h_->tidy();
+    }
     emit h_->changed();
 }
 
@@ -155,7 +229,7 @@ ProgressDialog* undoFiles(Controller* c, bool undo, QWidget* parent) {
         FileHistory::Busy busy;
         std::vector<core::Track> fresh;
         std::map<std::string, std::string> moved;
-        bool any = false, problem = false;
+        bool any = false, problem = false, pictures = false;
     };
     const auto s = std::make_shared<State>(&history);
     auto* p = new ProgressDialog(QString(undo ? "Undo: %1" : "Redo: %1").arg(entry->what), parent);
@@ -180,18 +254,36 @@ ProgressDialog* undoFiles(Controller* c, bool undo, QWidget* parent) {
             if (*p->cancelled()) return;
             const auto &expected = undo ? t.after : t.before, &wanted = undo ? t.before : t.after;
             try {
-                const auto now = library::readTags(t.path);
-                if (!now) throw library::Error("cannot read the tags of " + t.path);
-                library::TagChanges current;
-                for (auto& [name, values] : expected) current[name];
-                for (auto& [name, value] : *now) if (const auto at = current.find(name); at != current.end()) at->second.push_back(value);
-                if (!same(current, wanted)) {
-                    if (!same(current, expected)) throw library::Error("changed since, so it stays as it is: " + t.path);
+                const auto changed = [&] { return library::Error("changed since, so it stays as it is: " + t.path); };
+                bool tags = false;
+                if (!expected.empty() || !wanted.empty()) {
+                    const auto now = library::readTags(t.path);
+                    if (!now) throw library::Error("cannot read the tags of " + t.path);
+                    library::TagChanges current;
+                    for (auto& [name, values] : expected) current[name];
+                    for (auto& [name, value] : *now) if (const auto at = current.find(name); at != current.end()) at->second.push_back(value);
+                    tags = !same(current, wanted);
+                    if (tags && !same(current, expected)) throw changed();
+                }
+                std::optional<std::vector<library::PictureData>> pictures;
+                if (t.pictures) {
+                    const auto now = library::readPictures(t.path);
+                    auto want = c->fileHistory().load(undo ? t.pictures->before : t.pictures->after);
+                    if (!library::samePictures(now, want)) {
+                        if (!library::samePictures(now, c->fileHistory().load(undo ? t.pictures->after : t.pictures->before))) throw changed();
+                        pictures = std::move(want);
+                    }
+                }
+                if (tags || pictures) {
                     core::Track track;
                     track.path = t.path;
                     track.added = t.added;
-                    for (auto& f : c->writeTagsNow(track, wanted)) s->fresh.push_back(std::move(f));
+                    for (auto& f : c->changeNow(track, [&](const std::string& path) {
+                             if (pictures) library::writePictures(path, *pictures);
+                             if (tags) library::writeTags(path, wanted);
+                         })) s->fresh.push_back(std::move(f));
                 }
+                s->pictures |= t.pictures.has_value();
                 s->any = true;
             } catch (const std::exception& error) { problem(error.what()); }
             p->step(++done, all.tags.size(), qt(t.path));
@@ -200,6 +292,7 @@ ProgressDialog* undoFiles(Controller* c, bool undo, QWidget* parent) {
         // Stopped halfway, or nothing worked, as when a network share is away: the same can be tried again
         if (!*p->cancelled() && (s->any || !s->problem)) c->fileHistory().turn(e);
         c->tagsWritten(s->fresh);
+        if (s->pictures) emit c->artworkChanged();
         if (!s->moved.empty()) c->filesMoved(s->moved);
         if (p->problems().isEmpty()) p->close();
     });

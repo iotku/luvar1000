@@ -388,13 +388,14 @@ Jumping ahead does not count as listening, and radio stations are not counted.
 
 ## Undoing file changes
 
-*Library > Undo file changes...* takes back the last edit of tags, change of ReplayGain values, move or rename, after asking; *Redo file changes...*
-does it again. The last 20 steps are kept, also after a restart, in `undo` beside the library's database. They hold old tags and paths.
+*Library > Undo file changes...* takes back the last edit of tags or pictures, change of ReplayGain values, move or rename, after asking; *Redo file changes...*
+does it again. The last 20 steps are kept, also after a restart, in `undo` beside the library's database. They hold old tags and paths,
+and the pictures that were there before and after, each once however many files have it. Pictures go when no step needs them.
 
 - A file that was changed since stays as it is and is reported. The rest goes back.
 - If nothing could be done, as when a network share is away, or it was cancelled, the step stays and can be tried again.
   *Forget it* in the question drops it, so that the one before can be undone.
-- Tag values go back, not the file's exact bytes or date.
+- Tag values and pictures go back, not the file's exact bytes or date.
 - Not covered: *MP3 tag types*, which can lose values and pictures, copying and converting, and changes by `luvar-library`.
 - *Edit > Undo* is about playlists only.
 
@@ -428,6 +429,16 @@ is applied.
 *Alt+Return* on tracks edits their tags. What an MP3 file already has, ID3v1, ID3v2.3, ID3v2.4 or APEv2, it keeps. *Preferences >
 Advanced > Tagging* is for files without tags. A right-click on tracks > *Tagging > MP3 tag types...* puts the tags of files into other
 kinds and removes the rest; pictures go along. `luvar-library mp3-tags` does the same on the command line.
+
+*Tagging > Attach picture* puts a front cover, back cover, disc or artist into all the chosen files, in place of one of that kind, and *Remove pictures...*
+takes all out, after asking. The *Artwork* tab of *Properties* shows what the files have, and adds, replaces, removes or saves
+single pictures; nothing is written before *OK* or *Apply*. *Library > Undo file changes...* brings the old ones back.
+
+- Pictures go in as they are, neither made smaller nor converted. 16 MB is the most.
+- MP4 files hold front covers only, and files with APE tags, such as WavPack, a front and a back cover. TTA files get none, and
+  neither do tracks of a cue sheet. This is said, and the file stays as it was.
+- An MP3 file that has only ID3v1, or a WAV file, gets ID3v2 for them, with its other tags.
+- `luvar-library pictures` and `luvar-library picture` do it on the command line, without a way back.
 
 ## Which track is next
 

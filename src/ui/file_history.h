@@ -1,5 +1,5 @@
-// What was done to music files, so that it can be undone, also after a restart. Holds changes of tags,
-// moves and renames; one file on disk for each step.
+// What was done to music files, so that it can be undone, also after a restart. Holds changes of tags and
+// pictures, moves and renames; one file on disk for each step, and one for each picture.
 #pragma once
 #include "library/tag_file.h"
 
@@ -26,14 +26,16 @@ public:
     static constexpr int kSteps = 20; // older ones are forgotten
     explicit FileHistory(const std::string& folder);
 
-    struct Tagged { std::string path; int64_t added = 0; library::TagChanges before, after; }; // only the fields that changed
+    struct Picture { std::string file, description, mime; int type = 0; }; // file: its name in the history
+    struct Pictures { std::vector<Picture> before, after; };                // all of the file
+    struct Tagged { std::string path; int64_t added = 0; library::TagChanges before, after; std::optional<Pictures> pictures; }; // only the fields that changed
     struct Contents { std::vector<Tagged> tags; std::map<std::string, std::string> moved; }; // old and new paths
 
     // A step while it is being done, from one thread at a time. It counts once this is gone, if it holds anything.
     class Step {
     public:
         ~Step();
-        void change(const core::Track& track, const std::function<void()>& work); // work changes the file's tags
+        void change(const core::Track& track, const std::function<void()>& work, bool pictures = false); // work changes the file's tags, and pictures if it says so
         void moved(const std::map<std::string, std::string>& paths); // in place of what it held: first what is to be done, then what was
         std::string problem() const { return problem_; } // why it cannot be undone
 
@@ -53,6 +55,7 @@ public:
     struct Entry { int number = 0, files = 0; bool undone = false; QString path, what; QDateTime when; };
     std::optional<Entry> next(bool undo) const; // what would be undone or done again; nothing also while files are being changed
     Contents read(const Entry& e) const;
+    std::vector<library::PictureData> load(const std::vector<Picture>& pictures) const; // throws
     void turn(const Entry& e); // it was undone, or done again
     void forget(const Entry& e);
 
@@ -63,6 +66,9 @@ signals:
 
 private:
     std::vector<Entry> entries() const; // by age, without what and when
+    Picture store(const library::PictureData& p); // once for all files that have it. Throws
+    void tidy(); // pictures that no step needs any more; with the lock
+    QString pictures() const { return folder_ + "/pictures/"; }
     const QString folder_;
     mutable std::mutex mutex_;
     std::atomic<int> busy_{0};

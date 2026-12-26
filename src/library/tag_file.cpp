@@ -5,6 +5,7 @@
 #include <taglib/apefile.h>
 #include <taglib/apetag.h>
 #include <taglib/asffile.h>
+#include <taglib/asfpicture.h>
 #include <taglib/asftag.h>
 #include <taglib/attachedpictureframe.h>
 #include <taglib/fileref.h>
@@ -434,7 +435,7 @@ TagLib::Ogg::XiphComment* xiph(TagLib::File* f) {
 }
 
 std::string mimeOf(const TagLib::ByteVector& d) {
-    return d.startsWith("\x89PNG") ? "image/png" : d.startsWith("GIF8") ? "image/gif" : d.startsWith("BM") ? "image/bmp" : "image/jpeg";
+    return d.startsWith("\x89PNG") ? "image/png" : d.startsWith("GIF8") ? "image/gif" : d.startsWith("BM") ? "image/bmp" : d.startsWith("RIFF") && d.containsAt("WEBP", 8) ? "image/webp" : "image/jpeg";
 }
 std::unique_ptr<Picture> picture(const TagLib::ByteVector& data, int type, const TagLib::String& description, const std::string& mime = "") {
     auto p = std::make_unique<Picture>();
@@ -444,6 +445,9 @@ std::unique_ptr<Picture> picture(const TagLib::ByteVector& data, int type, const
     p->setMimeType(str(mime.find('/') == mime.npos ? mimeOf(data) : mime));
     return p;
 }
+
+constexpr const char* kAsfPicture = "WM/Picture";
+constexpr const char* kApePictures[] = {"COVER ART (FRONT)", "COVER ART (BACK)"};
 
 std::vector<std::unique_ptr<Picture>> pictures(TagLib::File* f) {
     std::vector<std::unique_ptr<Picture>> out;
@@ -460,8 +464,12 @@ std::vector<std::unique_ptr<Picture>> pictures(TagLib::File* f) {
         const auto covers = x->tag()->item("covr").toCoverArtList();
         for (auto& c : covers) out.push_back(picture(c.data(), Picture::FrontCover, {}));
     }
+    if (auto* x = dynamic_cast<TagLib::ASF::File*>(f)) {
+        const auto list = x->tag()->attribute(kAsfPicture);
+        for (auto& a : list) if (const auto p = a.toPicture(); p.isValid()) out.push_back(picture(p.picture(), int(p.type()), p.description(), p.mimeType().to8Bit(true)));
+    }
     if (auto* t = out.empty() ? ape(f, false) : nullptr)
-        for (const char* key : {"COVER ART (FRONT)", "COVER ART (BACK)"}) {
+        for (const char* key : kApePictures) {
             const auto item = t->itemListMap().find(key);
             if (item == t->itemListMap().end()) continue;
             const TagLib::ByteVector data = item->second.binaryData(); // a file name, a zero, the picture
@@ -488,14 +496,108 @@ void add(TagLib::APE::Tag& t, const Picture& p, bool only) {
     t.setData(back ? "Cover Art (Back)" : "Cover Art (Front)", data);
 }
 
+TagLib::MP4::CoverArt mp4Cover(const Picture& p) {
+    using Art = TagLib::MP4::CoverArt;
+    const std::string mime = p.mimeType().to8Bit(true);
+    return Art(mime == "image/png" ? Art::PNG : mime == "image/gif" ? Art::GIF : mime == "image/bmp" ? Art::BMP : Art::JPEG, p.data());
+}
+void add(TagLib::ASF::AttributeList& list, const Picture& p) {
+    TagLib::ASF::Picture a;
+    a.setPicture(p.data());
+    a.setType(TagLib::ASF::Picture::Type(p.type()));
+    a.setDescription(p.description());
+    a.setMimeType(p.mimeType());
+    list.append(TagLib::ASF::Attribute(a));
+}
+
+void setPictures(const std::string& file, const std::string& shown, const std::vector<PictureData>& all) {
+    prepare();
+    TagLib::FileRef ref(file.c_str(), false);
+    if (ref.isNull()) throw Error("cannot write pictures to this kind of file: " + shown);
+    TagLib::File* f = ref.file();
+    if (hiddenTags(f, file)) throw Error("cannot change APE tags in a TTA file: " + shown);
+    std::vector<std::unique_ptr<Picture>> list;
+    for (auto& p : all) {
+        if (p.bytes.size() > 16'000'000) throw Error("a picture of more than 16 MB does not fit into tags: " + shown); // of FLAC, so nowhere
+        list.push_back(picture({p.bytes.data(), unsigned(p.bytes.size())}, p.type, str(p.description), p.mime));
+    }
+    const auto count = [&](auto what) { return std::count_if(all.begin(), all.end(), what); };
+    if (auto* x = dynamic_cast<TagLib::FLAC::File*>(f)) {
+        x->removePictures();
+        for (auto& p : list) x->addPicture(p.release()); // which owns it
+    } else if (auto* c = xiph(f)) {
+        c->removeAllPictures();
+        for (auto& p : list) c->addPicture(p.release());
+    } else if (auto* m = dynamic_cast<TagLib::MP4::File*>(f)) {
+        if (count([](auto& p) { return p.front(); }) != std::ssize(all)) throw Error("MP4 files hold only front covers: " + shown);
+        TagLib::MP4::CoverArtList covers;
+        for (auto& p : list) covers.append(mp4Cover(*p));
+        if (list.empty()) m->tag()->removeItem("covr");
+        else m->tag()->setItem("covr", covers);
+    } else if (auto* w = dynamic_cast<TagLib::ASF::File*>(f)) {
+        TagLib::ASF::AttributeList attributes;
+        for (auto& p : list) add(attributes, *p);
+        w->tag()->removeItem(kAsfPicture);
+        if (!list.empty()) w->tag()->setAttribute(kAsfPicture, attributes);
+    } else {
+        auto* mp3 = dynamic_cast<Mp3*>(f);
+        Mp3Tags kept = mp3 ? tagsOf(*mp3) : Mp3Tags{};
+        if (mp3 && list.empty() && !kept.kinds) return;
+        if (!kept.kinds) kept = newTags;
+        if (mp3 && !list.empty() && !(kept.kinds & (kId3v2 | kApe))) kept.kinds |= kId3v2; // ID3v1 has no room
+        const bool two = !mp3 || (kept.kinds & kId3v2);
+        const auto* wav = dynamic_cast<TagLib::RIFF::WAV::File*>(f);
+        const bool fresh = mp3 ? !mp3->hasID3v2Tag() : wav && !wav->hasID3v2Tag();
+        const TagLib::PropertyMap texts = f->properties();
+        auto* t = two ? id3(f) : nullptr;
+        auto* a = !mp3 || (kept.kinds & kApe) ? ape(f, !t && !list.empty()) : nullptr;
+        if (!t && !a) {
+            if (list.empty()) return;
+            throw Error("this kind of file cannot hold pictures: " + shown);
+        }
+        if (a) for (const char* key : kApePictures) a->removeItem(key);
+        if (t) {
+            if (fresh && !list.empty()) t->setProperties(texts); // as it comes before the older tags, which would be hidden
+            t->removeFrames("APIC");
+            for (auto& p : list) add(*t, *p);
+        } else {
+            const auto fronts = count([](auto& p) { return p.front(); }), backs = count([](auto& p) { return p.type == kBack; });
+            if (fronts > 1 || backs > 1 || fronts + backs != std::ssize(all)) throw Error("APE tags hold only a front and a back cover: " + shown);
+            for (auto& p : list) add(*a, *p, false);
+        }
+        if (mp3) return save(ref, file, shown, kept, false);
+    }
+    if (!ref.save()) throw Error("cannot write pictures to " + shown);
+}
+
 } // namespace
+
+bool sameType(int a, int b) {
+    const auto artist = [](int t) { return t >= 7 && t <= 10; };
+    return a == b || (artist(a) && artist(b));
+}
+bool samePictures(const std::vector<PictureData>& a, const std::vector<PictureData>& b) {
+    return std::is_permutation(a.begin(), a.end(), b.begin(), b.end());
+}
+std::vector<PictureData> changed(std::vector<PictureData> all, const std::vector<PictureChange>& changes) {
+    for (auto& c : changes) {
+        size_t at = all.size(); // it keeps the place of the one before
+        for (size_t i = all.size(); i--;) if (c.type < 0 || sameType(all[i].type, c.type)) { all.erase(all.begin() + ptrdiff_t(i)); at = i; }
+        if (c.bytes && c.type >= 0) all.insert(all.begin() + ptrdiff_t(std::min(at, all.size())), PictureData{*c.bytes, c.type, "", ""});
+    }
+    return all;
+}
+
+void writePictures(const std::string& path, const std::vector<PictureData>& all) {
+    replace(path, [&](const std::string& file) { setPictures(file, path, all); });
+}
 
 std::vector<PictureData> readPictures(const std::string& path) {
     prepare();
     std::vector<PictureData> out;
     const TagLib::FileRef ref(path.c_str(), false);
     if (!ref.isNull())
-        for (auto& p : pictures(ref.file())) out.push_back({std::string(p->data().data(), p->data().size()), p->type() == Picture::FrontCover, int(p->type())});
+        for (auto& p : pictures(ref.file())) out.push_back({std::string(p->data().data(), p->data().size()), int(p->type()), p->description().to8Bit(true), p->mimeType().to8Bit(true)});
     return out;
 }
 
@@ -513,14 +615,11 @@ void copyPictures(const std::string& from, const std::string& to) {
     if (!kept.kinds) kept = newTags;
     TagLib::MP4::CoverArtList covers;
     for (auto& p : all) {
-        const std::string mime = p->mimeType().to8Bit(true);
         if (auto* x = dynamic_cast<TagLib::FLAC::File*>(f)) x->addPicture(new Picture(p->render())); // takes it over
         else if (auto* c = xiph(f)) c->addPicture(new Picture(p->render()));
         else if (auto* t = mp3 && !(kept.kinds & kId3v2) ? nullptr : id3(f)) add(*t, *p);
-        else if (dynamic_cast<TagLib::MP4::File*>(f)) {
-            using Art = TagLib::MP4::CoverArt;
-            covers.append(Art(mime == "image/png" ? Art::PNG : mime == "image/gif" ? Art::GIF : mime == "image/bmp" ? Art::BMP : Art::JPEG, p->data()));
-        } else if (auto* a = mp3 && !(kept.kinds & kApe) ? nullptr : ape(f, true)) add(*a, *p, all.size() == 1);
+        else if (dynamic_cast<TagLib::MP4::File*>(f)) covers.append(mp4Cover(*p));
+        else if (auto* a = mp3 && !(kept.kinds & kApe) ? nullptr : ape(f, true)) add(*a, *p, all.size() == 1);
     }
     if (auto* x = dynamic_cast<TagLib::MP4::File*>(f)) x->tag()->setItem("covr", covers);
     if (mp3) save(out, to, to, kept, false);
