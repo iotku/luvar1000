@@ -36,9 +36,12 @@ one does not try to: when the author of a component releases a new version, you 
 
 ### Why not just run foobar2000 in Wine?
 
-That works for many people. But here only the components run in Wine, and the rest belongs to your desktop:
+It works for some people and not for others, and a setup that works today can break with the next update of Wine or
+of the distribution. Here only the components run in Wine, and the rest belongs to your desktop:
 
 - **Easy to install**: two commands with Flatpak, and no Wine prefix to create or look after.
+- **It stays working**: the Flatpak brings its own Wine, the same version on every distribution, and updating your
+  system does not change it. Should Wine fail anyway, everything that needs no component still plays.
 - **Sound goes straight to PipeWire, JACK or ALSA**, not through Wine's audio layer. The device can follow each file's sample
   rate, and the status bar tells whether the output is bit-perfect, and if not, why.
 - **Desktop controls**: media keys, the player widget and the lock screen work through MPRIS, with title, cover and seeking.
