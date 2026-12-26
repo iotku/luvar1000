@@ -557,7 +557,7 @@ static void loudness() {
 
 static void equalizer() {
     constexpr double pi = 3.14159265358979323846;
-    const auto level = [&](Equalizer& e, double frequency, uint32_t rate, uint32_t channels = 2) { // in decibels, once it is steady
+    const auto level = [&](Equalizer& e, double frequency, uint32_t rate, uint32_t channels = 1) { // in decibels, once it is steady
         bridge::Chunk c{rate, channels, 3, std::vector<double>(size_t(rate) * channels)};
         for (size_t i = 0; i < rate; ++i) for (uint32_t k = 0; k < channels; ++k) c.samples[i * channels + k] = 0.01 * std::sin(2 * pi * frequency * double(i) / rate);
         double in = 0, out = 0;

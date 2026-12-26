@@ -178,7 +178,7 @@ std::vector<std::string> convert(const std::vector<core::Track>& tracks, const s
                 }
                 source.reset();
                 if (again) break;
-                if (dsp) process({}, bridge::kEndOfTrack | (at + 1 == tracks.size() ? bridge::kFlush : 0));
+                if (dsp) process({}, at + 1 == tracks.size() ? bridge::kEndOfTrack | bridge::kFlush : uint32_t(bridge::kEndOfTrack));
                 // Decoders skip damaged parts, which is right for playing but must not pass for a good copy.
                 if (seconds < info.length * 0.99 - 0.5) throw Error(tracks[at].path + " is damaged or cut short: only " + core::formatTime(seconds) + " of " + core::formatTime(info.length) + " could be read");
                 if (!again && read) read(at + 1);
