@@ -1,6 +1,8 @@
 #include "properties.h"
 #include "core/statistics.h"
+#include "convert/gain_scan.h"
 #include "file_pictures.h"
+#include "gain_page.h"
 
 #include <QAction>
 #include <QClipboard>
@@ -106,7 +108,7 @@ std::vector<std::pair<int, int>> numbered(const std::vector<core::TrackRef>& tra
 }
 
 PropertiesDialog::PropertiesDialog(Controller* controller, std::vector<core::TrackRef> tracks, QWidget* parent)
-    : QDialog(parent), c_(controller), tracks_(std::move(tracks)), table_(new QTableWidget(0, 2)), pictures_(new PicturesPage(tracks_)) {
+    : QDialog(parent), c_(controller), tracks_(std::move(tracks)), table_(new QTableWidget(0, 2)), pictures_(new PicturesPage(tracks_)), gains_(new GainPage(tracks_)) {
     setAttribute(Qt::WA_DeleteOnClose);
     setObjectName("properties");
     setWindowTitle(tracks_.size() == 1 ? "Properties" : QString("Properties of %1 tracks").arg(tracks_.size()));
@@ -121,6 +123,7 @@ PropertiesDialog::PropertiesDialog(Controller* controller, std::vector<core::Tra
     table_->verticalHeader()->hide();
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);
     for (auto& p : ui::metadata(tracks_)) {
+        if (convert::isGainTag(std8(p.name))) continue; // on a page of its own
         Field f{p.name, {}, {}};
         for (auto& t : tracks_) f.before.append(joined(*t, std8(p.name)));
         f.now = f.before;
@@ -167,6 +170,7 @@ PropertiesDialog::PropertiesDialog(Controller* controller, std::vector<core::Tra
     auto* tabs = new QTabWidget;
     tabs->addTab(metadata, "Metadata");
     tabs->addTab(details, "Details");
+    tabs->addTab(gains_, "ReplayGain");
     tabs->addTab(pictures_, "Artwork");
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::Apply);
     auto* tools = new QPushButton("Tools");
@@ -340,9 +344,10 @@ void PropertiesDialog::fillFrom() {
 void PropertiesDialog::apply() {
     if (auto* editor = focusWidget(); editor && table_->isAncestorOf(editor)) table_->setFocus(); // finishes an open edit
     auto pictures = pictures_->take();
+    auto gains = gains_->take();
     std::vector<std::pair<core::Track, Controller::TagChanges>> work;
     for (size_t i = 0; i < tracks_.size(); ++i) {
-        Controller::TagChanges changes;
+        Controller::TagChanges changes = std::move(gains[i]);
         for (auto& f : fields_) {
             const QString& value = f.now[qsizetype(i)];
             if (f.name.isEmpty() || value == f.before[qsizetype(i)]) continue;

@@ -131,6 +131,9 @@ bold until then, and *Library > Undo file changes...* takes them back. *Tools*, 
   by a pattern such as `%tracknumber% - %title%`.
 - *Discard changes* goes back to what was last read or written.
 
+The *ReplayGain* tab has the gains and peaks of each track. A double-click changes a value; *Set value...* and *Remove values*, or
+*Delete*, are for all that are selected. Tracks of a cue sheet are only shown, and Opus files hold no peaks.
+
 ## Album list and Facets
 
 *Preferences > Media Library > Album List* and *Facets* change what these show and do:

@@ -11,6 +11,7 @@ class QTableWidget;
 
 namespace lv::ui {
 
+class GainPage;
 class PicturesPage;
 
 struct Property { QString name, value; bool mixed = false; };
@@ -54,6 +55,7 @@ private:
     std::vector<Field> fields_; // as the rows
     QTableWidget* table_;
     PicturesPage* pictures_;
+    GainPage* gains_;
 };
 
 // Fills fields from the name of each file, or from other fields

@@ -106,21 +106,26 @@ library::TagChanges noGainTags() {
 }
 bool hasGain(const core::Track& t) { return std::any_of(std::begin(kTags), std::end(kTags), [&](auto* name) { return t.has(name); }); }
 
-library::TagChanges gainTags(const ScannedTrack& t) {
+bool isGainTag(const std::string& name) { return std::find(std::begin(kTags), std::end(kTags), name) != std::end(kTags); }
+bool holdsPeaks(const core::Track& t) { return t.information("codec") != "OPUS"; }
+
+library::TagChanges gainChanges(const core::Track& t, const audio::ReplayGain& before, const audio::ReplayGain& now) {
     library::TagChanges out;
-    const bool opus = t.track.information("codec") == "OPUS";
+    const bool opus = !holdsPeaks(t);
     // Opus: in 1/256 dB, towards -23 LUFS; see ReplayGain::read()
     const auto r128 = [](double gain) { return std::to_string(std::clamp(std::lround((gain - 5) * 256), -32768L, 32767L)); };
-    const auto put = [&](const std::string& kind, double gain, double peak) {
-        if (std::isnan(gain)) return; // what is there stays
+    const auto put = [&](const std::string& kind, double gain, double gainBefore, double peak, double peakBefore) {
         const std::vector<std::string> none;
-        out["r128_" + kind + "_gain"] = opus ? std::vector{r128(gain)} : none;
-        out["replaygain_" + kind + "_gain"] = opus ? none : std::vector{gainText(gain)};
-        out["replaygain_" + kind + "_peak"] = opus ? none : std::vector{peakText(peak)};
+        if (gainText(gain) != gainText(gainBefore)) {
+            out["r128_" + kind + "_gain"] = opus && !std::isnan(gain) ? std::vector{r128(gain)} : none;
+            out["replaygain_" + kind + "_gain"] = opus || std::isnan(gain) ? none : std::vector{gainText(gain)};
+        }
+        if (peakText(peak) != peakText(peakBefore)) out["replaygain_" + kind + "_peak"] = opus || std::isnan(peak) ? none : std::vector{peakText(peak)};
     };
-    put("track", t.gain.trackGain, t.gain.trackPeak);
-    put("album", t.gain.albumGain, t.gain.albumPeak);
+    put("track", now.trackGain, before.trackGain, now.trackPeak, before.trackPeak);
+    put("album", now.albumGain, before.albumGain, now.albumPeak, before.albumPeak);
     return out;
 }
+library::TagChanges gainTags(const ScannedTrack& t) { return gainChanges(t.track, {}, t.gain); }
 
 } // namespace lv::convert

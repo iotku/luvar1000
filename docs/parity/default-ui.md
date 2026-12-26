@@ -24,7 +24,7 @@ State: *done*, *partly*, or *missing* with the reason.
 | Preferences page with Quick setup, themes and layout editing | done | |
 | Splitters: locked sizes | done | |
 | Spectrum, oscilloscope, spectrogram: options | done | The most used: bars, range, peaks, duration, speed. The original has more, such as the kind of transform |
-| Properties: ReplayGain on a page of its own | missing | The values are among the details, and the ReplayGain menu scans and removes them |
+| Properties: ReplayGain on a page of its own | done | The values of each track, which can be changed and removed. Scanning is in the ReplayGain menu |
 | Selection properties and Properties: more sections | missing | Little use: the same facts are there, in fewer groups |
 | Playlist manager: columns of one's choice | missing | Little use: the name says most, and the status bar has the lengths |
 | Toolbars as parts of the layout | missing | A large change for little: toolbars are moved and hidden at the top |

@@ -11,6 +11,7 @@
 #include "ui/preference_pages.h"
 #include "ui/file_history.h"
 #include "ui/file_pictures.h"
+#include "ui/gain_page.h"
 #include "ui/look.h"
 #include "ui/spectrum.h"
 #include "ui/theme.h"
@@ -583,6 +584,71 @@ static void autoplaylists() {
     CHECK(names() == "c" && !c->lists().find(c->active())->automatic() && c->lists().erase(c->active(), {0}));
 }
 
+// The page with ReplayGain values, for each track
+static void gains() {
+    const auto a = wav("lib/a.wav"), b = wav("lib/b.wav");
+    library::writeTags(a, {{"title", {"A"}}, {"replaygain_track_gain", {"-6.5 dB"}}, {"replaygain_track_peak", {"0.5"}}});
+    library::writeTags(b, {{"title", {"B"}}});
+    auto c = open();
+    MainWindow w(c.get());
+    c->addFiles({qt(a), qt(b)}, c->active(), 0);
+    CHECK(until([&] { return c->lists().find(c->active())->items.size() == 2 && !c->unread(); }));
+    std::vector<core::TrackRef> tracks;
+    for (auto& i : c->lists().find(c->active())->items) tracks.push_back(i.track);
+    auto opus = std::make_shared<core::Track>(*tracks[1]); // what cannot be changed is only shown
+    opus->path = path("lib/c.opus");
+    opus->info = {{"codec", "OPUS"}};
+    opus->tags = {{"title", "C"}, {"r128_track_gain", "-512"}};
+    auto sheet = std::make_shared<core::Track>(*tracks[0]);
+    sheet->path = path("lib/d.flac");
+    sheet->sheet = path("lib/d.cue");
+    {
+        PropertiesDialog d(c.get(), {tracks[0], tracks[1], opus, sheet}, &w);
+        d.setAttribute(Qt::WA_DeleteOnClose, false);
+        auto* page = d.findChild<GainPage*>();
+        auto* table = page->findChild<QTableWidget*>("gains");
+        const auto row = [&](int r) { QStringList out; for (int i = 1; i < 5; ++i) out.append(table->item(r, i)->text()); return out.join("|"); };
+        const auto free = [&](int r, int column) { return bool(table->item(r, column)->flags() & Qt::ItemIsEditable); };
+        const auto select = [&](std::vector<std::pair<int, int>> cells) { table->clearSelection(); for (auto& [r, column] : cells) table->item(r, column)->setSelected(true); };
+        CHECK(row(0) == "-6.50 dB||0.500000|" && row(1) == "|||" && row(2) == "3.00 dB|||");
+        CHECK(free(0, 1) && free(1, 4) && free(2, 1) && !free(2, 3) && !free(3, 1) && !free(0, 0));
+        auto* tags = d.findChild<QTableWidget*>("tags");
+        for (int r = 0; r < tags->rowCount(); ++r) CHECK(!tags->item(r, 0)->text().contains("gain"));
+        table->item(1, 1)->setText("2,5");
+        CHECK(row(1) == "2.50 dB|||" && table->item(1, 1)->font().bold() && !table->item(0, 1)->font().bold());
+        for (auto* wrong : {"loud", "1000"}) { table->item(1, 1)->setText(wrong); CHECK(row(1) == "2.50 dB|||"); }
+        table->item(1, 3)->setText("-1");
+        CHECK(row(1) == "2.50 dB|||");
+        select({{0, 2}, {1, 2}, {3, 2}});
+        CHECK(page->set("-7") && row(0) == "-6.50 dB|-7.00 dB|0.500000|" && row(1) == "2.50 dB|-7.00 dB||" && !row(3).contains("-7"));
+        d.show();
+        d.findChild<QTabWidget*>()->setCurrentWidget(page);
+        picture(d, "gains");
+        QMenu m;
+        page->fillMenu(&m);
+        entry(m, {"Discard changes"})->trigger();
+        CHECK(row(0) == "-6.50 dB||0.500000|" && row(1) == "|||");
+    }
+    PropertiesDialog d(c.get(), tracks, &w);
+    d.setAttribute(Qt::WA_DeleteOnClose, false);
+    auto* page = d.findChild<GainPage*>();
+    auto* table = page->findChild<QTableWidget*>("gains");
+    const auto was = library::readTags(a);
+    const auto value = [](const std::string& f, const char* tag) { const auto v = library::readTracks(f)[0].values(tag); return v.empty() ? std::string() : v[0]; };
+    table->item(0, 1)->setText("");
+    table->item(1, 1)->setText("-3.25 dB");
+    table->item(1, 3)->setText("0.75");
+    d.setValues("album", {"New", "New"});
+    d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+    CHECK(until([&] { const auto e = c->fileHistory().next(true); return e && e->files == 2; }) && !table->item(1, 1)->font().bold());
+    CHECK(value(a, "replaygain_track_gain").empty() && value(a, "replaygain_track_peak") == "0.5" && value(a, "album") == "New"); // as it was written
+    CHECK(value(b, "replaygain_track_gain") == "-3.25 dB" && value(b, "replaygain_track_peak") == "0.750000" && value(b, "replaygain_album_gain").empty());
+    auto* p = undoFiles(c.get(), true, &w);
+    p->setAttribute(Qt::WA_DeleteOnClose, false);
+    CHECK(until([&] { return p->finished(); }) && p->problems().isEmpty() && library::readTags(a) == was && value(b, "replaygain_track_gain").empty());
+    delete p;
+}
+
 // Pictures inside files: the menus, the Artwork tab, and the way back
 static void filePictures() {
     using library::kFront, library::kBack, library::kDisc;
@@ -701,6 +767,7 @@ int main(int argc, char** argv) {
     else if (t == "themes") themes();
     else if (t == "visuals") visuals();
     else if (t == "autoplaylists") autoplaylists();
+    else if (t == "gains") gains();
     else if (t == "file_pictures") filePictures();
     else return 2;
 }

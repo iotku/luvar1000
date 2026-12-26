@@ -376,6 +376,7 @@ bypasses the desktop volume.
 - [ ] A double-click on the status bar shows the playing track; its right-click menu adds the selection's length and the volume
 - [ ] Preferences > Display > Default User Interface: export a theme, change the look and layout, import it again
 - [ ] In layout editing, lock a part of a splitter: it keeps its size when the window changes
+- [ ] On copies: change and remove values in the ReplayGain tab of Properties, then undo it
 - [ ] On copies: Tagging > Attach picture for an album, and the Artwork tab of Properties. The panels show the new picture at once,
       other programs show it too, and Library > Undo file changes... brings the old one back
 - [ ] The artwork panel with another picture chosen, for files that have a back cover

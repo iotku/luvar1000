@@ -23,7 +23,10 @@ bool scanGain(std::vector<ScannedTrack>& tracks, const Open& open, size_t thread
 
 // What to write into the file; album values there stay if there are no new ones. Opus has fields of its own, and none for peaks.
 library::TagChanges gainTags(const ScannedTrack& scanned);
+library::TagChanges gainChanges(const core::Track& track, const audio::ReplayGain& before, const audio::ReplayGain& now); // only what differs; without a number: removed
 library::TagChanges noGainTags(); // removes them all
+bool isGainTag(const std::string& name); // lower-case
+bool holdsPeaks(const core::Track& track);
 bool hasGain(const core::Track& track);
 std::string gainText(double decibels); // "-6.50 dB", empty if there is none
 std::string peakText(double peak);
