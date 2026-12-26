@@ -231,10 +231,11 @@ static void unread() {
         CHECK(count(*c) == 2 && c->messages().size() == 1 && c->messages()[0].contains("missing.wav"));
         c->playItem(c->active(), 0); // does not wait for tags
         CHECK(c->state() == State::Playing);
-        CHECK(until([&] { return !c->unread(); }) && count(*c) == 1 && c->messages().size() == 2 && c->messages()[1].contains("bad.flac"));
+        CHECK(until([&] { return !c->unread(); }) && count(*c) == 2 && c->messages().size() == 2 && c->messages()[1].contains("bad.flac")); // which stays
         CHECK(c->track() && c->track()->information("codec") && c->state() == State::Playing && c->lists().playing().index == 0);
         c->stop();
         CHECK(shown == 2000); // both, before either was read
+        CHECK(c->lists().erase(c->active(), {1}));
         c->addFiles({list}, c->active(), 1);
         CHECK(until([&] { return count(*c) == 3 && !c->unread(); }));
         const auto& items = c->lists().find(c->active())->items;
@@ -1144,6 +1145,41 @@ static void opening() {
     c->setActive(automatic);
     c->openFiles({a});
     CHECK(until([&] { return c->messages().size() == 2; }) && c->track()->path.str() != path("a.wav"));
+}
+
+// A file that cannot be read stays, is told of, and is read again when it is played
+static void unreadable() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    CHECK(until([&] { return !c->unread(); }));
+    std::vector<size_t> all; // from the test before
+    for (size_t i = 0; i < size_t(count(*c)); ++i) all.push_back(i);
+    if (!all.empty()) CHECK(c->lists().erase(c->active(), all));
+    c->edited();
+    const auto write = [&](const QByteArray& data) { QFile f(qt(path("later.wav"))); CHECK(f.open(QIODevice::WriteOnly) && f.write(data) == data.size()); };
+    write("not audio");
+    const auto told = c->messages().size();
+    c->addFiles({qt(path("later.wav"))}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 1 && !c->unread(); }));
+    const auto last = [&] { return c->lists().find(c->active())->items[0].track; };
+    CHECK(last()->path == path("later.wav") && last()->info.empty() && c->messages().size() == told + 1);
+    // The message is in the place of the other text, not on top of it
+    const auto* status = w.findChild<QLabel*>("status");
+    CHECK(status->isVisible() && c->messages().back().endsWith(status->text()) && status->text().size() > 5 && w.statusBar()->currentMessage().isEmpty());
+    const int narrow = w.minimumSizeHint().width(), low = status->sizeHint().height();
+    emit c->message(QString("long ").repeated(300) + "\nand more");
+    CHECK(w.minimumSizeHint().width() == narrow && status->sizeHint().height() == low);
+    c->playItem(c->active(), 0);
+    CHECK(until([&] { return c->state() == State::Stopped && !c->unread(); }));
+    CHECK(count(*c) == 1 && last()->info.empty() && c->messages().size() > told + 1);
+    QFile good(wav("good.wav", 30));
+    CHECK(good.open(QIODevice::ReadOnly));
+    write(good.readAll());
+    c->playItem(c->active(), 0);
+    CHECK(until([&] { return last()->length == 30 && c->track() == last(); }) && c->state() == State::Playing && count(*c) == 1);
+    c->stop();
+    CHECK(until([&] { return status->text() == "Playback stopped."; }, 8000));
 }
 
 static void playback() {
@@ -3606,7 +3642,7 @@ int main(int argc, char** argv) {
         qputenv("LUVAR_WORKER", QByteArray(argv[3]) + " gain");
         qputenv("LUVAR_WINEPREFIX", QByteArray::fromStdString(path("wine")));
     }
-    if (t == "unread") unread();
+    if (t == "unread") { unread(); unreadable(); }
     else if (t == "network") network();
     else if (t == "advanced") advancedPage();
     else if (t == "tagging") tagging();

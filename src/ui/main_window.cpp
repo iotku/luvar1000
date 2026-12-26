@@ -31,6 +31,7 @@
 #include <QSaveFile>
 #include <QSlider>
 #include <QStatusBar>
+#include <QTimer>
 #include <QStyle>
 #include <QStyleOptionSlider>
 #include <QToolBar>
@@ -168,6 +169,10 @@ MainWindow::MainWindow(Controller* controller)
         else showPreferences("Components"); // which decoders there are
     });
     status_->setTextFormat(Qt::PlainText);
+    status_->setObjectName("status");
+    status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred); // a long text does not widen the window
+    saying_.setSingleShot(true);
+    connect(&saying_, &QTimer::timeout, this, &MainWindow::showPosition);
 
     connect(c_, &Controller::trackChanged, this, &MainWindow::showTitle);
     connect(c_, &Controller::songChanged, this, &MainWindow::showTitle);
@@ -176,11 +181,11 @@ MainWindow::MainWindow(Controller* controller)
     connect(c_, &Controller::optionsChanged, this, &MainWindow::showOptions);
     connect(c_, &Controller::outputFailed, this, &MainWindow::showOutputFailure);
     connect(c_, &Controller::stateChanged, this, [this] { if (failure_ && c_->state() != Controller::State::Paused) failure_->close(); }); // tried again, or stopped
-    connect(c_, &Controller::message, this, [this](const QString& text) { statusBar()->showMessage(text, 6000); });
+    connect(c_, &Controller::message, this, [this](const QString& text) { say(text); });
     connect(c_, &Controller::scanProgress, this, [this](qulonglong done, qulonglong total) {
-        if (done && !total) statusBar()->showMessage(QString("Media library: looking for files, %1 so far").arg(done), 5000);
-        else if (total) statusBar()->showMessage(QString("Media library: %1 of %2 files").arg(done).arg(total), 5000);
-        else statusBar()->clearMessage();
+        if (done && !total) say(QString("Media library: looking for files, %1 so far").arg(done));
+        else if (total) say(QString("Media library: %1 of %2 files").arg(done).arg(total));
+        else say({});
     });
     restoreGeometry(c_->settings().value("window/geometry").toByteArray());
     restoreState(c_->settings().value("window/toolbars").toByteArray(), 2);
@@ -336,7 +341,7 @@ void MainWindow::makeMenus() {
     QMenu* layout = view->addMenu("&Layout");
     editLayout_ = add(layout, "Enable layout editing mode", "", [this] {
         layout_->setEditing(editLayout_->isChecked());
-        statusBar()->showMessage(layout_->editing() ? "Right-click anything to change the layout" : "", 8000);
+        say(layout_->editing() ? "Right-click anything to change the layout" : "");
     });
     editLayout_->setCheckable(true);
     QAction* undoLayout = add(layout, "Undo layout change", "", [this] { layout_->undo(); });
@@ -531,6 +536,14 @@ void MainWindow::showTitle() {
     showPosition();
 }
 
+// Not by QStatusBar, which can draw its messages over what else is there
+void MainWindow::say(const QString& text) {
+    if (text.isEmpty()) saying_.stop();
+    else saying_.start(6000);
+    status_->setText(text.simplified()); // in one line
+    if (text.isEmpty()) showPosition();
+}
+
 void MainWindow::showPosition() {
     const auto& s = c_->status();
     const bool playing = c_->state() != Controller::State::Stopped && c_->track();
@@ -538,7 +551,7 @@ void MainWindow::showPosition() {
     seek_->setEnabled(playing && length > 0);
     seek_->setMaximum(std::max(1, int(length * 1000)));
     if (!seek_->isSliderDown()) seek_->setValue(int(s.position * 1000));
-    status_->setText(playing ? (s.buffering ? "Buffering | " : "") + qt(statusFormat_(*c_->track(), c_->extra())) : "Playback stopped.");
+    if (!saying_.isActive()) status_->setText(playing ? (s.buffering ? "Buffering | " : "") + qt(statusFormat_(*c_->track(), c_->extra())) : "Playback stopped.");
     const auto show = [](QToolButton* b, const QString& text, const QString& tip) {
         b->setText(QString(text).replace('&', "&&"));
         b->setToolTip(tip);

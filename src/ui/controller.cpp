@@ -235,7 +235,7 @@ void Controller::find(const QStringList& paths, std::function<void(const std::ve
         std::map<std::string, std::vector<Track>> sheets; // as each of their tracks may be listed
         const auto placeholder = [&](Track t, bool keep, bool one) {
             tracks.push_back(std::make_shared<const Track>(std::move(t)));
-            unread.push_back({tracks.back(), keep, one});
+            unread.push_back({tracks.back(), keep || (!audio::isAddress(tracks.back()->path) && library::isAudioFile(tracks.back()->path)), one, !keep});
         };
         // listed: what a playlist file says of it. one: that is one track, even if there are several in the file
         const auto addFile = [&](const std::string& path, const Track* listed, bool one = false) {
@@ -365,12 +365,18 @@ void Controller::read(const std::vector<Unread>& tracks) {
                 found.push_back(std::make_shared<const Track>(std::move(t)));
             }
             std::lock_guard lock(readMutex_);
-            if (!problem.isEmpty() && (!u.keep || audio::isAddress(u.track->path))) readProblems_.append(problem);
+            if (!problem.isEmpty() && (!u.keep || u.tell || audio::isAddress(u.track->path))) readProblems_.append(problem);
             read_.emplace(u.track.get(), std::move(found));
             readFrom_.push_back(u.track);
             if (readFrom_.size() == 1) QMetaObject::invokeMethod(this, [this] { if (!fill_.isActive()) fill_.start(); });
         });
 }
+
+// A decoder may have been installed or set up since
+void Controller::readAgain() {
+    if (track_ && track_->info.empty() && !audio::isAddress(track_->path)) read({{track_, true, track_->subsong > 0}});
+}
+
 void Controller::fill() {
     QElapsedTimer clock;
     clock.start();
@@ -1050,6 +1056,7 @@ void Controller::start(const TrackRef& track, double position, bool paused) {
     status_ = p->status();
     hear();
     chooseNext();
+    readAgain();
     tick_.start(100);
     emit trackChanged();
     emit stateChanged();
@@ -1119,6 +1126,7 @@ void Controller::tick() {
         listenAll();
         hear();
         chooseNext();
+        readAgain();
         emit trackChanged();
     }
     else if (audio::isStream(track_->path)) {

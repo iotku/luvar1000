@@ -2,6 +2,7 @@
 #pragma once
 #include "controller.h"
 
+#include <QTimer>
 #include <QMainWindow>
 #include <QPointer>
 
@@ -87,6 +88,7 @@ private:
     QSlider *seek_, *volume_;
     QComboBox* order_;
     QLabel* status_;
+    QTimer saying_; // while a message is in its place
     QToolButton *decoder_, *output_; // in the status bar
     QPointer<PreferencesDialog> preferences_; // while it is open
     std::vector<QAction*> orders_, buttons_;
@@ -94,6 +96,7 @@ private:
     QAction *alwaysOnTop_, *stopAfter_, *followCursor_, *follow_, *undo_, *redo_, *editLayout_;
     core::TitleFormat titleFormat_, statusFormat_;
     void loadFormats();
+    void say(const QString& message); // for some seconds; empty: no longer
 };
 
 } // namespace lv::ui

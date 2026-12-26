@@ -228,6 +228,8 @@ bypasses the desktop volume.
       lines, and the windows of other components still look right
 - [ ] Cancel in Preferences brings the old sound back; OK keeps it after a restart
 - [ ] Quitting while a component's window is open
+- [ ] A `.mid` that foo_midi cannot play stays in the playlist, the reason is at the bottom left without other text
+      over it, and it plays once the component is set up
 - [ ] Files that only a component plays (.dsf, .miniusf) appear in the library
 - [ ] After `tools/build-worker.sh`: a component with a library of its own, such as foo_navidrome. Where not
       ticked, it has only been tried with a test component:

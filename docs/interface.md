@@ -88,7 +88,8 @@ folder scans only that folder, and editing tags reads only the files that were e
 
 Added files are listed at once, by name. Their tags are read afterwards, eight files at a time, and
 appear as they come in; playing need not wait for them. A file that turns out to hold several tracks
-becomes those, and one that cannot be read is removed again, with a message in the console.
+becomes those, and one that cannot be read
+stays, with a message in the console. It is read again when it is played, as its decoder may have been set up since.
 
 ## Playlist styles
 
