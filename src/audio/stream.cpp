@@ -21,8 +21,8 @@ struct Limits {
     std::atomic<bool> abandoned{false};
     std::atomic<Clock::rep> until{0};
     std::function<bool()> cancelled; // set once that thread is done
-    const int patience = networkNow().patience;
-    Limits() { again(); }
+    const int patience;
+    explicit Limits(bool patient) : patience(patient ? 1 << 24 : networkNow().patience) { again(); }
     void again() { until = (Clock::now() + std::chrono::seconds(patience)).time_since_epoch().count(); }
     bool late() const { return Clock::now().time_since_epoch().count() > until; }
     bool over() const { return abandoned || late() || (cancelled && cancelled()); }
@@ -30,9 +30,10 @@ struct Limits {
 using LimitsRef = std::shared_ptr<Limits>;
 
 // Looking up a name cannot be interrupted, so whatever may do that runs in a thread that can be left behind.
-template <class T> T apart(std::function<T(const LimitsRef&)> work, const std::function<bool()>& cancelled) {
-    struct Shared { std::mutex mutex; std::condition_variable done; std::optional<T> result; std::string problem; bool over = false; LimitsRef limits = std::make_shared<Limits>(); };
+template <class T> T apart(std::function<T(const LimitsRef&)> work, const std::function<bool()>& cancelled, bool patient = false) {
+    struct Shared { std::mutex mutex; std::condition_variable done; std::optional<T> result; std::string problem; bool over = false; LimitsRef limits; };
     const auto shared = std::make_shared<Shared>();
+    shared->limits = std::make_shared<Limits>(patient);
     std::thread([shared, work = std::move(work)] {
         std::optional<T> result;
         std::string problem;
@@ -71,7 +72,7 @@ class StreamSource : public Source {
         limits_.reset();
         auto [c, l] = apart<std::pair<std::unique_ptr<Connection>, LimitsRef>>([track = track_](const LimitsRef& limits) {
             return std::pair{connectTo(track, [limits] { return limits->over(); }), limits};
-        }, cancelled_);
+        }, cancelled_, track_.onlyKept);
         connection_ = std::move(c);
         limits_ = std::move(l);
         limits_->cancelled = cancelled_;
@@ -85,6 +86,7 @@ class StreamSource : public Source {
     }
     void reconnect(std::string why) {
         const bool resume = connection_ && !connection_->live();
+        if (track_.onlyKept) throw Error(why);
         while (failures_ < networkNow().attempts) {
             pause(std::min(10, failures_ ? 1 << (failures_ - 1) : 0)); // the first time at once
             ++failures_;
@@ -98,7 +100,7 @@ class StreamSource : public Source {
     }
 
 public:
-    explicit StreamSource(const Track& track) : track_{track.path, 0, 0, 0, {}, {}, track.headers}, cancelled_(track.cancelled) {
+    explicit StreamSource(const Track& track) : track_{track.path, 0, 0, 0, {}, {}, track.headers, track.onlyKept}, cancelled_(track.cancelled) {
         connect();
         info_ = connection_->info();
         song_ = connection_->song();

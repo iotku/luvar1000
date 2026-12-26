@@ -58,7 +58,7 @@ if(AUDIO)
   pkg_check_modules(ALSA REQUIRED IMPORTED_TARGET alsa)
   pkg_check_modules(SOXR REQUIRED IMPORTED_TARGET soxr)
   pkg_check_modules(DBUS REQUIRED IMPORTED_TARGET dbus-1)
-  add_library(audio STATIC src/audio/native_source.cpp src/audio/stream.cpp src/audio/ogg_songs.cpp src/audio/component_source.cpp src/audio/samples.cpp
+  add_library(audio STATIC src/audio/native_source.cpp src/audio/stream.cpp src/audio/download.cpp src/audio/ogg_songs.cpp src/audio/component_source.cpp src/audio/samples.cpp
                            src/audio/cue.cpp src/audio/replaygain.cpp src/audio/loudness.cpp src/audio/equalizer.cpp src/audio/resampler.cpp src/audio/resampler_dsp.cpp src/audio/standard_dsps.cpp
                            src/audio/alsa_output.cpp src/audio/reservation.cpp src/audio/player.cpp)
   # Without these, ALSA still reaches either server through its plugins.

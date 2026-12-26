@@ -3,6 +3,8 @@
 #include "bridge/worker_client.h"
 #include "replaygain.h"
 
+#include <chrono>
+#include <deque>
 #include <functional>
 #include <iterator>
 #include <map>
@@ -44,6 +46,7 @@ struct TrackInfo {
     uint32_t subsongs = 1; // in the file
     Fields tech{};         // from components: what they say about the audio
     std::string component{}; // the file of the one that decodes; empty for the built-in decoder
+    bool kept = false;       // comes from a server, and is copied here while it plays; see Track::onlyKept
 };
 
 class Source {
@@ -62,6 +65,7 @@ struct Track {
     Fields tags{};             // replace the file's own
     std::function<bool()> cancelled{}; // asked while waiting for a server
     std::string headers{};     // to send to it, each ending in a line break
+    bool onlyKept = false;     // what plays from a server is read along, at its pace; it is not asked for anything. Throws Error if there is none
 };
 
 inline uint32_t defaultMask(uint32_t channels) { // the usual speakers for that many channels
@@ -103,6 +107,7 @@ private:
     struct Component { std::string path, file; std::vector<std::string> extensions; };
     std::shared_ptr<bridge::WorkerClient> worker(); // starts a new one if the last died
     const Component* find(const std::string& path);
+    std::optional<bridge::OpenedInput> known(const Track& track);
     std::unique_ptr<Source> tryOpen(const Track& track, bool dsd, bridge::OpenedInput& opened); // null if it is to be opened elsewhere
 
     const Start start_;
@@ -110,6 +115,8 @@ private:
     std::mutex mutex_;
     std::shared_ptr<bridge::WorkerClient> worker_;
     std::vector<Component> components_;
+    struct Known { std::string path; uint32_t subsong; bridge::OpenedInput opened; std::chrono::steady_clock::time_point used; };
+    std::deque<Known> known_; // where the latest ones were, as each question gets another address
     std::map<std::string, const Component*> schemes_; // which one understands addresses of a kind; null: none
 };
 

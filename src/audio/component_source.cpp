@@ -49,7 +49,7 @@ class ElsewhereSource : public Source {
 public:
     ElsewhereSource(const bridge::OpenedInput& o, const Track& track) : where_(o.elsewhere) {
         if (!isStream(where_) && where_[0] != '/') throw Error("the component points to something that cannot be played");
-        source_ = named([&] { return openNative({where_, 0, 0, 0, {}, track.cancelled, o.headers}); });
+        source_ = named([&] { return openNative({where_, 0, 0, 0, {}, track.cancelled, o.headers, track.onlyKept}); });
         const TrackInfo theirs = describe(o);
         info_ = source_->info();
         if (info_.length <= 0) info_.length = theirs.length;
@@ -196,10 +196,34 @@ std::unique_ptr<Source> ComponentDecoders::tryOpen(const Track& track, bool dsd,
     return source;
 }
 
+std::optional<bridge::OpenedInput> ComponentDecoders::known(const Track& track) {
+    std::lock_guard lock(mutex_);
+    const auto now = std::chrono::steady_clock::now();
+    std::erase_if(known_, [&](auto& k) { return now - k.used > std::chrono::minutes(10); }); // some addresses expire
+    for (auto& k : known_) if (k.path == track.path && k.subsong == track.subsong) { k.used = now; return k.opened; }
+    return {};
+}
+
 std::unique_ptr<Source> ComponentDecoders::open(const Track& track, bool dsd) {
+    const auto is = [&](const Known& k) { return k.path == track.path && k.subsong == track.subsong; };
+    if (const auto before = known(track)) {
+        try { return std::make_unique<ElsewhereSource>(*before, track); }
+        catch (const std::exception&) {
+            if (track.onlyKept || (track.cancelled && track.cancelled())) throw;
+            std::lock_guard lock(mutex_);
+            std::erase_if(known_, is);
+        }
+    } else if (track.onlyKept) throw Error("it does not play");
     bridge::OpenedInput opened;
-    auto source = tryOpen(track, dsd, opened);
-    return source ? std::move(source) : std::make_unique<ElsewhereSource>(opened, track); // which may take a while, so without the lock
+    if (auto source = tryOpen(track, dsd, opened)) return source;
+    auto source = std::make_unique<ElsewhereSource>(opened, track); // which may take a while, so without the lock
+    if (isStream(opened.elsewhere)) {
+        std::lock_guard lock(mutex_);
+        std::erase_if(known_, is);
+        known_.push_front({track.path, track.subsong, opened, std::chrono::steady_clock::now()});
+        if (known_.size() > 8) known_.pop_back();
+    }
+    return source;
 }
 
 TrackInfo ComponentDecoders::about(const Track& track) {

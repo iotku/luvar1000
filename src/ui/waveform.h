@@ -37,9 +37,10 @@ public:
     static constexpr int kMost = 10000; // the oldest go first
     explicit WaveformStore(QString folder = usual()) : folder_(std::move(folder)) {}
     static QString usual();
-    std::optional<Waveform> find(const audio::Track& track) const;
+    // length: seconds, which tells versions of tracks from servers apart
+    std::optional<Waveform> find(const audio::Track& track, double length = 0) const;
     void keep(const audio::Track& track, const std::string& version, const Waveform& waveform) const;
-    static std::string version(const audio::Track& track); // of the file; empty if it cannot be read
+    static std::string version(const audio::Track& track, double length = 0); // of the file; empty if it cannot be read
 
 private:
     QString file(const audio::Track& track) const;
@@ -66,7 +67,8 @@ protected:
 
 private:
     void load();
-    void scan(const audio::Track& track, unsigned mine, const std::function<std::unique_ptr<audio::Source>(const audio::Track&)>& open);
+    void start(); // reading it, or finding what was kept
+    void scan(const audio::Track& track, double length, unsigned mine, const std::function<std::unique_ptr<audio::Source>(const audio::Track&)>& open);
     void show(unsigned mine, Waveform waveform, bool whole); // from any thread
     double length() const; // seconds; 0 if there is nowhere to go to
     double timeAt(double x) const;
@@ -75,6 +77,7 @@ private:
     double known_ = 0; // its length, by its tags
     Waveform waveform_;
     bool whole_ = false, dragging_ = false;
+    bool waiting_ = false; // for the player to have connected to its server
     double mouse_ = -1; // where it is; -1: elsewhere
     int drawn_ = -1;    // the position, in pixels
     std::atomic<unsigned> wanted_{0}; // counts up with each track

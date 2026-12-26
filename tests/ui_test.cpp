@@ -403,6 +403,50 @@ public:
     ~Radio() { quit_ = true; shutdown(listen_, SHUT_RDWR); thread_.join(); close(listen_); }
 };
 
+// A web server with one file, which stops in the middle of the first answer
+class FileServer {
+    const int listen_ = socket(AF_INET, SOCK_STREAM, 0);
+    const QByteArray file_;
+    const qsizetype first_;
+    std::atomic<bool> quit_{false};
+    std::thread thread_;
+    std::mutex mutex_;
+    std::vector<qsizetype> asked_;
+
+    void answer(int s) {
+        char request[4096] = {};
+        if (recv(s, request, sizeof request - 1, 0) <= 0) return;
+        const std::string what = request;
+        const size_t range = what.find("bytes=");
+        const qsizetype from = range == what.npos ? 0 : std::strtoll(what.c_str() + range + 6, nullptr, 10);
+        bool begins;
+        { std::lock_guard lock(mutex_); begins = asked_.empty(); asked_.push_back(from); }
+        const auto say = [&](const QByteArray& b) { return ::send(s, b.data(), size_t(b.size()), MSG_NOSIGNAL) == b.size(); };
+        say("HTTP/1.1 206 Partial Content\r\nAccept-Ranges: bytes\r\nContent-Type: audio/wav\r\nConnection: close\r\nContent-Length: " + QByteArray::number(file_.size() - from) + "\r\nContent-Range: bytes " + QByteArray::number(from) + "-" + QByteArray::number(file_.size() - 1) + "/" + QByteArray::number(file_.size()) + "\r\n\r\n");
+        if (!begins) { say(file_.mid(from)); return; }
+        say(file_.first(first_));
+        while (!quit_ && recv(s, request, 1, MSG_DONTWAIT) != 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+
+public:
+    QString address;
+    std::vector<qsizetype> asked() { std::lock_guard lock(mutex_); return asked_; } // where each answer began
+    FileServer(QByteArray file, qsizetype first) : file_(std::move(file)), first_(first) {
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t size = sizeof a;
+        CHECK(bind(listen_, reinterpret_cast<sockaddr*>(&a), size) == 0 && listen(listen_, 16) == 0 && getsockname(listen_, reinterpret_cast<sockaddr*>(&a), &size) == 0);
+        address = QString("http://127.0.0.1:%1/file.wav").arg(ntohs(a.sin_port));
+        thread_ = std::thread([this] {
+            std::vector<std::thread> each;
+            for (int s; (s = accept(listen_, nullptr, nullptr)) >= 0;) each.emplace_back([this, s] { answer(s); shutdown(s, SHUT_RDWR); close(s); });
+            for (auto& t : each) t.join();
+        });
+    }
+    ~FileServer() { quit_ = true; shutdown(listen_, SHUT_RDWR); thread_.join(); close(listen_); }
+};
+
 static void advancedPage() {
     CHECK(QDir(g_dir->path()).mkpath("album"));
     const auto picture = [](const char* name, Qt::GlobalColor colour) { QImage i(64, 64, QImage::Format_RGB32); i.fill(colour); CHECK(i.save(qt(path(name)))); };
@@ -1325,6 +1369,29 @@ static void waveform() {
     const double from = c->status().position;
     CHECK(until([&] { return bar->whole(); }) && bar->waveform().over(0.1, 0.5) == (Point{32, 32, 32}) && bar->waveform().over(4, 10) == (Point{32, 32, 32})); // more than it says
     CHECK(until([&] { return c->status().position > from + 0.5; }) && !c->status().underruns);
+
+    // From a server: what has arrived is there for both, and nothing is asked for twice
+    QFile f(shaped("served.wav"));
+    CHECK(f.open(QIODevice::ReadOnly));
+    FileServer server(f.readAll(), 300000);
+    const std::string where = "fake://elsewhere" + std8(server.address);
+    c->addFiles({qt(where)}, c->active(), 0);
+    CHECK(until([&] { return c->lists().find(c->active())->items[0].track->path.str() == where && !c->unread(); }) && server.asked().empty());
+    c->playItem(c->active(), 0);
+    CHECK(until([&] { return bar->waveform().seconds() > 17; }) && !bar->whole() && bar->waveform().over(1, 9) == Point{} && bar->waveform().over(11, 17).high > 100);
+    for (const double to : {10.0, 2.0, 15.0}) {
+        QElapsedTimer taken;
+        taken.start();
+        c->seek(to);
+        CHECK(near(to) && taken.elapsed() < 1000);
+    }
+    CHECK(server.asked() == std::vector<qsizetype>{0});
+    c->seek(50); // which comes first now, and then what was left out
+    CHECK(near(50) && until([&] { return bar->whole(); }) && right());
+    const auto asked = server.asked();
+    CHECK(asked.size() == 3 && asked[1] > 700000 && asked[2] <= 300000 && asked[2] > 200000);
+    c->seek(25);
+    CHECK(near(25) && server.asked().size() == 3);
 }
 
 // Columns of values that narrow each other

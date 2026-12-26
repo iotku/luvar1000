@@ -131,6 +131,8 @@ bypasses the desktop volume.
 - [ ] The waveform seekbar (View > Layout > Enable layout editing mode, then right-click a panel): it appears soon after a track
       starts, also for large files on the network share, and playback does not stutter meanwhile. The same with .miniusf files,
       which the component then decodes twice at once
+- [ ] A Navidrome track: small jumps in it are heard at once, also back to its start, and one far ahead after a moment.
+      The waveform seekbar fills in from the left while the track loads, and is there at once the next time
 - [ ] Play with your sound card under ALSA, then choose the same one under PipeWire, where it says "in use directly": it goes on
       there after a moment. Also after Stop. Tried so far on a virtual sound card (`LV_CARD=hw:... ui-test card_switch`)
 - [ ] Preferences > Playback > Output > Devices: an unchecked device is gone from the drop-down; a DSP preset becomes active

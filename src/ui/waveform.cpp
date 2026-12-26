@@ -84,7 +84,8 @@ QString WaveformStore::usual() {
     const QString cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
     return cache.isEmpty() ? cache : cache + "/waveforms";
 }
-std::string WaveformStore::version(const audio::Track& t) {
+std::string WaveformStore::version(const audio::Track& t, double length) {
+    if (audio::isAddress(t.path)) return "from a server, " + std::to_string(std::lround(length));
     std::error_code e, f;
     const auto size = std::filesystem::file_size(t.path, e);
     const auto time = std::filesystem::last_write_time(t.path, f);
@@ -94,7 +95,7 @@ QString WaveformStore::file(const audio::Track& t) const {
     const std::string key = t.path + "\n" + std::to_string(t.subsong) + "\n" + std::to_string(t.start) + "\n" + std::to_string(t.end);
     return folder_ + "/" + QCryptographicHash::hash(QByteArrayView(key.data(), qsizetype(key.size())), QCryptographicHash::Sha1).toHex();
 }
-std::optional<Waveform> WaveformStore::find(const audio::Track& t) const {
+std::optional<Waveform> WaveformStore::find(const audio::Track& t, double length) const {
     if (folder_.isEmpty()) return {};
     QFile f(file(t));
     if (!f.open(QIODevice::ReadOnly)) return {};
@@ -105,7 +106,7 @@ std::optional<Waveform> WaveformStore::find(const audio::Track& t) const {
     in >> mark;
     if (mark != kMark) return {};
     in >> version >> w.step >> points;
-    if (in.status() != QDataStream::Ok || version.isEmpty() || version.toStdString() != WaveformStore::version(t) || !(w.step > 0) || points.isEmpty() || points.size() % 3) return {};
+    if (in.status() != QDataStream::Ok || version.isEmpty() || version.toStdString() != WaveformStore::version(t, length) || !(w.step > 0) || points.isEmpty() || points.size() % 3) return {};
     for (qsizetype i = 0; i < points.size(); i += 3) w.points.push_back({int8_t(points[i]), int8_t(points[i + 1]), uint8_t(points[i + 2])});
     return w;
 }
@@ -133,6 +134,7 @@ WaveformSeekbar::WaveformSeekbar(Controller* controller, QWidget* parent) : QWid
     connect(c_, &Controller::stateChanged, this, &WaveformSeekbar::load);
     connect(c_, &Controller::componentsChanged, this, [this] { if (waveform_.points.empty()) { track_.reset(); load(); } }); // it may be readable now
     connect(c_, &Controller::positionChanged, this, [this] {
+        if (waiting_ && c_->status().info.kept) start();
         const double all = length();
         if (const int x = all > 0 ? int(c_->status().position / all * width() * devicePixelRatioF()) : -1; x != drawn_) update();
     });
@@ -149,12 +151,18 @@ void WaveformSeekbar::load() {
     const unsigned mine = ++wanted_; // ends what is under way
     pool_.clear();
     waveform_ = {};
-    whole_ = dragging_ = false;
+    whole_ = dragging_ = waiting_ = false;
     update();
-    if (!t || audio::isAddress(t->path.str()) || !c_->decoders()) return; // servers are not asked for everything twice
-    pool_.start([this, mine, open = c_->opener(), track = *track_] {
-        try { scan(track, mine, open); }
-        catch (const std::exception& e) { QMetaObject::invokeMethod(this, [this, text = "No waveform: " + qt(e.what())] { c_->log(text); }); }
+    if (!t || !c_->decoders()) return;
+    if (!audio::isAddress(t->path.str())) return start();
+    if (auto kept = known_ > 0 ? WaveformStore().find(*track_, known_) : std::nullopt) return show(mine, std::move(*kept), true);
+    waiting_ = true; // servers are not asked for everything twice, so it is read along with the player. Stations are not kept
+}
+void WaveformSeekbar::start() {
+    waiting_ = false;
+    pool_.start([this, mine = wanted_.load(), open = c_->opener(), track = *track_, length = known_] {
+        try { scan(track, length, mine, open); }
+        catch (const std::exception& e) { if (mine == wanted_) QMetaObject::invokeMethod(this, [this, text = "No waveform: " + qt(e.what())] { c_->log(text); }); }
     });
 }
 void WaveformSeekbar::show(unsigned mine, Waveform w, bool whole) {
@@ -165,34 +173,40 @@ void WaveformSeekbar::show(unsigned mine, Waveform w, bool whole) {
         update();
     });
 }
-void WaveformSeekbar::scan(const audio::Track& track, unsigned mine, const std::function<std::unique_ptr<audio::Source>(const audio::Track&)>& open) {
+void WaveformSeekbar::scan(const audio::Track& track, double expected, unsigned mine, const std::function<std::unique_ptr<audio::Source>(const audio::Track&)>& open) {
     using Clock = std::chrono::steady_clock;
     const auto unwanted = [&] { return mine != wanted_; };
     const auto rest = [&](Clock::duration time) { for (const auto until = Clock::now() + time; !unwanted() && Clock::now() < until;) QThread::msleep(10); };
-    const WaveformStore store;
-    if (auto known = store.find(track)) return show(mine, std::move(*known), true);
+    const bool afar = audio::isAddress(track.path);
+    const WaveformStore store(afar && expected <= 0 ? QString() : WaveformStore::usual()); // nothing would tell versions apart
+    if (auto known = store.find(track, expected)) return show(mine, std::move(*known), true);
     rest(std::chrono::milliseconds(300)); // playing comes first, and one may be skipping through tracks
     if (unwanted()) return;
+    std::optional<WaveformBuilder> made;
+    auto shown = Clock::now();
+    bool more = false;
+    const auto tell = [&] { if (more && Clock::now() - shown > std::chrono::milliseconds(150)) { more = false; shown = Clock::now(); show(mine, made->now(), false); } };
     audio::Track wanted = track;
-    wanted.cancelled = unwanted; // it may be on a share that has to be mounted first
+    wanted.cancelled = [&] { tell(); return unwanted(); }; // asked while it waits for a share to be mounted, or for a server
+    wanted.onlyKept = afar;
     const auto source = open(wanted);
-    const std::string version = WaveformStore::version(track);
+    const std::string version = WaveformStore::version(track, expected);
     const double length = source->info().length;
-    WaveformBuilder made(length);
+    made.emplace(length);
     double seconds = 0;
-    auto shown = Clock::now(), before = shown;
+    auto before = Clock::now();
     for (audio::Block b; !unwanted() && source->read(b); b = {}) {
-        made.add(b);
+        made->add(b);
+        more = true;
         seconds += b.seconds();
         if (seconds > 24 * 3600) return; // it has no end
-        const auto now = Clock::now();
-        if (now - shown > std::chrono::milliseconds(150)) { shown = now; show(mine, made.now(), false); }
+        tell();
         if (!source->info().component.empty()) rest(Clock::now() - before); // which may be playing it, too
         before = Clock::now();
     }
     if (unwanted()) return;
-    show(mine, made.now(), true);
-    if (seconds >= length * 0.99 - 0.5 && version == WaveformStore::version(track)) store.keep(track, version, made.now()); // otherwise something went wrong
+    show(mine, made->now(), true);
+    if (seconds >= length * 0.99 - 0.5 && version == WaveformStore::version(track, expected)) store.keep(track, version, made->now()); // otherwise something went wrong
 }
 
 double WaveformSeekbar::length() const {
