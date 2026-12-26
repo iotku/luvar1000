@@ -91,6 +91,9 @@ int main(int argc, char** argv) {
     if (mode == "hang-start") for (;;) pause();
 
     Bytes preset(20, 7);
+    bool off = false;                     // the DSP
+    bool panel = false, drawn = false;    // a visualisation is shown, and the player has its last picture
+    uint32_t visualId = 0;
     uint32_t configureId = 0, heldId = 0, viewerId = 0;
     bool listening = false;
     uint32_t shownPage = 0, pageWidth = 0, pageHeight = 0;
@@ -118,7 +121,7 @@ int main(int argc, char** argv) {
                 break;
             case Msg::SetChain: {
                 uint32_t n = r.count(8);
-                while (n--) { r.str(); preset = r.blob(); }
+                while (n--) { r.str(); preset = r.blob(); off = r.u32() != 0; }
                 r.end();
                 send(Msg::Ok, h.id, {});
                 break;
@@ -135,6 +138,7 @@ int main(int argc, char** argv) {
                 if (mode == "truncated") { w.f64(0); w.u32(1); w.u32(44100); send(Msg::Audio, h.id, w.data); break; }
                 if (mode == "refuse") { sendError(h.id, "component refused"); break; }
                 for (auto& c : chunks) {
+                    if (off) continue;
                     if (mode == "halve-rate") {
                         std::vector<double> half;
                         for (size_t f = 0; f < c.frames(); f += 2)
@@ -157,6 +161,7 @@ int main(int argc, char** argv) {
             case Msg::SetPreset: r.u32(); preset = r.blob(); send(Msg::Ok, h.id, {}); break;
             case Msg::Configure:
                 configureId = h.id; processed = 0;
+                if (std::getenv("LUVAR_FAKE_SWITCH")) { off = !off; Writer s; s.u32(0); s.u32(off); send(Msg::StageSwitched, 0, s.data); }
                 preset.assign(20, 42);
                 w.u32(0); w.blob(preset);
                 send(Msg::PresetChanged, 0, w.data);
@@ -197,7 +202,19 @@ int main(int argc, char** argv) {
                     noteInput("press" + std::to_string(i.x) + "," + std::to_string(i.y));
                     picture(shownPage, pageWidth, pageHeight, uint32_t(i.x), uint32_t(i.y), 5, 5, 0xFF0000);
                 }
-                if (i.kind == PageInput::Press && i.code == PageInput::Right) {
+                if (i.kind == PageInput::Drawn) drawn = true;
+                if (panel && i.kind == PageInput::Size) {
+                    noteInput("size" + std::to_string(i.x) + "x" + std::to_string(i.y));
+                    pageWidth = uint32_t(std::max(i.x, 1)); pageHeight = uint32_t(std::max(i.y, 1));
+                    picture(0, pageWidth, pageHeight, 0, 0, pageWidth, pageHeight, 0x00FF00);
+                    drawn = false;
+                }
+                if (panel && i.kind == PageInput::Choose && i.code >= 0) { w.blob({uint8_t(i.code)}); send(Msg::PanelChanged, 0, w.data); }
+                if (panel && i.kind == PageInput::Press && i.code == PageInput::Right) {
+                    PageMenu m{0, i.x, i.y, {{"&Bars", MenuEntry::Checked, {}}, {"", MenuEntry::Separator, {}}, {"Colours", 0, {{"Red", MenuEntry::Radio | MenuEntry::Checked, {}}, {"Blue", MenuEntry::Radio, {}}}}, {"Nothing", MenuEntry::Off, {}}}};
+                    put(w, m);
+                    send(Msg::Menu, 0, w.data);
+                } else if (i.kind == PageInput::Press && i.code == PageInput::Right) {
                     for (uint32_t v : {shownPage, 10u, 20u, 100u, 0u, 2u}) w.u32(v);
                     w.str("One"); w.str("Two");
                     send(Msg::Choices, 0, w.data);
@@ -218,6 +235,46 @@ int main(int argc, char** argv) {
             case Msg::ListViewers:
                 if (r.str().find("plain") != std::string::npos) { w.u32(0); w.str(""); send(Msg::ViewerList, h.id, w.data); break; }
                 w.u32(1); w.str("Fake library"); w.str("fake://"); send(Msg::ViewerList, h.id, w.data); break;
+            case Msg::ListVisuals:
+                if (r.str().find("foo_fake") == std::string::npos) { w.u32(0); send(Msg::VisualList, h.id, w.data); break; }
+                w.u32(2);
+                w.str("0123456789abcdef0123456789abcdef"); w.str("Fake visualisation"); w.u32(1);
+                w.str("fedcba9876543210fedcba9876543210"); w.str("Fake window"); w.u32(0);
+                send(Msg::VisualList, h.id, w.data);
+                break;
+            case Msg::OpenVisual: // until it is raised or closed
+                r.str(); noteInput("visual-" + r.str().substr(0, 4)); r.end();
+                visualId = h.id;
+                break;
+            case Msg::ShowPanel: { // green; each piece of sound changes a corner
+                r.str();
+                const std::string id = r.str();
+                const Bytes settings = r.blob();
+                pageWidth = std::max(r.u32(), 1u); pageHeight = std::max(r.u32(), 1u);
+                r.end();
+                if (id != "0123456789abcdef0123456789abcdef") { sendError(h.id, "the component has no such visualisation"); break; }
+                noteInput("panel" + (settings.empty() ? "" : std::to_string(settings[0])));
+                panel = true;
+                w.u32(50); w.u32(30);
+                send(Msg::PageShown, h.id, w.data);
+                picture(0, pageWidth, pageHeight, 0, 0, pageWidth, pageHeight, 0x00FF00);
+                break;
+            }
+            case Msg::Sound: { // has no reply
+                SoundData s;
+                get(r, s);
+                r.end();
+                if (panel && !s.chunks.empty() && std::exchange(drawn, false)) picture(0, pageWidth, pageHeight, 0, 0, std::min(pageWidth, 5u), std::min(pageHeight, 5u), uint32_t(s.now * 1000) | 0xFF0000);
+                static double end = -1; // whether anything is missing between two messages
+                static bool noted = false;
+                if (!s.chunks.empty()) {
+                    if (end >= 0 && std::abs(s.from - end) > 1e-3) noteInput("gap");
+                    end = s.from;
+                    for (auto& c : s.chunks) end += double(c.frames()) / c.rate;
+                    if (!std::exchange(noted, true)) noteInput("sound");
+                }
+                break;
+            }
             case Msg::ListVersions:
                 if (r.str().find("foo_fake") == std::string::npos) { w.u32(0); send(Msg::VersionList, h.id, w.data); break; }
                 w.u32(2); w.str("Fake component"); w.str("1.2"); w.str("By <nobody>\nFree"); w.str("Fake extras"); w.str(""); w.str(""); send(Msg::VersionList, h.id, w.data); break;
@@ -286,6 +343,7 @@ int main(int argc, char** argv) {
                 r.u32();
                 if (Msg(h.type) == Msg::RaiseWindow) notePage(r.u32());
                 r.end();
+                if (visualId) { send(Msg::Ok, h.id, {}); send(Msg::Ok, std::exchange(visualId, 0), {}); break; }
                 if (viewerId) { send(Msg::Ok, h.id, {}); send(Msg::Ok, std::exchange(viewerId, 0), {}); break; }
                 if (!heldId) { sendError(h.id, "no settings are open"); break; }
                 send(Msg::Ok, h.id, {});

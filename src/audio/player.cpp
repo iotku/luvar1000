@@ -157,6 +157,20 @@ Player::Sound Player::sound(size_t frames) const {
     return out;
 }
 
+Player::Stretch Player::soundAfter(double time) const {
+    std::lock_guard lock(mutex_);
+    Stretch out;
+    out.running = status_.state == State::Playing;
+    const double since = out.running ? std::chrono::duration<double>(std::chrono::steady_clock::now() - tap_.at).count() : 0;
+    out.now = tap_.end - std::max(0.0, tap_.late - since);
+    out.from = tap_.end;
+    if (!tap_.channels) return out;
+    const size_t have = tap_.samples.size() / tap_.channels, count = std::min(have, size_t(std::llround(std::max(0.0, tap_.end - time) * tap_.rate)));
+    out.from -= double(count) / tap_.rate;
+    out.sound = {tap_.rate, tap_.channels, tap_.mask, {tap_.samples.end() - long(count * tap_.channels), tap_.samples.end()}};
+    return out;
+}
+
 std::vector<float> Player::heard(size_t frames, uint32_t& rate) const {
     const Sound all = sound(frames);
     rate = all.rate;
@@ -590,6 +604,7 @@ void Player::outputLoop() {
         }
         sounding_ = !original.dop;
         heard_.push_back({item.track, item.position + length, length, item.song});
+        tap_.end += length;
         if (original.dop) tap_.samples.clear();
         else {
             const Format& f = original;

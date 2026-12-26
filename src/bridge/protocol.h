@@ -17,7 +17,7 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 10;
+constexpr uint32_t kVersion = 11;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
@@ -28,8 +28,9 @@ enum class Msg : uint32_t {
     ListSettings = 30, OpenSettings, RaiseWindow,
     ListViewers = 40, OpenViewer, SetPlayer, Plays, CloseWindow, Listens, Listen, ListFolder, FindArtwork, ListVersions,
     ShowPage = 60, PageInput, ApplyPages, ResetPage, SetColours,
-    Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed, ViewerList, FolderList, PageShown, Artwork, VersionList,
-    PresetChanged = 200, Command, Picture, Choices, Copied,
+    ListVisuals = 70, OpenVisual, ShowPanel, Sound,
+    Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed, ViewerList, FolderList, PageShown, Artwork, VersionList, VisualList,
+    PresetChanged = 200, Command, Picture, Choices, Copied, Menu, PanelChanged, StageSwitched,
 };
 
 enum ProcessFlags : uint32_t { kEndOfTrack = 1, kFlush = 2 };
@@ -120,12 +121,13 @@ private:
 // A page of preferences that the player shows in its own window. The worker draws it where nobody sees
 // it and sends pictures of it; what the user does to them comes back. Points are pixels of the page.
 struct PageInput {
-    enum Kind : uint32_t { Move, Press, Release, DoubleClick, Wheel, KeyDown, KeyUp, Text, Focus, Blur, Size, Hide, Choose };
+    enum Kind : uint32_t { Move, Press, Release, DoubleClick, Wheel, KeyDown, KeyUp, Text, Focus, Blur, Size, Hide, Choose, Drawn };
     enum Held : uint32_t { Left = 1, Right = 2, Shift = 4, Control = 8, Middle = 16, Alt = 32 }; // the first five as in Windows
     uint32_t kind = Move;
     int32_t x = 0, y = 0; // Size: width and height
     uint32_t held = 0;
-    int32_t code = 0;     // the button (one of Held), how far the wheel went (120 a step), the key as Windows numbers them, or which choice (-1: none)
+    int32_t code = 0;     // the button (one of Held), how far the wheel went (120 a step), the key as Windows numbers them, or which choice (-1: none).
+                          // Drawn: a panel sends its next picture only after this
     std::string text;
 };
 inline void put(Writer& w, const PageInput& i) { w.u32(i.kind); w.u32(uint32_t(i.x)); w.u32(uint32_t(i.y)); w.u32(i.held); w.u32(uint32_t(i.code)); w.str(i.text); }
@@ -147,6 +149,39 @@ inline void get(Reader& r, PagePicture& p) {
 }
 // A drop-down list, which the player shows itself. PageInput::Choose answers
 struct PageChoices { uint32_t page = 0; int32_t x = 0, y = 0, width = 0, current = -1; std::vector<std::string> names; };
+
+// A menu, which the player shows as well. PageInput::Choose answers with the number of the entry, counting all from
+// 0 in the order they are sent: each one before those of its submenu
+struct MenuEntry {
+    enum Flags : uint32_t { Off = 1, Checked = 2, Separator = 4, Radio = 8 }; // Radio: how it is marked if Checked
+    std::string text; // with & before the letter to press
+    uint32_t flags = 0;
+    std::vector<MenuEntry> entries; // of its submenu, if any
+};
+struct PageMenu { uint32_t page = 0; int32_t x = 0, y = 0; std::vector<MenuEntry> entries; };
+constexpr int kDeepestMenu = 16;
+inline void put(Writer& w, const std::vector<MenuEntry>& all) {
+    w.u32(uint32_t(all.size()));
+    for (auto& e : all) { w.str(e.text); w.u32(e.flags); put(w, e.entries); }
+}
+inline void get(Reader& r, std::vector<MenuEntry>& all, int depth = 0) {
+    if (depth > kDeepestMenu) throw ProtocolError("menu is too deep");
+    all.resize(r.count(12));
+    for (auto& e : all) { e.text = r.str(); e.flags = r.u32(); get(r, e.entries, depth + 1); }
+}
+inline void put(Writer& w, const PageMenu& m) { w.u32(m.page); w.u32(uint32_t(m.x)); w.u32(uint32_t(m.y)); put(w, m.entries); }
+inline void get(Reader& r, PageMenu& m) { m.page = r.u32(); m.x = int32_t(r.u32()); m.y = int32_t(r.u32()); get(r, m.entries); }
+
+// For visualisations: the sound that came since the last time, also what is not heard yet. Seconds are of a clock that
+// runs while something plays. If it goes back, everything starts anew.
+struct SoundData {
+    double now = 0;       // what is heard as this is sent
+    bool running = false; // the clock
+    double from = 0;      // the first frame of the sound
+    std::vector<Chunk> chunks; // one after the other. None: only the clock
+};
+inline void put(Writer& w, const SoundData& s) { w.f64(s.now); w.u32(s.running); w.f64(s.from); w.chunks(s.chunks); }
+inline void get(Reader& r, SoundData& s) { s.now = r.f64(); s.running = r.u32() != 0; s.from = r.f64(); s.chunks = r.chunks(); }
 
 // How the player looks, for the windows of components
 struct Colours {

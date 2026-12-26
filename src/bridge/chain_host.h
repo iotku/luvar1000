@@ -11,7 +11,7 @@ class ChainHost : public Processor {
 public:
     enum class State { Running, Restarting, GaveUp };
 
-    ChainHost(WorkerOptions options, std::vector<Stage> stages);
+    ChainHost(WorkerOptions options, std::vector<Stage> stages, WorkerClient::SwitchCallback onSwitched = {}); // of a DSP, in any thread
     ~ChainHost() override;
 
     // Call from the audio-ahead thread, never from a real-time callback.
@@ -35,6 +35,7 @@ private:
     static constexpr std::chrono::seconds kWindow{60};
 
     const WorkerOptions opt_;
+    const WorkerClient::SwitchCallback onSwitched_;
     mutable std::mutex mutex_;
     std::vector<Stage> stages_;
     std::shared_ptr<WorkerClient> worker_;

@@ -70,6 +70,10 @@ public:
     struct Sound { uint32_t rate = 0, channels = 0, mask = 0; std::vector<float> samples; }; // interleaved
     Sound sound(size_t frames) const;
     std::vector<float> heard(size_t frames, uint32_t& rate) const; // mixed to mono
+    // For visualisations that want all of it, also what is not heard yet: the sound after that time. Seconds are of a
+    // clock that runs while something is heard, for this player. After a jump it leaves out what is not heard any more.
+    struct Stretch { double now = 0; bool running = false; double from = 0; Sound sound; };
+    Stretch soundAfter(double time) const;
     void wait(); // until stopped
 
 private:
@@ -133,7 +137,7 @@ private:
     bool outputScales_ = false; // the output applies gain_
     ReplayGainMode replayGain_;
     Status status_;
-    struct { std::deque<float> samples; uint32_t rate = 0, channels = 0, mask = 0; double late = 0; std::chrono::steady_clock::time_point at; } tap_; // written lately, and how late it was heard then
+    struct { std::deque<float> samples; uint32_t rate = 0, channels = 0, mask = 0; double late = 0, end = 0; std::chrono::steady_clock::time_point at; } tap_; // written lately, how late it was heard then, and seconds written since the program started
     std::thread decoder_, processor_, writer_;
 };
 

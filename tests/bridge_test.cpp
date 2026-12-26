@@ -60,6 +60,17 @@ static void codec() {
     CHECK(!fits({0, 10, 10, 0xFFFFFFFF, 0, 2, 1, Bytes(8)}));
     CHECK(!fits({0, 10, 10, 0, 0, 2, 1, Bytes(7)}));
     CHECK(!fits({0, kMaxPage + 1, 10, 0, 0, 2, 1, Bytes(8)}));
+    // Menus have an end
+    for (const int deep : {3, 100}) {
+        std::vector<MenuEntry> menu{{"x", 0, {}}};
+        for (int i = 0; i < deep; ++i) menu = {{"more", 0, menu}, {"", MenuEntry::Separator, {}}};
+        Writer out;
+        put(out, menu);
+        std::vector<MenuEntry> back;
+        const auto read = [&] { Reader t(out.data); get(t, back); t.end(); };
+        if (deep > 10) CHECK_THROWS(read(), ProtocolError);
+        else { read(); CHECK(back.size() == 2 && back[0].entries[0].entries[0].entries[0].text == "x" && back[1].flags == MenuEntry::Separator); }
+    }
 }
 
 static void roundTrip() {
@@ -77,6 +88,59 @@ static void roundTrip() {
     c.reset();
     // Larger than a pipe buffer in both directions.
     CHECK(c.process(block(192000, 8, 100000)).chunks[0].frames() == 100000);
+}
+
+static void panels() {
+    std::mutex m;
+    std::condition_variable cv;
+    std::vector<PagePicture> pictures;
+    std::vector<PageMenu> menus;
+    Bytes kept;
+    PageCallbacks calls;
+    calls.picture = [&](PagePicture p) { std::lock_guard l(m); pictures.push_back(std::move(p)); cv.notify_all(); };
+    calls.menu = [&](PageMenu p) { std::lock_guard l(m); menus.push_back(std::move(p)); cv.notify_all(); };
+    calls.changed = [&](Bytes b) { std::lock_guard l(m); kept = std::move(b); cv.notify_all(); };
+    WorkerClient c(options("gain"), {}, {}, calls);
+    const auto wait = [&](auto done) { std::unique_lock l(m); return cv.wait_for(l, 3s, done); };
+    CHECK(c.listVisuals("plain.dll").empty());
+    const auto all = c.listVisuals("foo_fake.dll");
+    CHECK(all.size() == 2 && all[0].name == "Fake visualisation" && all[0].panel && !all[1].panel);
+    CHECK_THROWS(c.showPanel("foo_fake.dll", all[1].id, {}, 100, 60), WorkerError);
+    CHECK(c.showPanel("foo_fake.dll", all[0].id, {}, 100, 60) == std::pair(50u, 30u));
+    CHECK(wait([&] { return pictures.size() == 1; }) && pictures[0].width == 100);
+    // One more picture each time that one was drawn
+    const auto sound = [&](double now) { c.sound({now, true, now, block()}); };
+    sound(0); sound(0.1);
+    PageInput i;
+    i.kind = PageInput::Drawn;
+    c.pageInput(i);
+    sound(0.2); sound(0.3);
+    c.reset(); // everything before it was read
+    CHECK(wait([&] { return pictures.size() == 2; }) && pictures[1].w == 5);
+    i.kind = PageInput::Press; i.code = PageInput::Right; i.x = 7;
+    c.pageInput(i);
+    CHECK(wait([&] { return menus.size() == 1; }) && menus[0].x == 7 && menus[0].entries.size() == 4 && menus[0].entries[2].entries[1].text == "Blue");
+    i.kind = PageInput::Choose; i.code = 4;
+    c.pageInput(i);
+    CHECK(wait([&] { return kept == Bytes{4}; }));
+    std::thread window([&] { c.openVisual("foo_fake.dll", all[1].id); });
+    while (true) { try { c.closeWindow(); break; } catch (const WorkerError&) { std::this_thread::sleep_for(1ms); } }
+    window.join();
+}
+
+static void switching() {
+    setenv("LUVAR_FAKE_SWITCH", "1", 1);
+    std::atomic<int> switched{-1};
+    ChainHost h(options("gain"), {{"a.dll", Bytes(20, 5)}}, [&](uint32_t stage, bool off) { if (!stage) switched = off; });
+    const auto in = block();
+    CHECK(h.process(in).chunks[0].samples[1] == in[0].samples[1] * 0.5);
+    std::thread dialog([&] { h.configure(0); });
+    while (switched < 0) std::this_thread::sleep_for(1ms);
+    CHECK(switched == 1 && h.stages()[0].off);
+    CHECK(h.process(in).chunks[0].samples == in[0].samples);
+    h.process(in);
+    dialog.join();
+    unsetenv("LUVAR_FAKE_SWITCH");
 }
 
 static void formatChange() {
@@ -193,6 +257,8 @@ int main(int argc, char** argv) {
     std::string t = argv[2];
     if (t == "codec") codec();
     else if (t == "round_trip") roundTrip();
+    else if (t == "panels") panels();
+    else if (t == "switching") switching();
     else if (t == "format_change") formatChange();
     else if (t == "audio_during_dialog") audioDuringDialog();
     else if (t == "failures") failures();

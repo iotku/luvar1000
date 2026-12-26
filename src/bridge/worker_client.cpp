@@ -101,8 +101,8 @@ void WorkerClient::sendColours(const Colours& colours) {
     if (const std::string problem = write(Msg::SetColours, 0, w.data); !problem.empty()) fail(problem);
 }
 
-WorkerClient::WorkerClient(WorkerOptions options, PresetCallback cb, CommandCallback onCommand, PageCallbacks pages)
-    : opt_(std::move(options)), onPreset_(std::move(cb)), onCommand_(std::move(onCommand)), pages_(std::move(pages)) {
+WorkerClient::WorkerClient(WorkerOptions options, PresetCallback cb, CommandCallback onCommand, PageCallbacks pages, SwitchCallback onSwitched)
+    : opt_(std::move(options)), onPreset_(std::move(cb)), onCommand_(std::move(onCommand)), pages_(std::move(pages)), onSwitched_(std::move(onSwitched)) {
     // A dead worker must surface as a write error, not kill the player.
     struct sigaction sa{};
     if (sigaction(SIGPIPE, nullptr, &sa) == 0 && sa.sa_handler == SIG_DFL) std::signal(SIGPIPE, SIG_IGN);
@@ -243,6 +243,18 @@ void WorkerClient::readLoop() {
                     for (int32_t* v : {&c.x, &c.y, &c.width, &c.current}) *v = int32_t(r.u32());
                     c.names = strings(r);
                     pages_.choices(std::move(c));
+                }
+                if (Msg(h.type) == Msg::Menu && pages_.menu) {
+                    Reader r(payload);
+                    PageMenu m;
+                    get(r, m);
+                    pages_.menu(std::move(m));
+                }
+                if (Msg(h.type) == Msg::PanelChanged && pages_.changed) pages_.changed(Reader(payload).blob());
+                if (Msg(h.type) == Msg::StageSwitched && onSwitched_) {
+                    Reader r(payload);
+                    const uint32_t stage = r.u32();
+                    onSwitched_(stage, r.u32() != 0);
                 }
                 if (Msg(h.type) == Msg::Copied && pages_.copied) pages_.copied(Reader(payload).str());
                 continue;
@@ -395,7 +407,7 @@ std::vector<DspInfo> WorkerClient::listDsps(const std::string& path) {
 void WorkerClient::setChain(const std::vector<Stage>& stages) {
     Writer w;
     w.u32(uint32_t(stages.size()));
-    for (const auto& s : stages) { w.str(s.path); w.blob(s.preset); }
+    for (const auto& s : stages) { w.str(s.path); w.blob(s.preset); w.u32(s.off); }
     call(Msg::SetChain, w.data, Msg::Ok, opt_.callTimeout);
 }
 
@@ -490,6 +502,36 @@ void WorkerClient::openViewer(const std::string& component, const std::string& v
     Writer w;
     w.str(component); w.str(viewer); w.str(title);
     call(Msg::OpenViewer, w.data, Msg::Ok, kNoTimeout);
+}
+
+std::vector<VisualInfo> WorkerClient::listVisuals(const std::string& component) {
+    Writer w;
+    w.str(component);
+    const Bytes b = call(Msg::ListVisuals, w.data, Msg::VisualList, opt_.callTimeout);
+    Reader r(b);
+    std::vector<VisualInfo> out(r.count(12));
+    for (auto& v : out) { v.id = r.str(); v.name = r.str(); v.panel = r.u32() != 0; }
+    r.end();
+    return out;
+}
+void WorkerClient::openVisual(const std::string& component, const std::string& id) {
+    Writer w;
+    w.str(component); w.str(id);
+    call(Msg::OpenVisual, w.data, Msg::Ok, kNoTimeout);
+}
+std::pair<uint32_t, uint32_t> WorkerClient::showPanel(const std::string& component, const std::string& id, const Bytes& settings, uint32_t width, uint32_t height) {
+    Writer w;
+    w.str(component); w.str(id); w.blob(settings); w.u32(width); w.u32(height);
+    const Bytes b = call(Msg::ShowPanel, w.data, Msg::PageShown, kNoTimeout);
+    Reader r(b);
+    const uint32_t least = r.u32();
+    return {least, r.u32()};
+}
+void WorkerClient::sound(const SoundData& sound) {
+    if (!alive()) return;
+    Writer w;
+    put(w, sound);
+    if (const std::string problem = write(Msg::Sound, 0, w.data); !problem.empty()) fail(problem);
 }
 
 void WorkerClient::setPlayer(const PlayerState& state) {

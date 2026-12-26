@@ -30,7 +30,7 @@ struct DspInfo {
     bool hasConfig = false;
     Bytes defaultPreset;
 };
-struct Stage { std::string path; Bytes preset; };
+struct Stage { std::string path; Bytes preset; bool off = false; }; // off: sound passes it by, but its settings can be open
 
 // Our own prefix, so that the user's ~/.wine (which may be 32-bit only) is never touched:
 // $LUVAR_WINEPREFIX, else <APP_NAME>/wine in the user's data directory.
@@ -63,12 +63,19 @@ struct OpenedInput {
 using SettingsPage = std::vector<std::string>;
 // folder: how addresses begin that listFolder() takes, such as "scheme://"; empty if that is not known
 struct ComponentVersion { std::string name, version, about; }; // what it says of itself; about: such as its author and license
+struct VisualInfo {
+    std::string id;     // 32 hex digits
+    std::string name;
+    bool panel = true; // for a window of ours; otherwise it opens one itself
+};
 struct ViewerList { std::vector<std::string> names; std::string folder; };
 
 struct PageCallbacks { // in a thread of the client
     std::function<void(PagePicture)> picture;
     std::function<void(PageChoices)> choices;
     std::function<void(std::string)> copied; // for the clipboard
+    std::function<void(PageMenu)> menu;
+    std::function<void(Bytes)> changed;      // the settings of a panel, to be kept for the next time
 };
 
 struct WorkerOptions {
@@ -89,7 +96,9 @@ public:
     using PresetCallback = std::function<void(uint32_t stage, const Bytes& preset)>;
     using CommandCallback = std::function<void(PlayerCommand command)>; // of a component to the player; in a thread of the client
 
-    explicit WorkerClient(WorkerOptions options, PresetCallback onPresetChanged = {}, CommandCallback onCommand = {}, PageCallbacks pages = {});
+    using SwitchCallback = std::function<void(uint32_t stage, bool off)>; // a component switched a DSP of the chain
+
+    explicit WorkerClient(WorkerOptions options, PresetCallback onPresetChanged = {}, CommandCallback onCommand = {}, PageCallbacks pages = {}, SwitchCallback onSwitched = {});
     ~WorkerClient() override;
     WorkerClient(const WorkerClient&) = delete;
     WorkerClient& operator=(const WorkerClient&) = delete;
@@ -118,6 +127,12 @@ public:
     ViewerList listViewers(const std::string& component);
     std::vector<ComponentVersion> listVersions(const std::string& component); // one .dll may hold several
     void openViewer(const std::string& component, const std::string& viewer, const std::string& title); // blocks until the user closes it
+    // Visualisations. A worker shows one panel, from then on. Pictures and input are as with pages, being page 0,
+    // but the next picture only comes after PageInput::Drawn
+    std::vector<VisualInfo> listVisuals(const std::string& component);
+    void openVisual(const std::string& component, const std::string& id); // its own window; blocks until the user closes it
+    std::pair<uint32_t, uint32_t> showPanel(const std::string& component, const std::string& id, const Bytes& settings, uint32_t width, uint32_t height); // the least size it needs. No settings: the usual ones
+    void sound(const SoundData& sound); // does not wait for the worker
     // Components that want to know what is played, such as those that report it to a server
     bool listens(const std::string& component);
     void listen(const std::string& component); // from now on it is told
@@ -162,6 +177,7 @@ private:
     PresetCallback onPreset_;
     CommandCallback onCommand_;
     PageCallbacks pages_;
+    SwitchCallback onSwitched_;
     pid_t pid_ = -1;
     int in_ = -1, out_ = -1;
     std::string ident_;

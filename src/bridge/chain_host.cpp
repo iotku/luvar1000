@@ -4,8 +4,8 @@
 
 namespace lv::bridge {
 
-ChainHost::ChainHost(WorkerOptions options, std::vector<Stage> stages)
-    : opt_(std::move(options)), stages_(std::move(stages)) {
+ChainHost::ChainHost(WorkerOptions options, std::vector<Stage> stages, WorkerClient::SwitchCallback onSwitched)
+    : opt_(std::move(options)), onSwitched_(std::move(onSwitched)), stages_(std::move(stages)) {
     worker_ = start();
 }
 
@@ -17,6 +17,13 @@ std::shared_ptr<WorkerClient> ChainHost::start() {
     auto w = std::make_shared<WorkerClient>(opt_, [this](uint32_t stage, const Bytes& preset) {
         std::lock_guard lock(mutex_);
         if (stage < stages_.size()) stages_[stage].preset = preset;
+    }, WorkerClient::CommandCallback{}, PageCallbacks{}, [this](uint32_t stage, bool off) {
+        {
+            std::lock_guard lock(mutex_);
+            if (stage >= stages_.size()) return;
+            stages_[stage].off = off;
+        }
+        if (onSwitched_) onSwitched_(stage, off);
     });
     w->setChain(stages());
     return w;
