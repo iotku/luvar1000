@@ -24,6 +24,7 @@
 #include <SDK/main_thread_callback.h>
 
 #include <windows.h>
+#include <csignal>
 #include <commctrl.h>
 #pragma comment(lib, "comctl32.lib")
 // The newer controls, as in the player. With the old ones, drop-down lists show a single line
@@ -258,6 +259,7 @@ const Component& component(const std::string& path) {
     if (const auto known = loaded(path)) return *known;
 
     pfc::stringcvt::string_wide_from_utf8 wide(path.c_str());
+    addComponentFolder(path.c_str());
     HMODULE dll = LoadLibraryExW(wide, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!dll) {
         DWORD e = GetLastError();
@@ -455,15 +457,12 @@ std::set<HWND> windowsOf(uint32_t stage) {
     return out;
 }
 
-// To the front. Window managers may ignore a window that merely asks for that, but not one that is restored.
 void raiseWindows(uint32_t stage) {
     const auto open = windowsOf(stage);
     if (open.empty()) throw RequestError("no settings are open");
     for (HWND w : open) {
         if (!(GetWindowLongPtrW(w, GWL_STYLE) & WS_CAPTION) || !IsWindowEnabled(w)) continue; // lists and tips; those that wait for another
-        if (!IsIconic(w)) ShowWindow(w, SW_MINIMIZE); // hiding it instead would lose its place and size
-        ShowWindow(w, SW_RESTORE);
-        SetForegroundWindow(w);
+        toFront(w);
     }
 }
 
@@ -1171,6 +1170,12 @@ LRESULT CALLBACK windowProc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(w, m, wp, lp);
 }
 
+void __cdecl onAbort(int) {
+    fputs("worker: a component gave up\n", stderr);
+    fflush(stderr);
+    TerminateProcess(GetCurrentProcess(), 71);
+}
+
 LONG WINAPI onCrash(EXCEPTION_POINTERS* e) {
     fprintf(stderr, "worker crashed: 0x%08lX at %p\n", e->ExceptionRecord->ExceptionCode, e->ExceptionRecord->ExceptionAddress);
     TerminateProcess(GetCurrentProcess(), 70); // skip the Wine debugger, which would delay recovery
@@ -1178,6 +1183,13 @@ LONG WINAPI onCrash(EXCEPTION_POINTERS* e) {
 }
 
 } // namespace
+
+// Window managers may ignore a window that merely asks for it, but not one that is restored
+void toFront(HWND w) {
+    if (!IsIconic(w)) ShowWindow(w, SW_MINIMIZE); // hiding it instead would lose its place and size
+    ShowWindow(w, SW_RESTORE);
+    SetForegroundWindow(w);
+}
 
 void sendEvent(Msg type, const Bytes& payload) { send(type, 0, payload); }
 void sendCommand(const PlayerCommand& command) {
@@ -1196,6 +1208,10 @@ int main() {
     setvbuf(stderr, nullptr, _IONBF, 0);
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     SetUnhandledExceptionFilter(onCrash);
+    // A component that gives up would end the process in an orderly way, which waits forever for its other threads
+    signal(SIGABRT, onAbort);
+    if (const HMODULE theirs = LoadLibraryW(L"ucrtbase.dll")) // which has a list of its own
+        if (const auto set = reinterpret_cast<decltype(&signal)>(GetProcAddress(theirs, "signal"))) set(SIGABRT, onAbort);
 
     g_mainThread = GetCurrentThreadId();
     OleInitialize(nullptr);

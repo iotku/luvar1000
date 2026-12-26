@@ -13,6 +13,8 @@
 #include <GL/gl.h>
 #include <algorithm>
 #include <memory>
+#include <vector>
+#include "../vulkan.h"
 
 namespace {
 
@@ -122,7 +124,94 @@ struct OpenGl : Painter {
         SwapBuffers(dc);
     }
 };
-const char* const kNames[] = {"Fixture GDI", "Fixture Direct2D", "Fixture Direct3D 11", "Fixture Direct3D 9", "Fixture OpenGL"};
+struct Vulkan : Painter { // found by name, as most do
+    using Find = vulkan::Function(WINAPI*)(vulkan::Object, const char*);
+    Find ofInstance = nullptr, ofDevice = nullptr;
+    vulkan::Object instance = nullptr, physical = nullptr, device = nullptr, queue = nullptr, commands = nullptr;
+    vulkan::Handle surface = 0, chain = 0, pool = 0, got = 0, done = 0;
+    std::vector<vulkan::Handle> images;
+    SIZE size = {};
+
+    static void ok(vulkan::Result r) { if (r < 0) throw pfc::exception(pfc::format("Vulkan failed: ", int(r))); }
+    template <class... A> void in(const char* name, A... a) { ok(reinterpret_cast<vulkan::Result(WINAPI*)(A...)>(ofInstance(instance, name))(a...)); }
+    template <class... A> void on(const char* name, A... a) { ok(reinterpret_cast<vulkan::Result(WINAPI*)(A...)>(ofDevice(device, name))(a...)); }
+    template <class... A> void just(const char* name, A... a) { reinterpret_cast<void(WINAPI*)(A...)>(ofDevice(device, name))(a...); }
+    static const void* none() { return nullptr; }
+
+    void start(HWND w) {
+        const HMODULE library = LoadLibraryW(L"vulkan-1.dll");
+        ofInstance = library ? reinterpret_cast<Find>(GetProcAddress(library, "vkGetInstanceProcAddr")) : nullptr;
+        if (!ofInstance) throw pfc::exception("no Vulkan");
+        const char* const need[] = {"VK_KHR_surface", "VK_KHR_win32_surface"}, *const chains = "VK_KHR_swapchain";
+        const vulkan::ApplicationInfo application{0, nullptr, "fixture", 1, nullptr, 0, 1u << 22};
+        const vulkan::InstanceInfo info{1, nullptr, 0, &application, 0, nullptr, 2, need};
+        in("vkCreateInstance", &info, none(), &instance);
+        ofDevice = reinterpret_cast<Find>(ofInstance(instance, "vkGetDeviceProcAddr"));
+        uint32_t one = 1;
+        in("vkEnumeratePhysicalDevices", instance, &one, &physical);
+        if (!one) throw pfc::exception("no device for Vulkan");
+        const vulkan::SurfaceInfo about{1000009000, nullptr, 0, core_api::get_my_instance(), w};
+        in("vkCreateWin32SurfaceKHR", instance, &about, none(), &surface);
+        const float priority = 1;
+        const vulkan::DeviceQueueInfo queues{2, nullptr, 0, 0, 1, &priority};
+        const vulkan::DeviceInfo wanted{3, nullptr, 0, 1, &queues, 0, nullptr, 1, &chains, nullptr};
+        in("vkCreateDevice", physical, &wanted, none(), &device);
+        just("vkGetDeviceQueue", device, 0u, 0u, &queue);
+        const vulkan::PoolInfo pools{vulkan::kPool, nullptr, 2, 0};
+        on("vkCreateCommandPool", device, &pools, none(), &pool);
+        const vulkan::CommandsInfo buffers{vulkan::kCommands, nullptr, pool, 0, 1};
+        on("vkAllocateCommandBuffers", device, &buffers, &commands);
+        const vulkan::PlainInfo semaphore{vulkan::kSemaphore, nullptr, 0};
+        on("vkCreateSemaphore", device, &semaphore, none(), &got);
+        on("vkCreateSemaphore", device, &semaphore, none(), &done);
+    }
+    void sized(const SIZE& s) {
+        uint32_t seen = 0; // asked for, as one must before a chain is made
+        in("vkGetPhysicalDeviceSurfaceSupportKHR", physical, 0u, surface, &seen);
+        std::vector<uint32_t> about(64);
+        in("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", physical, surface, about.data());
+        uint32_t count = 16;
+        vulkan::SurfaceFormat formats[16] = {};
+        in("vkGetPhysicalDeviceSurfaceFormatsKHR", physical, surface, &count, formats);
+        const auto* plain = std::find_if(formats, formats + count, [](auto& f) { return f.format == 44 || f.format == 37; });
+        if (plain == formats + count) throw pfc::exception("no format for Vulkan");
+        const vulkan::ChainInfo info{1000001000, nullptr, 0, surface, std::max(2u, about[0]), plain->format, plain->space, uint32_t(s.cx), uint32_t(s.cy), 1, 0x12, 0, 0, nullptr, 1, 1, 2, 1, chain};
+        vulkan::Handle now = 0;
+        on("vkCreateSwapchainKHR", device, &info, none(), &now);
+        if (chain) just("vkDestroySwapchainKHR", device, chain, none());
+        chain = now;
+        on("vkGetSwapchainImagesKHR", device, chain, &count, static_cast<vulkan::Handle*>(nullptr));
+        images.resize(count);
+        on("vkGetSwapchainImagesKHR", device, chain, &count, images.data());
+        size = s;
+    }
+    void fill(HWND w, float r, float g, float b) override {
+        if (!instance) start(w);
+        const SIZE s = sizeOf(w);
+        if (!chain || s.cx != size.cx || s.cy != size.cy) { on("vkDeviceWaitIdle", device); sized(s); }
+        uint32_t n = 0;
+        on("vkAcquireNextImageKHR", device, chain, ~uint64_t(0), got, vulkan::Handle(0), &n);
+        const vulkan::BeginInfo begin{vulkan::kBegin, nullptr, 1, nullptr};
+        on("vkBeginCommandBuffer", commands, &begin);
+        const auto turn = [&](uint32_t from, uint32_t to, uint32_t before, uint32_t after) {
+            const vulkan::ImageBarrier i{vulkan::kImageBarrier, nullptr, from, to, before, after, UINT32_MAX, UINT32_MAX, images[n], 1, 0, 1, 0, 1};
+            just("vkCmdPipelineBarrier", commands, vulkan::kAllCommands, vulkan::kAllCommands, 0u, 0u, none(), 0u, none(), 1u, &i);
+        };
+        turn(0, 0x1000, 0, 7);
+        const float colour[] = {r, g, b, 1};
+        const vulkan::ImageRange all{1, 0, 1, 0, 1};
+        just("vkCmdClearColorImage", commands, images[n], 7u, &colour[0], 1u, &all);
+        turn(0x1000, 0, 7, vulkan::kPresented);
+        on("vkEndCommandBuffer", commands);
+        const uint32_t stage = vulkan::kAllCommands;
+        const vulkan::SubmitInfo submit{vulkan::kSubmit, nullptr, 1, &got, &stage, 1, &commands, 1, &done};
+        on("vkQueueSubmit", queue, 1u, &submit, vulkan::Handle(0));
+        const vulkan::PresentInfo present{1000001001, nullptr, 1, &done, 1, &chain, &n, nullptr};
+        on("vkQueuePresentKHR", queue, &present);
+        on("vkQueueWaitIdle", queue);
+    }
+};
+const char* const kNames[] = {"Fixture GDI", "Fixture Direct2D", "Fixture Direct3D 11", "Fixture Direct3D 9", "Fixture OpenGL", "Fixture Vulkan"};
 
 class Instance : public ui_element_instance {
     const int kind_;
@@ -189,6 +278,7 @@ public:
         if (kind == 2) painter_ = std::make_unique<Direct3D11>();
         if (kind == 3) painter_ = std::make_unique<Direct3D9>();
         if (kind == 4) painter_ = std::make_unique<OpenGl>();
+        if (kind == 5) painter_ = std::make_unique<Vulkan>();
         visualisation_manager::get()->create_stream(stream_, visualisation_manager::KStreamFlagNewFFT);
         window_ = CreateWindowExW(0, L"FixtureVisual", L"", WS_CHILD, 0, 0, 100, 100, parent, nullptr, core_api::get_my_instance(), this);
         SetTimer(window_, 1, 15, nullptr);
@@ -215,6 +305,7 @@ service_factory_single_t<Element<1>> g1;
 service_factory_single_t<Element<2>> g2;
 service_factory_single_t<Element<3>> g3;
 service_factory_single_t<Element<4>> g4;
+service_factory_single_t<Element<5>> g5;
 
 class Command : public mainmenu_commands { // a window that the component opens, and what an "enabled" box in one does
 public:

@@ -106,8 +106,12 @@ static void archive() {
 static void store() {
     Store s((g_dir / "components").string());
     CHECK(s.list().empty());
-    const Component c = s.install(file("Some name 1.0.fb2k-component", zip({{"helper.dll", dll(false)}, {"foo_test.dll", dll(false)}, {"x64/foo_test.dll", dll(true)}, {"readme.txt", "1.0"}})));
+    const Component c = s.install(file("Some name 1.0.fb2k-component", zip({{"helper.dll", dll(false)}, {"foo_test.dll", dll(false)}, {"x64/foo_test.dll", dll(true)}, {"readme.txt", "1.0"}, {"data/a.txt", "a"}, {"x64/readme.txt", "64"}})));
     CHECK(c.name == "foo_test" && c.wide && c.path == (g_dir / "components/foo_test/x64/foo_test.dll").string());
+    // Its files are beside it, as with the original, unless it has its own there
+    CHECK(content(g_dir / "components/foo_test/x64/data/a.txt") == "a" && content(g_dir / "components/foo_test/x64/readme.txt") == "64" && !fs::exists(g_dir / "components/foo_test/x64/helper.dll"));
+    fs::remove_all(g_dir / "components/foo_test/x64/data"); // as if it moved them
+    CHECK(s.list().size() == 1 && !fs::exists(g_dir / "components/foo_test/x64/data") && content(g_dir / "components/foo_test/data/a.txt") == "a");
     // A newer version takes its place, with nothing of the old one left
     const Component narrow = s.install(file("foo_test-2.zip", zip({{"foo_test.dll", dll(false)}})));
     CHECK(!narrow.wide && s.list().size() == 1 && !fs::exists(g_dir / "components/foo_test/readme.txt"));

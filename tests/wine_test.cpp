@@ -249,10 +249,10 @@ static void visualising(const WorkerOptions& opt, const std::string& dll) {
     using I = PageInput;
     const auto all = [&] { WorkerClient w(opt); return w.listVisuals(dll); }();
     const auto named = [&](const std::string& name) { const auto i = std::find_if(all.begin(), all.end(), [&](auto& v) { return v.name == name; }); CHECK(i != all.end()); return *i; };
-    CHECK(all.size() == 7 && named("Fixture GDI").panel && !named("Fixture window").panel);
+    CHECK(all.size() == 8 && named("Fixture GDI").panel && !named("Fixture window").panel);
     int kind = -1;
     std::vector<std::string> failed;
-    for (const char* name : {"Fixture GDI", "Fixture Direct2D", "Fixture Direct3D 11", "Fixture Direct3D 9", "Fixture OpenGL"}) {
+    for (const char* name : {"Fixture GDI", "Fixture Direct2D", "Fixture Direct3D 11", "Fixture Direct3D 9", "Fixture OpenGL", "Fixture Vulkan"}) {
         if (++kind && std::getenv("LUVAR_ONLY_GDI")) { std::fprintf(stderr, "%s: skipped, as LUVAR_ONLY_GDI is set\n", name); continue; } // where Wine finds no graphics driver
         std::mutex mutex;
         std::condition_variable changed;
@@ -685,7 +685,8 @@ int main(int argc, char** argv) {
         CHECK(h.process(in).chunks[0].samples[7] == in[0].samples[7] * 0.5);
         pass("killed worker is bypassed, then replaced");
     }
-    {
+    for (const bool abort : {false, true}) { // by a bad address, or as it gives up itself
+        if (abort) setenv("LUVAR_FIXTURE_ABORT", "1", 1);
         ChainHost h(opt, {stage(Crashes)});
         auto t = Clock::now();
         while (h.state() != ChainHost::State::GaveUp && Clock::now() - t < 60s) {
@@ -693,7 +694,8 @@ int main(int argc, char** argv) {
             std::this_thread::sleep_for(5ms);
         }
         CHECK(h.state() == ChainHost::State::GaveUp);
-        pass("component that always crashes ends up bypassed");
+        unsetenv("LUVAR_FIXTURE_ABORT");
+        pass(abort ? "component that always gives up ends up bypassed" : "component that always crashes ends up bypassed");
     }
 
     auto big = noise(192000, 2, 4096);

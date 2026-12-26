@@ -71,8 +71,7 @@ public:
         SetWindowPos(window, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER);
         arrange();
         ShowWindow(inside_, SW_SHOW);
-        ShowWindow(window, SW_SHOW);
-        SetForegroundWindow(window);
+        toFront(window);
         panel_->set_default_focus();
     }
     ~PanelWindow() {

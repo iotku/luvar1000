@@ -60,9 +60,21 @@ bool isOwn(const char* path) {
     const std::wstring p = nativePath(path) + L"\\";
     return p.size() > folder.size() && !_wcsnicmp(p.c_str(), folder.c_str(), folder.size()) && p.find(L"\\..\\") == p.npos;
 }
+// What it brought along may go, as some move that to the profile folder, if the player keeps another copy (see copyFiles in src/components)
+std::mutex g_foldersMutex;
+std::vector<std::wstring> g_folders;
+bool isCopied(const char* path) {
+    const std::wstring p = nativePath(path);
+    std::lock_guard lock(g_foldersMutex);
+    return p.find(L"\\..\\") == p.npos && std::any_of(g_folders.begin(), g_folders.end(), [&](auto& f) {
+        return p.size() > f.size() && !_wcsnicmp(p.c_str(), f.c_str(), f.size()) && (p.find(L'\\', f.size()) != p.npos || GetFileAttributesW(p.c_str()) & FILE_ATTRIBUTE_DIRECTORY);
+    });
+}
 void needOwn(const char* path, abort_callback& abort) {
     abort.check();
-    if (!isOwn(path)) throw exception_io_denied();
+    if (isOwn(path)) return;
+    fprintf(stderr, "not allowed to write %s\n", path); // so that it can be seen what a component misses
+    throw exception_io_denied();
 }
 
 std::mutex g_missingMutex;
@@ -208,7 +220,7 @@ public:
     }
 
     void remove(const char* path, abort_callback& abort) override {
-        needOwn(path, abort);
+        if (!isCopied(path)) needOwn(path, abort);
         const std::wstring p = nativePath(path);
         const DWORD kind = GetFileAttributesW(p.c_str());
         WIN32_IO_OP(kind != INVALID_FILE_ATTRIBUTES && kind & FILE_ATTRIBUTE_DIRECTORY ? RemoveDirectoryW(p.c_str()) : DeleteFileW(p.c_str()));
@@ -216,10 +228,13 @@ public:
     void move(const char* from, const char* to, abort_callback& abort) override { move(from, to, abort, 0); }
     void move_overwrite(const char* from, const char* to, abort_callback& abort) override { move(from, to, abort, MOVEFILE_REPLACE_EXISTING); }
     void create_directory(const char* path, abort_callback& abort) override {
+        if (directory_exists(path, abort)) throw exception_io_already_exists();
         needOwn(path, abort);
         WIN32_IO_OP(CreateDirectoryW(nativePath(path).c_str(), nullptr));
     }
     void make_directory(const char* path, abort_callback& abort, bool* made) override {
+        if (made) *made = false;
+        if (directory_exists(path, abort)) return; // some make all folders on the way
         needOwn(path, abort);
         const bool now = CreateDirectoryW(nativePath(path).c_str(), nullptr);
         if (!now && GetLastError() != ERROR_ALREADY_EXISTS) exception_io_from_win32(GetLastError());
@@ -228,7 +243,7 @@ public:
 
 private:
     static void move(const char* from, const char* to, abort_callback& abort, DWORD how) {
-        needOwn(from, abort);
+        if (!isCopied(from)) needOwn(from, abort);
         needOwn(to, abort);
         WIN32_IO_OP(MoveFileExW(nativePath(from).c_str(), nativePath(to).c_str(), how));
     }
@@ -370,4 +385,13 @@ std::string playerPath(const char* path) {
 std::string takeMissingFile() {
     std::lock_guard lock(g_missingMutex);
     return std::exchange(g_missing, {});
+}
+
+void addComponentFolder(const char* dll) {
+    std::wstring folder = nativePath(dll);
+    folder.resize(folder.rfind(L'\\') + 1); // with the backslash
+    const std::wstring above = folder.substr(0, folder.rfind(L'\\', folder.size() - 2) + 1);
+    if (GetFileAttributesW((above + L".copied").c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    std::lock_guard lock(g_foldersMutex);
+    g_folders.push_back(std::move(folder));
 }

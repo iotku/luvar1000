@@ -107,6 +107,15 @@ struct Viewers {
 void watchDrawing(HWND window);          // in it, from now on. Again and again, as they may load what they draw with at any time
 void addDrawing(HWND window, HDC to);    // the latest ones, where they belong
 BOOL WINAPI swapBuffers(HDC dc);         // for the component in place of that of Windows
+FARPROC WINAPI findFunction(HMODULE module, LPCSTR name); // likewise, for GetProcAddress. capture_vulkan.cpp
+bool isWatched(HWND window);
+void slowDrawing(HWND window, DWORD least);   // waits until so many milliseconds have passed since its last picture
+void keepDrawing(HWND window, int width, int height, std::vector<uint32_t>&& pixels); // the new one, as 0xRRGGBB
+uint32_t rgbOf(uint32_t r, uint32_t g, uint32_t b);
+uint32_t fromHalf(uint16_t half);             // 0 to 1, linear, as 0 to 255
+
+void addComponentFolder(const char* dll); // before it is used. host_files.cpp
+void toFront(HWND window); // also where the desktop ignores a window that merely asks for that. main.cpp
 
 // Visualisations. visual.cpp
 struct Visual { std::string id, name; bool panel; };

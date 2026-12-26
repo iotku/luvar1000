@@ -5636,6 +5636,13 @@ static void realVisuals() {
                 until([] { return false; }, 1000);
                 std::printf(" %d", pictures - before);
                 if (n % 7 == 0) save(QString("-%1").arg(n));
+                if (n == 4 && qEnvironmentVariableIsSet("LV_DOUBLE")) {
+                    const QPointF at(panel->view()->rect().center());
+                    for (const auto kind : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease, QEvent::MouseButtonDblClick, QEvent::MouseButtonRelease}) {
+                        QMouseEvent e(kind, at, panel->view()->mapToGlobal(at), Qt::LeftButton, kind == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+                        QCoreApplication::sendEvent(panel->view(), &e);
+                    }
+                }
             }
             std::printf("\n%s\n", qPrintable(c->console().join("\n")));
             c->stop();

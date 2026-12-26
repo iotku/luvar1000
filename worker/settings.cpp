@@ -221,8 +221,7 @@ public:
         arrange();
         showTab(0);
         select(first);
-        ShowWindow(window, SW_SHOW);
-        SetForegroundWindow(window);
+        toFront(window);
         if (const HWND start = GetNextDlgTabItem(window, nullptr, FALSE)) SetFocus(start);
         open_ = this;
     }

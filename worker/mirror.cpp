@@ -123,7 +123,7 @@ class Mirror : public Handler {
             if (r.right <= r.left || MonitorFromRect(&r, MONITOR_DEFAULTTONULL)) return TRUE;
             SystemParametersInfoW(SPI_GETWORKAREA, 0, &screen, 0);
             SetWindowPos(w, HWND_TOP, std::max(screen.left, (screen.left + screen.right - r.right + r.left) / 2), std::max(screen.top, (screen.top + screen.bottom - r.bottom + r.top) / 2), 0, 0, SWP_NOSIZE);
-            SetForegroundWindow(w);
+            toFront(w);
             return TRUE;
         }, LPARAM(window));
     }

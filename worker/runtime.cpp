@@ -1,6 +1,6 @@
 // Functions of Microsoft's C++ runtime that Wine only has as stubs, which end the process when a component
 // calls them. The component gets ours instead, and nobody has to install that runtime. Likewise menus, which would
-// open where nobody sees them, and pictures of OpenGL.
+// open where nobody sees them, and pictures of OpenGL and Vulkan.
 #include "host.h"
 
 #include <cmath>
@@ -33,6 +33,7 @@ BOOL WINAPI trackMenuOld(HMENU menu, UINT flags, int x, int y, int, HWND owner, 
 
 struct Ours { const char *library, *name; void* function; };
 const Ours kOurs[] = {
+    {"kernel32.dll", "GetProcAddress", reinterpret_cast<void*>(&findFunction)},
     {"gdi32.dll", "SwapBuffers", reinterpret_cast<void*>(&swapBuffers)},
     {"opengl32.dll", "wglSwapBuffers", reinterpret_cast<void*>(&swapBuffers)},
     {"user32.dll", "TrackPopupMenu", reinterpret_cast<void*>(&trackMenuOld)},

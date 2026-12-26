@@ -56,7 +56,7 @@ target_compile_features(player_text PRIVATE cxx_std_20)
 target_compile_definitions(player_text PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
 target_compile_options(player_text PRIVATE /W3 /utf-8)
 
-add_executable(luvar-worker main.cpp host_files.cpp host_player.cpp host_config.cpp host_playlists.cpp remote.cpp settings.cpp mirror.cpp colours.cpp runtime.cpp viewer.cpp visual.cpp sound.cpp capture.cpp formatting.cpp ../src/tags/tags.cpp)
+add_executable(luvar-worker main.cpp host_files.cpp host_player.cpp host_config.cpp host_playlists.cpp remote.cpp settings.cpp mirror.cpp colours.cpp runtime.cpp viewer.cpp visual.cpp sound.cpp capture.cpp capture_vulkan.cpp services.cpp formatting.cpp ../src/tags/tags.cpp)
 set_target_properties(luvar-worker PROPERTIES OUTPUT_NAME luvar-worker${BITS})
 target_link_libraries(luvar-worker PRIVATE component_common player_text uxtheme advapi32)
 target_link_options(luvar-worker PRIVATE /MANIFEST:EMBED) # names the newer controls, see main.cpp

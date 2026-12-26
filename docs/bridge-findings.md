@@ -119,7 +119,17 @@ Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above 
 
 
 - Some components (Geiss) open files by plain Windows paths, such as `Z:\folder\file`, instead of `file://` ones. The worker's file
-  system takes both. It lets components write, but only inside their profile folder.
+  system takes both. It lets components write, but only inside their profile folder. They may also move away what they
+  brought along (Matrix does), as the player keeps another copy.
+- The original puts a component's 64-bit library in place of the 32-bit one, so its other files are beside it. Matrix stayed
+  blank without them. The player therefore copies them into the `x64` folder.
+- Geiss asks for a setting of the player (`config_object`) before it goes to full screen, and Matrix for the cover of what is
+  played (`now_playing_album_art_notify_manager`). Without these services both gave up. There are settings now, with
+  default values, and never a cover.
+- A component that gives up calls `abort`. Its process then waited forever for its threads instead of ending, so the
+  player did not notice. The worker now ends at once.
+- A window that a component opens can stay behind the player, as desktops may ignore a window that asks to be in front. The
+  worker minimises and restores it, which they do not ignore.
 - Titles are formatted by the player's own code, `src/core/titleformat.cpp`, which the worker contains. Without that service
   a component that shows the title of what is played stops the worker: exception `0xAA67913C` is "service not found".
 
@@ -139,8 +149,10 @@ Checked with Wine 10.0 in a container, with software rendering, by `tests/wine_t
   Direct2D, Direct3D 9 or 11, or OpenGL. `worker/capture.cpp` therefore copies each picture just before it is presented:
   by replacing `Present` in the function tables that all swap chains share (Direct2D's window targets use them, too), and
   `SwapBuffers` among the component's imports. Direct3D 12 and DirectComposition are not covered.
+- Vulkan's functions are found by name, so `worker/capture_vulkan.cpp` replaces `GetProcAddress` among the imports and hands
+  out its own for the few that matter. Before a picture is presented, it is copied to memory, which waits for the card.
 - A `Drawn` message for each picture keeps the worker from sending more than the player shows.
-- The player with the real worker, Wine 11 (`ui-test real_visuals`, by hand): all five kinds are shown, at 20 to 30
+- The player with the real worker, Wine 11 (`ui-test real_visuals`, by hand): all but Vulkan, which came later, are shown, at 20 to 30
   pictures a second on two slow cores with software rendering, and up to 0.13 s after what is heard.
 - What GDI draws in a window that is larger than the whole screen is lost, but for one pixel. Panels never are.
 - Outside NixOS, Wine from Nix (`nix develop`) finds no graphics driver, so only GDI panels draw. Mesa from Nix has to be in

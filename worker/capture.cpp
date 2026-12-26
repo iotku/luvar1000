@@ -28,17 +28,19 @@ template <class T> struct Ref {
     explicit operator bool() const { return p; }
 };
 
-bool wanted(HWND w) {
+} // namespace
+
+bool isWatched(HWND w) {
     const HWND all = g_watched;
     return all && w && (w == all || IsChild(all, w));
 }
 // Nobody sees more than this many, and what nobody sees does not wait for the screen
-void slowDown(HWND w) {
+void slowDrawing(HWND w, DWORD least) {
     ULONGLONG last = 0;
     { std::lock_guard<std::mutex> lock(g_mutex); if (const auto i = g_pictures.find(w); i != g_pictures.end()) last = i->second.at; }
-    if (const ULONGLONG gone = GetTickCount64() - last; gone < 8) Sleep(DWORD(8 - gone));
+    if (const ULONGLONG gone = GetTickCount64() - last; gone < least) Sleep(DWORD(least - gone));
 }
-void keep(HWND w, int width, int height, std::vector<uint32_t>&& pixels) {
+void keepDrawing(HWND w, int width, int height, std::vector<uint32_t>&& pixels) {
     std::lock_guard<std::mutex> lock(g_mutex);
     Picture& p = g_pictures[w];
     p.width = width; p.height = height;
@@ -46,8 +48,8 @@ void keep(HWND w, int width, int height, std::vector<uint32_t>&& pixels) {
     p.at = GetTickCount64();
 }
 
-uint32_t rgb(uint32_t r, uint32_t g, uint32_t b) { return r << 16 | g << 8 | b; }
-uint32_t swapped(uint32_t v) { return rgb(v & 255, v >> 8 & 255, v >> 16 & 255); }
+uint32_t rgbOf(uint32_t r, uint32_t g, uint32_t b) { return r << 16 | g << 8 | b; }
+static uint32_t swapped(uint32_t v) { return rgbOf(v & 255, v >> 8 & 255, v >> 16 & 255); }
 uint32_t fromHalf(uint16_t h) { // 0 to 1, linear, as 0 to 255
     const int e = h >> 10 & 31;
     if (h & 0x8000 || e == 31) return h & 0x8000 ? 0 : 255;
@@ -55,12 +57,14 @@ uint32_t fromHalf(uint16_t h) { // 0 to 1, linear, as 0 to 255
     return uint32_t(std::lround(255 * (v >= 1 ? 1 : v <= 0.0031308 ? v * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - 0.055)));
 }
 
+namespace {
+
 // Direct2D and Direct3D 10 and 11
 
 void copy(IDXGISwapChain* chain) {
     DXGI_SWAP_CHAIN_DESC about = {};
-    if (FAILED(chain->GetDesc(&about)) || !wanted(about.OutputWindow)) return;
-    slowDown(about.OutputWindow);
+    if (FAILED(chain->GetDesc(&about)) || !isWatched(about.OutputWindow)) return;
+    slowDrawing(about.OutputWindow, 8);
     Ref<ID3D11Device> device;
     Ref<ID3D11Texture2D> back, one, here;
     if (FAILED(chain->GetDevice(__uuidof(ID3D11Device), reinterpret_cast<void**>(&device.p))) || FAILED(chain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&back.p)))) return;
@@ -100,18 +104,18 @@ void copy(IDXGISwapChain* chain) {
             for (UINT x = 0; x < d.Width; ++x) to[x] = swapped(row[x]);
             break;
         case DXGI_FORMAT_R10G10B10A2_UNORM:
-            for (UINT x = 0; x < d.Width; ++x) to[x] = rgb(row[x] >> 2 & 255, row[x] >> 12 & 255, row[x] >> 22 & 255);
+            for (UINT x = 0; x < d.Width; ++x) to[x] = rgbOf(row[x] >> 2 & 255, row[x] >> 12 & 255, row[x] >> 22 & 255);
             break;
         case DXGI_FORMAT_R16G16B16A16_FLOAT: {
             const auto* v = reinterpret_cast<const uint16_t*>(row);
-            for (UINT x = 0; x < d.Width; ++x) to[x] = rgb(fromHalf(v[4 * x]), fromHalf(v[4 * x + 1]), fromHalf(v[4 * x + 2]));
+            for (UINT x = 0; x < d.Width; ++x) to[x] = rgbOf(fromHalf(v[4 * x]), fromHalf(v[4 * x + 1]), fromHalf(v[4 * x + 2]));
             break;
         }
         default: known = false;
         }
     }
     context->Unmap(here.p, 0);
-    if (known) keep(about.OutputWindow, int(d.Width), int(d.Height), std::move(out));
+    if (known) keepDrawing(about.OutputWindow, int(d.Width), int(d.Height), std::move(out));
 }
 
 using Present = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
@@ -133,8 +137,8 @@ void copy(IDirect3DDevice9* device, IDirect3DSwapChain9* chain, HWND window) {
     D3DPRESENT_PARAMETERS about = {};
     if (FAILED(chain->GetPresentParameters(&about))) return;
     if (!window) window = about.hDeviceWindow;
-    if (!wanted(window)) return;
-    slowDown(window);
+    if (!isWatched(window)) return;
+    slowDrawing(window, 8);
     Ref<IDirect3DSurface9> back, one, here;
     D3DSURFACE_DESC d;
     if (FAILED(chain->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &back.p)) || FAILED(back->GetDesc(&d))) return;
@@ -149,7 +153,7 @@ void copy(IDirect3DDevice9* device, IDirect3DSwapChain9* chain, HWND window) {
     std::vector<uint32_t> out(size_t(d.Width) * d.Height);
     for (UINT y = 0; y < d.Height; ++y) memcpy(&out[size_t(y) * d.Width], static_cast<const uint8_t*>(l.pBits) + ptrdiff_t(y) * l.Pitch, size_t(d.Width) * 4);
     here->UnlockRect();
-    keep(window, int(d.Width), int(d.Height), std::move(out));
+    keepDrawing(window, int(d.Width), int(d.Height), std::move(out));
 }
 using Present9 = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*);
 using Present9Ex = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9Ex*, const RECT*, const RECT*, HWND, const RGNDATA*, DWORD);
@@ -242,7 +246,7 @@ void watchDirect3D9(HMODULE d3d9) {
 
 void copy(HDC dc) {
     const HWND window = WindowFromDC(dc);
-    if (!wanted(window)) return;
+    if (!isWatched(window)) return;
     static const HMODULE gl = GetModuleHandleW(L"opengl32.dll");
     if (!gl) return;
     static const auto function = [](const char* name) { return reinterpret_cast<void*>(GetProcAddress(gl, name)); };
@@ -253,7 +257,7 @@ void copy(HDC dc) {
     static const auto readFrom = reinterpret_cast<void(APIENTRY*)(GLenum)>(function("glReadBuffer"));
     static const auto read = reinterpret_cast<void(APIENTRY*)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*)>(function("glReadPixels"));
     if (!current || !extra || !get || !store || !readFrom || !read || current() != dc) return;
-    slowDown(window);
+    slowDrawing(window, 8);
     RECT r;
     GetClientRect(window, &r);
     const int width = r.right, height = r.bottom;
@@ -276,7 +280,7 @@ void copy(HDC dc) {
     if (buffer) bindBuffer(kPack, GLuint(buffer));
     if (frame) bindFrame(kReadFrame, GLuint(frame));
     for (int y = 0; y < height; ++y) memcpy(&out[size_t(y) * width], &up[size_t(height - 1 - y) * width], size_t(width) * 4);
-    keep(window, width, height, std::move(out));
+    keepDrawing(window, width, height, std::move(out));
 }
 
 } // namespace

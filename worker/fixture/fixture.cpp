@@ -5,6 +5,7 @@
 #include <SDK/album_art.h>
 #include <SDK/album_art_helpers.h>
 #include <SDK/component.h>
+#include <SDK/config_object.h>
 #include <SDK/advconfig_impl.h>
 #include <SDK/cfg_var.h>
 #include <SDK/preferences_page.h>
@@ -106,7 +107,7 @@ struct Throws : Base {
 struct Crashes : Base {
     static GUID g_get_guid() { return id(5); }
     static void g_get_name(pfc::string_base& o) { o = "Fixture: Crashes"; }
-    bool on_chunk(audio_chunk*, abort_callback&) override { *(volatile int*)nullptr = 1; return true; }
+    bool on_chunk(audio_chunk*, abort_callback&) override { if (getenv("LUVAR_FIXTURE_ABORT")) std::terminate(); *(volatile int*)nullptr = 1; return true; }
 };
 
 // Gain stored in the preset. Its dialog applies x0.25 at once, then waits for OK.
@@ -478,6 +479,21 @@ bool formats(const metadb_handle_ptr& track) {
     return out == "mine|PLAYED|0:07|Someone|?" && played == "mine|PLAYED|0:07|Someone|1";
 }
 
+// Whether there are settings of the player and, though always empty, covers
+bool asks() {
+    using Settings = standard_config_objects;
+    auto& a = fb2k::noAbort;
+    if (config_object::g_get_data_bool_simple(Settings::bool_ui_always_on_top, true) || !config_object::g_get_data_bool_simple(Settings::bool_remember_window_positions, false)) return false;
+    config_object::g_set_data_bool(Settings::bool_ui_always_on_top, true);
+    if (!config_object::g_get_data_bool_simple(Settings::bool_ui_always_on_top, false)) return false;
+    config_object::g_set_data_bool(Settings::bool_ui_always_on_top, false);
+    if (now_playing_album_art_notify_manager::get()->current().is_valid()) return false;
+    metadb_handle_list none;
+    pfc::list_t<GUID> kinds;
+    kinds.add_item(album_art_ids::cover_front);
+    try { album_art_manager_v2::get()->open(none, kinds, a)->query(album_art_ids::cover_front, a); return false; } catch (const exception_album_art_not_found&) { return true; }
+}
+
 // Whether files of our own can be kept in the profile and nowhere else, also by plain Windows paths
 bool keepsFiles() {
     try {
@@ -485,6 +501,7 @@ bool keepsFiles() {
         const pfc::string8 folder = core_api::pathInProfile("own"), plain = filesystem::g_get_native_path(folder);
         if (plain[1] != ':' || !filesystem::g_is_valid_directory("Z:\\tmp", a)) return false;
         auto fs = filesystem::get(plain);
+        fs->make_directory(core_api::get_profile_path(), a); // which is there
         if (!fs->directory_exists(plain, a)) fs->make_directory(plain, a);
         const pfc::string8 one = pfc::format(plain, "\\one.txt"), two = pfc::format(folder, "\\two.txt");
         { file::ptr f; filesystem::g_open_write_new(f, one, a); f->write("12345", 5, a); f->resize(3, a); }
@@ -540,7 +557,7 @@ class Library : public ui_element_instance {
             hints->on_done();
             file_info_impl back;
             if (!tracks[0]->get_info(back) || strcmp(back.meta_get("title", 0), "Title of fixture://web/a")) return;
-            if (!formats(tracks[0]) || !keepsFiles()) return;
+            if (!formats(tracks[0]) || !keepsFiles() || !asks()) return;
             const t_size list = lists->create_playlist("Old", SIZE_MAX, SIZE_MAX);
             lists->playlist_add_items(list, tracks, pfc::bit_array_false());
             lists->playlist_clear(list);

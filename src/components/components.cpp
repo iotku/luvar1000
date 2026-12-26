@@ -61,6 +61,21 @@ Found search(const fs::path& folder) {
     return out;
 }
 
+// The original's installer puts the 64-bit library in place of the 32-bit one, so components look for their files beside it.
+// Only once, as some move them elsewhere, which the worker allows where there is a ".copied".
+void copyFiles(const fs::path& folder) {
+    std::error_code error, none;
+    if (fs::exists(folder / ".copied", none)) return;
+    for (fs::directory_iterator i(folder, error), end; !error && i != end; i.increment(error)) {
+        const std::string name = i->path().filename().string(), kind = core::lower(name);
+        if (name[0] == '.' || kind == "x64" || kind == "arm64ec" || kind == "mac" || core::lower(i->path().extension().string()) == ".dll") continue;
+        const fs::path to = folder / "x64" / name;
+        if (fs::exists(fs::symlink_status(to, none))) continue; // its own
+        fs::copy(i->path(), to, fs::copy_options::recursive, none); // without them, most still work
+    }
+    if (!error) std::ofstream(folder / ".copied");
+}
+
 std::string workerFile(bool wide) {
     const std::string name = wide ? "luvar-worker64.exe" : "luvar-worker32.exe", platform = wide ? "x64" : "Win32";
     std::error_code error;
@@ -91,6 +106,7 @@ std::vector<Component> Store::list() const {
         const Found f = search(i->path());
         if (f.name.empty()) continue;
         const bool wide = !f.wide.empty() && (f.narrow.empty() || !environment("LUVAR_WORKER").empty() || !workerFile(true).empty());
+        if (wide && f.wide.parent_path() != i->path()) copyFiles(i->path());
         out.push_back({i->path().filename().string(), (wide ? f.wide : f.narrow).string(), wide});
     }
     std::sort(out.begin(), out.end(), [](auto& a, auto& b) { return core::compareNatural(a.name, b.name) < 0; });

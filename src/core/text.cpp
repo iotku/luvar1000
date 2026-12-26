@@ -135,8 +135,11 @@ long long toInteger(std::string_view s) {
     const bool negative = s[i] == '-';
     if (negative || s[i] == '+') ++i;
     long long v = 0;
-    for (; i < s.size() && s[i] >= '0' && s[i] <= '9'; ++i)
-        if (__builtin_mul_overflow(v, 10, &v) || __builtin_add_overflow(v, s[i] - '0', &v)) return negative ? LLONG_MIN : LLONG_MAX;
+    for (; i < s.size() && s[i] >= '0' && s[i] <= '9'; ++i) {
+        const int digit = s[i] - '0';
+        if (v > (LLONG_MAX - digit) / 10) return negative ? LLONG_MIN : LLONG_MAX;
+        v = v * 10 + digit;
+    }
     return negative ? -v : v;
 }
 
