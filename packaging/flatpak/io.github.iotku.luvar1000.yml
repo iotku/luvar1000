@@ -26,6 +26,8 @@ finish-args:
   - --filesystem=host
   - --filesystem=xdg-run/gvfs
   - --talk-name=org.gtk.vfs.*
+  # KDE's, in versions of kio-fuse after 5.1.1. Older ones use a folder with a random name. It has to be there when we start
+  - --filesystem=xdg-run/kio-fuse:create
   - --talk-name=org.kde.KIOFuse
 
 cleanup:

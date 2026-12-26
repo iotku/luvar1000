@@ -25,7 +25,7 @@ becomes part of the player. The worker is not compiled there: it comes from `wor
 | `host` files | music on any disk or mounted share; copying, moving and converting |
 | `network` | internet radio |
 | `xdg-run/gvfs`, `org.gtk.vfs` | network shares opened in GNOME's file manager, and mounting them again |
-| `KIOFuse` | asking KDE for a share. The Flatpak cannot see those, see below |
+| `xdg-run/kio-fuse`, `KIOFuse` | the same for KDE, with a version of kio-fuse after 5.1.1, see below |
 | `multiarch` | the system calls that 32-bit components need |
 
 Shares are mounted outside.
@@ -34,9 +34,10 @@ Shares are mounted outside.
 
 - Settings, library, components and the Wine prefix are in `~/.var/app/io.github.iotku.luvar1000/`,
   apart from those of a version built from source.
-- KDE's network shares (kio-fuse) are in a folder with a random name, for which Flatpak has no permission. A file
-  chosen in the file dialog plays until you log out; the player says so. Mount the share permanently (`/etc/fstab`).
-  This can be resolved with the next version of kio-fuse, see [the issue](https://github.com/iotku/luvar1000/issues/6).
+- KDE's network shares: up to version 5.1.1, kio-fuse has them in a folder with a random name, for which Flatpak has no
+  permission. A file chosen in the file dialog plays until you log out; the player says so. Mount the share permanently
+  (`/etc/fstab`). Later versions always use `kio-fuse`, for which the player is prepared but not yet tried as a Flatpak:
+  see [the issue](https://github.com/iotku/luvar1000/issues/6). If kio-fuse is started anew, the player has to be, too.
 - JACK means PipeWire's JACK. A separate JACK server cannot be reached.
 
 ## Releases

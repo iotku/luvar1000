@@ -63,9 +63,10 @@ QString mountedByKde(const QUrl& url, const Cancelled& cancelled = {}) {
 // A share of KDE: what is mounted, and where in it. In its folder are the scheme, the host and the path.
 struct Share { QStringList parts; QString at, rest; }; // parts: scheme, [user@]host[:port] and, for smb, the share
 bool shareOf(const QString& path, Share& out) {
-    const QString before = runtimeFolder() + "/kio-fuse-";
+    const QString before = runtimeFolder() + "/";
     if (!path.startsWith(before)) return false;
     const QStringList all = QDir::cleanPath(path).mid(before.size()).split('/');
+    if (all[0] != "kio-fuse" && !all[0].startsWith("kio-fuse-")) return false; // the second, with a random end, up to version 5.1.1
     const qsizetype count = all.value(1) == "smb" ? 3 : 2;
     if (all.size() <= count) return false; // all shares of a server
     out.parts = all.mid(1, count);
@@ -234,47 +235,55 @@ QString lasting(const QString& path) {
 
 bool bringBack(const QString& path, const Cancelled& cancelled) {
     const QString gvfs = runtimeFolder() + "/gvfs/";
-    const bool ours = path.startsWith(linkFolder());
-    if (!ours && !path.startsWith(gvfs)) return true;
-    const QString root = ours ? linkFolder() : gvfs, name = path.mid(root.size()).section('/', 0, 0), rest = path.mid(root.size() + name.size());
-    if (name.isEmpty()) return false;
-    if (QFileInfo(root + name).exists()) return true;
+    const bool ours = path.startsWith(linkFolder()), gnome = path.startsWith(gvfs);
+    Share share; // of KDE
+    if (!ours && !gnome && !shareOf(path, share)) return true;
+    QString place = share.at, name;
+    if (ours || gnome) {
+        const QString root = ours ? linkFolder() : gvfs;
+        name = path.mid(root.size()).section('/', 0, 0);
+        if (name.isEmpty()) return false;
+        place = root + name;
+        share.rest = path.mid(place.size());
+        if (ours) for (auto& p : name.split(' ')) share.parts.append(QUrl::fromPercentEncoding(p.toLatin1()));
+    }
+    if (QFileInfo(place).exists()) return true;
 
     static std::mutex one; // several files of a share are often wanted together
     static std::map<QString, qint64> failed;
     std::unique_lock lock(one, std::defer_lock);
     while (!lock.try_lock()) { if (cancelled && cancelled()) return false; usleep(20000); }
-    if (QFileInfo(root + name).exists()) return true;
+    if (QFileInfo(place).exists()) return true;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    if (const auto f = failed.find(root + name); f != failed.end() && now - f->second < 15000) return false; // not for each file
+    if (const auto f = failed.find(place); f != failed.end() && now - f->second < 15000) return false; // not for each file
     bool good = false;
-    if (!ours) {
+    if (gnome) {
         if (mountByGnome(name, cancelled)) // its folder follows a moment later
-            for (int i = 0; i < 30 && !(good = QFileInfo(root + name).exists()) && !(cancelled && cancelled()); ++i) usleep(100000);
+            for (int i = 0; i < 30 && !(good = QFileInfo(place).exists()) && !(cancelled && cancelled()); ++i) usleep(100000);
     } else {
-        QStringList parts;
-        for (auto& p : name.split(' ')) parts.append(QUrl::fromPercentEncoding(p.toLatin1()));
-        Share share;
+        Share now;
         // The whole of it, or this file if the server does not show what is above
-        for (auto& r : {QString(), rest}) {
+        for (auto& r : {QString(), share.rest}) {
             if (good || (cancelled && cancelled())) break;
-            good = shareOf(mountedByKde(addressOf(parts, r), cancelled), share) && QFileInfo(share.at + r).exists() && pointTo(root + name, share.at);
+            good = shareOf(mountedByKde(addressOf(share.parts, r), cancelled), now) && QFileInfo(now.at + r).exists() && (ours ? pointTo(place, now.at) : QFileInfo(place + r).exists());
         }
     }
-    if (good) failed.erase(root + name);
-    else if (!(cancelled && cancelled())) failed[root + name] = QDateTime::currentMSecsSinceEpoch();
+    if (good) failed.erase(place);
+    else if (!(cancelled && cancelled())) failed[place] = QDateTime::currentMSecsSinceEpoch();
     return good;
 }
 
 QString whyNotLasting(const QString& path) {
+    if (!QFileInfo::exists("/.flatpak-info")) return {};
     QString real = path;
     if (path.startsWith(runtimeFolder() + "/doc/")) { // handed into the Flatpak by the desktop
         char at[4096];
         const ssize_t n = getxattr(QFile::encodeName(path).constData(), "user.document-portal.host-path", at, sizeof at);
         if (n > 0) real = QFile::decodeName(QByteArray(at, at[n - 1] ? n : n - 1));
     }
-    if (!real.startsWith(runtimeFolder() + "/kio-fuse-") || !QFileInfo::exists("/.flatpak-info")) return {};
-    return QString("KDE's network shares ") + (real == path ? "cannot be used" : "work only until you log out") + " in the Flatpak: " + path + ". Mount the share permanently (/etc/fstab) and add it from there.";
+    if (real.startsWith(runtimeFolder() + "/kio-fuse/") && !QFileInfo::exists(real)) return "KDE's network shares were mounted anew, which a Flatpak does not see while it runs. Close " APP_NAME " and start it again: " + path;
+    if (!real.startsWith(runtimeFolder() + "/kio-fuse-")) return {};
+    return QString("KDE's network shares ") + (real == path ? "cannot be used" : "work only until you log out") + " in the Flatpak, with this version of kio-fuse: " + path + ". Mount the share permanently (/etc/fstab) and add it from there.";
 }
 
 } // namespace lv::ui

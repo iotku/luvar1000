@@ -3890,6 +3890,14 @@ static void places() {
     CHECK(!bringBack(kept) && !QFileInfo::exists(kept)); // nobody to ask
     const QString second = mount("kio-fuse-bbbbbb");
     CHECK(lasting(second + "/Al bum/1#.wav") == kept && QFileInfo::exists(kept) && bringBack(kept));
+
+    // After its version 5.1.1 the folder is always the same. What was remembered before leads there, and stays the only path
+    CHECK(QDir(qt(path("run/kio-fuse-bbbbbb"))).removeRecursively());
+    const QString direct = qt(path("run/kio-fuse/smb/me@nas:445/my music/Al bum/1#.wav"));
+    CHECK(!bringBack(direct));
+    CHECK(mount("kio-fuse") + "/Al bum/1#.wav" == direct && lasting(direct) == kept && QFileInfo::exists(kept) && bringBack(kept) && bringBack(direct));
+    const QString others = qt(path("run/kio-fusion/smb/me@nas/my music/1.wav"));
+    CHECK(lasting(others) == others && bringBack(others) && whyNotLasting(direct).isEmpty()); // which is not a share
 }
 
 // By hand, on a desktop that has the share SHARE, such as smb://nas/music/song.wav, through kio-fuse or gvfs.

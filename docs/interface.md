@@ -36,9 +36,9 @@ file manager. `QT_QPA_PLATFORMTHEME`, if set, decides instead. Files dropped fro
 `smb://` or `sftp://` are played from where they are mounted: by the system (`mount.cifs`), by GNOME
 (needs `gvfs-fuse`) or by KDE (needs `kio-fuse`). These mounts last until logging out. The player
 has the desktop mount the share again when a track, or a folder of the library, is needed from there. Passwords have to be
-saved in the desktop's wallet or keyring. As KDE uses a folder with another name each time, tracks there have a path through a
-link in `~/.local/share/luvar1000/shares`. For a music library, mounting the share permanently (`/etc/fstab`) is still
-faster and safer; in the Flatpak on KDE it is the only way. Changes made on a share by other computers are
+saved in the desktop's wallet or keyring. As KDE used a folder with another name each time up to version
+5.1.1 of kio-fuse, tracks there have a path through a link in `~/.local/share/luvar1000/shares`. For a music library, mounting the share permanently (`/etc/fstab`) is still
+faster and safer; in the Flatpak on KDE it is the only way up to that version. Changes made on a share by other computers are
 found at the next start or by *Library > Rescan folders*, not at once.
 
 ## Internet radio
