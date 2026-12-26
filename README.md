@@ -17,23 +17,30 @@ bit-perfect output, and your existing Windows DSP and decoder components.
 
 ![Dark colours, albums grouped with their covers, and a larger spectrum](docs/images/albums-dark.png)
 
-### How is this different from fooyin?
+## Why luvar1000?
 
-[fooyin](https://github.com/fooyin/fooyin) is a customisable player with its own plugins and scripting. It is
-further along, and does things that this does not, such as playing audio CDs. If you do not need
-foobar2000 components, look at it first.
+**It runs foobar2000 components as they are.** Install the same `.fb2k-component` file you would on Windows, and use
+its own settings. No port, no waiting for one.
 
-This one is for keeping what you already use. **It runs Windows foobar2000 components as they are**: you install
-the same `.fb2k-component` file, and use its own settings.
+That matters because so much of what makes foobar2000 good is in its components. Many have been refined for years by
+people who know their subject, and are still actively maintained. No single new player could match that work, and this
+one does not try to: when the author of a component releases a new version, you can install it here the same day.
 
-- DSPs and decoders work in playback and in the converter, also those that nobody has ported to Linux.
-- Components such as foo_navidrome can also bring a music server into the library, with covers and scrobbling.
-- They need Wine, which the Flatpak includes. The player itself is a native Linux program and runs without it.
-- Not everything works: components that add panels to the main window do not, and others may not either.
+- **DSPs and decoders** work in playback and in the converter, including those that nobody has ported to Linux.
+  DSD through foo_input_dsd is one example.
+- **Whole music servers**: foo_navidrome puts one in the library beside your files, with covers and scrobbling.
+- **A crash stays contained.** Components run in processes of their own, so the music and the player go on.
+- **Wine is only for components.** The player is a native Linux program, with its own equalizers, resampler, crossfader and
+  other DSPs, and direct bit-perfect output. The Flatpak includes Wine, so there is nothing to set up.
+- **You already know it.** Menus, preferences and shortcuts are meant to be where you remember them.
 
-Menus, preferences and shortcuts are meant to be where you remember them, too.
+Not every component works. Those that add panels to the main window do not, and others may not either. If one that you
+rely on fails, [open an issue](https://github.com/iotku/luvar1000/issues).
 
-It is in early development. Importing layouts and scripted panels is planned, but not there yet.
+[fooyin](https://github.com/fooyin/fooyin) is another good native player, with plugins and scripting of its own.
+The difference is the components: if you have some that you would miss, this player is for you.
+
+It is young and developed quickly. Importing layouts and scripted panels is planned, but not there yet.
 The music and covers in the pictures are made up.
 
 This project is independent. It is not affiliated with, endorsed by, or derived from
