@@ -146,7 +146,7 @@ void Host::addWindow(Members m) {
     for (auto* owner : {"window", ""}) {
         m.method(owner, *owner ? "SetTimeout" : "setTimeout", [this](const Args& a) { return Value(timer(a, false)); });
         m.method(owner, *owner ? "SetInterval" : "setInterval", [this](const Args& a) { return Value(timer(a, true)); });
-        for (auto* name : *owner ? std::initializer_list<const char*>{"ClearTimeout", "ClearInterval"} : std::initializer_list<const char*>{"clearTimeout", "clearInterval"})
+        for (auto* name : {*owner ? "ClearTimeout" : "clearTimeout", *owner ? "ClearInterval" : "clearInterval"})
             m.method(owner, name, [this](const Args& a) {
                 if (const auto i = a.has(0) ? timers_.find(a.whole(0)) : timers_.end(); i != timers_.end()) {
                     i->second.timer->stop();

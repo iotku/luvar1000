@@ -114,10 +114,13 @@ void Host::paint(QPainter& painter) {
 }
 
 void Host::background(std::function<void()> work, std::function<void()> then) {
-    // then may hold functions of the script, which only this thread may let go: it always comes back here, whatever happens
-    pool_.start([this, work = std::move(work), then = std::make_unique<std::function<void()>>(std::move(then)), gone = gone_]() mutable {
+    // then may hold functions of the script, which only this thread may let go: it always comes back here, whatever happens.
+    // The shared pointer is for Qt before 6.6, which copies what it runs; the other thread hands on what is in it.
+    using Then = std::unique_ptr<std::function<void()>>;
+    const auto held = std::make_shared<Then>(std::make_unique<std::function<void()>>(std::move(then)));
+    pool_.start([this, work = std::move(work), held, gone = gone_] {
         if (!*gone) work();
-        QMetaObject::invokeMethod(this, [then = std::move(then), gone] { if (!*gone) (*then)(); }, Qt::QueuedConnection); // the destructor waits for this thread
+        QMetaObject::invokeMethod(this, [then = std::move(*held), gone] { if (!*gone) (*then)(); }, Qt::QueuedConnection); // the destructor waits for this thread
     });
 }
 
