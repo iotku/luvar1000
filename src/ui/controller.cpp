@@ -1039,15 +1039,19 @@ std::vector<Controller::Need> Controller::bitPerfectNeeds(const QString& device,
     ours("Volume at 100%", forced || volume_ == 0, QString("it is at %1 dB").arg(volume_, 0, 'f', 1));
     ours("ReplayGain off", forced || !settings_->value("replaygain/mode", 0).toInt(), "it is on, under Preferences > Playback");
     ours("No active DSPs", forced || dsps_.empty(), dsps_.size() == 1 ? QString("there is one: %1").arg(qt(dsps_[0].name)) : QString("there are %1").arg(dsps_.size()));
+    const Need unasked{"Exclusive access (needs the option above)", false, "PipeWire is only asked for it with \"Attempt bit-perfect output (exclusive mode)\". Without, it may mix in other sound or change the volume"};
     if (now) {
-        for (auto& c : status_.conditions) out.push_back({qt(c.what), c.met, qt(c.why)});
+        for (auto& c : status_.conditions) {
+            const bool ask = c.what == "Exclusive access" && !c.met && !forced;
+            out.push_back(ask ? unasked : Need{qt(c.what), c.met, qt(c.why)});
+        }
         return out;
     }
     if (device == "jack") out.push_back({"Direct access to the device", false, "JACK may mix in other sound"});
     else if (device.startsWith("hw:")) out.push_back({"Direct access to the device", true, ""});
     else if (!device.isEmpty() && !device.startsWith("pipewire")) out.push_back({"Direct access to the device", false, '"' + device + "\" may convert the sound"});
     else if (forced) out.push_back({"Exclusive access", std::nullopt, "PipeWire decides that when something plays"});
-    else out.push_back({"Exclusive access", false, "PipeWire is only asked for it with the option above"});
+    else out.push_back(unasked);
     out.push_back({"Lossless file", std::nullopt, "that depends on what plays"});
     out.push_back({"No resampling", std::nullopt, "that depends on what plays: the device may not support its sample rate"});
     return out;
@@ -1056,7 +1060,7 @@ std::vector<Controller::Need> Controller::bitPerfectNeeds(const QString& device,
 bool Controller::setBitPerfect(bool on) {
     if (on == bitPerfect()) return false;
     settings_->setValue("bit_perfect", on);
-    log(on ? "Trying to force bit-perfect output: no DSPs, ReplayGain, fades or volume control" : "Bit-perfect output is not forced any more");
+    log(on ? "Attempting bit-perfect output: no DSPs, ReplayGain, fades or volume control" : "Bit-perfect output is not attempted any more");
     if (player_) restartOutput();
     emit optionsChanged();
     return true;
@@ -1225,7 +1229,7 @@ void Controller::seek(double seconds) {
     emit positionChanged();
 }
 void Controller::setVolume(double decibels) {
-    if (bitPerfect()) return report("The volume cannot be changed while \"Try to force bit-perfect output\" is on, under Preferences > Playback > Output");
+    if (bitPerfect()) return report("The volume cannot be changed while \"Attempt bit-perfect output (exclusive mode)\" is on, under Preferences > Playback > Output");
     volume_ = std::clamp(decibels, -100.0, 0.0);
     if (player_) player_->setGain(volume_ <= -100 ? -1000 : volume_);
     emit optionsChanged();

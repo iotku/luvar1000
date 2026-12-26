@@ -33,6 +33,7 @@ public:
     virtual double delay() = 0;      // seconds written but not yet heard
     virtual std::vector<Condition> conditions(const Format& format) const = 0; // for samples to reach the device unchanged; the first ones matter most
     virtual std::string description() const = 0;
+    virtual std::string brief() const { return description(); } // the sound server, the device, and whether we are alone there
     virtual unsigned underruns() const { return 0; }
 };
 
@@ -44,6 +45,8 @@ std::unique_ptr<Output> openOutput(const std::string& device, int pipewireBuffer
 std::unique_ptr<Output> brokenOutput(const std::string& why); // fails with that when something is played
 struct Device { std::string name, description; };
 std::vector<Device> listDevices();
+bool hasPipewire(); // built with it, whether it runs or not
+bool hasJack();
 
 std::string rateName(uint32_t rate); // "44.1 kHz"
 

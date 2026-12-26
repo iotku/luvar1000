@@ -22,7 +22,7 @@ namespace lv::ui {
 // Visible while bit-perfect output is forced: tells why the settings next to it do nothing
 class BypassNote : public QLabel {
 public:
-    BypassNote(Controller* controller, const QString& what) : QLabel(what + " while \"Try to force bit-perfect output\" is on, under Playback > Output.") {
+    BypassNote(Controller* controller, const QString& what) : QLabel(what + " while \"Attempt bit-perfect output (exclusive mode)\" is on, under Playback > Output.") {
         setObjectName("bypass_note");
         setWordWrap(true);
         const auto show = [this, controller] { setVisible(controller->bitPerfect()); };

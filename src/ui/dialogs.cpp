@@ -10,6 +10,7 @@
 #include "steady.h"
 #include "tray.h"
 
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QCheckBox>
 #include <QColorDialog>
@@ -883,6 +884,77 @@ QWidget* PreferencesDialog::playbackPage() {
     return page;
 }
 
+DevicePicker::DevicePicker(const std::vector<audio::Device>& devices, const QString& current, QWidget* parent) : QWidget(parent), devices_(new QComboBox) {
+    devices_->setObjectName("devices");
+    devices_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon); // a long name does not widen the window
+    auto* row = new QHBoxLayout;
+    row->addWidget(new QLabel("Output device"));
+    row->addSpacing(12);
+    for (auto* server : {"PipeWire", "ALSA", "JACK"}) {
+        auto* b = new QRadioButton(server);
+        servers_.push_back({b, {}});
+        row->addWidget(b);
+        connect(b, &QRadioButton::clicked, this, [this, at = servers_.size() - 1] { if (at != at_) { list(at); emit changed(); } });
+    }
+    row->addStretch(1);
+    servers_[0].button->setToolTip("Shares the device with other programs");
+    servers_[1].button->setToolTip("Straight to the device, which other programs cannot use while something plays");
+    servers_[2].button->setToolTip("For setups with a JACK server");
+    servers_[serverOf("")].items.push_back({"System default", ""});
+    for (auto& d : devices) servers_[serverOf(qt(d.name))].items.push_back({qt(d.description.empty() ? d.name : d.description).simplified(), qt(d.name)});
+    if (audio::hasJack()) servers_[2].items.push_back({"JACK server", "jack"});
+    for (auto& s : servers_)
+        for (size_t i = 0; i < s.items.size(); ++i) { // two of the same kind can be told apart by their names
+            bool twin = false;
+            for (size_t k = 0; k < s.items.size(); ++k) twin |= k != i && s.items[k].text == s.items[i].text;
+            if (twin) s.items[i].text += " (" + s.items[i].name + ")";
+        }
+    connect(devices_, &QComboBox::currentIndexChanged, this, [this](int i) {
+        if (i < 0) return;
+        servers_[at_].chosen = i;
+        devices_->setToolTip(devices_->itemData(i, Qt::ToolTipRole).toString());
+        emit changed();
+    });
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addLayout(row);
+    layout->addWidget(devices_);
+    choose(current);
+    for (size_t i = 0; i < servers_.size(); ++i) {
+        servers_[i].button->setEnabled(!servers_[i].items.empty());
+        if (servers_[i].items.empty()) servers_[i].button->setToolTip(i == 1 ? "No sound cards were found" : "This build has no support for it");
+    }
+}
+size_t DevicePicker::serverOf(const QString& name) const {
+    return name == "jack" ? 2 : name.isEmpty() ? (audio::hasPipewire() ? 0 : 1) : name.startsWith("pipewire") ? 0 : 1;
+}
+QString DevicePicker::name() const { const auto& s = servers_[at_]; return s.items[size_t(s.chosen)].name; }
+void DevicePicker::choose(const QString& name) {
+    const size_t at = serverOf(name);
+    auto& s = servers_[at];
+    const auto found = std::find_if(s.items.begin(), s.items.end(), [&](auto& i) { return i.name == name; });
+    s.chosen = int(found - s.items.begin());
+    if (found == s.items.end()) s.items.push_back({name + " (not found now)", name});
+    list(at);
+    emit changed();
+}
+void DevicePicker::list(size_t server) {
+    at_ = server;
+    auto& s = servers_[server];
+    s.button->setChecked(true);
+    const QSignalBlocker quiet(devices_);
+    devices_->clear();
+    int widest = 0;
+    for (auto& i : s.items) {
+        devices_->addItem(i.text, i.name);
+        devices_->setItemData(devices_->count() - 1, i.name.isEmpty() ? QString("What the desktop uses. Without PipeWire, that of ALSA") : i.text + '\n' + i.name, Qt::ToolTipRole);
+        widest = std::max(widest, devices_->fontMetrics().horizontalAdvance(i.text));
+    }
+    devices_->view()->setMinimumWidth(widest + 40); // names are shown in full there
+    devices_->setCurrentIndex(s.chosen);
+    devices_->setToolTip(devices_->currentData(Qt::ToolTipRole).toString());
+}
+
 NeedsView::NeedsView(QWidget* parent) : QWidget(parent) {
     auto* grid = new QGridLayout(this);
     grid->setContentsMargins(0, 0, 0, 0);
@@ -915,37 +987,14 @@ void NeedsView::show(const std::vector<Controller::Need>& needs) {
 QWidget* PreferencesDialog::outputPage() {
     auto* page = new QWidget;
     auto* layout = new QVBoxLayout(page);
-    auto* device = new Steady<QTreeWidget>;
-    device->setObjectName("device");
-    device->setRootIsDecorated(false);
-    device->setAlternatingRowColors(true);
-    device->setTextElideMode(Qt::ElideNone);
-    device->setHeaderLabels({"Device", "Through", "Name"});
-    const QString current = c_->settings().value("device").toString();
-    const auto row = [&](const QString& text, const QString& through, const QString& name) {
-        auto* i = new QTreeWidgetItem(device, {text, through, name});
-        i->setData(0, Qt::UserRole, name);
-        const bool direct = through == "ALSA, direct";
-        for (int column = 0; column < 3; ++column) i->setToolTip(column, direct ? text + "\nOther programs cannot use the device while something plays" : text);
-        if (name == current) device->setCurrentItem(i);
-    };
-    row("System default", "PipeWire, else ALSA", "");
-    try {
-        for (auto& d : audio::listDevices())
-            row(qt(d.description.empty() ? d.name : d.description).simplified(), d.name.compare(0, 9, "pipewire:") == 0 ? "PipeWire" : "ALSA, direct", qt(d.name));
-    } catch (const std::exception&) {}
-    row("JACK server", "JACK", "jack");
-    if (!device->currentItem()) row(current + " (not found now)", "", current);
-    // Names are shown in full; a scroll bar appears if they do not fit
-    device->header()->setStretchLastSection(false);
-    device->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    device->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
-    layout->addWidget(new QLabel("Output device"));
-    layout->addWidget(device, 1);
+    std::vector<audio::Device> found;
+    try { found = audio::listDevices(); } catch (const std::exception&) {}
+    auto* device = new DevicePicker(found, c_->settings().value("device").toString());
+    layout->addWidget(device);
     auto* dop = new QCheckBox("Send DSD as DoP. Only for devices that support it, others play noise");
     dop->setChecked(c_->settings().value("dop", false).toBool());
     layout->addWidget(dop);
-    auto* exact = new QCheckBox("Try to force bit-perfect output");
+    auto* exact = new QCheckBox("Attempt bit-perfect output (exclusive mode)");
     exact->setObjectName("bit_perfect");
     exact->setChecked(c_->bitPerfect());
     exact->setToolTip("Leaves the samples of a file alone. While this is on:\n"
@@ -970,7 +1019,7 @@ QWidget* PreferencesDialog::outputPage() {
     below->addWidget(needs);
     layout->addLayout(below);
     const auto showState = [this, device, exact, state, needs] {
-        const QString name = device->currentItem() ? device->currentItem()->data(0, Qt::UserRole).toString() : "";
+        const QString name = device->name();
         const bool forced = exact->isChecked(), now = c_->hears(name, forced), changed = name != c_->settings().value("device").toString() || forced != c_->bitPerfect();
         const QString text = now ? c_->status().bitPerfect ? "What plays now is bit-perfect." : "Not bit-perfect: " + qt(c_->status().why) + "."
                                  : changed ? "After Apply (? is known once something plays):" : "Nothing plays now (? is known once something does):";
@@ -979,7 +1028,7 @@ QWidget* PreferencesDialog::outputPage() {
     };
     for (auto signal : {&Controller::positionChanged, &Controller::stateChanged, &Controller::trackChanged, &Controller::optionsChanged, &Controller::dspsChanged}) connect(c_, signal, state, showState);
     connect(exact, &QCheckBox::toggled, state, showState);
-    connect(device, &QTreeWidget::currentItemChanged, state, showState);
+    connect(device, &DevicePicker::changed, state, showState);
     showState();
     auto* buffer = new QComboBox;
     buffer->setObjectName("pipewire_buffer");
@@ -993,6 +1042,9 @@ QWidget* PreferencesDialog::outputPage() {
     sizes->addWidget(buffer);
     sizes->addStretch();
     layout->addLayout(sizes);
+    const auto usesPipewire = [device, buffer] { buffer->setEnabled(device->pipewire()); };
+    connect(device, &DevicePicker::changed, buffer, usesPipewire);
+    usesPipewire();
     auto* fading = new QGroupBox("Fading");
     auto* in = new QVBoxLayout(fading);
     auto* enabled = new QCheckBox("Fade when pausing, stopping, seeking and changing tracks");
@@ -1032,6 +1084,7 @@ QWidget* PreferencesDialog::outputPage() {
     connect(enabled, &QCheckBox::toggled, this, usable);
     usable(enabled->isChecked());
     layout->addWidget(fading);
+    layout->addStretch(1);
     fading->setDisabled(exact->isChecked());
     connect(exact, &QCheckBox::toggled, fading, &QWidget::setDisabled);
     apply_.push_back([this, enabled, events] {
@@ -1045,7 +1098,7 @@ QWidget* PreferencesDialog::outputPage() {
     apply_.push_back([this, device, dop, buffer, exact, showState] {
         c_->settings().setValue("dop", dop->isChecked());
         c_->applyDop();
-        const QString now = device->currentItem()->data(0, Qt::UserRole).toString();
+        const QString now = device->name();
         const int size = buffer->currentData().toInt();
         const bool same = now == c_->settings().value("device").toString() && size == c_->settings().value("pipewire_buffer", 0).toInt();
         c_->settings().setValue("device", now);

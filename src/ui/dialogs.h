@@ -4,6 +4,8 @@
 
 #include <QDialog>
 
+class QComboBox;
+class QRadioButton;
 class QLabel;
 class QLineEdit;
 class QStackedWidget;
@@ -65,6 +67,29 @@ class QuickSetup : public QDialog {
 
 public:
     QuickSetup(Controller* controller, LayoutView* layout, QWidget* parent);
+};
+
+// The output device: which sound server, and one of its devices.
+class DevicePicker : public QWidget {
+    Q_OBJECT
+
+public:
+    DevicePicker(const std::vector<audio::Device>& devices, const QString& current, QWidget* parent = nullptr);
+    QString name() const; // as in the settings
+    void choose(const QString& name); // adds it if it is not there
+    bool pipewire() const { return at_ == 0; }
+
+signals:
+    void changed();
+
+private:
+    struct Item { QString text, name; };
+    struct Server { QRadioButton* button; std::vector<Item> items; int chosen = 0; };
+    size_t serverOf(const QString& name) const;
+    void list(size_t server);
+    std::vector<Server> servers_; // PipeWire, ALSA, JACK
+    size_t at_ = 0;
+    QComboBox* devices_;
 };
 
 // What bit-perfect output needs, in two columns: what is not met is red. Tooltips tell more.

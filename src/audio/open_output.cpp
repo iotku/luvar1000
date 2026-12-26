@@ -71,6 +71,20 @@ std::unique_ptr<Output> openOutput(const std::string& device, int buffer, bool e
     return openAlsa(device);
 }
 
+bool hasPipewire() {
+#ifdef HAVE_PIPEWIRE
+    return true;
+#else
+    return false;
+#endif
+}
+bool hasJack() {
+#ifdef HAVE_JACK
+    return true;
+#else
+    return false;
+#endif
+}
 std::vector<Device> listDevices() {
     auto all = listAlsaDevices();
     for (auto& d : listPipewireDevices()) all.push_back(d);

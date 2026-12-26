@@ -84,7 +84,7 @@ def tone_error(samples, rate, hertz):
 def pipewire(d):
     sink, card = "luvar-test", "luvar-card"
     subprocess.run(["pw-cli", "create-node", "adapter", "{ factory.name=support.null-audio-sink node.name=" + sink +
-                    " media.class=Audio/Sink object.linger=true audio.position=[ FL FR ] }"], check=True, stdout=subprocess.DEVNULL)
+                    " media.class=Audio/Sink object.linger=true audio.position=[ FL FR ] node.description=\"Luvar Test Analog Stereo\" device.profile.description=\"Analog Stereo\" }"], check=True, stdout=subprocess.DEVNULL)
     time.sleep(0.5)
 
     def record(rate, args, keys=()):
@@ -103,6 +103,7 @@ def pipewire(d):
             s = noise(2 * rate, bits, rate)
             flac(f"{d}/{rate}.flac", s, rate, bits)
             got, text = record(rate, [f"{d}/{rate}.flac"])
+            report("PipeWire: the status has the short name of the device", "PipeWire: Luvar Test, " in text, text)
             report(f"PipeWire runs at {rate} Hz and gets every {bits}-bit sample", s.tobytes() in got.tobytes(), compare(s, got) + text)
         s = noise(3 * 44100, 16, 1)
         cut = 2 * 60001

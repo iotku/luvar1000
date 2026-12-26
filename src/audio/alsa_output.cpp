@@ -368,10 +368,17 @@ public:
         if (direct() && f.bits) out.push_back({"All " + std::to_string(f.bits) + " bits used", encoding_ && f.bits <= bits_, "the device uses " + std::to_string(bits_) + " bits"});
         return out;
     }
+    std::string brief() const override {
+        char* name = nullptr;
+        const int number = direct() ? card() : -1;
+        std::string out = "ALSA: " + (number >= 0 && snd_card_get_name(number, &name) >= 0 && name ? std::string(name) : device_);
+        std::free(name);
+        return out + (direct() ? ", direct" : "");
+    }
     std::string description() const override {
         if (!encoding_) return device_;
         const std::string container = std::to_string(encoding_->bits) + "-bit container";
-        return device_ + ", " + rateName(format_.rate) + ", " + container + (bits_ < encoding_->bits ? " (" + std::to_string(bits_) + " used)" : "");
+        return brief() + ", " + (direct() ? device_ + ", " : "") + rateName(format_.rate) + ", " + container + (bits_ < encoding_->bits ? " (" + std::to_string(bits_) + " used)" : "");
     }
     unsigned underruns() const override { return underruns_; }
 };

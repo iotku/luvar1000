@@ -24,6 +24,7 @@ public:
         double position = 0; // seconds, as heard
         TrackInfo info;
         std::string output;  // device and format
+        std::string device;  // shorter: where it goes
         bool bitPerfect = false;
         std::string why;     // why not, if so
         std::vector<Condition> conditions; // of the file and the output, met or not; not those that the user sets here, such as the volume

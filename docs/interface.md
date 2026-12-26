@@ -11,7 +11,7 @@ active playlist. `cmake -DUI=OFF` builds without it, and then without Qt.
 | Facets | The library as columns of values, such as genre, album artist and album. Each column shows what is left by those before it; Ctrl and Shift choose several values. What is chosen appears in the playlist "Library selection", which is replaced each time; other playlists stay as they are. Double-click or Enter plays it. Right-click a column's header to change, add or remove columns, also with a pattern of your own, or to do without that playlist: a double-click then adds to the active one. A file with several genres or artists counts for each. In the *Library* menu, in *Quick setup*, or as a panel. |
 | Tabs | One per playlist. Drag to reorder, double-click to rename, right-click for the rest. |
 | Playlist | Double-click plays. Drag to reorder, or drop files on it. Clicking a column's header sorts the playlist, which Undo reverts. Right-click the headers for album headers and covers. |
-| Status bar | The track, its decoder, and what the device is given, with the buffer size PipeWire uses. Without "bit-perfect", the tooltip tells the reason. Clicking the decoder opens its settings, or the list of components for the built-in one. Clicking the output opens its preferences. |
+| Status bar | The track, its decoder, and the output: sound server, device, "exclusive" or "direct" if no other program shares it, and "bit-perfect" whenever it is. The tooltip has what the device is given, the buffer size PipeWire uses, and why it is not bit-perfect. Clicking the decoder opens its settings, or the list of components for the built-in one. Clicking the output opens its preferences. |
 
 *File > Open...* puts the files in place of what is in the active playlist and plays them at once; Undo brings the
 others back. *Add files...*, *Add folder...* and *Add location...* add to its end and play nothing.
@@ -210,11 +210,12 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
   Equalizer APO: `Filter 1: ON PK Fc 105 Hz Gain -3.2 dB Q 0.70`, with the types PK, LSC, HSC, LP, HP, NO and BP. A line that
   is not understood is pointed out rather than skipped.
 - Playing with DSPs right after the start waits until Wine is ready.
-- *Playback > Output* has the option to send DSD as DoP.
+- *Playback > Output* chooses the sound server, PipeWire, ALSA or JACK, and one of its devices. *System default* is what the desktop
+  uses. ALSA goes straight to the device, which other programs cannot use meanwhile. There is also the option to send DSD as DoP.
 - *Fading*, on the same page, sets how long the sound fades out and in at pausing and stopping, seeking, and changing tracks
   by hand, 100 ms each at first. Between tracks that follow by themselves there is none until it is set there, as it would
   break up albums that play without a gap. Everything outside a fade stays bit-perfect; DSD sent as DoP never fades.
-- *Try to force bit-perfect output* leaves out DSPs, the equalizer, ReplayGain, fading and the volume control, which is
+- *Attempt bit-perfect output (exclusive mode)* leaves out DSPs, the equalizer, ReplayGain, fading and the volume control, which is
   grey meanwhile, and asks PipeWire for the device alone. **Everything plays at full volume then**, and other programs
   are silent on that device. If one uses it already, it stays shared. The status bar tells whether it worked, and if not, why.
   Below it, with the option on or off: whether what plays now is bit-perfect, the reason if not, and what that needs, each met (✓) or not (✗, in red); a tooltip tells more.
@@ -234,7 +235,6 @@ A right-click on tracks offers both; the album list and Facets only converting a
 
 Name patterns are described in [converter.md](converter.md). Closing the progress window cancels.
 
-## Notification area and quitting
 ## Undoing file changes
 
 *Library > Undo file changes...* takes back the last edit of tags, change of ReplayGain values, move or rename, after asking; *Redo file changes...*
@@ -247,6 +247,7 @@ does it again. The last 20 steps are kept, also after a restart, in `undo` besid
 - Not covered: *MP3 tag types*, which can lose values and pictures, copying and converting, and changes by `luvar-library`.
 - *Edit > Undo* is about playlists only.
 
+## Notification area and quitting
 
 *Preferences > Display > Default User Interface > Background and Notifications* has the choices.
 

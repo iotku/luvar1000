@@ -78,14 +78,14 @@ class PipewireOutput : public RingOutput {
         if (id == SPA_PROP_mute && control->n_values && control->values[0] != 0) o.volume_ = 0;
     }
 
-    // Where the audio ends up. More than whether a chosen sink still exists is only watched while we should be alone there. Guarded by the loop's lock.
+    // Where the audio ends up. Guarded by the loop's lock.
     struct Watch {
         pw_registry* registry = nullptr;
         pw_node* node = nullptr;
         uint32_t id = SPA_ID_INVALID; // of the sink we are linked to
         uint32_t chosen = SPA_ID_INVALID; // the one the user named
         spa_hook registryHook{}, nodeHook{};
-        std::string name;
+        std::string name, device; // device: without what the sink is, such as "Analog Stereo"
         bool hardware = false;
         std::map<uint32_t, std::pair<uint32_t, uint32_t>> links; // from and to which node
         float volume = -1; // negative: unknown
@@ -101,7 +101,9 @@ class PipewireOutput : public RingOutput {
         if (!info || !(info->change_mask & PW_NODE_CHANGE_MASK_PROPS) || !info->props) return;
         const char *name = spa_dict_lookup(info->props, PW_KEY_NODE_DESCRIPTION), *api = spa_dict_lookup(info->props, PW_KEY_DEVICE_API);
         if (!name) name = spa_dict_lookup(info->props, PW_KEY_NODE_NAME);
-        w.name = name ? name : "";
+        w.name = w.device = name ? name : "";
+        if (const char* profile = spa_dict_lookup(info->props, "device.profile.description"))
+            if (const std::string end = " " + std::string(profile); w.device.size() > end.size() && w.device.ends_with(end)) w.device.resize(w.device.size() - end.size());
         w.hardware = api && !strcmp(api, "alsa");
     }
     static void onSinkParam(void* self, int, uint32_t id, uint32_t, uint32_t, const spa_pod* param) {
@@ -137,6 +139,7 @@ class PipewireOutput : public RingOutput {
         watch_.volume = -1;
         watch_.hardware = false;
         watch_.name.clear();
+        watch_.device.clear();
         watch_.bits = watch_.rate = watch_.channels = 0;
     }
     void findSink() {
@@ -160,7 +163,7 @@ class PipewireOutput : public RingOutput {
             const char* name = props ? spa_dict_lookup(props, PW_KEY_NODE_NAME) : nullptr;
             if (name && !o.target_.empty() && o.target_ == name) o.watch_.chosen = id;
         }
-        if (!o.wanted_ || strcmp(type, PW_TYPE_INTERFACE_Link)) return;
+        if (strcmp(type, PW_TYPE_INTERFACE_Link)) return;
         o.watch_.links[id] = {number(props, PW_KEY_LINK_OUTPUT_NODE), number(props, PW_KEY_LINK_INPUT_NODE)};
         o.findSink();
     }
@@ -298,7 +301,7 @@ class PipewireOutput : public RingOutput {
         const spa_pod* format = spa_format_audio_raw_build(&builder, SPA_PARAM_EnumFormat, &info);
         const auto flags = pw_stream_flags(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS);
         if (pw_stream_connect(stream_, PW_DIRECTION_OUTPUT, PW_ID_ANY, flags, &format, 1) < 0) throw Error("cannot connect to PipeWire");
-        if (exclusive || !target_.empty()) watch();
+        watch();
         timespec until;
         pw_thread_loop_get_time(loop_, &until, 5 * SPA_NSEC_PER_SEC);
         while (state_ != PW_STREAM_STATE_STREAMING) {
@@ -381,9 +384,15 @@ public:
         if (f.bits) out.push_back({"All " + std::to_string(f.bits) + " bits passed on", f.bits <= w.bits, "PipeWire passes on " + std::to_string(w.bits) + " bits"});
         return out;
     }
+    std::string brief() const override {
+        std::string device;
+        if (stream_) { Lock lock(loop_); device = watch_.device; }
+        if (device.empty()) device = target_;
+        return "PipeWire" + (device.empty() ? "" : ": " + device) + (exclusive_ ? ", exclusive" : "");
+    }
     std::string description() const override {
         const uint32_t cycle = cycle_;
-        return "PipeWire" + (target_.empty() ? "" : " " + target_) + (exclusive_ ? ", exclusive" : "") + ", " + rateName(format_.rate) + (cycle ? ", buffer " + std::to_string(cycle) : "");
+        return brief() + ", " + rateName(format_.rate) + (cycle ? ", buffer " + std::to_string(cycle) : "");
     }
 };
 

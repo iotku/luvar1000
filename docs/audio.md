@@ -116,7 +116,7 @@ On the Ubuntu VM's loopback card no step is heard when pausing, seeking, skippin
 
 ## PipeWire on its own
 
-With *Try to force bit-perfect output* or `luvar-play --exclusive`, the stream sets `node.exclusive`, which the session
+With *Attempt bit-perfect output (exclusive mode)* or `luvar-play --exclusive`, the stream sets `node.exclusive`, which the session
 manager grants if nothing else is linked to the device; otherwise the stream is opened again without it. PipeWire always
 mixes 32-bit floats, which hold 24-bit samples exactly. So the output only counts as bit-perfect if all of this is true, which is watched
 on the server while playing: the device is an ALSA one, runs at the file's rate and channels, takes at least the file's bits,

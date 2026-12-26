@@ -1534,7 +1534,7 @@ static void playback() {
             PreferencesDialog p(c.get(), &w);
             auto* box = p.findChild<QCheckBox*>("bit_perfect");
             auto* state = p.findChild<QLabel*>("bit_perfect_state");
-            auto* device = p.findChild<QTreeWidget*>("device");
+            auto* device = p.findChild<DevicePicker*>();
             auto* needs = p.findChild<NeedsView*>();
             const auto says = [&](const char* text) { return state->text().contains(text); };
             const auto need = [&](const QString& text) { for (auto* l : needs->findChildren<QLabel*>()) if (!l->isHidden() && l->text() == text) return l; return static_cast<QLabel*>(nullptr); };
@@ -1545,15 +1545,18 @@ static void playback() {
             CHECK(need("✓  Lossless file") && need("✓  No resampling") && need("✓  Lossless file")->palette().color(QPalette::WindowText) == needs->palette().color(QPalette::WindowText));
             box->setChecked(true);
             CHECK(says("After Apply") && need("✓  Volume at 100%") && need("✓  No active DSPs") && need("✓  ReplayGain off"));
-            const auto choose = [&](const QString& name) { for (int i = 0; i < device->topLevelItemCount(); ++i) if (device->topLevelItem(i)->data(0, Qt::UserRole).toString() == name) device->setCurrentItem(device->topLevelItem(i)); };
-            auto* before = device->currentItem();
-            choose("jack");
+            const QString before = device->name();
+            const auto press = [&](const char* server) { for (auto* b : device->findChildren<QRadioButton*>()) if (b->text() == server) b->click(); };
+            press("JACK");
+            CHECK(device->name() == "jack" && device->findChild<QComboBox*>("devices")->currentText() == "JACK server");
             CHECK(red("Direct access to the device") && why("Direct access to the device").startsWith("JACK"));
-            choose("");
+            press("PipeWire");
+            CHECK(device->name() == "" && p.findChild<QComboBox*>("pipewire_buffer")->isEnabled());
             CHECK(need("?  Exclusive access"));
             box->setChecked(false);
-            CHECK(red("Exclusive access"));
-            device->setCurrentItem(before);
+            CHECK(red("Exclusive access (needs the option above)"));
+            press("ALSA"); // which still has what was chosen there
+            CHECK(device->name() == before && !p.findChild<QComboBox*>("pipewire_buffer")->isEnabled());
             CHECK(says("Not bit-perfect: "));
             c->stop();
             CHECK(says("Nothing plays now") && need("?  Lossless file"));
@@ -1561,7 +1564,7 @@ static void playback() {
                 p.show();
                 p.showPage("Output");
                 std::vector<Controller::Need> most;
-                for (auto* t : {"Volume at 100%", "ReplayGain off", "No active DSPs", "Lossless file", "No resampling", "Player at 100% in mixer", "Exclusive access", "No other program", "Is a sound card", "Device at 100% in mixer", "File's sample rate", "File's channels", "All 24 bits passed on"})
+                for (auto* t : {"Volume at 100%", "ReplayGain off", "No active DSPs", "Lossless file", "No resampling", "Player at 100% in mixer", "Exclusive access (needs the option above)", "No other program", "Is a sound card", "Device at 100% in mixer", "File's sample rate", "File's channels", "All 24 bits passed on"})
                     most.push_back({t, most.size() % 4 != 3, "why"});
                 needs->show(most);
                 state->setText("Not bit-perfect: PipeWire did not give exclusive access to the device, perhaps as another program uses it.");
@@ -1584,9 +1587,9 @@ static void playback() {
         CHECK(c->state() == State::Paused); // it is louder now, so not by itself
         c->playItem(c->active(), 0);
         CHECK(until([&] { return c->status().bitPerfect; }) && c->volume() == 0 && !volume->isEnabled() && volume->value() == 1000);
-        CHECK(volume->toolTip().contains("Try to force bit-perfect output"));
+        CHECK(volume->toolTip().contains("Attempt bit-perfect output (exclusive mode)"));
         c->setVolume(-30); // as shortcuts and the desktop's controls do
-        CHECK(c->volume() == 0 && c->messages().back().contains("Try to force bit-perfect output"));
+        CHECK(c->volume() == 0 && c->messages().back().contains("Attempt bit-perfect output (exclusive mode)"));
         CHECK(fades(c->settings()).pause == audio::Player::Fades::One{});
         page([&](PreferencesDialog& p) { p.findChild<QCheckBox*>("bit_perfect")->setChecked(false); });
         CHECK(volume->isEnabled() && volume->value() == 500 && std::fabs(c->volume() + 15.05) < 0.01 && !volume->toolTip().contains("force"));
@@ -1669,13 +1672,29 @@ static void media() {
     CHECK(c->library().tracks()->size() == 3 && !c->scanning());
     c->rescan();
     CHECK(until([&] { return c->library().tracks()->size() == 4; }));
-    auto* devices = p.findChild<QTreeWidget*>("device");
-    CHECK(devices->topLevelItemCount() >= 3 && devices->currentItem()->text(2) == "null"); // the one that is set, though not listed
-    p.showPage("Output");
-    p.show();
-    QApplication::processEvents();
-    for (int i = 0; i < devices->topLevelItemCount(); ++i) // no name is cut
-        CHECK(devices->columnWidth(0) >= devices->fontMetrics().horizontalAdvance(devices->topLevelItem(i)->text(0)));
+    CHECK(p.findChild<DevicePicker*>()->name() == "null"); // the one that is set, though not listed
+    {
+        const std::string name = "A sound card with a really long name that would not fit into any window, Analog Stereo";
+        DevicePicker d({{"hw:CARD=A,DEV=0", "Card, USB"}, {"hw:CARD=B,DEV=0", "Card, USB"}, {"hw:CARD=C,DEV=0", name}, {"pipewire:sink.a", "Speakers"}, {"pipewire:sink.b", ""}}, "pipewire:sink.b");
+        d.resize(400, 80);
+        d.show();
+        auto* list = d.findChild<QComboBox*>("devices");
+        const auto buttons = d.findChildren<QRadioButton*>();
+        int told = 0;
+        QObject::connect(&d, &DevicePicker::changed, [&] { ++told; });
+        CHECK(buttons.size() == 3 && buttons[0]->isChecked() && list->count() == 3 && list->currentText() == "pipewire:sink.b" && list->itemText(0) == "System default");
+        buttons[1]->click();
+        CHECK(told == 1 && list->count() == 3 && d.name() == "hw:CARD=A,DEV=0" && list->itemText(0) == "Card, USB (hw:CARD=A,DEV=0)" && list->itemText(2) == qt(name));
+        CHECK(d.width() == 400 && list->view()->minimumWidth() > list->fontMetrics().horizontalAdvance(qt(name)));
+        list->setCurrentIndex(2);
+        CHECK(told == 2 && d.name() == "hw:CARD=C,DEV=0" && list->toolTip().contains(qt(name)));
+        buttons[0]->click();
+        CHECK(d.name() == "pipewire:sink.b");
+        buttons[1]->click();
+        CHECK(d.name() == "hw:CARD=C,DEV=0"); // each keeps its own
+        DevicePicker gone({}, "pipewire:unplugged");
+        CHECK(gone.name() == "pipewire:unplugged" && gone.findChild<QComboBox*>("devices")->currentText().contains("not found now") && !gone.findChildren<QRadioButton*>()[1]->isEnabled());
+    }
 }
 
 static void writeDll(const char* name) { // as much of a 64-bit library as is looked at
@@ -2502,6 +2521,11 @@ static void groups() {
         CHECK(press("Separate album && artist columns") == "Playing|Artist|Album|Track no|Title / track artist|Duration|Codec");
         CHECK(press("Combine album && artist columns") == "Playing|Artist/album|Track no|Title / track artist|Duration|Codec");
         CHECK(loadColumns(c->settings())[4].width == 123 && c->settings().value("playlist_group").toString() == kAlbumHeader);
+        QMenu m;
+        w.playlist()->fillHeaderMenu(m);
+        QStringList entries;
+        for (auto* x : m.actions()) if (!x->isSeparator()) entries.append(x->text());
+        CHECK(entries.join("|") == "Group by album|Album cover|Separate album && artist columns|Album art in playlist|Default playlist");
         CHECK(artistApart(withArtistApart({}, true)) && artistApart(withArtistApart({mine[0], mine[5]}, true)));
     }
     setPlaylistStyle(c.get(), columns, "");
@@ -2761,7 +2785,7 @@ static void componentPages() {
 
         // The status bar names the decoder and the output, and leads to their settings
         auto *decoder = w.findChild<QToolButton*>("decoder"), *output = w.findChild<QToolButton*>("output");
-        CHECK(until([&] { return decoder->isVisible() && decoder->text().startsWith("Fake") && output->isVisible() && !output->text().isEmpty(); }));
+        CHECK(until([&] { return decoder->isVisible() && decoder->text().startsWith("Fake") && output->isVisible() && output->text() == "silence, 44.1 kHz" && output->toolTip().contains("Not bit-perfect: "); }));
         int opened = 0;
         const auto examined = QObject::connect(c.get(), &Controller::componentsChanged, [&] { ++opened; });
         decoder->click();
@@ -3151,25 +3175,6 @@ static void convertedOnce() {
     CHECK(twice.size() == source.size() * 2);
 }
 
-static void files() {
-    convertedOnce();
-    auto c = open();
-    MainWindow w(c.get());
-    w.show();
-    c->addFiles({wav("one.wav", 1), wav("two.wav", 1)}, c->active(), 0);
-    CHECK(until([&] { return count(*c) == 2; }));
-    const auto tracks = [&] { std::vector<core::TrackRef> t; for (auto& i : c->lists().find(c->active())->items) t.push_back(i.track); return t; };
-
-    ConverterDialog d(c.get(), tracks(), &w);
-    d.setAttribute(Qt::WA_DeleteOnClose, false);
-    CHECK(d.current()["format"] == "flac");
-    QJsonObject o = d.current();
-    o["folder"] = qt(path("converted"));
-    o["pattern"] = "new/%filename%";
-    d.show(o);
-    CHECK(d.current() == o);
-    const auto finish = [&](ProgressDialog* p) { CHECK(p); p->setAttribute(Qt::WA_DeleteOnClose, false); CHECK(until([&] { return p->finished(); })); const QString s = p->problems(); delete p; return s; };
-    CHECK(finish(convertTracks(c.get(), tracks(), o, &w)).isEmpty());
 // Changes of music files, taken back
 static void undoFilesTest() {
     CHECK(QDir(g_dir->path()).mkpath("lib"));
@@ -3256,6 +3261,25 @@ static void undoFilesTest() {
     }
 }
 
+static void files() {
+    convertedOnce();
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    c->addFiles({wav("one.wav", 1), wav("two.wav", 1)}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 2; }));
+    const auto tracks = [&] { std::vector<core::TrackRef> t; for (auto& i : c->lists().find(c->active())->items) t.push_back(i.track); return t; };
+
+    ConverterDialog d(c.get(), tracks(), &w);
+    d.setAttribute(Qt::WA_DeleteOnClose, false);
+    CHECK(d.current()["format"] == "flac");
+    QJsonObject o = d.current();
+    o["folder"] = qt(path("converted"));
+    o["pattern"] = "new/%filename%";
+    d.show(o);
+    CHECK(d.current() == o);
+    const auto finish = [&](ProgressDialog* p) { CHECK(p); p->setAttribute(Qt::WA_DeleteOnClose, false); CHECK(until([&] { return p->finished(); })); const QString s = p->problems(); delete p; return s; };
+    CHECK(finish(convertTracks(c.get(), tracks(), o, &w)).isEmpty());
     CHECK(*library::readTracks(path("converted/new/two.flac"))[0].information("codec") == "FLAC");
     CHECK(finish(convertTracks(c.get(), tracks(), o, &w)).count("exists") == 2); // nothing is replaced unasked
 
@@ -4103,6 +4127,7 @@ int main(int argc, char** argv) {
     else if (t == "groups") { discs(); groups(); }
     else if (t == "components") componentPages();
     else if (t == "files") { files(); quitWhileMoving(); }
+    else if (t == "undo_files") undoFilesTest();
     else if (t == "gain") gain();
     else if (t == "shortcuts") shortcuts();
     else if (t == "places") places();
@@ -4122,7 +4147,6 @@ int main(int argc, char** argv) {
         }
     }
     else if (t == "picture") { // of a filled window: ui-test picture OUT FILE...
-    else if (t == "undo_files") undoFilesTest();
         auto c = open();
         if (qEnvironmentVariableIsSet("LUVAR_DEVICE")) c->settings().setValue("device", qEnvironmentVariable("LUVAR_DEVICE")); // to show more than silence
         MainWindow w(c.get());

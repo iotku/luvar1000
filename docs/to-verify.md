@@ -20,7 +20,7 @@ bypasses the desktop volume.
       file manager and from a network share, and runs components (the first one takes longer)
       (2026-12-24)
 - [ ] The Flatpak plays bit-perfectly on the real device, and PipeWire lets go of it
-- [ ] The status says `32-bit container (24 used)` on a 24-bit interface.
+- [ ] The tooltip of the output in the status bar says `32-bit container (24 used)` on a 24-bit interface.
 - [ ] A 96 or 192 kHz file plays and is called bit-perfect. If the interface shows its rate, it follows.
 - [ ] A mono file plays on both sides.
 - [ ] Desktop sound and recording come back after the player exits.
@@ -34,7 +34,7 @@ bypasses the desktop volume.
 
 ## PipeWire (no `-d`)
 
-- [ ] The status says `PipeWire, 44.1 kHz` for a CD-quality file, and it sounds right.
+- [ ] The status bar says `PipeWire: ` and the name of the device, and its tooltip `44.1 kHz` for a CD-quality file, and it sounds right.
 - [ ] A track that begins without silence is heard from its very beginning, also after going back to the start with a seek.
       Measured with virtual devices only, not with a real sound card
 - [ ] With your sound card chosen by name under Preferences > Output (through PipeWire), files of 44.1 and 96 kHz play
@@ -269,7 +269,7 @@ bypasses the desktop volume.
 - [ ] With a DAC that supports DoP: the option under Preferences > Output
 - [ ] Pausing, stopping, seeking and next track fade shortly instead of cutting off, without a click, through PipeWire and
       with `hw:`; try longer times under Preferences > Output > Fading. An album without gaps still has none
-- [ ] **Turn the amplifier down first.** "Try to force bit-perfect output" there: the volume slider is grey and its tooltip
+- [ ] **Turn the amplifier down first.** "Attempt bit-perfect output (exclusive mode)" there: the volume slider is grey and its tooltip
       says why; through PipeWire the status bar says "exclusive" and "bit-perfect" with the device at 100% in the system mixer
   - [ ] The list below that option fits what plays: try a FLAC and an MP3, with the option on and off, through PipeWire and `hw:`
   - [ ] Other programs are silent meanwhile, and work again after stopping

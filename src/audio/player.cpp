@@ -563,7 +563,7 @@ void Player::outputLoop() {
         const auto unmet = std::find_if(conditions.begin(), conditions.end(), [](auto& c) { return !c.met; });
         const bool exact = open && !scaled && original.bits && unmet == conditions.end();
         const std::string why = unmet == conditions.end() ? "" : unmet->why;
-        const std::string description = open ? output_->description() : "";
+        const std::string description = open ? output_->description() : "", device = open ? output_->brief() : "";
         lock.lock();
         if (!problem.empty() && !dead) status_.errors.push_back(problem);
         if (epoch != epoch_) continue;
@@ -601,6 +601,7 @@ void Player::outputLoop() {
             if (const size_t most = size_t(tap_.rate) * tap_.channels * 2; tap_.samples.size() > most) tap_.samples.erase(tap_.samples.begin(), tap_.samples.end() - long(most));
         }
         status_.output = description;
+        status_.device = device;
         status_.bitPerfect = exact;
         // A lossy file comes first: nothing else would help
         const std::string changes = scaled ? "volume is applied" : item.replayGain ? "ReplayGain is applied" : chain_ && !original.dop ? "DSPs are active" : "";

@@ -417,8 +417,8 @@ void TrackView::fillHeaderMenu(QMenu& menu) {
     const bool apart = artistApart(columns);
     menu.addAction(apart ? "Combine album && artist columns" : "Separate album && artist columns", this, [=, this] { setPlaylistStyle(c_, withArtistApart(columns, !apart), group); });
     menu.addSeparator();
-    for (auto& style : playlistStyles()) // the one with separate columns is the entry above
-        if (!artistApart(style.columns)) menu.addAction(style.name, this, [this, &style] { setPlaylistStyle(c_, style.columns, style.group); });
+    for (auto& style : playlistStyles()) // without those that the entries above lead to
+        if (!artistApart(style.columns) && style.name != "Group by albums") menu.addAction(style.name, this, [this, &style] { setPlaylistStyle(c_, style.columns, style.group); });
 }
 void TrackView::drawRow(QPainter* p, const QStyleOptionViewItem& o, const QModelIndex& index) const {
     const auto* group = model_->header(index.row());

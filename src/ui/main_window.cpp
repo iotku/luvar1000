@@ -540,7 +540,7 @@ void MainWindow::showOptions() {
     const QSignalBlocker quiet(volume_);
     if (!volume_->isSliderDown()) volume_->setValue(fromDecibels(c_->volume()));
     volume_->setEnabled(!c_->bitPerfect());
-    volume_->setToolTip(c_->bitPerfect() ? "The volume control is off because \"Try to force bit-perfect output\" is on.\nIt can be turned off under Preferences > Playback > Output"
+    volume_->setToolTip(c_->bitPerfect() ? "The volume control is off because \"Attempt bit-perfect output (exclusive mode)\" is on.\nIt can be turned off under Preferences > Playback > Output"
                         : c_->volume() <= -100 ? "Volume: mute" : QString("Volume: %1 dB").arg(c_->volume(), 0, 'f', 2));
 }
 
@@ -574,7 +574,8 @@ void MainWindow::showPosition() {
     const auto* component = c_->decoder();
     show(decoder_, !open ? "" : component ? qt(component->decoders.empty() ? component->component.name : component->decoders[0]) : "FFmpeg",
          !component ? "Built-in decoder. Click for the installed components" : "Decoded by " + qt(component->component.name) + (component->settings.empty() ? ", which has no settings" : ". Click for its settings"));
-    show(output_, open ? qt(s.output + (s.bitPerfect ? " | bit-perfect" : "")) : "", (s.bitPerfect ? "" : "Not bit-perfect: " + qt(s.why) + "\n") + "Click for the output settings");
+    show(output_, open ? output_->fontMetrics().elidedText(qt(s.device), Qt::ElideMiddle, 340) + (s.bitPerfect ? " | bit-perfect" : "") : "",
+         qt(s.output) + (s.bitPerfect ? "\nBit-perfect" : "\nNot bit-perfect: " + qt(s.why)) + "\nClick for the output settings");
 }
 
 void MainWindow::showOutputFailure(const QString& why) {
