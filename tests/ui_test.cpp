@@ -2943,6 +2943,7 @@ static void groups() {
     v->clearSelection();
 
     // Covers need rows of their own beside short albums
+    c->settings().setValue("playlist_cover_grows", false); // see ui.default_columns for that
     auto covers = columns;
     covers.push_back({"Album cover", kCover, 120, false});
     setPlaylistStyle(c.get(), covers, "");

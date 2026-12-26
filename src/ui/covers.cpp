@@ -79,6 +79,11 @@ const QPixmap* Covers::get(const core::TrackRef& track, QSize room) {
     return nullptr;
 }
 
+const QPixmap* Covers::last(const core::TrackRef& track) const {
+    const QPixmap* p = cache_.object(last_.value(qt(track->path)));
+    return p && !p->isNull() ? p : nullptr;
+}
+
 void Covers::next() {
     if (!loading_.isEmpty() || wanted_.empty()) return;
     loading_ = wanted_.front().key;
@@ -92,6 +97,7 @@ void Covers::next() {
             loading_.clear();
             if (std::exchange(outdated_, false)) { wanted_.insert(wanted_.begin(), w); return next(); }
             cache_.insert(w.key, new QPixmap(QPixmap::fromImage(image)), 1 + int(image.sizeInBytes() / 1024));
+            last_[qt(w.track->path)] = w.key;
             emit ready(qt(w.track->path), tall);
             next();
         });

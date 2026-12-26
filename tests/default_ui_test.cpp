@@ -182,6 +182,100 @@ static void columns() {
     press({"Fit columns to the window"});
     CHECK(v->columnWidth(1) == 200);
 
+    { // A cover takes what the others leave, and gives it back, down to the width that it was given
+        const auto stored = loadColumns(c->settings());
+        auto columns = stored;
+        for (auto& one : columns) one.width = 100;
+        columns.push_back({"Album cover", kCover, 150, false});
+        const int cover = int(columns.size()) - 1, beside = cover - 1, window = 1300;
+        setPlaylistStyle(c.get(), columns, "");
+        w.resize(window, 900);
+        const auto full = [&] { return all() == v->viewport()->width(); };
+        const auto width = [&](int i) { return v->columnWidth(i); };
+        const auto settled = [&] { return until([&] { const auto& s = v->model()->coverSpace(); return s.width == std::min(width(cover) - 4, std::clamp(v->viewport()->height() - 2 * s.row, 200, 1000)); }); };
+        const auto drag = [&](int i, int to) { v->header()->resizeSection(i, to); };
+        CHECK(until(full) && width(cover) > 150 && width(beside) == 100 && settled());
+        const int grown = width(cover);
+        drag(beside, 60);
+        CHECK(full() && width(cover) == grown + 40 && width(0) == 100 && settled());
+        drag(beside, 160);
+        CHECK(full() && width(cover) == grown - 60 && settled());
+        CHECK(loadColumns(c->settings())[size_t(cover)].width == 150 && loadColumns(c->settings())[size_t(beside)].width == 160);
+        drag(0, grown + 500); // no room is left
+        CHECK(width(cover) == 150 && all() > v->viewport()->width() && settled());
+        drag(0, 100);
+        CHECK(full());
+        w.resize(window + 200, 900);
+        CHECK(until([&] { return full() && width(cover) > grown; }) && settled());
+        picture(w, "cover-grows");
+        const int now = width(cover);
+        until([] { return false; }, 500); // and rests
+        CHECK(width(cover) == now && full());
+        { // It comes to rest at any height, whether or not a cover of that size needs a scroll bar, and leaves a gap for one only where it does
+            QImage square(300, 300, QImage::Format_RGB32);
+            square.fill(Qt::red);
+            std::vector<core::TrackRef> two;
+            for (const char* folder : {"grow1", "grow2"}) {
+                CHECK(QDir(g_dir->path()).mkpath(folder) && square.save(qt(path(std::string(folder) + "/cover.png"))));
+                core::Track t;
+                t.path = path(std::string(folder) + "/1.flac");
+                t.tags = {{"artist", "A"}, {"album", folder}, {"title", "s"}};
+                two.push_back(std::make_shared<core::Track>(t));
+            }
+            const uint64_t before = c->active(), list = c->lists().create("Two");
+            c->lists().insert(list, 0, two);
+            c->edited();
+            c->setActive(list);
+            const int bar = v->verticalScrollBar()->sizeHint().width();
+            int gaps = 0, bars = 0;
+            for (int height = 400; height <= 1200; height += 40) {
+                w.resize(window, height);
+                CHECK(settled());
+                until([] { return false; }, 200);
+                const int at = width(cover);
+                int changes = 0;
+                const auto watch = QObject::connect(v->header(), &QHeaderView::sectionResized, v, [&] { ++changes; });
+                until([] { return false; }, 200);
+                QObject::disconnect(watch);
+                const int gap = v->viewport()->width() - all();
+                CHECK(!changes && width(cover) == at && settled());
+                CHECK(gap == 0 || (gap == bar && !v->verticalScrollBar()->isVisible()));
+                gaps += gap > 0;
+                bars += v->verticalScrollBar()->isVisible();
+            }
+            CHECK(bars > 0 && bars < 21 && gaps <= 3);
+            c->setActive(before);
+            c->lists().remove(list);
+            c->edited();
+            w.resize(window + 200, 900);
+            CHECK(until(full) && settled());
+        }
+        // Also in the middle
+        std::swap(columns[size_t(cover)], columns[1]);
+        setPlaylistStyle(c.get(), columns, "");
+        CHECK(until(full) && width(1) > 150 && width(cover) == 100);
+        std::swap(columns[size_t(cover)], columns[1]);
+        setPlaylistStyle(c.get(), columns, "");
+        press({"Album cover fills free space"});
+        CHECK(width(cover) == 150 && !full() && !ticked({"Album cover fills free space"}));
+        press({"Album cover fills free space"});
+        CHECK(until(full));
+        // With all columns fitted to the window, it is the one to the right of the last
+        press({"Fit columns to the window"});
+        CHECK(until(full) && width(cover) == 150);
+        const int other = width(0), last = width(beside);
+        drag(beside, last - 80);
+        CHECK(full() && width(cover) == 230 && width(0) == other && settled());
+        drag(beside, last + 50);
+        CHECK(full() && width(cover) == 100 && width(0) == other && settled());
+        drag(beside, last + 700);
+        CHECK(full() && width(cover) == 60 && width(0) == other);
+        drag(beside, last);
+        CHECK(full() && width(cover) == 150 && loadColumns(c->settings())[size_t(cover)].width == 150);
+        press({"Fit columns to the window"});
+        setPlaylistStyle(c.get(), stored, "");
+    }
+
     // Groups, also the user's own
     press({"Grouping", "By artist"});
     CHECK(v->model()->groups().size() == 3 && ticked({"Grouping", "By artist"}) && !ticked({"Grouping", "None"}));

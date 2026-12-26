@@ -53,6 +53,7 @@ public:
     // How high the cover of the group that starts with this track is, as a part of its width, or 0 if there is none. Until told, room is kept for a square.
     void setCover(const std::string& path, double tall);
     const CoverSpace& coverSpace() const { return space_; }
+    int rowsWith(const CoverSpace& covers) const; // how many there would be
     struct Group { QString title; int row, rows; size_t first, count; int level = 0; }; // rows without the header; first: of its tracks
     const std::vector<Group>& groups() const { return groups_; }
     const Group* header(int row) const;      // null if this is no header
@@ -92,7 +93,8 @@ private:
     std::vector<Group> outer_;              // and these groups. The rows of each begin after its header
     CoverSpace space_;
     std::unordered_map<std::string, double> tall_; // what is known of covers, by the first tracks of groups
-    int padded(size_t first, size_t count) const { const auto known = tall_.find(items_[first].track->path); return std::max(int(count), space_.rows(known == tall_.end() ? 1 : known->second)); }
+    int padded(size_t first, size_t count) const { return padded(first, count, space_); }
+    int padded(size_t first, size_t count, const CoverSpace& space) const { const auto known = tall_.find(items_[first].track->path); return std::max(int(count), space.rows(known == tall_.end() ? 1 : known->second)); }
     std::vector<Group> groups_;
     std::vector<int> rows_;   // item, or -1 - group for a header, or kOuter + one of outer_, or kEmpty
     std::vector<int> rowOf_;  // of each item
@@ -142,16 +144,19 @@ protected:
     void drawRow(QPainter* p, const QStyleOptionViewItem& o, const QModelIndex& index) const override;
     void keyPressEvent(QKeyEvent* e) override;
     void resizeEvent(QResizeEvent* e) override;
+    void showEvent(QShowEvent* e) override;
 
 private:
-    void fit(int keep = -1); // the columns to the window, if that is wanted; keep: the one whose width is right
+    void fit(int keep = -1); // the columns to the window, if that is wanted, or else the cover to what is free; keep: the one whose width is right
+    void fitColumns(int keep);
+    void growCover();
     void moved(int column, int from, int to); // a header, by the mouse
     std::vector<size_t> queued() const;
     void reload();
     void reload(bool style); // style: columns and grouping too, as set
     void showStyle();
     void coverKnown(const QString& path, double tall);
-    TrackModel::CoverSpace coverSpace() const; // as set, and as wide as the column is
+    TrackModel::CoverSpace coverSpace(int column = -1) const; // as set, and as wide as the column is, or would be
     void headerMenu(const QPoint& at);
     void activate(const QModelIndex& index);
 

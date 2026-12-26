@@ -129,6 +129,11 @@ std::string TrackModel::titlesOf(const core::Track& t) const { // of all levels,
     if (!levels_.empty()) std::erase(last, kLevel);
     return all + last;
 }
+int TrackModel::rowsWith(const CoverSpace& covers) const {
+    int rows = rowCount();
+    for (auto& g : groups_) rows += padded(g.first, g.count, covers) - g.rows;
+    return rows;
+}
 void TrackModel::arrange() {
     groups_.clear();
     outer_.clear();
@@ -289,6 +294,9 @@ bool TrackModel::dropMimeData(const QMimeData* m, Qt::DropAction action, int row
 
 // View
 
+static bool fitted(const QSettings& s) { return s.value("playlist_fit", false).toBool(); }
+static bool growing(const QSettings& s) { return s.value("playlist_cover_grows", true).toBool(); }
+
 TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent) : Steady(parent), c_(controller), model_(new TrackModel(controller, this)), playlist_(playlist), covers_(controller) {
     setObjectName(playlist ? "playlist" : "results");
     setModel(model_);
@@ -332,7 +340,10 @@ TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent) : S
         const QSignalBlocker quiet(model_);
         const_cast<std::vector<Column>&>(model_->columns())[size_t(i)].width = width;
         saveColumns(c_->settings(), columns);
-        if (i == model_->coverColumn()) resized_.start();
+        if (i == model_->coverColumn()) {
+            resized_.start();
+            if (!fitted(c_->settings())) return; // it grows again once the mouse rests
+        }
         fit(i);
     });
     connect(header(), &QHeaderView::sectionMoved, this, &TrackView::moved);
@@ -395,6 +406,7 @@ void TrackView::reload(bool style) {
         if (!std::equal(columns.begin(), columns.end(), model_->columns().begin(), model_->columns().end(), same)) model_->setColumns(columns);
         fit();
         model_->setGrouping(c_->settings().value("playlist_group").toString(), coverSpace());
+        resized_.stop(); // this was it
     }
     model_->setItems(p->items, p->id);
     // As few ranges as possible, also across headers: Qt goes through all of them for much of what it does.
@@ -431,10 +443,13 @@ std::vector<core::TrackRef> TrackView::selectedTracks() const {
 
 // Columns, album headers and covers
 
-TrackModel::CoverSpace TrackView::coverSpace() const {
+TrackModel::CoverSpace TrackView::coverSpace(int width) const {
     const int column = model_->coverColumn();
     if (column < 0) return {};
-    return {std::clamp(header()->sectionSize(column) - 4, 16, 1000), QFontMetrics(lookFont("playlist")).height() + 4, c_->settings().value("playlist_cover_square", false).toBool()};
+    if (width < 0) width = header()->sectionSize(column);
+    const int row = QFontMetrics(lookFont("playlist")).height() + 4;
+    const int most = std::clamp(viewport()->height() - 2 * row, 200, 1000); // so that a square one can be seen as a whole
+    return {std::clamp(width - 4, 16, most), row, c_->settings().value("playlist_cover_square", false).toBool()};
 }
 void TrackView::showStyle() { reload(true); }
 void TrackView::headerMenu(const QPoint& at) {
@@ -510,9 +525,13 @@ void TrackView::fillHeaderMenu(QMenu& menu, int at) {
     }), cover >= 0);
     if (cover >= 0) {
         const bool square = c_->settings().value("playlist_cover_square", false).toBool();
+        const bool grows = growing(c_->settings());
+        auto* a = menu.addAction("Album cover fills free space", this, [this, grows] { c_->settings().setValue("playlist_cover_grows", !grows); emit c_->styleChanged(); });
+        check(a, grows);
+        a->setEnabled(!fitted(c_->settings())); // which leaves none
         check(menu.addAction("Fit covers into a square", this, [this, square] { c_->settings().setValue("playlist_cover_square", !square); emit c_->styleChanged(); }), square);
     }
-    const bool fits = c_->settings().value("playlist_fit", false).toBool();
+    const bool fits = fitted(c_->settings());
     check(menu.addAction("Fit columns to the window", this, [this, fits] { c_->settings().setValue("playlist_fit", !fits); emit c_->styleChanged(); }), fits);
     const bool apart = artistApart(columns);
     menu.addAction(apart ? "Combine album && artist columns" : "Separate album && artist columns", this, [=, this] { setPlaylistStyle(c_, withArtistApart(columns, !apart), group); });
@@ -521,8 +540,25 @@ void TrackView::fillHeaderMenu(QMenu& menu, int at) {
         if (!artistApart(style.columns) && style.name != "Group by albums") menu.addAction(style.name, this, [this, &style] { setPlaylistStyle(c_, style.columns, style.group); });
 }
 void TrackView::fit(int keep) {
+    if (!playlist_ || fitting_ || !isVisible()) return;
+    if (fitted(c_->settings())) fitColumns(keep);
+    else growCover();
+    if (model_->coverColumn() >= 0 && !(coverSpace() == model_->coverSpace())) resized_.start(); // the pictures and their rows follow once this rests
+}
+void TrackView::growCover() { // to what the others leave. The width that it was given is the least, and stays as it is stored
+    const int cover = model_->coverColumn();
+    if (cover < 0) return;
+    int room = viewport()->width();
+    for (int i = 0; i < header()->count(); ++i) if (i != cover) room -= header()->sectionSize(i);
+    // Where a cover of that size would need a scroll bar, there is room for one, as it would have to be smaller with it, and so on
+    if (const auto space = coverSpace(room); !verticalScrollBar()->isVisible() && model_->rowsWith(space) * space.row > viewport()->height()) room -= verticalScrollBar()->sizeHint().width();
+    const int least = model_->columns()[size_t(cover)].width;
+    fitting_ = true;
+    setColumnWidth(cover, growing(c_->settings()) ? std::max(least, room) : least);
+    fitting_ = false;
+}
+void TrackView::fitColumns(int keep) {
     const auto& columns = model_->columns();
-    if (!playlist_ || fitting_ || !isVisible() || !c_->settings().value("playlist_fit", false).toBool()) return;
     const int cover = model_->coverColumn(), count = int(columns.size());
     // Those after the one that was made wider or narrower take or give the room, else all
     const auto free = [&](int i) { return i != cover && i != keep && (keep < 0 || keep == count - 1 || i > keep); };
@@ -533,8 +569,13 @@ void TrackView::fit(int keep) {
         if (free(i)) { sum += columns[size_t(i)].width; ++left; }
         else room -= header()->sectionSize(i);
     }
-    if (!left) return;
     fitting_ = true;
+    if (!left && keep >= 0 && cover > keep) { // only the cover can take or give the room
+        constexpr int kLeast = 60;
+        const int all = room + header()->sectionSize(cover);
+        if (all < kLeast) setColumnWidth(keep, std::max(20, header()->sectionSize(keep) + all - kLeast));
+        setColumnWidth(cover, std::max(kLeast, all));
+    }
     for (int i = 0; i < count; ++i) {
         if (!free(i)) continue;
         const int width = std::max(20, --left ? int(std::lround(room * columns[size_t(i)].width / sum)) : room);
@@ -552,6 +593,10 @@ void TrackView::fit(int keep) {
 }
 void TrackView::resizeEvent(QResizeEvent* e) {
     QTreeView::resizeEvent(e);
+    fit();
+}
+void TrackView::showEvent(QShowEvent* e) {
+    QTreeView::showEvent(e);
     fit();
 }
 void TrackView::moved(int, int from, int to) {
@@ -599,6 +644,7 @@ void TrackView::coverKnown(const QString& path, double tall) {
         const int r = next.row();
         scrollTo(top.isValid() ? QModelIndex(top) : model_->index(r - (r > 0 && model_->header(r - 1)), 0), PositionAtTop); // it was one of the empty rows
     }
+    if (model_->rowCount() != rows) fit();
     viewport()->update();
 }
 void TrackView::paintEvent(QPaintEvent* e) {
@@ -612,17 +658,21 @@ void TrackView::paintEvent(QPaintEvent* e) {
     const auto& groups = model_->groups();
     auto g = std::upper_bound(groups.begin(), groups.end(), top.row(), [](int row, auto& group) { return row < group.row; });
     if (g != groups.begin()) --g;
-    const auto space = coverSpace();
-    const int height = visualRect(top).height(), size = space.width, x = columnViewportPosition(column);
+    const auto& space = model_->coverSpace(); // what the rows are made for, while the column is being resized
+    const int height = visualRect(top).height(), x = columnViewportPosition(column);
     const double ratio = devicePixelRatioF();
     for (; g != groups.end() && (!bottom.isValid() || g->row <= bottom.row()); ++g) {
         const int y = visualRect(top).y() + (g->row - top.row()) * height;
         const QRect place(x, y, header()->sectionSize(column), g->rows * height);
+        p.setClipping(false);
         p.fillRect(place, palette().color(QPalette::Base)); // over the stripes and the selection
         const QPixmap* cover = covers_.get(model_->items()[g->first].track, (QSizeF(space.room()) * ratio).toSize());
+        QSizeF shown;
+        if (cover) shown = QSizeF(cover->size()) / ratio;
+        else if ((cover = covers_.last(model_->items()[g->first].track))) shown = QSizeF(cover->size()).scaled(space.room(), Qt::KeepAspectRatio);
         if (!cover || cover->isNull()) continue;
-        const QSizeF shown = QSizeF(cover->size()) / ratio;
-        p.drawPixmap(QRectF(QPointF(x + 2 + (size - shown.width()) / 2, y + 2 + (space.square ? (size - shown.height()) / 2 : 0)), shown), *cover, QRectF(cover->rect()));
+        p.setClipRect(place);
+        p.drawPixmap(QRectF(QPointF(x + (place.width() - shown.width()) / 2, y + 2 + (space.square ? (space.width - shown.height()) / 2 : 0)), shown), *cover, QRectF(cover->rect()));
     }
 }
 void TrackView::mouseMoveEvent(QMouseEvent* e) { if (!onHeader_) QTreeView::mouseMoveEvent(e); }
