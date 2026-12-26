@@ -107,7 +107,7 @@ struct Throws : Base {
 struct Crashes : Base {
     static GUID g_get_guid() { return id(5); }
     static void g_get_name(pfc::string_base& o) { o = "Fixture: Crashes"; }
-    bool on_chunk(audio_chunk*, abort_callback&) override { if (getenv("LUVAR_FIXTURE_ABORT")) std::terminate(); *(volatile int*)nullptr = 1; return true; }
+    bool on_chunk(audio_chunk*, abort_callback&) override { if (GetEnvironmentVariableW(L"LUVAR_FIXTURE_ABORT", nullptr, 0)) std::terminate(); *(volatile int*)nullptr = 1; return true; }
 };
 
 // Gain stored in the preset. Its dialog applies x0.25 at once, then waits for OK.
