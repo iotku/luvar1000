@@ -1,30 +1,21 @@
 An early version. It works, but expect rough edges, and keep backups of files you move or convert with it.
 
-## Browsing and layouts
+## New
 
-- **Facets**: the library as columns, such as genre, artist and album, that narrow each other. It is in the *Library* menu, in *Quick setup*, and a panel for your own layout.
-- **New panels**: console, equalizer, library search and peak meter.
-- **The playlist manager** is in the *View* menu, which now has the order you may be used to.
+- **Waveform seekbar**: the playing track as a waveform, to seek in. It is a panel: turn on *View > Layout > Enable layout editing mode* and right-click where you want it.
+- **Preferences** has more of what you may be looking for:
+  - *Playlist View*, *Album List* and *Facets*: change columns, headers and views, and what a double-click and a middle click do.
+  - *Shell Integration*: what happens to files that you open from the file manager.
+  - *Reset page* and *Reset all*, at the bottom of the window.
 
-## Working with tracks
+## Changed
 
-- **Undo and redo for changes of files**: tags, ReplayGain, moves and renames, in the *Library* menu. The last 20 steps are kept, also after a restart. It does not cover copies, conversions or *MP3 tag types*.
-- **A fuller right-click menu**, with cut, copy, paste and sorting of the selection. Choose what it shows under *Preferences > Display > Context Menu*, also for *Now Playing* in the notification area.
+- **Files opened from the file manager play at once**, in a playlist called *Opened files*. They used to be added to the current playlist without playing. *Preferences > Shell Integration* has that choice, too.
 
-## Output
+## Network shares
 
-Under *Preferences > Playback > Output*:
-
-- **Choose PipeWire, ALSA or JACK, then the device.**
-- **Bit-perfect output is explained**: a list shows what it needs and what is in the way. The option is now called *Attempt bit-perfect output (exclusive mode)*.
-- **Going back from ALSA to PipeWire works** on the same sound card. Its PipeWire devices used to vanish from the list while the player used the card.
-- **Devices** hides those you never use, and gives each a DSP preset and, with ALSA, a limit of 16 or 24 bits.
-
-## Smaller things
-
-- **Decoders can be turned off and put in order**, under *Preferences > Playback > Decoding*.
-- **Fades no longer click** when a sound server fetches audio late.
-- The status bar is shorter: server, device, and whether it is exclusive and bit-perfect. Its tooltip has the rest.
+- **Tracks from shares that you opened in the desktop's file manager play after a restart, too.** The player has the desktop mount the share again when it is needed.
+- **Flatpak on KDE**: these shares still do not work there, as kio-fuse uses a folder with a random name. The player is ready for kio-fuse's next version, where the name should be fixed. Until then, mount the share permanently (`/etc/fstab`). See [the issue](https://github.com/iotku/luvar1000/issues/6).
 
 ## Install
 
