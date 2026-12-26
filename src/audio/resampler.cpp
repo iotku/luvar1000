@@ -6,14 +6,14 @@
 
 namespace lv::audio {
 
-Resampler::Resampler(const Format& in, uint32_t rate) : in_(in), rate_(rate) { reset(); }
+Resampler::Resampler(const Format& in, uint32_t rate, Phase phase) : in_(in), rate_(rate), phase_(phase) { reset(); }
 Resampler::~Resampler() { soxr_delete(soxr_); }
 
 void Resampler::reset() {
     soxr_delete(soxr_);
     soxr_error_t error = nullptr;
     const auto io = soxr_io_spec(SOXR_FLOAT64_I, SOXR_FLOAT64_I);
-    const auto quality = soxr_quality_spec(SOXR_VHQ, 0);
+    const auto quality = soxr_quality_spec(SOXR_VHQ | (phase_ == Phase::Linear ? SOXR_LINEAR_PHASE : phase_ == Phase::Minimum ? SOXR_MINIMUM_PHASE : SOXR_INTERMEDIATE_PHASE), 0);
     const auto runtime = soxr_runtime_spec(1);
     soxr_ = soxr_create(in_.rate, rate_, in_.channels, &error, &io, &quality, &runtime);
     if (error) throw Error(std::string("cannot resample: ") + error);

@@ -181,9 +181,15 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
   changes the order. Everything is heard at once, and *Cancel* takes it back. Chains can be saved
   under a name.
 - *Equalizer* is the player's own and needs neither Wine nor a component. *View > DSP > Equalizer* opens it, too. It has 18
-  bands from 55 Hz to 20 kHz, 20 dB up and down; a double-click on a band sets it to 0. *Auto level* moves all of them so
+  bands from 55 Hz to 20 kHz, 20 dB up and down; a double-click on a band sets it to 0. With
+  *Drag across bands* one can draw a curve over all of them with the mouse. *Auto level* moves all of them so
   that nothing is made louder, which cannot distort. Presets are `.feq` files with a number per line. While all bands
   are at 0 the audio is not touched, and it never adds a delay.
+- *Resampler (SoX)* is the player's own as well, with libsoxr at its best quality: a fixed rate, or two or four times the
+  file's, except for rates that are to stay as they are. Without it nothing is resampled that the output can play as it is.
+- *Preferences > Components* lists components by name, version and module, which is the file: one may hold several.
+  Right-click for *About*, which shows what the component says of its author and license, and *Remove*. Those of our
+  own come last, in grey and marked *(Native)*, and stay.
 - Playing with DSPs right after the start waits until Wine is ready.
 - *Playback > Output* has the option to send DSD as DoP.
 

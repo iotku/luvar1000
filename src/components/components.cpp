@@ -160,6 +160,7 @@ std::vector<Offer> examine(const std::vector<Component>& which) {
             if (!worker) throw std::runtime_error(problem);
             const std::string path = bridge::toWinePath(c.path);
             o.dsps = worker->listDsps(path);
+            o.versions = worker->listVersions(path);
             const auto inputs = worker->listInputs(path);
             try { o.settings = worker->listSettings(path); }
             catch (const bridge::WorkerError&) {} // the rest works without
@@ -202,18 +203,25 @@ void Host::listen() { worker_.listen(bridge::toWinePath(component_.path)); }
 // DSPs
 
 const Offer& builtIn() {
-    static const Offer offer{{"built-in", "built-in:", true}, {{"built-in:", "equalizer", "Equalizer", true, audio::EqualizerBands{}.preset()}}, {}, {}, {}, {}, false, {}, {}};
+    static const Offer offer{{"built-in", "built-in:", true}, {}, {{"built-in:", "equalizer", "Equalizer", true, audio::EqualizerBands{}.preset()}, {"built-in:", "resampler", "Resampler (SoX)", true, audio::ResamplerSettings{}.preset()}}, {}, {}, {}, {}, false, {}, {}};
     return offer;
 }
 bool isBuiltIn(const Component& component) { return component.path == builtIn().component.path; }
 const bridge::DspInfo& equalizer() { return builtIn().dsps[0]; }
+const bridge::DspInfo& resampler() { return builtIn().dsps[1]; }
+
+template <class Dsp, class Settings> static std::unique_ptr<Dsp> make(const bridge::Bytes& preset, std::function<void(const bridge::Bytes&)>& set) {
+    auto own = std::make_unique<Dsp>(Settings::from(preset));
+    set = [p = own.get()](const bridge::Bytes& now) { p->set(Settings::from(now)); };
+    return own;
+}
 
 Chain::Chain(const std::vector<Dsp>& dsps, bool strict) {
     for (size_t from = 0, to; from < dsps.size(); from = to) {
         if (isBuiltIn(dsps[from].component)) {
-            auto own = std::make_unique<audio::Equalizer>(audio::EqualizerBands::from(dsps[from].preset));
-            where_.push_back({nullptr, 0, own.get()});
-            parts_.push_back(std::move(own));
+            auto& [host, index, set] = where_.emplace_back();
+            if (dsps[from].guid == resampler().guid) parts_.push_back(make<audio::ResamplerDsp, audio::ResamplerSettings>(dsps[from].preset, set));
+            else parts_.push_back(make<audio::Equalizer, audio::EqualizerBands>(dsps[from].preset, set));
             to = from + 1;
             continue;
         }
@@ -228,7 +236,7 @@ Chain::Chain(const std::vector<Dsp>& dsps, bool strict) {
             continue;
         }
         auto host = std::make_unique<bridge::ChainHost>(workerOptions(wide), stages);
-        for (size_t i = 0; i < stages.size(); ++i) where_.push_back({host.get(), uint32_t(i), nullptr});
+        for (size_t i = 0; i < stages.size(); ++i) where_.push_back({host.get(), uint32_t(i), {}});
         hosts_.push_back(host.get());
         parts_.push_back(std::move(host));
     }
@@ -243,6 +251,11 @@ bridge::ProcessResult Chain::process(const std::vector<bridge::Chunk>& in, uint3
     return r;
 }
 void Chain::reset() { for (auto& p : parts_) p->reset(); }
+bool Chain::redirect(uint32_t from, uint32_t to) {
+    bool any = false; // the last that converts decides
+    for (size_t i = parts_.size(); i-- > 0 && !any;) any = parts_[i]->redirect(from, to);
+    return any;
+}
 bridge::Bytes Chain::configure(size_t dsp) {
     const auto& at = where_.at(dsp);
     if (!at.host) throw std::runtime_error("it has no window here");
@@ -253,7 +266,7 @@ void Chain::raiseWindow(size_t dsp) {
     if (!at.host) throw std::runtime_error("it has no window here");
     at.host->raiseWindow(at.index);
 }
-void Chain::set(size_t dsp, const bridge::Bytes& preset) { if (auto* own = where_.at(dsp).own) own->set(audio::EqualizerBands::from(preset)); }
+void Chain::set(size_t dsp, const bridge::Bytes& preset) { if (auto& set = where_.at(dsp).set) set(preset); }
 void Chain::kill() { for (auto* h : hosts_) h->kill(); }
 std::string Chain::lastError() const {
     for (auto* h : hosts_) if (h->state() != bridge::ChainHost::State::Running) return h->lastError();

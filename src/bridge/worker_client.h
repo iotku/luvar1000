@@ -38,6 +38,9 @@ public:
     virtual ~Processor() = default;
     virtual ProcessResult process(const std::vector<Chunk>& in, uint32_t flags = 0) = 0;
     virtual void reset() = 0; // forgets audio it is holding
+    // Audio of the rate "from" would have to be converted to "to" after this. True if it does that itself from now on,
+    // so that it happens once. Zeros: forget about that. From any thread.
+    virtual bool redirect(uint32_t /*from*/, uint32_t /*to*/) { return false; }
 };
 
 // Our own prefix, so that the user's ~/.wine (which may be 32-bit only) is never touched:
@@ -70,6 +73,7 @@ struct OpenedInput {
 // Where a page is in a tree of preferences, itself included, such as {"Tools", "Name"}
 using SettingsPage = std::vector<std::string>;
 // folder: how addresses begin that listFolder() takes, such as "scheme://"; empty if that is not known
+struct ComponentVersion { std::string name, version, about; }; // what it says of itself; about: such as its author and license
 struct ViewerList { std::vector<std::string> names; std::string folder; };
 
 struct PageCallbacks { // in a thread of the client
@@ -123,6 +127,7 @@ public:
 
     // Windows in which a component shows a library of its own.
     ViewerList listViewers(const std::string& component);
+    std::vector<ComponentVersion> listVersions(const std::string& component); // one .dll may hold several
     void openViewer(const std::string& component, const std::string& viewer, const std::string& title); // blocks until the user closes it
     // Components that want to know what is played, such as those that report it to a server
     bool listens(const std::string& component);

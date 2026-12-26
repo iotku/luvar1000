@@ -463,6 +463,17 @@ std::vector<SettingsPage> WorkerClient::listSettings(const std::string& componen
     r.end();
     return out;
 }
+std::vector<ComponentVersion> WorkerClient::listVersions(const std::string& component) {
+    Writer w;
+    w.str(component);
+    const Bytes b = call(Msg::ListVersions, w.data, Msg::VersionList, opt_.callTimeout);
+    Reader r(b);
+    std::vector<ComponentVersion> out(r.count(12));
+    for (auto& v : out) { v.name = r.str(); v.version = r.str(); v.about = r.str(); }
+    r.end();
+    return out;
+}
+
 ViewerList WorkerClient::listViewers(const std::string& component) {
     Writer w;
     w.str(component);

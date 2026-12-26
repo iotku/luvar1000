@@ -26,6 +26,7 @@ public:
     explicit ComponentsPage(Controller* controller, QWidget* parent = nullptr);
 
 private:
+    void explain(); // the selected one
     void reload();
     Controller* c_;
     QTreeWidget* list_;

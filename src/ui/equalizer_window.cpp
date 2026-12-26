@@ -1,4 +1,5 @@
 #include "equalizer_window.h"
+#include "resampler_window.h"
 
 #include <QCheckBox>
 #include <QFile>
@@ -12,9 +13,11 @@
 #include <QSaveFile>
 #include <QScopedValueRollback>
 #include <QSlider>
+#include <QStyle>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 
 namespace lv::ui {
 
@@ -41,11 +44,15 @@ QString frequency(double f) { return f < 1000 ? QString::number(f) : QString::nu
 QString decibels(int g) { return (g > 0 ? "+" : "") + QString::number(g); }
 } // namespace
 
-EqualizerWindow::EqualizerWindow(Controller* controller, QWidget* parent) : QDialog(parent), c_(controller), enabled_(new QCheckBox("Enable equalizer")) {
+EqualizerWindow::EqualizerWindow(Controller* controller, QWidget* parent) : QDialog(parent), c_(controller), enabled_(new QCheckBox("Enable equalizer")), across_(new QCheckBox("Drag across bands")) {
     setAttribute(Qt::WA_DeleteOnClose);
     setObjectName("equalizer");
     setWindowTitle("Equalizer");
     enabled_->setObjectName("enabled");
+    across_->setObjectName("across");
+    across_->setToolTip("Hold the mouse button and draw a curve: each band goes to where the mouse passes it");
+    across_->setChecked(c_->settings().value("equalizer_across", false).toBool());
+    connect(across_, &QCheckBox::toggled, this, [this](bool on) { c_->settings().setValue("equalizer_across", on); });
     auto* grid = new QGridLayout;
     grid->setHorizontalSpacing(4);
     const auto scale = new QVBoxLayout;
@@ -67,6 +74,7 @@ EqualizerWindow::EqualizerWindow(Controller* controller, QWidget* parent) : QDia
         grid->addWidget(slider, 1, column, Qt::AlignHCenter);
         grid->addWidget(bottom, 2, column);
         grid->setColumnStretch(column, 1);
+        slider->installEventFilter(this);
         sliders_.push_back(slider);
         values_.push_back(top);
         connect(slider, &QSlider::valueChanged, this, [this, i](int g) { bands_.gains[i] = g; changed(); });
@@ -76,6 +84,7 @@ EqualizerWindow::EqualizerWindow(Controller* controller, QWidget* parent) : QDia
     level->setToolTip("Moves all of it so that the highest is at 0 dB, which cannot distort");
     auto* row = new QHBoxLayout;
     row->addWidget(enabled_);
+    row->addWidget(across_);
     row->addStretch(1);
     for (auto* b : {zero, level, load, save, close}) { b->setAutoDefault(false); row->addWidget(b); }
     auto* all = new QVBoxLayout(this);
@@ -131,6 +140,32 @@ void EqualizerWindow::show(std::optional<size_t> dsp) {
     activateWindow();
 }
 
+bool EqualizerWindow::eventFilter(QObject* watched, QEvent* event) {
+    const auto type = event->type();
+    if (type == QEvent::MouseButtonRelease) drawn_.reset();
+    if (!across_->isChecked() || (type != QEvent::MouseButtonPress && type != QEvent::MouseMove)) return QDialog::eventFilter(watched, event);
+    const auto* e = static_cast<QMouseEvent*>(event);
+    if (type == QEvent::MouseButtonPress ? e->button() != Qt::LeftButton : !drawn_ || !(e->buttons() & Qt::LeftButton)) return QDialog::eventFilter(watched, event);
+    draw(static_cast<QWidget*>(watched)->mapTo(this, e->position().toPoint())); // the slider that was pressed hears of all moves
+    return true;
+}
+void EqualizerWindow::draw(const QPoint& at) {
+    int band = 0;
+    const auto far = [&](int i) { return std::abs(sliders_[size_t(i)]->geometry().center().x() - at.x()); };
+    for (int i = 1; i < int(sliders_.size()); ++i) if (far(i) < far(band)) band = i;
+    const auto* s = sliders_[size_t(band)];
+    const int handle = s->style()->pixelMetric(QStyle::PM_SliderLength, nullptr, s), y = at.y() - s->geometry().top() - handle / 2;
+    const int gain = QStyle::sliderValueFromPosition(s->minimum(), s->maximum(), y, std::max(1, s->height() - handle), true);
+    const auto from = drawn_.value_or(std::pair{band, gain});
+    auto b = bands_;
+    const int step = band < from.first ? -1 : 1;
+    for (int i = from.first; i != band; i += step) // a fast mouse skips some
+        if (i != from.first) b.gains[size_t(i)] = from.second + int(std::lround(double(gain - from.second) * (i - from.first) / (band - from.first)));
+    b.gains[size_t(band)] = gain;
+    drawn_ = {band, gain};
+    if (!(b == bands_)) setBands(b);
+}
+
 void EqualizerWindow::find() {
     const auto& all = c_->dsps();
     const auto same = [&](size_t i) { return i < all.size() && isEqualizer(all[i]); };
@@ -180,6 +215,11 @@ void EqualizerWindow::save() {
 
 void configureDsp(Controller* c, size_t index, QWidget* parent) {
     if (index < c->dsps().size() && isEqualizer(c->dsps()[index])) EqualizerWindow::open(c, parent, index);
+    else if (index < c->dsps().size() && components::isBuiltIn(c->dsps()[index].component)) {
+        c->setEqualizing(true);
+        ResamplerWindow(c, index, parent).exec();
+        c->setEqualizing(false);
+    }
     else c->configureDsp(index);
 }
 

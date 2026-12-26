@@ -21,6 +21,7 @@
 #include "ui/awake.h"
 #include "ui/equalizer_window.h"
 #include "ui/on_top.h"
+#include "ui/resampler_window.h"
 #include "ui/radio_window.h"
 #include "ui/spectrum.h"
 #include "ui/visualisation.h"
@@ -52,6 +53,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QPlainTextEdit>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
@@ -643,6 +645,25 @@ static void equalizerWindow() {
     CHECK(saved(0).gains[4] == 9);
     button("Auto level")->click();
     CHECK(e->bands().gains[4] == 0 && saved(0).gains[3] == -3 && saved(0).gains[0] == -9);
+    { // Drawing across the bands, only if wanted; what a fast mouse skips is filled in
+        const auto before = e->bands();
+        auto *first = sliders()[2], *last = sliders()[6];
+        const auto mouse = [&](QEvent::Type type, QSlider* at, int y) {
+            const QPointF p = first->mapFrom(e, at->geometry().topLeft() + QPoint(at->width() / 2, y));
+            QMouseEvent m(type, p, first->mapToGlobal(p), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, {});
+            QApplication::sendEvent(first, &m);
+        };
+        const auto drag = [&] { mouse(QEvent::MouseButtonPress, first, 0); mouse(QEvent::MouseMove, last, last->height()); mouse(QEvent::MouseButtonRelease, last, last->height()); };
+        drag();
+        for (size_t i = 0; i < 18; ++i) CHECK(i == 2 || e->bands().gains[i] == before.gains[i]);
+        e->findChild<QCheckBox*>("across")->setChecked(true);
+        drag();
+        CHECK(e->bands().gains[2] == 20 && e->bands().gains[3] == 10 && e->bands().gains[4] == 0 && e->bands().gains[5] == -10 && e->bands().gains[6] == -20 && e->bands().gains[7] == before.gains[7]);
+        CHECK(saved(0) == e->bands() && sliders()[5]->value() == -10);
+        mouse(QEvent::MouseMove, sliders()[9], 0); // no button was pressed there
+        CHECK(e->bands().gains[9] == before.gains[9]);
+        e->findChild<QCheckBox*>("across")->setChecked(false);
+    }
     // Another before it, moved, changed and removed elsewhere: the window follows
     auto two = c->dsps();
     two.insert(two.begin(), two[0]);
@@ -658,7 +679,7 @@ static void equalizerWindow() {
     PreferencesDialog p(c.get(), nullptr);
     p.setAttribute(Qt::WA_DeleteOnClose, false);
     auto* available = p.findChild<QTreeWidget*>("available_dsps");
-    CHECK(available->topLevelItemCount() == 1 && available->topLevelItem(0)->text(0) == "Equalizer");
+    CHECK(available->topLevelItemCount() == 2 && available->topLevelItem(0)->text(0) == "Equalizer (Native)" && available->topLevelItem(1)->text(0) == "Resampler (SoX) (Native)");
     emit available->itemClicked(available->topLevelItem(0), 1);
     CHECK(c->dsps().size() == 1 && enabled->isChecked());
     audio::EqualizerBands all;
@@ -681,6 +702,23 @@ static void equalizerWindow() {
     CHECK(until([&] { return loud() > 0.4; }));
     enabled->click();
     CHECK(c->dsps().empty());
+    // The resampler: heard at once, and Cancel takes it back
+    const auto& ours = components::resampler();
+    c->setDsps({{components::builtIn().component, ours.guid, ours.name, true, ours.defaultPreset}});
+    uint32_t rate = 0;
+    CHECK(until([&] { c->heard(64, rate); return rate == 48000; }));
+    {
+        ResamplerWindow r(c.get(), 0);
+        r.show();
+        auto* target = r.findChild<QComboBox*>("target");
+        CHECK(target->currentText() == "48000 Hz");
+        target->setCurrentIndex(target->findData(2));
+        CHECK(until([&] { c->heard(64, rate); return rate == 88200; }) && r.settings().times == 2);
+        for (auto* b : r.findChildren<QCheckBox*>()) if (b->text() == "44100 Hz") b->setChecked(true);
+        CHECK(until([&] { c->heard(64, rate); return rate == 44100; }));
+        r.reject();
+        CHECK(c->dsps()[0].preset == ours.defaultPreset && until([&] { c->heard(64, rate); return rate == 48000; }));
+    }
     c->stop();
     e->close();
     CHECK(until([&] { return !e; }));
@@ -2107,7 +2145,33 @@ static void componentPages() {
         CHECK(Controller::fileTypes().contains("*.flac ") && !Controller::fileTypes().contains("*.fake"));
         CHECK(until([&] { return !c->examining(); }) && c->offers().size() == 1 && Controller::fileTypes().contains("*.fake ") && c->messages().size() == 1 && c->messages()[0].contains("missing.zip"));
         auto* list = p.findChild<QTreeWidget*>("components");
-        CHECK(list->topLevelItemCount() == 1 && list->topLevelItem(0)->text(0) == "foo_fake" && list->topLevelItem(0)->text(1).startsWith("DSP: Fake"));
+        CHECK(list->topLevelItemCount() == 4 && list->topLevelItem(0)->text(0) == "Fake component" && list->topLevelItem(0)->text(1) == "1.2" && list->topLevelItem(0)->text(2) == "foo_fake" && list->topLevelItem(0)->toolTip(0).contains("DSP: Fake"));
+        { // Ours come last, and stay
+            const auto removable = [&] { for (auto* b : list->parentWidget()->findChildren<QPushButton*>()) if (b->text() == "Remove") return b->isEnabled(); return false; };
+            CHECK(list->topLevelItem(1)->text(0) == "Fake extras" && list->topLevelItem(1)->text(1).isEmpty() && list->topLevelItem(1)->text(2) == "foo_fake"); // two in one file
+            CHECK(list->topLevelItem(2)->text(0) == "Equalizer (Native)" && !list->topLevelItem(3)->text(1).isEmpty() && list->topLevelItem(3)->text(2) == APP_NAME && list->topLevelItem(3)->isDisabled());
+            // Its menu, with what the component says about itself
+            p.showPage("Components");
+            const auto menu = [&](int row, bool canGo, const char* says) {
+                QTimer::singleShot(50, [&, canGo] {
+                    auto* m = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+                    CHECK(m && m->actions().size() == 2 && m->actions()[0]->text() == "About" && m->actions()[1]->text() == "Remove" && m->actions()[1]->isEnabled() == canGo);
+                    m->actions()[0]->trigger();
+                    m->close();
+                });
+                emit list->customContextMenuRequested(list->visualItemRect(list->topLevelItem(row)).center());
+                QPointer<QDialog> about = p.findChild<QDialog*>("about_component");
+                CHECK(about && about->findChild<QPlainTextEdit*>()->toPlainText().contains(says));
+                about->close();
+                CHECK(until([&] { return !about; }));
+            };
+            menu(0, true, "Fake component 1.2\nfoo_fake, 64-bit\n\nBy <nobody>\nFree");
+            menu(3, false, "LGPL");
+            list->setCurrentItem(nullptr);
+            CHECK(!removable());
+            list->setCurrentItem(list->topLevelItem(0));
+            CHECK(removable());
+        }
 
         // A click on a cell that is wider than the list does not move the list sideways, not even later
         p.showPage("Components");
@@ -2297,7 +2361,7 @@ static void componentPages() {
         QFile::copy(f.fileName(), qt(path("foo_other.dll")));
         c->installComponents({qt(path("foo_other.dll"))});
         CHECK(until([&] { return !c->examining() && c->offers().size() == 2; }));
-        for (int i = 0; i < 2; ++i) { list->setCurrentItem(list->topLevelItem(i)); settings->click(); }
+        for (const int i : {0, 2}) { list->setCurrentItem(list->topLevelItem(i)); settings->click(); } // the first file has two rows
         waited.restart();
         CHECK(until([&] { return waited.elapsed() > 500; }) && c->openWindows() == 2);
         settings->click();
@@ -2314,7 +2378,7 @@ static void componentPages() {
 
         // A library that the component shows is in the menu. The fake one makes a playlist and plays its second
         // track, both with addresses that only the component knows; it leaves the third to our own decoder
-        CHECK(list->topLevelItem(0)->text(1).contains("Library viewer: Fake library"));
+        CHECK(list->topLevelItem(0)->toolTip(0).contains("Library viewer: Fake library"));
         QAction* viewer = nullptr;
         viewers->setCurrentItem(viewers->topLevelItem(1));
         for (auto* a : w.findChildren<QAction*>()) if (a->text() == "Fake library") viewer = a;
@@ -2364,7 +2428,7 @@ static void componentPages() {
         // It wants to know what is played, so a worker is told of each track once. After its settings changed
         // another one takes over, and is not to report the same track again
         const auto heard = [&] { QFile log(qt(path("heard"))); return log.open(QIODevice::ReadOnly) ? log.readAll().split('\n') : QList<QByteArray>{}; };
-        CHECK(list->topLevelItem(0)->text(1).contains("Is told what is played"));
+        CHECK(list->topLevelItem(0)->toolTip(0).contains("Is told what is played"));
         until([] { return false; }, 500); // it may still hear of what was played before
         const auto before = heard().size(); // with an empty line at the end
         c->playItem(c->active(), 3);
@@ -2421,7 +2485,7 @@ static void componentPages() {
         c->playItem(c->active(), 3);
         CHECK(until([&] { return level(*c) == 257 && decoder->text() == "FFmpeg"; }));
         auto *active = p.findChild<QTreeWidget*>("active_dsps"), *available = p.findChild<QTreeWidget*>("available_dsps");
-        CHECK(available->topLevelItemCount() == 2 && available->topLevelItem(0)->text(0) == "Equalizer" && active->topLevelItemCount() == 0);
+        CHECK(available->topLevelItemCount() == 3 && available->topLevelItem(0)->text(0) == "Equalizer (Native)" && active->topLevelItemCount() == 0);
         emit available->itemClicked(available->topLevelItem(1), 1);
         CHECK(active->topLevelItemCount() == 1 && until([&] { return level(*c) == 128.5 && !c->status().bitPerfect; }));
         p.reject();
@@ -2456,7 +2520,45 @@ static void componentPages() {
     CHECK(until([&] { return level(*c) == 257; }));
 }
 
+// A rate that the file is not to have: converted once, straight from the source's, which here means not at all
+static void convertedOnce() {
+    const uint32_t rate = 48000, frames = rate;
+    QByteArray b;
+    const auto number = [&](uint32_t v, int n) { for (int i = 0; i < n; ++i) b.append(char(v >> (8 * i))); };
+    b.append("RIFF"); number(36 + frames * 2, 4); b.append("WAVEfmt "); number(16, 4); number(1, 2); number(1, 2);
+    number(rate, 4); number(rate * 2, 4); number(2, 2); number(16, 2); b.append("data"); number(frames * 2, 4);
+    uint32_t noise = 1; // which a filter could not leave alone
+    for (uint32_t i = 0; i < frames; ++i) { noise = noise * 1664525 + 1013904223; number(uint32_t(int32_t(noise) >> 18), 2); }
+    QFile f(qt(path("noise.wav")));
+    CHECK(f.open(QIODevice::WriteOnly) && f.write(b) == b.size());
+    f.close();
+    const auto track = library::readTracks(path("noise.wav")).at(0);
+    const auto samples = [](const std::string& file) { QFile in(qt(file)); CHECK(in.open(QIODevice::ReadOnly)); const QByteArray all = in.readAll(); return all.mid(all.indexOf("data") + 8); };
+    const auto to = [&](const std::string& name, uint32_t dspRate, uint32_t fileRate) {
+        components::Dsp d{components::builtIn().component, components::resampler().guid, components::resampler().name, true, {}};
+        audio::ResamplerSettings r;
+        r.rate = dspRate;
+        d.preset = r.preset();
+        components::Chain chain({d}, true);
+        convert::Settings s;
+        s.encoding.format = "wav";
+        s.rate = fileRate;
+        convert::convert(track, path(name), s, [](const audio::Track& t) { return audio::openNative(t); }, &chain);
+        return samples(path(name));
+    };
+    const QByteArray source = samples(path("noise.wav"));
+    CHECK(source.size() == qsizetype(frames * 2));
+    const QByteArray once = to("once.wav", 96000, 48000);
+    CHECK(once.size() == source.size());
+    int most = 0; // dither, as it went through a DSP; a filter would take off the top of the noise
+    for (qsizetype k = 0; k < source.size(); k += 2) { int16_t x, y; std::memcpy(&x, source.data() + k, 2); std::memcpy(&y, once.data() + k, 2); most = std::max(most, std::abs(x - y)); }
+    CHECK(most <= 2);
+    const QByteArray twice = to("changed.wav", 96000, 0); // it does work where the file may have that rate
+    CHECK(twice.size() == source.size() * 2);
+}
+
 static void files() {
+    convertedOnce();
     auto c = open();
     MainWindow w(c.get());
     w.show();
@@ -3264,6 +3366,8 @@ int main(int argc, char** argv) {
     else if (t == "resuming") resuming();
     else if (t == "awake") return awake();
     else if (t == "equalizer") equalizerWindow();
+    else if (t == "components_picture") { auto c = open(); ComponentsPage p(c.get()); p.resize(620, 300); p.show(); CHECK(p.grab().save(argv[2])); }
+    else if (t == "resampler_picture") { auto c = open(); const auto& o = components::resampler(); c->setDsps({{components::builtIn().component, o.guid, o.name, true, o.defaultPreset}}); ResamplerWindow r(c.get(), 0); r.show(); CHECK(r.grab().save(argv[2])); }
     else if (t == "equalizer_picture") { auto c = open(); EqualizerWindow e(c.get()); e.setAttribute(Qt::WA_DeleteOnClose, false); e.show({}); e.findChildren<QSlider*>()[5]->setValue(7); CHECK(e.grab().save(argv[2])); }
     else if (t == "stations_picture") { // of the real list: ui-test stations_picture OUT
         auto c = open();

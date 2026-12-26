@@ -120,6 +120,11 @@ bypasses the desktop volume.
 - [ ] The icon in the notification area: a click hides the window and brings it back, a middle click pauses, its menu works
 - [ ] Preferences > Display > Default User Interface > Background and Notifications: with "Close hides" music plays on, and
       File > Exit ends it. With "Show only when hidden" the icon comes and goes with the window. An own icon is shown
+- [ ] DSP Manager > Resampler (SoX) (Native): with 96000 Hz on an interface that has it, the status shows 96 kHz; on one
+      without, playback works and is not converted twice
+- [ ] After `tools/build-worker.sh`: Preferences > Components shows names, versions and modules as the original does, the
+      equalizer and the resampler at the end in grey, and right-click > About the text of each component
+- [ ] Equalizer, "Drag across bands": holding the mouse button and moving sideways sets each band it passes. Off, one at a time
 - [ ] View > DSP > Equalizer: moving a band is heard within half a second, without clicks. "Load preset..." reads a
       `.feq` file saved by the original (written from what is known of the format, not tried with a real one)
 - [ ] View > Internet radio: stations are found and play, with their names; "Known stations" has them after a restart,

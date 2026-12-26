@@ -2,6 +2,7 @@
 // 64-bit and 32-bit ones need different workers; everything here hides that.
 #pragma once
 #include "audio/equalizer.h"
+#include "audio/resampler_dsp.h"
 #include "audio/source.h"
 #include "bridge/chain_host.h"
 #include "core/track.h"
@@ -43,6 +44,7 @@ bridge::WorkerOptions workerOptions(bool wide); // throws std::runtime_error if 
 // What a component provides. Asking starts Wine, so the answer is worth keeping.
 struct Offer {
     Component component;
+    std::vector<bridge::ComponentVersion> versions; // what it calls itself; a .dll may hold several components
     std::vector<bridge::DspInfo> dsps;
     std::vector<std::string> decoders;   // names
     std::vector<bridge::SettingsPage> settings; // its preferences
@@ -94,6 +96,7 @@ struct Dsp {
 const Offer& builtIn();
 bool isBuiltIn(const Component& component);
 const bridge::DspInfo& equalizer(); // among them; its preset is that of audio::EqualizerBands
+const bridge::DspInfo& resampler(); // and of audio::ResamplerSettings
 
 // DSPs in a row, in as few workers as their order allows.
 class Chain : public bridge::Processor {
@@ -103,6 +106,7 @@ public:
     explicit Chain(const std::vector<Dsp>& dsps, bool strict = false);
     bridge::ProcessResult process(const std::vector<bridge::Chunk>& in, uint32_t flags = 0) override;
     void reset() override;
+    bool redirect(uint32_t from, uint32_t to) override;
     bridge::Bytes configure(size_t dsp); // opens its window and waits until it is closed; not if strict or built in
     void raiseWindow(size_t dsp);        // to the front; throws if it is not open
     void set(size_t dsp, const bridge::Bytes& preset); // at once, for those built in
@@ -112,7 +116,7 @@ public:
 private:
     std::vector<std::unique_ptr<bridge::Processor>> parts_;
     std::vector<bridge::ChainHost*> hosts_;                    // the same, unless strict
-    struct Place { bridge::ChainHost* host = nullptr; uint32_t index = 0; audio::Equalizer* own = nullptr; };
+    struct Place { bridge::ChainHost* host = nullptr; uint32_t index = 0; std::function<void(const bridge::Bytes&)> set{}; }; // set: of our own
     std::vector<Place> where_; // of each DSP
 };
 

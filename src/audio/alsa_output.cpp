@@ -233,7 +233,8 @@ private:
         snd_pcm_hw_params_t* hw;
         snd_pcm_hw_params_alloca(&hw);
         check(snd_pcm_hw_params_any(pcm_, hw), "no usable settings");
-        if (direct()) check(snd_pcm_hw_params_set_rate_resample(pcm_, hw, 0), "cannot turn off resampling");
+        // ALSA's own resampler is worse than ours. Sound servers behind other names may still convert
+        if (const int off = snd_pcm_hw_params_set_rate_resample(pcm_, hw, 0); direct()) check(off, "cannot turn off resampling");
         check(snd_pcm_hw_params_set_access(pcm_, hw, SND_PCM_ACCESS_RW_INTERLEAVED), "no interleaved access");
         setChannels(hw, f.channels);
         format_.rate = setRate(hw, f, wait);

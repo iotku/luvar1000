@@ -1,4 +1,4 @@
-# Bridge protocol, version 9
+# Bridge protocol, version 10
 
 Framed messages over the worker's stdin (requests) and stdout (replies, events).
 stderr is free-form diagnostics. The single source of truth for constants is
@@ -9,7 +9,7 @@ worker is derived. Later versions are not compatible with it. Version 3 added de
 version 4 the settings of components, version 5 windows that show a library,
 version 6 the places of preferences pages,
 version 7 pages inside the player's own window, version 8 its colours,
-version 9 covers.
+version 9 covers, version 10 names and versions.
 
 ## Frame
 
@@ -53,6 +53,7 @@ payload gets an `Error` reply and the stream carries on.
 | ResetPage | | Ok. Sets the page shown to its defaults, not applied yet |
 | SetColours | u32 1 if dark, u32 count, count times: u32 number of a Windows colour (COLOR_...), u32 0xRRGGBB | none. For all windows of components, also those that are open |
 | ListViewers | string component | ViewerList: u32 n, n × string name of a library it can show, string how addresses begin that ListFolder takes (empty if unknown) |
+| ListVersions | string component | VersionList: u32 n, n × (string name, string version, string about), as the component describes itself. One .dll may hold several |
 | OpenViewer | string component, string name, string window title | Ok, once the window closes |
 | SetPlayer | the player's state, below | – |
 | Listens | string component | Ok if the component wants to know what is played; else Error |

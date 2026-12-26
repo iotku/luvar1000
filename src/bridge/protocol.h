@@ -17,7 +17,7 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 9;
+constexpr uint32_t kVersion = 10;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
@@ -26,9 +26,9 @@ enum class Msg : uint32_t {
     Hello = 1, ListDsps, SetChain, Process, Reset, GetPreset, SetPreset, Configure, Quit,
     ListInputs = 20, OpenInput, ReadInput, SeekInput, CloseInput,
     ListSettings = 30, OpenSettings, RaiseWindow,
-    ListViewers = 40, OpenViewer, SetPlayer, Plays, CloseWindow, Listens, Listen, ListFolder, FindArtwork,
+    ListViewers = 40, OpenViewer, SetPlayer, Plays, CloseWindow, Listens, Listen, ListFolder, FindArtwork, ListVersions,
     ShowPage = 60, PageInput, ApplyPages, ResetPage, SetColours,
-    Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed, ViewerList, FolderList, PageShown, Artwork,
+    Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed, ViewerList, FolderList, PageShown, Artwork, VersionList,
     PresetChanged = 200, Command, Picture, Choices, Copied,
 };
 

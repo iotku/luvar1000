@@ -249,6 +249,7 @@ static void viewing(const WorkerOptions& opt, const std::string& dll) {
     std::condition_variable changed;
     std::vector<PlayerCommand> commands;
     WorkerClient w(opt, {}, [&](PlayerCommand c) { std::lock_guard lock(mutex); commands.push_back(std::move(c)); changed.notify_all(); });
+    CHECK(w.listVersions(dll).size() == 1 && w.listVersions(dll)[0].name == "Bridge test fixture" && w.listVersions(dll)[0].version == "1" && w.listVersions(dll)[0].about == "Test DSPs for the component bridge.");
     CHECK(w.listViewers(dll).names == std::vector<std::string>{"Fixture library"} && w.listViewers(dll).folder == "fixture://");
     const auto wait = [&](size_t n) { std::unique_lock lock(mutex); CHECK(changed.wait_for(lock, 20s, [&] { return commands.size() >= n; })); CHECK(commands.size() == n); return commands; };
 

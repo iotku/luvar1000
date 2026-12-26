@@ -3,6 +3,7 @@
 #include "audio/loudness.h"
 #include "audio/ogg_songs.h"
 #include "audio/player.h"
+#include "audio/resampler_dsp.h"
 #include "audio/ring_output.h"
 #include "check.h"
 
@@ -704,6 +705,79 @@ static void resampling() {
     CHECK(std::abs(double(r->samples.size() / 2) - 14099 * 48000 / 44100.0) <= 1);
 }
 
+static void resamplerDsp() {
+    const auto once = [](const Samples& s, uint32_t from, uint32_t to) { // what a single conversion gives
+        Resampler r({from, 2, 3, 0, false}, to);
+        Samples out = r.process({{from, 2, 3, 0, false}, s}).samples;
+        const Samples rest = r.finish().samples;
+        out.insert(out.end(), rest.begin(), rest.end());
+        return out;
+    };
+    const auto settings = [](uint32_t rate, uint32_t times = 0, std::vector<uint32_t> untouched = {}) { ResamplerSettings s; s.rate = rate; s.times = times; s.untouched = std::move(untouched); return s; };
+    const Samples a = noise(44100 * 2 * 2, 24, 1), b = noise(48000 * 2, 24, 2);
+    const Track low{wav("low.wav", a, 44100, 2, 24)}, high{wav("high.wav", b, 48000, 2, 24)};
+    const auto play = [&](const std::vector<Track>& queue, const ResamplerSettings& s, uint32_t only, size_t opened) {
+        auto r = std::make_shared<Record>();
+        Player p(openNative, std::make_unique<Recorder>(r, 0, true, 0, only), std::make_shared<ResamplerDsp>(s));
+        p.play(queue);
+        p.wait();
+        CHECK(p.status().errors.empty());
+        std::lock_guard l(r->mutex);
+        if (r->opened.size() != opened) std::printf("opened %zu times, not %zu\n", r->opened.size(), opened);
+        CHECK(r->opened.size() == opened);
+        return r->samples;
+    };
+    const auto near = [](const Samples& x, const Samples& y) {
+        if (x.size() != y.size()) { std::printf("%zu and %zu samples\n", x.size(), y.size()); return false; }
+        double most = 0;
+        for (size_t i = 0; i < x.size(); ++i) most = std::max(most, std::abs(x[i] - y[i]));
+        if (most > 1e-12) std::printf("differs by %g\n", most);
+        return most <= 1e-12;
+    };
+    CHECK(near(play({low}, settings(96000), 0, 1), once(a, 44100, 96000)));
+    // The device has another rate than was chosen: one conversion straight to that, not two; and none if the file has it
+    CHECK(near(play({low}, settings(96000), 48000, 1), once(a, 44100, 48000)));
+    CHECK(play({high}, settings(96000), 48000, 1) == b);
+    CHECK(near(play({low}, settings(0, 2), 48000, 1), once(a, 44100, 48000)));
+    // What is left alone is not touched, unless the device has to have something else
+    CHECK(play({low}, settings(96000, 0, {44100}), 0, 1) == a && play({high}, settings(48000), 0, 1) == b);
+    CHECK(near(play({low}, settings(96000, 0, {44100}), 48000, 1), once(a, 44100, 48000)));
+    { // Tracks of one rate still join; one of another rate follows whole
+        const Samples c(a.begin(), a.begin() + 50002), d(a.begin() + 50002, a.end());
+        CHECK(near(play({{wav("c.wav", c, 44100, 2, 24)}, {wav("d.wav", d, 44100, 2, 24)}}, settings(96000), 0, 1), once(a, 44100, 96000)));
+        Samples both = once(a, 44100, 96000);
+        const Samples second = once(b, 48000, 96000);
+        both.insert(both.end(), second.begin(), second.end());
+        CHECK(near(play({low, high}, settings(96000), 0, 1), both));
+    }
+    { // Changed while it runs: the length stays right
+        ResamplerDsp r(settings(96000));
+        double seconds = 0;
+        for (int i = 0; i < 100; ++i) {
+            r.set(i % 3 ? settings(i % 2 ? 48000 : 176400) : settings(44100));
+            for (auto& c : r.process({{44100, 2, 3, Samples(8820, 0.1)}}, i == 99 ? uint32_t(bridge::kFlush) : 0).chunks) seconds += double(c.frames()) / c.rate;
+        }
+        CHECK(std::abs(seconds - 10) < 0.005);
+    }
+    auto s = settings(192000, 4, {44100, 11025});
+    s.phase = Resampler::Phase::Minimum;
+    CHECK(ResamplerSettings::from(s.preset()) == s && ResamplerSettings::from({1, 2, 3}) == ResamplerSettings{} && s.wanted(48000) == 192000 && s.wanted(44100) == 44100 && s.wanted(384000) == 384000);
+    for (auto phase : {Resampler::Phase::Linear, Resampler::Phase::Intermediate, Resampler::Phase::Minimum}) { // all of them clean
+        constexpr double kPi = 3.14159265358979323846;
+        Samples tone(44100 * 2);
+        for (size_t i = 0; i < 44100; ++i) tone[2 * i] = tone[2 * i + 1] = 0.5 * std::sin(2 * kPi * 1000 * double(i) / 44100);
+        Resampler r({44100, 2, 3, 0, false}, 96000, phase);
+        const Samples out = r.process({{44100, 2, 3, 0, false}, tone}).samples;
+        double sine = 0, cosine = 0, all = 0, left = 0; // the tone itself, everything, and what is not the tone
+        const size_t from = 9600, n = 960 * 70;
+        const auto phaseAt = [](size_t i) { return 2 * kPi * double(i % 96) / 96; };
+        for (size_t i = from; i < from + n; ++i) { sine += out[2 * i] * std::sin(phaseAt(i)) * 2 / double(n); cosine += out[2 * i] * std::cos(phaseAt(i)) * 2 / double(n); }
+        for (size_t i = from; i < from + n; ++i) { const double v = out[2 * i], rest = v - sine * std::sin(phaseAt(i)) - cosine * std::cos(phaseAt(i)); all += v * v; left += rest * rest; }
+        std::printf("distortion and noise: %.0f dB\n", 10 * std::log10(std::max(left, 1e-30) / all));
+        CHECK(left / all < 1e-14);
+    }
+}
+
 static void usb() {
     const std::string text = "Some DAC at usb, high speed : USB Audio\n\nPlayback:\n  Status: Stop\n"
         "  Interface 1\n    Altset 1\n    Format: S32_LE\n    Channels: 2\n    Rates: 44100, 48000, 192000\n    Bits: 24\n    Channel map: FL FR\n"
@@ -830,6 +904,7 @@ int main(int argc, char** argv) {
     else if (t == "replaygain") replaygain();
     else if (t == "loudness") loudness();
     else if (t == "equalizer") equalizer();
+    else if (t == "resampler-dsp") resamplerDsp();
     else if (t == "cue") cue();
     else if (t == "resampling") resampling();
     else if (t == "usb") usb();

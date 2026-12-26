@@ -42,7 +42,7 @@ std::vector<std::string> convert(const core::Track& track, const std::string& ou
         if (!settings.replace) throw Error("already exists: " + out);
     }
     const audio::Track what{track.path, track.subsong, track.start, track.end, track.tags};
-    const auto source = audio::cutToTrack(open(what), what);
+    auto source = audio::cutToTrack(open(what), what);
     const audio::TrackInfo info = source->info();
     if (info.format.dop) throw Error("cannot convert DSD that is kept as DoP");
     const double scale = settings.replayGain.scale(info.gain);
@@ -57,14 +57,16 @@ std::vector<std::string> convert(const core::Track& track, const std::string& ou
         audio::Format input; // of the encoder or the resampler before it
         Encoding encoding = settings.encoding;
         if (!encoding.bits) encoding.bits = info.format.bits ? (info.format.bits <= 16 ? 16 : info.format.bits <= 24 ? 24 : 32) : 0;
+        bool again = false; // from the start, as a DSP gives another rate now
         const auto encode = [&](Block b) {
-            if (!b.frames()) return;
+            if (!b.frames() || again) return;
             if (!encoder) {
                 input = b.format;
                 const auto& rates = formatInfo(encoding.format).rates;
                 uint32_t rate = settings.rate ? settings.rate : input.rate;
                 if (!rates.empty()) rate = audio::closestRate(rate, rates);
                 audio::Format to = input;
+                if (rate != input.rate && dsp && dsp->redirect(input.rate, rate)) { again = true; return; } // rather than convert twice
                 if (rate != input.rate) {
                     resampler = std::make_unique<audio::Resampler>(input, rate);
                     to.rate = rate;
@@ -79,19 +81,25 @@ std::vector<std::string> convert(const core::Track& track, const std::string& ou
         const auto process = [&](std::vector<bridge::Chunk> in, uint32_t flags) {
             for (auto& c : dsp->process(in, flags).chunks) encode({{c.rate, c.channels, c.channelMask, 0, false}, std::move(c.samples)});
         };
-        if (dsp) dsp->reset();
         double seconds = 0;
-        for (Block b; source->read(b); b = {}) {
-            if (cancel && *cancel) throw Error("stopped");
-            seconds += b.seconds();
-            if (scale != 1) {
-                for (double& v : b.samples) v *= scale;
-                b.format.bits = 0;
+        for (;;) {
+            if (dsp) dsp->reset();
+            seconds = 0;
+            for (Block b; !again && source->read(b); b = {}) {
+                if (cancel && *cancel) throw Error("stopped");
+                seconds += b.seconds();
+                if (scale != 1) {
+                    for (double& v : b.samples) v *= scale;
+                    b.format.bits = 0;
+                }
+                if (dsp) process({{b.format.rate, b.format.channels, b.format.mask, std::move(b.samples)}}, 0);
+                else encode(std::move(b));
             }
-            if (dsp) process({{b.format.rate, b.format.channels, b.format.mask, std::move(b.samples)}}, 0);
-            else encode(std::move(b));
+            if (dsp && !again) process({}, bridge::kEndOfTrack | bridge::kFlush);
+            if (!again) break;
+            again = false;
+            source = audio::cutToTrack(open(what), what);
         }
-        if (dsp) process({}, bridge::kEndOfTrack | bridge::kFlush);
         // Decoders skip damaged parts, which is right for playing but must not pass for a good copy.
         if (seconds < info.length * 0.99 - 0.5) throw Error(track.path + " is damaged or cut short: only " + core::formatTime(seconds) + " of " + core::formatTime(info.length) + " could be read");
         if (!encoder) throw Error("no audio in " + track.path);

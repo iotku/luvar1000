@@ -619,7 +619,8 @@ void Controller::loadComponents() {
             for (auto d : o["dsps"].toArray()) offer.dsps.push_back({c.path, std8(d.toObject()["guid"].toString()), std8(d.toObject()["name"].toString()), d.toObject()["config"].toBool(), bytes(d.toObject()["preset"])});
             offer.decoders = strings(o["decoders"]);
             offer.extensions = strings(o["extensions"]);
-            if (!o.contains("folder")) continue; // from an older version, which did not ask
+            for (auto v : o["versions"].toArray()) offer.versions.push_back({std8(v.toObject()["name"].toString()), std8(v.toObject()["version"].toString()), std8(v.toObject()["about"].toString())});
+            if (!o.contains("versions")) continue; // from an older version, which did not ask
             for (auto p : o["settings"].toArray()) offer.settings.push_back(strings(p));
             offer.folder = std8(o["folder"].toString());
             offer.viewers = strings(o["viewers"]);
@@ -648,9 +649,11 @@ void Controller::examineComponents() {
                 log(QString("Component %1 (%2-bit): %3 DSPs, %4 decoders, %5 pages of settings, %6 library viewers").arg(qt(o.component.name)).arg(o.component.wide ? 64 : 32).arg(o.dsps.size()).arg(o.decoders.size()).arg(o.settings.size()).arg(o.viewers.size()));
                 QJsonArray dsps;
                 for (auto& d : o.dsps) dsps.append(QJsonObject{{"guid", qt(d.guid)}, {"name", qt(d.name)}, {"config", d.hasConfig}, {"preset", QString(base64(d.defaultPreset))}});
+                QJsonArray versions;
+                for (auto& v : o.versions) versions.append(QJsonObject{{"name", qt(v.name)}, {"version", qt(v.version)}, {"about", qt(v.about)}});
                 QJsonArray pages;
                 for (auto& p : o.settings) pages.append(strings(p));
-                all.append(QJsonObject{{"path", qt(o.component.path)}, {"changed", double(stamp(o.component))}, {"dsps", dsps}, {"decoders", strings(o.decoders)}, {"extensions", strings(o.extensions)}, {"settings", pages}, {"folder", qt(o.folder)}, {"viewers", strings(o.viewers)}, {"listens", o.listens}});
+                all.append(QJsonObject{{"path", qt(o.component.path)}, {"changed", double(stamp(o.component))}, {"versions", versions}, {"dsps", dsps}, {"decoders", strings(o.decoders)}, {"extensions", strings(o.extensions)}, {"settings", pages}, {"folder", qt(o.folder)}, {"viewers", strings(o.viewers)}, {"listens", o.listens}});
             }
             settings_->setValue("components", QJsonDocument(all).toJson(QJsonDocument::Compact));
             useOffers(offers);

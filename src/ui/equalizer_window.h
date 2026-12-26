@@ -22,7 +22,11 @@ public:
     audio::EqualizerBands bands() const;
     void setBands(const audio::EqualizerBands& bands); // as if the user had
 
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override; // of the sliders
+
 private:
+    void draw(const QPoint& at); // sets the bands that the mouse passed since the last time
     void find(); // the one that is edited, after the active DSPs changed
     void display();
     void changed();
@@ -33,7 +37,8 @@ private:
     std::optional<size_t> at_; // in Controller::dsps(). None: it is not in use
     audio::EqualizerBands bands_;
     bool own_ = false; // the change comes from here
-    QCheckBox* enabled_;
+    QCheckBox *enabled_, *across_; // across_: dragging changes all bands that the mouse passes, not only one
+    std::optional<std::pair<int, int>> drawn_; // band and gain where the mouse was
     std::vector<QSlider*> sliders_;
     std::vector<QLabel*> values_;
 };

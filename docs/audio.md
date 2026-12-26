@@ -17,7 +17,12 @@ Source (FFmpeg or component) -> decoded sound -> ReplayGain, DSP chain -> proces
 - `hw:` devices get the file's own rate if they support it. If not, soxr resamples (its "very high"
   quality) to the closest rate: a multiple first, then a divisor, then the next higher. The status
   says so and why. DoP is never resampled; it fails instead. Any other ALSA name (`default`,
-  `pipewire`) may convert by itself.
+  `pipewire`) may lead to a server that converts by itself.
+- soxr is the only resampler here; FFmpeg only decodes, and none of our code calls its resampler (its Opus decoder has to, inside, for speech parts). Audio is converted once at
+  most: if the *Resampler* DSP makes a rate that the device, or the encoder when converting, does not take, it is told
+  so and converts straight from the file's rate to one that fits. Only a component that resamples can still lead to a
+  second conversion. ALSA's converter is turned off for all devices; a sound server behind a name such as `default` may
+  still have one.
 - Mono plays on both sides of a stereo device, and devices with more channels than the file get
   silence on the rest. More channels than the device has is an error: nothing is mixed down.
 - The most precise sample format the device offers is used, normally 32-bit, with the samples

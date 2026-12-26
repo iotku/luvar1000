@@ -227,6 +227,7 @@ struct Component {
     std::vector<input_file_type::ptr> fileTypes;
     Settings settings;
     Viewers viewers;
+    std::vector<componentversion::ptr> versions;
     std::vector<play_callback_static::ptr> listeners;
     std::vector<album_art_extractor::ptr> pictures;
 };
@@ -295,6 +296,7 @@ const Component& component(const std::string& path) {
     collect(c.viewers.windows);
     collect(c.listeners);
     collect(c.pictures);
+    collect(c.versions);
     auto& panels = c.viewers.panels;
     panels.erase(std::remove_if(panels.begin(), panels.end(), [](auto& p) { return p->get_subclass() != ui_element_subclass_media_library_viewers; }), panels.end());
     auto& windows = c.viewers.windows;
@@ -681,6 +683,22 @@ void handleOnMain(const Request& q) {
         for (auto& n : names) w.str(n);
         w.str(folderOf(path));
         send(Msg::ViewerList, q.id, w.data);
+        return;
+    }
+    case Msg::ListVersions: {
+        const auto& versions = component(r.str()).versions;
+        r.end();
+        w.u32(uint32_t(versions.size()));
+        for (auto& v : versions) {
+            pfc::string8 name, version, about;
+            v->get_component_name(name);
+            v->get_component_version(version);
+            v->get_about_message(about);
+            w.str(name.c_str());
+            w.str(version.c_str());
+            w.str(about.c_str());
+        }
+        send(Msg::VersionList, q.id, w.data);
         return;
     }
     case Msg::OpenViewer: {

@@ -214,6 +214,9 @@ int main(int argc, char** argv) {
             case Msg::ListViewers:
                 if (r.str().find("plain") != std::string::npos) { w.u32(0); w.str(""); send(Msg::ViewerList, h.id, w.data); break; }
                 w.u32(1); w.str("Fake library"); w.str("fake://"); send(Msg::ViewerList, h.id, w.data); break;
+            case Msg::ListVersions:
+                if (r.str().find("foo_fake") == std::string::npos) { w.u32(0); send(Msg::VersionList, h.id, w.data); break; }
+                w.u32(2); w.str("Fake component"); w.str("1.2"); w.str("By <nobody>\nFree"); w.str("Fake extras"); w.str(""); w.str(""); send(Msg::VersionList, h.id, w.data); break;
             case Msg::OpenViewer:
                 r.str(); r.str(); r.str(); r.end();
                 viewerId = h.id;

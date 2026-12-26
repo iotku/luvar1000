@@ -8,7 +8,8 @@ namespace lv::audio {
 
 class Resampler {
 public:
-    Resampler(const Format& in, uint32_t rate);
+    enum class Phase { Linear, Intermediate, Minimum };
+    Resampler(const Format& in, uint32_t rate, Phase phase = Phase::Linear);
     ~Resampler();
     Resampler(const Resampler&) = delete;
     Resampler& operator=(const Resampler&) = delete;
@@ -22,6 +23,7 @@ private:
     Block run(const double* in, size_t frames);
     const Format in_;
     const uint32_t rate_;
+    const Phase phase_;
     soxr* soxr_ = nullptr;
 };
 

@@ -58,6 +58,7 @@ void Player::play(std::vector<Track> queue, size_t first, double start, bool mor
     status_.errors.clear();
     status_.outputError.clear();
     status_.state = paused ? State::Paused : State::Playing;
+    if (chain_) chain_->redirect(0, 0); // the output may take other rates by now
     jump(first, start);
 }
 bool Player::setNext(const std::optional<Track>& next) {
@@ -394,9 +395,11 @@ void Player::outputLoop() {
         const double length = item.block.seconds(), gain = gain_;
         buffered_ = buffer_.empty() ? 0 : std::max(0.0, buffered_ - length);
         given_ = item.clock + length;
-        forget();
         const bool outputScales = outputScales_;
-        const uint64_t epoch = epoch_;
+        const uint64_t epoch = epoch_, batch = batch_;
+        const double begin = item.clock;
+        const auto chain = item.block.format.dop ? nullptr : chain_;
+        const bool again = !(decoded_ && buffer_.empty()); // it can be processed once more
         lock.unlock();
         changed_.notify_all();
 
@@ -404,6 +407,7 @@ void Player::outputLoop() {
         if (!item.block.format.dop) plain.assign(item.block.samples.begin(), item.block.samples.end());
 
         std::string problem;
+        bool redirected = false;
         bool dead = false, opening = false; // the output failed, not only for this track
         const bool scaled = gain != 1 && !item.block.format.dop;
         try {
@@ -414,16 +418,20 @@ void Player::outputLoop() {
                 opening = true;
                 const Format device = output_->open(item.block.format);
                 opening = false;
-                if (device.rate != item.block.format.rate) resampler_ = std::make_unique<Resampler>(item.block.format, device.rate);
+                redirected = device.rate != item.block.format.rate && chain && again && chain->redirect(item.block.format.rate, device.rate);
+                if (device.rate != item.block.format.rate && !redirected) resampler_ = std::make_unique<Resampler>(item.block.format, device.rate);
                 format = item.block.format;
+                if (redirected) format.rate = device.rate; // which is what comes next
             }
-            if (scaled && !outputScales) {
-                for (double& s : item.block.samples) s *= gain;
-                item.block.format.bits = 0;
+            if (!redirected) {
+                if (scaled && !outputScales) {
+                    for (double& s : item.block.samples) s *= gain;
+                    item.block.format.bits = 0;
+                }
+                if (!resampler_) output_->write(item.block);
+                else if (const Block b = resampler_->process(item.block); b.frames()) output_->write(b);
+                holding = true;
             }
-            if (!resampler_) output_->write(item.block);
-            else if (const Block b = resampler_->process(item.block); b.frames()) output_->write(b);
-            holding = true;
         } catch (const std::exception& e) {
             problem = e.what();
             dead = !dynamic_cast<const CannotPlay*>(&e);
@@ -438,6 +446,14 @@ void Player::outputLoop() {
         lock.lock();
         if (!problem.empty() && !dead) status_.errors.push_back(problem);
         if (epoch != epoch_) continue;
+        if (redirected) { // the DSP that chose the rate converts straight to the device's instead
+            if (batch == batch_) {
+                given_ = begin;
+                processAgain();
+            }
+            continue;
+        }
+        forget();
         if (dead) { // no track would fare better
             status_.outputError = problem;
             status_.state = State::Paused;

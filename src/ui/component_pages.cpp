@@ -3,6 +3,7 @@
 #include "steady.h"
 
 #include <QComboBox>
+#include <QDialogButtonBox>
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QGridLayout>
@@ -13,23 +14,47 @@
 #include <QJsonObject>
 #include <QLineEdit>
 #include <QLabel>
+#include <QMenu>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
 namespace lv::ui {
 
+constexpr int kModule = Qt::UserRole + 1, kDetails = Qt::UserRole + 2, kAbout = Qt::UserRole + 3; // of the list of components
+static QString shown(const components::Component& component, const std::string& dsp) { return qt(dsp) + (components::isBuiltIn(component) ? " (Native)" : ""); }
+
 // Components
+
+static void showAbout(QWidget* parent, const QString& title, const QString& text) {
+    auto* d = new QDialog(parent);
+    d->setObjectName("about_component");
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->setWindowTitle(title);
+    auto* t = new QPlainTextEdit(text);
+    t->setReadOnly(true);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, d, &QDialog::close);
+    auto* l = new QVBoxLayout(d);
+    l->addWidget(t);
+    l->addWidget(buttons);
+    d->resize(480, 300);
+    d->show();
+}
 
 ComponentsPage::ComponentsPage(Controller* controller, QWidget* parent) : QWidget(parent), c_(controller), list_(new Steady<QTreeWidget>), note_(new QLabel) {
     list_->setObjectName("components");
     list_->setRootIsDecorated(false);
     list_->setAlternatingRowColors(true);
-    list_->setHeaderLabels({"Component", "Provides", "Kind"});
+    list_->setHeaderLabels({"Name", "Version", "Module"});
     list_->header()->setStretchLastSection(false);
     list_->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
     note_->setWordWrap(true);
+    note_->setTextFormat(Qt::PlainText);
+    note_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    note_->setMinimumHeight(fontMetrics().lineSpacing() * 3); // so that nothing moves
     auto *install = new QPushButton("Install..."), *remove = new QPushButton("Remove"), *again = new QPushButton("Check again");
     settings_ = new QPushButton("Settings...");
     settings_->setObjectName("component_settings");
@@ -44,22 +69,44 @@ ComponentsPage::ComponentsPage(Controller* controller, QWidget* parent) : QWidge
     connect(install, &QPushButton::clicked, this, [this] {
         c_->installComponents(QFileDialog::getOpenFileNames(this, "Install components", {}, "Components (*.fb2k-component *.zip *.dll);;All files (*)"));
     });
-    connect(remove, &QPushButton::clicked, this, [this] {
-        const auto* i = list_->currentItem();
-        if (i && QMessageBox::question(this, "Remove component", "Remove " + i->text(0) + "?") == QMessageBox::Yes) c_->removeComponent(i->text(0));
+    const auto removeIt = [this](const QTreeWidgetItem* i) {
+        if (!i) return;
+        const QString module = i->data(0, kModule).toString();
+        QStringList names; // all of them go with it
+        for (int k = 0; k < list_->topLevelItemCount(); ++k) if (list_->topLevelItem(k)->data(0, kModule) == module) names.append(list_->topLevelItem(k)->text(0));
+        if (QMessageBox::question(this, "Remove component", "Remove " + module + (names == QStringList(module) ? "" : " (" + names.join(", ") + ")") + "?") == QMessageBox::Yes) c_->removeComponent(module);
+    };
+    connect(remove, &QPushButton::clicked, this, [this, removeIt] { removeIt(list_->currentItem()); });
+    list_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(list_, &QWidget::customContextMenuRequested, this, [this, removeIt](const QPoint& at) {
+        const auto* i = list_->itemAt(at);
+        if (!i) return;
+        const QString name = i->text(0), about = i->data(0, kAbout).toString();
+        QMenu m;
+        m.addAction("About", this, [=, this] { showAbout(this, "About " + name, about); });
+        QAction* gone = m.addAction("Remove");
+        gone->setEnabled(!i->isDisabled());
+        if (m.exec(list_->viewport()->mapToGlobal(at)) == gone && list_->itemAt(at) == i) removeIt(i);
     });
     connect(again, &QPushButton::clicked, c_, [this] { c_->examineComponents(); });
-    connect(settings_, &QPushButton::clicked, this, [this] { if (const auto* i = list_->currentItem()) c_->openComponentSettings(i->text(0)); });
-    connect(list_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* i) { if (i->data(0, Qt::UserRole).toBool()) c_->openComponentSettings(i->text(0)); });
-    connect(list_, &QTreeWidget::currentItemChanged, remove, [this, remove](QTreeWidgetItem* i) { remove->setEnabled(i); settings_->setEnabled(i && i->data(0, Qt::UserRole).toBool()); });
+    connect(settings_, &QPushButton::clicked, this, [this] { if (const auto* i = list_->currentItem()) c_->openComponentSettings(i->data(0, kModule).toString()); });
+    connect(list_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* i) { if (i->data(0, Qt::UserRole).toBool()) c_->openComponentSettings(i->data(0, kModule).toString()); });
+    connect(list_, &QTreeWidget::currentItemChanged, remove, [this, remove](QTreeWidgetItem* i) { remove->setEnabled(i); settings_->setEnabled(i && i->data(0, Qt::UserRole).toBool()); explain(); });
     remove->setEnabled(false);
     settings_->setEnabled(false);
     connect(c_, &Controller::componentsChanged, this, &ComponentsPage::reload);
     reload();
 }
 
+void ComponentsPage::explain() {
+    const auto* i = list_->currentItem();
+    note_->setText(c_->examining() ? "Starting Wine to look at the components. The first time takes a minute."
+                   : i ? i->data(0, kDetails).toString()
+                       : "Windows components run under Wine, in processes of their own. If one crashes, the player goes on.");
+}
 void ComponentsPage::reload() {
-    const QString current = list_->currentItem() ? list_->currentItem()->text(0) : "";
+    const auto* before = list_->currentItem();
+    const QString current = before ? before->text(0) : "", module = before ? before->data(0, kModule).toString() : "";
     list_->clear();
     for (auto& o : c_->offers()) {
         QStringList what;
@@ -69,15 +116,30 @@ void ComponentsPage::reload() {
         if (o.listens) what.append("Is told what is played");
         if (!o.problem.empty()) what = {"Cannot be used: " + qt(o.problem).simplified()};
         else if (what.isEmpty()) what = {"Nothing that is supported (DSPs, decoders and library viewers are)"};
-        auto* i = new QTreeWidgetItem(list_, {qt(o.component.name), what.join(", "), o.component.wide ? "64-bit" : "32-bit"});
-        i->setData(0, Qt::UserRole, !o.settings.empty());
         QStringList files;
         for (auto& e : o.extensions) files.append(qt(e));
-        i->setToolTip(1, files.isEmpty() ? what.join("\n") : what.join("\n") + "\nFiles: " + files.join(", "));
+        const QString kind = o.component.wide ? "64-bit" : "32-bit", name = qt(o.component.name);
+        auto versions = o.versions;
+        if (versions.empty()) versions.push_back({}); // it does not say, or could not be asked
+        for (auto& v : versions) {
+            auto* i = new QTreeWidgetItem(list_, {(v.name.empty() ? name : qt(v.name).simplified()) + (o.problem.empty() ? "" : " (cannot be used)"), qt(v.version).simplified(), name});
+            i->setData(0, Qt::UserRole, !o.settings.empty());
+            i->setData(0, kModule, name);
+            i->setData(0, kAbout, i->text(0) + (v.version.empty() ? "" : " " + i->text(1)) + "\n" + name + ", " + kind + "\n\n" + (v.about.empty() ? "The component says nothing about itself." : qt(v.about)));
+            i->setData(0, kDetails, name + ", " + kind + ". " + what.join(", "));
+            for (int k = 0; k < 3; ++k) i->setToolTip(k, (kind + "\n" + what.join("\n") + (files.isEmpty() ? "" : "\nFiles: " + files.join(", "))).toHtmlEscaped().replace("\n", "<br>"));
+        }
     }
-    for (auto* i : list_->findItems(current, Qt::MatchExactly)) list_->setCurrentItem(i);
-    note_->setText(c_->examining() ? "Starting Wine to look at the components. The first time takes a minute."
-                                   : "Windows components run under Wine, in processes of their own. If one crashes, the player goes on.");
+    for (auto& d : components::builtIn().dsps) { // grey, as they cannot be removed
+        auto* i = new QTreeWidgetItem(list_, {shown(components::builtIn().component, d.name), APP_VERSION, APP_NAME});
+        i->setDisabled(true);
+        i->setData(0, kAbout, qt(d.name) + " " APP_VERSION "\nPart of " APP_NAME ", which is under the MIT license.\n\n"
+                              + (d.guid == components::resampler().guid ? "Converts sample rates with libsoxr, the SoX Resampler library, by Rob Sykes. License: LGPL 2.1 or later.\nhttps://sourceforge.net/projects/soxr/"
+                                                                       : "An 18-band graphic equalizer without delay. It uses no other library."));
+        for (int k = 0; k < 3; ++k) i->setToolTip(k, "Part of " APP_NAME ", without Wine. The page DSP Manager adds it");
+    }
+    for (auto* i : list_->findItems(current, Qt::MatchExactly)) if (i->data(0, kModule) == module) list_->setCurrentItem(i);
+    explain();
 }
 
 // Library viewers
@@ -250,7 +312,7 @@ void DspPage::reload() {
     for (size_t n = 0; n < c_->dsps().size(); ++n) {
         const auto& d = c_->dsps()[n];
         const bool usable = !d.component.path.empty();
-        auto* i = new QTreeWidgetItem(active_, {qt(d.name) + (usable ? "" : " (not installed)"), usable && d.hasConfig ? "…" : "", "✕"});
+        auto* i = new QTreeWidgetItem(active_, {shown(d.component, d.name) + (usable ? "" : " (not installed)"), usable && d.hasConfig ? "…" : "", "✕"});
         i->setData(0, Qt::UserRole, uint(n));
         i->setFlags(i->flags() & ~Qt::ItemIsDropEnabled); // between rows only
         i->setToolTip(1, "Configure");
@@ -260,7 +322,7 @@ void DspPage::reload() {
     const auto offers = c_->dspOffers();
     for (size_t component = 0; component < offers.size(); ++component)
         for (size_t n = 0; n < offers[component].dsps.size(); ++n) {
-            auto* i = new QTreeWidgetItem(available_, {qt(offers[component].dsps[n].name), "+"});
+            auto* i = new QTreeWidgetItem(available_, {shown(offers[component].component, offers[component].dsps[n].name), "+"});
             i->setData(0, Qt::UserRole, uint(component));
             i->setData(0, Qt::UserRole + 1, uint(n));
             i->setToolTip(0, qt(offers[component].component.name));
