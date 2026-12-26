@@ -173,8 +173,10 @@ void WaveformSeekbar::scan(const audio::Track& track, unsigned mine, const std::
     if (auto known = store.find(track)) return show(mine, std::move(*known), true);
     rest(std::chrono::milliseconds(300)); // playing comes first, and one may be skipping through tracks
     if (unwanted()) return;
+    audio::Track wanted = track;
+    wanted.cancelled = unwanted; // it may be on a share that has to be mounted first
+    const auto source = open(wanted);
     const std::string version = WaveformStore::version(track);
-    const auto source = open(track);
     const double length = source->info().length;
     WaveformBuilder made(length);
     double seconds = 0;
