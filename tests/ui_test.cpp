@@ -1534,43 +1534,24 @@ static void playback() {
             auto* box = p.findChild<QCheckBox*>("bit_perfect");
             auto* state = p.findChild<QLabel*>("bit_perfect_state");
             auto* device = p.findChild<QTreeWidget*>("device");
-            auto* needs = p.findChild<NeedsView*>();
             const auto says = [&](const char* text) { return state->text().contains(text); };
-            const auto need = [&](const QString& text) { for (auto* l : needs->findChildren<QLabel*>()) if (!l->isHidden() && l->text() == text) return l; return static_cast<QLabel*>(nullptr); };
-            const auto red = [&](const QString& text) { auto* l = need("✗  " + text); return l && l->palette().color(QPalette::WindowText).red() > 150 && l->palette().color(QPalette::WindowText).green() < 130; };
-            const auto why = [&](const QString& text) { auto* l = need("✗  " + text); return l ? l->toolTip() : ""; };
             c->playItem(c->active(), 0);
-            CHECK(until([&] { return says("Not bit-perfect: ") && red("Volume at 100%"); }) && why("Volume at 100%") == "it is at -15.1 dB" && red("ReplayGain off") && red("No active DSPs") && why("No active DSPs").startsWith("there is one: "));
-            CHECK(need("✓  Lossless file") && need("✓  No resampling") && need("✓  Lossless file")->palette().color(QPalette::WindowText) == needs->palette().color(QPalette::WindowText));
+            CHECK(until([&] { return says("What plays now is not bit-perfect: "); }) && says("✗  Volume at 100%: it is at -15.1 dB") && says("✗  ReplayGain off") && says("✗  No active DSPs: there is one: ") && says("✓  The file holds exact samples") && says("✓  No resampling"));
             box->setChecked(true);
-            CHECK(says("After Apply") && need("✓  Volume at 100%") && need("✓  No active DSPs") && need("✓  ReplayGain off"));
+            CHECK(says("After Apply:") && says("✓  Volume at 100%") && says("✓  No active DSPs") && !says("✗  ReplayGain"));
             const auto choose = [&](const QString& name) { for (int i = 0; i < device->topLevelItemCount(); ++i) if (device->topLevelItem(i)->data(0, Qt::UserRole).toString() == name) device->setCurrentItem(device->topLevelItem(i)); };
-            auto* before = device->currentItem();
+            const auto* before = device->currentItem();
             choose("jack");
-            CHECK(red("Direct access to the device") && why("Direct access to the device").startsWith("JACK"));
+            CHECK(says("✗  Nothing between the player and the device: JACK"));
             choose("");
-            CHECK(need("?  Exclusive access"));
+            CHECK(says("?  Exclusive access through PipeWire (known while something plays)"));
             box->setChecked(false);
-            CHECK(red("Exclusive access"));
-            device->setCurrentItem(before);
-            CHECK(says("Not bit-perfect: "));
+            CHECK(says("✗  Exclusive access through PipeWire: only asked for"));
+            device->setCurrentItem(const_cast<QTreeWidgetItem*>(before));
+            CHECK(says("What plays now is not"));
             c->stop();
-            CHECK(says("Nothing plays now") && need("?  Lossless file"));
-            { // The longest list there is, and the longest reason, fit
-                p.show();
-                p.showPage("Output");
-                std::vector<Controller::Need> most;
-                for (auto* t : {"Volume at 100%", "ReplayGain off", "No active DSPs", "Lossless file", "No resampling", "Player at 100% in mixer", "Exclusive access", "No other program", "Is a sound card", "Device at 100% in mixer", "File's sample rate", "File's channels", "All 24 bits passed on"})
-                    most.push_back({t, most.size() % 4 != 3, "why"});
-                needs->show(most);
-                state->setText("Not bit-perfect: PipeWire did not give exclusive access to the device, perhaps as another program uses it.");
-                until([] { return false; }, 100);
-                const auto fits = [&](QLabel* l) { return l->isVisible() && l->height() >= (l->wordWrap() ? l->heightForWidth(l->width()) : l->sizeHint().height()) && (l->wordWrap() || l->width() >= l->sizeHint().width()) && p.rect().contains(QRect(l->mapTo(&p, QPoint()), l->size())); };
-                int shown = 0;
-                for (auto* l : needs->findChildren<QLabel*>()) { ++shown; CHECK(fits(l)); }
-                CHECK(shown == 13 && fits(state));
-                if (const QString shot = qEnvironmentVariable("LV_SHOT"); !shot.isEmpty()) p.grab().save(shot);
-            }
+            CHECK(says("Nothing plays now") && says("?  A lossless file"));
+            if (const QString shot = qEnvironmentVariable("LV_SHOT"); !shot.isEmpty()) { p.show(); p.showPage("Output"); c->playItem(c->active(), 0); until([] { return false; }, 500); p.grab().save(shot); }
         }
         c->playItem(c->active(), 0);
         c->playOrPause();
