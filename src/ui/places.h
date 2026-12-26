@@ -3,6 +3,8 @@
 #include <QByteArray>
 #include <QUrl>
 
+#include <functional>
+
 namespace lv::ui {
 
 // Before QApplication. The desktop's own file dialog, which knows network places, if it can be used.
@@ -14,5 +16,16 @@ QString localPath(const QUrl& url);
 
 // The first two alone. gvfs: folder of its mounts. mounts: as in /proc/self/mounts.
 QString mountedPath(const QUrl& url, const QString& gvfs, const QByteArray& mounts);
+
+// The path to remember for a file or folder. KDE puts shares into a folder with another name each time, so
+// that such a path is led through a link of ours, which lasts. Others stay as they are.
+QString lasting(const QString& path);
+
+// Mounts the share that a path is on, if it is one of KDE (through such a link) or GNOME and is not mounted.
+// Quick for all other paths. Waits for the desktop otherwise, until cancelled says so. False if it is not there.
+bool bringBack(const QString& path, const std::function<bool()>& cancelled = {});
+
+// Why a path cannot last or be used, as in a Flatpak, which does not see the shares of KDE. Empty if it can.
+QString whyNotLasting(const QString& path);
 
 } // namespace lv::ui

@@ -211,6 +211,9 @@ bypasses the desktop volume.
 
 ## Network shares
 
+- [ ] A track added from a share that was opened in the file manager (`smb://`, not `/etc/fstab`) plays after a reboot, without
+      opening the share again. Not in the Flatpak on KDE, which says so when adding. Tried with a guest share on KDE's and
+      GNOME's services, not with a password, nor after a real reboot (`LV_SHARE=smb://... ui-test shares`)
 - [x] Files from the NAS can be added and play (2026-12-24)
 - [ ] They are listed at once now, and tags follow within seconds; also for a folder with many albums
 - [ ] With a decoder component installed, the file dialog shows its files without "All files"

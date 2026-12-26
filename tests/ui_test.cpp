@@ -3851,6 +3851,7 @@ static void files() {
 }
 
 static void places() {
+    qputenv("XDG_DATA_HOME", QByteArray::fromStdString(path("data")));
     CHECK(QDir(g_dir->path()).mkpath("gvfs/smb-share:server=nas,share=my%20music,user=me/Al bum") && QDir(g_dir->path()).mkpath("gvfs/sftp:host=box,user=me"));
     const QString gvfs = qt(path("gvfs"));
     const QByteArray mounts = "/dev/sda1 / ext4 rw 0 0\n//Server/Data /mnt/my\\040data cifs rw 0 0\n//server/deep/in/side /mnt/deep smb3 rw 0 0\n";
@@ -3876,6 +3877,39 @@ static void places() {
     CHECK(until([&] { return count(*c) == 1 && !c->messages().isEmpty(); }));
     CHECK(c->lists().find(c->active())->items[0].track->path == path("run/gvfs/smb-share:server=nas,share=music/net 1.wav"));
     CHECK(c->messages()[0].contains("smb://nas/other/x.wav"));
+
+    // KDE's folder has another name each time. What is remembered leads there anyway
+    const auto mount = [&](const char* name) { const QString at = qt(path("run/")) + name + "/smb/me@nas:445/my music"; CHECK(QDir().mkpath(at + "/Al bum")); CHECK(QFile::copy(wav("net.wav", 1), at + "/Al bum/1#.wav")); return at; };
+    const QString first = mount("kio-fuse-aaaaaa"), kept = lasting(first + "/Al bum/1#.wav");
+    CHECK(kept.endsWith("/shares/smb me@nas%3A445 my%20music/Al bum/1#.wav") && QFileInfo::exists(kept) && lasting(kept) == kept);
+    CHECK(lasting(first) + "/Al bum/1#.wav" == kept && bringBack(kept));
+    CHECK(lasting("/music/a.flac") == "/music/a.flac" && bringBack("/music/a.flac")); // whether that is there is not its matter
+    const QString servers = qt(path("run/kio-fuse-aaaaaa/smb/me@nas:445"));
+    CHECK(lasting(servers) == servers);
+    CHECK(QDir(qt(path("run/kio-fuse-aaaaaa"))).removeRecursively());
+    CHECK(!bringBack(kept) && !QFileInfo::exists(kept)); // nobody to ask
+    const QString second = mount("kio-fuse-bbbbbb");
+    CHECK(lasting(second + "/Al bum/1#.wav") == kept && QFileInfo::exists(kept) && bringBack(kept));
+}
+
+// By hand, on a desktop that has the share SHARE, such as smb://nas/music/song.wav, through kio-fuse or gvfs.
+// First it is remembered; with LV_KEPT=path, it is brought back, after the desktop let go of it.
+static void shares() {
+    if (const QString kept = qEnvironmentVariable("LV_KEPT"); !kept.isEmpty()) {
+        CHECK(!QFileInfo::exists(kept));
+        auto c = open();
+        c->addFiles({kept}, c->active(), 0);
+        const bool there = until([&] { return count(*c) == 1 || !c->messages().isEmpty(); });
+        if (!c->messages().isEmpty()) std::printf("%s\n", qUtf8Printable(c->messages()[0]));
+        CHECK(there && count(*c) == 1);
+        c->playItem(c->active(), 0);
+        CHECK(until([&] { return c->state() == State::Playing && c->status().position > 0.1; }, 30000));
+        CHECK(QFileInfo::exists(kept));
+        return;
+    }
+    const QString at = localPath(QUrl(qEnvironmentVariable("LV_SHARE")));
+    CHECK(QFileInfo::exists(at));
+    std::printf("%s\n", qUtf8Printable(at));
 }
 
 // Quitting while files are being moved: what was moved is known afterwards.
@@ -4529,7 +4563,7 @@ int main(int argc, char** argv) {
     // The same on every desktop: its plugins would bring its looks, and connect to its bus before a test has one of its own
     if (!QByteArray(argv[1]).contains("picture")) {
         for (auto* name : {"XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "KDE_FULL_SESSION", "KDE_SESSION_VERSION", "GNOME_DESKTOP_SESSION_ID", "QT_QPA_PLATFORMTHEME", "QT_STYLE_OVERRIDE"}) qunsetenv(name);
-        if (QByteArray(argv[1]) != "tray_watcher" && QByteArray(argv[1]) != "card_switch" && QByteArray(argv[1]) != "on_top_client") qputenv("DBUS_SESSION_BUS_ADDRESS", "disabled:");
+        if (QByteArray(argv[1]) != "tray_watcher" && QByteArray(argv[1]) != "card_switch" && QByteArray(argv[1]) != "shares" && QByteArray(argv[1]) != "on_top_client") qputenv("DBUS_SESSION_BUS_ADDRESS", "disabled:");
     }
     QApplication app(argc, argv);
     QTemporaryDir dir;
@@ -4617,6 +4651,7 @@ int main(int argc, char** argv) {
     else if (t == "device_options") deviceOptions();
     else if (t == "card_switch") cardSwitch();
     else if (t == "waveform") waveform();
+    else if (t == "shares") shares();
     else if (t == "context_menu") contextMenu();
     else if (t == "gain") gain();
     else if (t == "shortcuts") shortcuts();

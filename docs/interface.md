@@ -34,9 +34,11 @@ Settings are in `~/.config/luvar1000/luvar1000.ini`; the library and playlists a
 File dialogs are the desktop's own (through xdg-desktop-portal), so they list the same places as its
 file manager. `QT_QPA_PLATFORMTHEME`, if set, decides instead. Files dropped from a file manager as
 `smb://` or `sftp://` are played from where they are mounted: by the system (`mount.cifs`), by GNOME
-(needs `gvfs-fuse`) or by KDE (needs `kio-fuse`). GNOME's mounts last until logging out, and the
-player does not make them: tracks from there fail until the share is opened again. For a music
-library, mount the share permanently (`/etc/fstab`). Changes made on a share by other computers are
+(needs `gvfs-fuse`) or by KDE (needs `kio-fuse`). These mounts last until logging out. The player
+has the desktop mount the share again when a track, or a folder of the library, is needed from there. Passwords have to be
+saved in the desktop's wallet or keyring. As KDE uses a folder with another name each time, tracks there have a path through a
+link in `~/.local/share/luvar1000/shares`. For a music library, mounting the share permanently (`/etc/fstab`) is still
+faster and safer; in the Flatpak on KDE it is the only way. Changes made on a share by other computers are
 found at the next start or by *Library > Rescan folders*, not at once.
 
 ## Internet radio

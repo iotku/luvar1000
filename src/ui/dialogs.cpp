@@ -10,6 +10,7 @@
 #include "shortcuts.h"
 #include "steady.h"
 #include "tray.h"
+#include "places.h"
 
 #include <QThreadPool>
 #include <QPointer>
@@ -812,7 +813,8 @@ QWidget* PreferencesDialog::libraryPage() {
     hint->setWordWrap(true);
     layout->addWidget(hint);
     connect(add, &QPushButton::clicked, page, [this, list] {
-        const QString f = QFileDialog::getExistingDirectory(this, "Add music folder");
+        const QString f = lasting(QFileDialog::getExistingDirectory(this, "Add music folder"));
+        if (const QString why = whyNotLasting(f); !why.isEmpty()) { QMessageBox::warning(this, "Media Library", why); return; }
         if (!f.isEmpty() && list->findItems(f, Qt::MatchExactly).isEmpty()) list->addItem(f);
     });
     connect(network, &QPushButton::clicked, page, [this, list] {

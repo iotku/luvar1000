@@ -1,13 +1,19 @@
 #include "places.h"
+#include "library/library.h"
 
 #include <dbus/dbus.h>
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 
 #include <map>
 #include <memory>
+#include <mutex>
+#include <utility>
 
+#include <sys/xattr.h>
 #include <unistd.h>
 
 namespace lv::ui {
@@ -16,17 +22,138 @@ namespace {
 struct Unref { void operator()(DBusMessage* m) const { dbus_message_unref(m); } };
 using Message = std::unique_ptr<DBusMessage, Unref>;
 
+using Cancelled = std::function<bool()>;
+
 // Null if there is no session bus, nobody to ask, or an error.
-Message ask(DBusMessage* question, int timeout) {
+// finish: adds what needs our name on the bus.
+Message ask(DBusMessage* question, int timeout, const Cancelled& cancelled = {}, const std::function<void(DBusConnection*, const char* self)>& finish = {}) {
     Message m(question);
     dbus_threads_init_default();
     DBusConnection* bus = dbus_bus_get_private(DBUS_BUS_SESSION, nullptr);
     if (!bus) return nullptr;
     dbus_connection_set_exit_on_disconnect(bus, FALSE);
-    Message reply(dbus_connection_send_with_reply_and_block(bus, m.get(), timeout, nullptr));
+    if (finish) finish(bus, dbus_bus_get_unique_name(bus));
+    Message reply;
+    DBusPendingCall* call = nullptr;
+    if (dbus_connection_send_with_reply(bus, m.get(), &call, timeout) && call) {
+        const qint64 until = QDateTime::currentMSecsSinceEpoch() + timeout; // nothing else watches it here
+        while (!dbus_pending_call_get_completed(call) && QDateTime::currentMSecsSinceEpoch() < until && !(cancelled && cancelled()) && dbus_connection_read_write_dispatch(bus, 100)) {}
+        if (dbus_pending_call_get_completed(call)) reply.reset(dbus_pending_call_steal_reply(call));
+        else dbus_pending_call_cancel(call);
+        dbus_pending_call_unref(call);
+        if (reply && dbus_message_get_type(reply.get()) == DBUS_MESSAGE_TYPE_ERROR) reply.reset();
+    }
     dbus_connection_close(bus);
     dbus_connection_unref(bus);
     return reply;
+}
+
+QString runtimeFolder() { return qEnvironmentVariable("XDG_RUNTIME_DIR", "/run/user/" + QString::number(getuid())); }
+
+// Where KDE mounts an address, which it does if needed. Empty if it cannot.
+QString mountedByKde(const QUrl& url, const Cancelled& cancelled = {}) {
+    const QByteArray text = url.toEncoded();
+    const char *address = text.constData(), *path = nullptr;
+    DBusMessage* m = dbus_message_new_method_call("org.kde.KIOFuse", "/org/kde/KIOFuse", "org.kde.KIOFuse.VFS", "mountUrl");
+    dbus_message_append_args(m, DBUS_TYPE_STRING, &address, DBUS_TYPE_INVALID);
+    const Message reply = ask(m, 30000, cancelled);
+    return reply && dbus_message_get_args(reply.get(), nullptr, DBUS_TYPE_STRING, &path, DBUS_TYPE_INVALID) ? QString::fromUtf8(path) : QString();
+}
+
+// A share of KDE: what is mounted, and where in it. In its folder are the scheme, the host and the path.
+struct Share { QStringList parts; QString at, rest; }; // parts: scheme, [user@]host[:port] and, for smb, the share
+bool shareOf(const QString& path, Share& out) {
+    const QString before = runtimeFolder() + "/kio-fuse-";
+    if (!path.startsWith(before)) return false;
+    const QStringList all = QDir::cleanPath(path).mid(before.size()).split('/');
+    const qsizetype count = all.value(1) == "smb" ? 3 : 2;
+    if (all.size() <= count) return false; // all shares of a server
+    out.parts = all.mid(1, count);
+    out.at = before + all.mid(0, count + 1).join('/');
+    out.rest = all.size() > count + 1 ? "/" + all.mid(count + 1).join('/') : QString();
+    return true;
+}
+QUrl addressOf(const QStringList& parts, const QString& rest) {
+    QUrl url;
+    url.setScheme(parts.value(0));
+    url.setAuthority(parts.value(1));
+    url.setPath((parts.size() > 2 ? "/" + parts[2] : QString()) + (parts.size() < 3 && rest.isEmpty() ? "/" : rest), QUrl::DecodedMode);
+    return url;
+}
+
+// The links: named like "smb me@nas music", which tells what they stand for
+QString linkFolder() {
+    static const QString at = QFileInfo(QString::fromStdString(library::Library::defaultPath())).path() + "/shares/";
+    return at;
+}
+bool pointTo(const QString& link, const QString& target) {
+    QDir().mkpath(QFileInfo(link).path());
+    const QString fresh = link + ".new";
+    QFile::remove(fresh);
+    return QFile::link(target, fresh) && !::rename(QFile::encodeName(fresh).constData(), QFile::encodeName(link).constData()); // at once
+}
+
+// GNOME asks who we are, where the keyring does not have it: a guest, once, if that will do, and nobody otherwise
+DBusHandlerResult answerAsGuest(DBusConnection* bus, DBusMessage* question, void* guest) {
+    if (!dbus_message_is_method_call(question, "org.gtk.vfs.MountOperation", "AskPassword")) return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+    constexpr dbus_uint32_t kGuestsAllowed = 16;
+    const char *text = "", *user = "", *domain = "", *none = "";
+    dbus_uint32_t allowed = 0, saved = 0; // the password is not to be
+    dbus_message_get_args(question, nullptr, DBUS_TYPE_STRING, &text, DBUS_TYPE_STRING, &user, DBUS_TYPE_STRING, &domain, DBUS_TYPE_UINT32, &allowed, DBUS_TYPE_INVALID);
+    const dbus_bool_t handled = TRUE, anonymous = std::exchange(*static_cast<bool*>(guest), false) && (allowed & kGuestsAllowed), aborted = !anonymous;
+    const Message answer(dbus_message_new_method_return(question));
+    dbus_message_append_args(answer.get(), DBUS_TYPE_BOOLEAN, &handled, DBUS_TYPE_BOOLEAN, &aborted, DBUS_TYPE_STRING, &none, DBUS_TYPE_STRING, &user, DBUS_TYPE_STRING, &domain, DBUS_TYPE_BOOLEAN, &anonymous, DBUS_TYPE_UINT32, &saved, DBUS_TYPE_INVALID);
+    dbus_connection_send(bus, answer.get(), nullptr);
+    return DBUS_HANDLER_RESULT_HANDLED;
+}
+
+// Passwords come from the keyring; nobody is asked. name: of the folder, as in mountedPath()
+bool mountByGnome(const QString& name, const Cancelled& cancelled) {
+    const QByteArray kind = name.section(':', 0, 0).toUtf8();
+    if (kind.isEmpty()) return false;
+    DBusMessage* m = dbus_message_new_method_call("org.gtk.vfs.Daemon", "/org/gtk/vfs/mounttracker", "org.gtk.vfs.MountTracker", "MountLocation");
+    DBusMessageIter all, spec, items, source;
+    dbus_message_iter_init_append(m, &all);
+    const auto bytes = [](DBusMessageIter* to, const QByteArray& text) { // with the 0 at the end
+        DBusMessageIter array;
+        const char* data = text.constData();
+        dbus_message_iter_open_container(to, DBUS_TYPE_ARRAY, "y", &array);
+        dbus_message_iter_append_fixed_array(&array, DBUS_TYPE_BYTE, &data, int(text.size()) + 1);
+        dbus_message_iter_close_container(to, &array);
+    };
+    const auto item = [&](const QByteArray& key, const QByteArray& value) {
+        DBusMessageIter pair, variant;
+        const char* k = key.constData();
+        dbus_message_iter_open_container(&items, DBUS_TYPE_DICT_ENTRY, nullptr, &pair);
+        dbus_message_iter_append_basic(&pair, DBUS_TYPE_STRING, &k);
+        dbus_message_iter_open_container(&pair, DBUS_TYPE_VARIANT, "ay", &variant);
+        bytes(&variant, value);
+        dbus_message_iter_close_container(&pair, &variant);
+        dbus_message_iter_close_container(&items, &pair);
+    };
+    QByteArray prefix = "/";
+    dbus_message_iter_open_container(&all, DBUS_TYPE_STRUCT, nullptr, &spec);
+    std::map<QByteArray, QByteArray> is; // the folder's name has just what the mount is known by
+    for (auto& part : name.section(':', 1).split(',')) {
+        const QByteArray key = part.section('=', 0, 0).toUtf8(), value = QUrl::fromPercentEncoding(part.section('=', 1).toUtf8()).toUtf8();
+        if (key == "prefix") prefix = value;
+        else if (!key.isEmpty()) is[key] = value;
+    }
+    is["type"] = kind;
+    bytes(&spec, prefix);
+    dbus_message_iter_open_container(&spec, DBUS_TYPE_ARRAY, "{sv}", &items);
+    for (auto& [key, value] : is) item(key, value);
+    dbus_message_iter_close_container(&spec, &items);
+    dbus_message_iter_close_container(&all, &spec);
+    bool guest = !is.count("user"); // for what follows
+    return ask(m, 30000, cancelled, [&](DBusConnection* bus, const char* self) {
+        const char* here = "/guest";
+        dbus_message_iter_open_container(&all, DBUS_TYPE_STRUCT, nullptr, &source);
+        dbus_message_iter_append_basic(&source, DBUS_TYPE_STRING, &self);
+        dbus_message_iter_append_basic(&source, DBUS_TYPE_OBJECT_PATH, &here);
+        dbus_message_iter_close_container(&all, &source);
+        dbus_connection_add_filter(bus, answerAsGuest, &guest, nullptr);
+    }) != nullptr;
 }
 
 // "a\040b" as in /proc/self/mounts
@@ -91,17 +218,63 @@ QString localPath(const QUrl& url) {
     if (url.isLocalFile()) return url.toLocalFile();
     QFile f("/proc/self/mounts");
     const QByteArray mounts = f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
-    const QString run = qEnvironmentVariable("XDG_RUNTIME_DIR", "/run/user/" + QString::number(getuid()));
-    if (const QString p = mountedPath(url, run + "/gvfs", mounts); !p.isEmpty()) return p;
+    if (const QString p = mountedPath(url, runtimeFolder() + "/gvfs", mounts); !p.isEmpty()) return p;
+    return lasting(mountedByKde(url));
+}
 
-    const QByteArray text = url.toEncoded();
-    const char* address = text.constData();
-    DBusMessage* m = dbus_message_new_method_call("org.kde.KIOFuse", "/org/kde/KIOFuse", "org.kde.KIOFuse.VFS", "mountUrl");
-    dbus_message_append_args(m, DBUS_TYPE_STRING, &address, DBUS_TYPE_INVALID);
-    const char* path = nullptr;
-    const Message reply = ask(m, 30000);
-    if (reply && dbus_message_get_args(reply.get(), nullptr, DBUS_TYPE_STRING, &path, DBUS_TYPE_INVALID)) return QString::fromUtf8(path);
-    return {};
+QString lasting(const QString& path) {
+    Share share;
+    if (!shareOf(path, share) || !QFileInfo(path).exists()) return path; // not seen from a Flatpak
+    QStringList names;
+    for (auto& p : share.parts) names.append(QString::fromLatin1(QUrl::toPercentEncoding(p, "@")));
+    const QString link = linkFolder() + names.join(' ');
+    if (QFile::symLinkTarget(link) != share.at && !pointTo(link, share.at)) return path;
+    return link + share.rest;
+}
+
+bool bringBack(const QString& path, const Cancelled& cancelled) {
+    const QString gvfs = runtimeFolder() + "/gvfs/";
+    const bool ours = path.startsWith(linkFolder());
+    if (!ours && !path.startsWith(gvfs)) return true;
+    const QString root = ours ? linkFolder() : gvfs, name = path.mid(root.size()).section('/', 0, 0), rest = path.mid(root.size() + name.size());
+    if (name.isEmpty()) return false;
+    if (QFileInfo(root + name).exists()) return true;
+
+    static std::mutex one; // several files of a share are often wanted together
+    static std::map<QString, qint64> failed;
+    std::unique_lock lock(one, std::defer_lock);
+    while (!lock.try_lock()) { if (cancelled && cancelled()) return false; usleep(20000); }
+    if (QFileInfo(root + name).exists()) return true;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (const auto f = failed.find(root + name); f != failed.end() && now - f->second < 15000) return false; // not for each file
+    bool good = false;
+    if (!ours) {
+        if (mountByGnome(name, cancelled)) // its folder follows a moment later
+            for (int i = 0; i < 30 && !(good = QFileInfo(root + name).exists()) && !(cancelled && cancelled()); ++i) usleep(100000);
+    } else {
+        QStringList parts;
+        for (auto& p : name.split(' ')) parts.append(QUrl::fromPercentEncoding(p.toLatin1()));
+        Share share;
+        // The whole of it, or this file if the server does not show what is above
+        for (auto& r : {QString(), rest}) {
+            if (good || (cancelled && cancelled())) break;
+            good = shareOf(mountedByKde(addressOf(parts, r), cancelled), share) && QFileInfo(share.at + r).exists() && pointTo(root + name, share.at);
+        }
+    }
+    if (good) failed.erase(root + name);
+    else if (!(cancelled && cancelled())) failed[root + name] = QDateTime::currentMSecsSinceEpoch();
+    return good;
+}
+
+QString whyNotLasting(const QString& path) {
+    QString real = path;
+    if (path.startsWith(runtimeFolder() + "/doc/")) { // handed into the Flatpak by the desktop
+        char at[4096];
+        const ssize_t n = getxattr(QFile::encodeName(path).constData(), "user.document-portal.host-path", at, sizeof at);
+        if (n > 0) real = QFile::decodeName(QByteArray(at, at[n - 1] ? n : n - 1));
+    }
+    if (!real.startsWith(runtimeFolder() + "/kio-fuse-") || !QFileInfo::exists("/.flatpak-info")) return {};
+    return QString("KDE's network shares ") + (real == path ? "cannot be used" : "work only until you log out") + " in the Flatpak: " + path + ". Mount the share permanently (/etc/fstab) and add it from there.";
 }
 
 } // namespace lv::ui

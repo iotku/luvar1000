@@ -315,12 +315,14 @@ void Controller::find(const QStringList& paths, std::function<void(const std::ve
                 continue;
             }
             const QUrl address = f.find("://") != f.npos ? QUrl(qt(f)) : QUrl();
-            std::string path = address.isValid() ? std8(localPath(address)) : f;
+            std::string path = address.isValid() ? std8(localPath(address)) : std8(lasting(qt(f)));
             if (path.empty() && decoders()->plays(f)) path = f; // only a component knows what it is
             const std::string extension = core::lower(fs::path(path).extension().string());
             try {
                 if (path.empty()) throw std::runtime_error("Not reachable as a file: " + std8(address.toDisplayString()) + ". Network shares have to be mounted, which file managers do if gvfs-fuse (GNOME) or kio-fuse (KDE) is installed.");
                 if (audio::isAddress(path)) { addFile(path, nullptr); continue; }
+                if (const QString why = whyNotLasting(qt(path)); !why.isEmpty()) problems.append(why);
+                bringBack(qt(path), [this] { return bool(quit_); });
                 const auto status = fs::status(path);
                 if (!fs::exists(status)) throw std::runtime_error("There is no file " + path);
                 if (fs::is_directory(status)) addFolder(path);
@@ -503,6 +505,7 @@ void Controller::scan(const Scope& scope) {
     rememberScan();
     const bool watch = std::exchange(watch_, false) && automatic();
     later([this, scope, watch, version = watchVersion_, offers = offers_] {
+        for (auto& f : scope.all ? library_.folders() : scope.folders) bringBack(qt(f), [this] { return bool(quit_); });
         if (watch) { // before the scan, so that nothing falls between
             std::vector<std::string> local; // the system does not tell of changes that others make on a network
             for (auto& f : library_.folders()) if (!library::isAddress(f) && !library::onNetwork(f)) local.push_back(f);
@@ -805,6 +808,7 @@ void Controller::removeComponent(const QString& name) {
 
 std::unique_ptr<audio::Source> Controller::open(const audio::Track& t, bool dsd, components::Decoders& components, const Own& own, const std::function<void(const std::string&)>& failed) {
     if (audio::isStream(t.path)) return audio::openNative(t);
+    bringBack(qt(t.path), t.cancelled);
     const std::string kind = std8(QFileInfo(qt(t.path)).suffix().toLower());
     const bool theirs = components.handles(t.path), address = audio::isAddress(t.path);
     const auto native = [&] { return own.ffmpeg.count(kind) ? audio::openFfmpeg(t) : audio::openNative(t); };
@@ -836,6 +840,7 @@ std::unique_ptr<audio::Source> Controller::openTrack(const audio::Track& t) {
 }
 std::vector<Track> Controller::readTracks(const std::string& path) const {
     if (audio::isStream(path)) return library::readAddress(path, [this] { return bool(quit_); });
+    bringBack(qt(path), [this] { return bool(quit_); });
     const auto d = decoders();
     return !audio::isAddress(path) && (library::isNativeAudioFile(path) || !d->handles(path)) ? library::readTracks(path) : d->read(path);
 }

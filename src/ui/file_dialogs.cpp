@@ -2,6 +2,7 @@
 #include "advanced.h"
 #include "convert/batch.h"
 #include "steady.h"
+#include "places.h"
 
 #include <QApplication>
 #include <QThreadPool>
@@ -48,7 +49,7 @@ QHBoxLayout* folderRow(QLineEdit* edit, QWidget* parent) {
     row->addWidget(edit, 1);
     row->addWidget(choose);
     QObject::connect(choose, &QPushButton::clicked, parent, [edit, parent] {
-        if (const QString f = QFileDialog::getExistingDirectory(parent, "Destination", edit->text()); !f.isEmpty()) edit->setText(f);
+        if (const QString f = lasting(QFileDialog::getExistingDirectory(parent, "Destination", edit->text())); !f.isEmpty()) edit->setText(f);
     });
     return row;
 }
