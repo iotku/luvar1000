@@ -95,6 +95,8 @@ struct Dsp {
 // What the player itself has, without Wine. It looks like a component that is always there.
 const Offer& builtIn();
 bool isBuiltIn(const Component& component);
+std::string aboutBuiltIn(const std::string& guid); // what one of its DSPs does
+const bridge::DspInfo& builtIn(const std::string& guid);
 const bridge::DspInfo& equalizer(); // among them; its preset is that of audio::EqualizerBands
 const bridge::DspInfo& resampler(); // and of audio::ResamplerSettings
 

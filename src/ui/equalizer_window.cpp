@@ -1,4 +1,5 @@
 #include "equalizer_window.h"
+#include "dsp_windows.h"
 #include "resampler_window.h"
 
 #include <QCheckBox>
@@ -217,7 +218,8 @@ void configureDsp(Controller* c, size_t index, QWidget* parent) {
     if (index < c->dsps().size() && isEqualizer(c->dsps()[index])) EqualizerWindow::open(c, parent, index);
     else if (index < c->dsps().size() && components::isBuiltIn(c->dsps()[index].component)) {
         c->setEqualizing(true);
-        ResamplerWindow(c, index, parent).exec();
+        if (DspWindow::covers(c->dsps()[index])) DspWindow(c, index, parent).exec();
+        else ResamplerWindow(c, index, parent).exec();
         c->setEqualizing(false);
     }
     else c->configureDsp(index);

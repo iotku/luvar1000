@@ -134,8 +134,7 @@ void ComponentsPage::reload() {
         auto* i = new QTreeWidgetItem(list_, {shown(components::builtIn().component, d.name), APP_VERSION, APP_NAME});
         i->setDisabled(true);
         i->setData(0, kAbout, qt(d.name) + " " APP_VERSION "\nPart of " APP_NAME ", which is under the MIT license.\n\n"
-                              + (d.guid == components::resampler().guid ? "Converts sample rates with libsoxr, the SoX Resampler library, by Rob Sykes. License: LGPL 2.1 or later.\nhttps://sourceforge.net/projects/soxr/"
-                                                                       : "An 18-band graphic equalizer without delay. It uses no other library."));
+                              + qt(components::aboutBuiltIn(d.guid)));
         for (int k = 0; k < 3; ++k) i->setToolTip(k, "Part of " APP_NAME ", without Wine. The page DSP Manager adds it");
     }
     for (auto* i : list_->findItems(current, Qt::MatchExactly)) if (i->data(0, kModule) == module) list_->setCurrentItem(i);

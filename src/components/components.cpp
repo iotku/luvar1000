@@ -1,4 +1,5 @@
 #include "components.h"
+#include "audio/standard_dsps.h"
 #include "archive.h"
 #include "core/text.h"
 #include "core/query.h"
@@ -202,26 +203,63 @@ void Host::listen() { worker_.listen(bridge::toWinePath(component_.path)); }
 
 // DSPs
 
-const Offer& builtIn() {
-    static const Offer offer{{"built-in", "built-in:", true}, {}, {{"built-in:", "equalizer", "Equalizer", true, audio::EqualizerBands{}.preset()}, {"built-in:", "resampler", "Resampler (SoX)", true, audio::ResamplerSettings{}.preset()}}, {}, {}, {}, {}, false, {}, {}};
-    return offer;
-}
-bool isBuiltIn(const Component& component) { return component.path == builtIn().component.path; }
-const bridge::DspInfo& equalizer() { return builtIn().dsps[0]; }
-const bridge::DspInfo& resampler() { return builtIn().dsps[1]; }
+using Set = std::function<void(const bridge::Bytes&)>; // changes the settings while it runs
+using Make = std::unique_ptr<bridge::Processor> (*)(const bridge::Bytes& preset, Set& set);
 
-template <class Dsp, class Settings> static std::unique_ptr<Dsp> make(const bridge::Bytes& preset, std::function<void(const bridge::Bytes&)>& set) {
+template <class Dsp, class Settings> static std::unique_ptr<bridge::Processor> make(const bridge::Bytes& preset, Set& set) {
     auto own = std::make_unique<Dsp>(Settings::from(preset));
     set = [p = own.get()](const bridge::Bytes& now) { p->set(Settings::from(now)); };
     return own;
 }
+template <audio::PlainDsp::Change change> static std::unique_ptr<bridge::Processor> plain(const bridge::Bytes&, Set&) { return std::make_unique<audio::PlainDsp>(change); }
+
+struct Own { const char* guid; const char* name; Make make; bridge::Bytes preset; const char* about; }; // the preset is empty if there is nothing to set
+static const std::vector<Own>& own() {
+    static const std::vector<Own> all{
+        {"limiter", "Advanced limiter", [](const bridge::Bytes&, Set&) -> std::unique_ptr<bridge::Processor> { return std::make_unique<audio::Limiter>(); }, {},
+         "Turns the volume down shortly before a peak that would be cut off, and up again after it. Anything else stays as it is."},
+        {"surround-to-stereo", "Convert 5.1 to stereo", plain<audio::surroundToStereo>, {}, "Mixes any number of channels above two into two. The bass channel is left out, as usual."},
+        {"mono-to-stereo", "Convert mono to stereo", plain<audio::monoToStereo>, {}, "Puts the one channel on both sides."},
+        {"stereo-to-four", "Convert stereo to 4 channels", plain<audio::stereoToFour>, {}, "Plays both channels at the back, too."},
+        {"stereo-to-mono", "Convert stereo to mono", plain<audio::stereoToMono>, {}, "The average of both channels."},
+        {"crossfader", "Crossfader", make<audio::Crossfader, audio::CrossfaderSettings>, audio::CrossfaderSettings{}.preset(), "The end of each track fades out while the next one fades in."},
+        {"equalizer", "Equalizer", make<audio::Equalizer, audio::EqualizerBands>, audio::EqualizerBands{}.preset(), "An 18-band graphic equalizer without delay."},
+        {"soft-limiter", "Hard -6dB limiter", plain<audio::softLimit>, {}, "Bends whatever is above -6 dB so that it stays below 0 dB. Simple, and it changes the sound of loud music."},
+        {"resampler", "Resampler (SoX)", make<audio::ResamplerDsp, audio::ResamplerSettings>, audio::ResamplerSettings{}.preset(),
+         "Converts sample rates with libsoxr, the SoX Resampler library, by Rob Sykes. License: LGPL 2.1 or later.\nhttps://sourceforge.net/projects/soxr/"},
+        {"swap-stereo", "Reverse stereo channels", plain<audio::swapStereo>, {}, "Swaps left and right."},
+        {"skip-silence", "Skip silence", make<audio::SkipSilence, audio::SkipSilenceSettings>, audio::SkipSilenceSettings{}.preset(), "Shortens long silences, within tracks and between them."},
+    };
+    return all;
+}
+static const Own* findOwn(const std::string& guid) {
+    for (auto& o : own()) if (guid == o.guid) return &o;
+    return nullptr;
+}
+const Offer& builtIn() {
+    static const Offer offer = [] {
+        Offer o;
+        o.component = {"built-in", "built-in:", true};
+        for (auto& d : own()) o.dsps.push_back({o.component.path, d.guid, d.name, !d.preset.empty(), d.preset});
+        return o;
+    }();
+    return offer;
+}
+bool isBuiltIn(const Component& component) { return component.path == builtIn().component.path; }
+std::string aboutBuiltIn(const std::string& guid) { const auto* o = findOwn(guid); return o ? o->about : ""; }
+const bridge::DspInfo& builtIn(const std::string& guid) {
+    for (auto& d : builtIn().dsps) if (d.guid == guid) return d;
+    throw std::logic_error("no DSP " + guid);
+}
+const bridge::DspInfo& equalizer() { return builtIn("equalizer"); }
+const bridge::DspInfo& resampler() { return builtIn("resampler"); }
 
 Chain::Chain(const std::vector<Dsp>& dsps, bool strict) {
     for (size_t from = 0, to; from < dsps.size(); from = to) {
         if (isBuiltIn(dsps[from].component)) {
             auto& [host, index, set] = where_.emplace_back();
-            if (dsps[from].guid == resampler().guid) parts_.push_back(make<audio::ResamplerDsp, audio::ResamplerSettings>(dsps[from].preset, set));
-            else parts_.push_back(make<audio::Equalizer, audio::EqualizerBands>(dsps[from].preset, set));
+            if (const auto* o = findOwn(dsps[from].guid)) parts_.push_back(o->make(dsps[from].preset, set));
+            else throw std::runtime_error("unknown DSP: " + dsps[from].name); // from a newer version
             to = from + 1;
             continue;
         }

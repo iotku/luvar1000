@@ -480,7 +480,36 @@ void MainWindow::makeToolbar() {
         bar->setObjectName(bar->windowTitle());
         bar->setIconSize({18, 18});
         addToolBar(bar);
+        bars_.push_back(bar);
     }
+    lockToolbar(c_->settings().value("window/toolbar_locked", false).toBool());
+    menus_->setContextMenuPolicy(Qt::CustomContextMenu); // Qt has none for a menu bar inside a toolbar
+    connect(menus_, &QWidget::customContextMenuRequested, this, [this](const QPoint& at) {
+        const std::unique_ptr<QMenu> m(createPopupMenu());
+        m->exec(menus_->mapToGlobal(at));
+    });
+}
+
+QMenu* MainWindow::createPopupMenu() {
+    auto* m = QMainWindow::createPopupMenu(); // the parts
+    if (!m) m = new QMenu(this);
+    auto* first = m->actions().value(0);
+    auto* lock = new QAction("Lock the toolbar", m);
+    lock->setCheckable(true);
+    lock->setChecked(c_->settings().value("window/toolbar_locked", false).toBool());
+    connect(lock, &QAction::toggled, this, &MainWindow::lockToolbar);
+    m->insertAction(first, lock);
+    m->insertSeparator(first);
+    m->addSeparator();
+    m->addAction("Reset toolbar", this, [this] {
+        for (auto* bar : bars_) removeToolBar(bar);
+        for (auto* bar : bars_) { addToolBar(Qt::TopToolBarArea, bar); bar->show(); }
+    });
+    return m;
+}
+void MainWindow::lockToolbar(bool on) {
+    c_->settings().setValue("window/toolbar_locked", on);
+    for (auto* bar : bars_) bar->setMovable(!on);
 }
 
 void MainWindow::showOptions() {

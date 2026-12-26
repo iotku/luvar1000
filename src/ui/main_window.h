@@ -10,6 +10,7 @@ class QLabel;
 class QMenuBar;
 class QMessageBox;
 class QSlider;
+class QToolBar;
 class QToolButton;
 
 namespace lv::ui {
@@ -37,6 +38,7 @@ public:
     GlobalKeys* globalKeys() const { return globalKeys_; }
     void showQuickSetup();
     void showPreferences(const QString& page = {});
+    QMenu* createPopupMenu() override; // of the toolbar: a lock, which parts are shown, and a way back
     void present();    // shows it, and brings it to the front
     void showOrHide();
     bool wasShown() const { return wasShown_; } // ever
@@ -55,6 +57,8 @@ protected:
 private:
     void makeMenus();
     void makeToolbar();
+    void lockToolbar(bool on);
+    std::vector<QToolBar*> bars_; // the parts, in the order that they have at first
     void drawIcons();
     void showOptions();  // order, volume and so on, as they are
     void showAlbumList();

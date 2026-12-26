@@ -124,6 +124,11 @@ bypasses the desktop volume.
       without, playback works and is not converted twice
 - [ ] After `tools/build-worker.sh`: Preferences > Components shows names, versions and modules as the original does, the
       equalizer and the resampler at the end in grey, and right-click > About the text of each component
+- [ ] DSP Manager > Crossfader: tracks blend into each other, without a dropout, also from the NAS and with a long
+      crossfade. The title changes when the next track begins to be heard
+- [ ] DSP Manager > Skip silence, Advanced limiter and the channel conversions sound as expected
+- [ ] Right-click on the toolbar (also on the menus): "Lock the toolbar" keeps the parts in place, also after a restart, and
+      "Reset toolbar" puts them back
 - [ ] Equalizer, "Drag across bands": holding the mouse button and moving sideways sets each band it passes. Off, one at a time
 - [ ] View > DSP > Equalizer: moving a band is heard within half a second, without clicks. "Load preset..." reads a
       `.feq` file saved by the original (written from what is known of the format, not tried with a real one)

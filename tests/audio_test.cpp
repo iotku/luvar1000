@@ -5,6 +5,7 @@
 #include "audio/player.h"
 #include "audio/resampler_dsp.h"
 #include "audio/ring_output.h"
+#include "audio/standard_dsps.h"
 #include "check.h"
 
 #include <arpa/inet.h>
@@ -778,6 +779,148 @@ static void resamplerDsp() {
     }
 }
 
+// In pieces of all sizes, as players and other DSPs give them
+static Samples through(bridge::Processor& p, const Samples& in, uint32_t rate, uint32_t channels, uint32_t flags = bridge::kEndOfTrack | bridge::kFlush, uint32_t mask = 0, bool delayed = true) {
+    Samples out;
+    double given = 0;
+    size_t size = 1;
+    for (size_t at = 0; at < in.size() || !at; at += size * channels) {
+        size = size * 7 % 5003 + 1;
+        const size_t end = std::min(in.size(), at + size * channels);
+        const bool last = end == in.size();
+        const auto r = p.process({{rate, channels, mask, Samples(in.begin() + long(at), in.begin() + long(end))}}, last ? flags : 0);
+        for (auto& c : r.chunks) { out.insert(out.end(), c.samples.begin(), c.samples.end()); given += double(c.frames()) / c.rate; }
+        if (delayed) CHECK(std::abs(given + r.latency - double(end / channels) / rate) < 1e-6); // nothing is lost, and it says how much it holds
+        if (last) break;
+    }
+    return out;
+}
+static void limiters() {
+    const Samples quiet = noise(20000 * 2, 16, 1); // up to full scale
+    for (const size_t frames : {size_t(1), size_t(100), size_t(239), size_t(240), size_t(241), size_t(20000)}) {
+        const Samples some(quiet.begin(), quiet.begin() + long(frames * 2));
+        Limiter l;
+        CHECK(through(l, some, 48000, 2) == some); // not a bit of it changes
+    }
+    { // Two tracks of different rates, and what is held is given out in between
+        Limiter l;
+        const Samples a = through(l, quiet, 48000, 2, bridge::kEndOfTrack);
+        const auto r = l.process({{44100, 2, 0, quiet}}, bridge::kFlush);
+        CHECK(a.size() == quiet.size() - 239 * 2 && r.chunks.size() == 3 && r.chunks[0].rate == 48000 && r.chunks[0].frames() == 239 && r.chunks[1].frames() + r.chunks[2].frames() == 20000);
+    }
+    Samples loud(48000 * 2, 0);
+    for (size_t i = 0; i < 48000; ++i) loud[2 * i] = (i / 6000 % 2 ? 2.5 : 0.7) * std::sin(double(i) * 0.05), loud[2 * i + 1] = 0.1;
+    loud[2 * 3000] = 7; // on its own
+    Limiter l;
+    const Samples out = through(l, loud, 48000, 2);
+    double most = 0, step = 0, before = 1;
+    for (size_t i = 0; i < 48000; ++i) {
+        most = std::max(most, std::abs(out[2 * i]));
+        const double gain = out[2 * i + 1] / 0.1; // both channels alike
+        CHECK(std::abs(out[2 * i] - loud[2 * i] * gain) < 1e-9 && gain <= 1 + 1e-12);
+        step = std::max(step, std::abs(gain - before));
+        before = gain;
+    }
+    CHECK(most <= 1 && most > 0.99 && step < 0.005 && out[100] == loud[100]);
+
+    PlainDsp soft(softLimit);
+    const Samples bent = through(soft, {0, 0.5, -0.5, 0.75, -3, 100}, 48000, 1);
+    CHECK(bent[0] == 0 && bent[1] == 0.5 && bent[2] == -0.5 && bent[3] > 0.7 && bent[3] < 0.75 && bent[4] > -1 && bent[4] < -0.99 && bent[5] <= 1);
+}
+static void channels() {
+    const auto turn = [](PlainDsp::Change change, uint32_t channels, uint32_t mask, Samples in) { PlainDsp p(change); auto r = p.process({{48000, channels, mask, std::move(in)}}); CHECK(r.chunks.size() == 1); return r.chunks[0]; };
+    auto c = turn(monoToStereo, 1, 4, {0.25, -1});
+    CHECK(c.channels == 2 && c.channelMask == 3 && c.samples == Samples({0.25, 0.25, -1, -1}));
+    c = turn(stereoToMono, 2, 3, {0.5, 0.25, 1, 1});
+    CHECK(c.channels == 1 && c.channelMask == 4 && c.samples == Samples({0.375, 1}));
+    c = turn(stereoToFour, 2, 3, {1, 2});
+    CHECK(c.channels == 4 && c.channelMask == 0x33 && c.samples == Samples({1, 2, 1, 2}));
+    c = turn(swapStereo, 2, 3, {1, 2, 3, 4});
+    CHECK(c.channels == 2 && c.samples == Samples({2, 1, 4, 3}));
+    for (auto change : {monoToStereo, stereoToMono, stereoToFour, swapStereo}) { c = turn(change, 6, 0x3F, {1, 2, 3, 4, 5, 6}); CHECK(c.channels == 6 && c.samples == Samples({1, 2, 3, 4, 5, 6})); }
+    for (uint32_t few : {1u, 2u}) { c = turn(surroundToStereo, few, 0, {1, 2}); CHECK(c.channels == few && c.samples == Samples({1, 2})); }
+    const double all = 1 + 2 * std::sqrt(0.5);
+    for (uint32_t mask : {0u, 0x3Fu, 0x60Fu}) { // with speakers at the back or the sides
+        const auto one = [&](size_t k) { Samples s(6); s[k] = 1; return turn(surroundToStereo, 6, mask, s).samples; };
+        const auto is = [](const Samples& s, double left, double right) { return s.size() == 2 && std::abs(s[0] - left) < 1e-12 && std::abs(s[1] - right) < 1e-12; };
+        const double less = std::sqrt(0.5) / all;
+        CHECK(is(one(0), 1 / all, 0) && is(one(1), 0, 1 / all) && is(one(2), less, less) && is(one(3), 0, 0) && is(one(4), less, 0) && is(one(5), 0, less));
+    }
+    for (uint32_t many = 3; many <= 32; ++many) { c = turn(surroundToStereo, many, 0, Samples(many, 1)); CHECK(c.channels == 2 && c.samples[0] > 0.5 && c.samples[0] <= 1 + 1e-12 && std::abs(c.samples[0] - c.samples[1]) < 1e-12); }
+}
+static void crossfader() {
+    CHECK(CrossfaderSettings::from(CrossfaderSettings{700}.preset()) == CrossfaderSettings{700} && CrossfaderSettings::from({}) == CrossfaderSettings{} && CrossfaderSettings::from(CrossfaderSettings{99999}.preset()) == CrossfaderSettings{});
+    const Samples a = noise(30000 * 2, 16, 1), b = noise(40000 * 2, 16, 2), tiny = noise(1000 * 2, 16, 3);
+    { // Alone, it is the track
+        Crossfader x({500});
+        CHECK(through(x, a, 10000, 2) == a);
+    }
+    { // Two of them meet for half a second, and are as they were everywhere else
+        Crossfader x({500});
+        Samples out = through(x, a, 10000, 2, bridge::kEndOfTrack);
+        CHECK(out.size() == a.size() - 5000 * 2);
+        const Samples rest = through(x, b, 10000, 2, bridge::kEndOfTrack | bridge::kFlush, 0, false);
+        out.insert(out.end(), rest.begin(), rest.end());
+        CHECK(out.size() == (30000 + 40000 - 5000) * 2);
+        CHECK(std::equal(a.begin(), a.begin() + 25000 * 2, out.begin()) && std::equal(b.begin() + 5000 * 2, b.end(), out.begin() + 30000 * 2));
+        for (size_t i = 0; i < 5000; ++i) {
+            const double at = (double(i) + 0.5) / 5000 * std::acos(0.0);
+            CHECK(std::abs(out[(25000 + i) * 2] - (a[(25000 + i) * 2] * std::cos(at) + b[i * 2] * std::sin(at))) < 1e-9);
+        }
+    }
+    { // One too short for it overlaps by half of its length; another rate not at all
+        Crossfader x({500});
+        size_t frames = 0;
+        for (auto* s : {&a, &tiny, &b}) frames += through(x, *s, 10000, 2, bridge::kEndOfTrack, 0, false).size() / 2;
+        const auto r = x.process({{20000, 2, 0, a}}, bridge::kFlush);
+        CHECK(r.chunks.size() >= 2 && r.chunks[0].rate == 10000);
+        for (auto& c : r.chunks) if (c.rate == 10000) frames += c.frames();
+        CHECK(frames == 30000 + 1000 + 40000 - 5000 - 500);
+        size_t other = 0;
+        for (auto& c : r.chunks) if (c.rate == 20000) other += c.frames();
+        CHECK(other == 30000);
+    }
+    { // Changed while it runs, also to nothing
+        Crossfader x({500});
+        size_t frames = 0;
+        for (uint32_t length : {500, 100, 900, 0, 300}) { x.set({length}); frames += through(x, a, 10000, 2, 0, 0, false).size() / 2; }
+        for (auto& c : x.process({}, bridge::kFlush).chunks) frames += c.frames();
+        CHECK(frames == 5 * 30000);
+    }
+    for (const bool later : {false, true}) { // In the player, whether or not it knows what comes next. The track changes as the next one is heard
+        auto r = std::make_shared<Record>();
+        const std::vector<Track> queue{{wav("fade1.wav", a, 44100, 2, 16), 0}, {wav("fade2.wav", b, 44100, 2, 16), 0}};
+        Player p(openNative, std::make_unique<Recorder>(r, 1), std::make_shared<Crossfader>(CrossfaderSettings{200}));
+        if (later) p.play({queue[0]}, 0, 0, true); else p.play(queue);
+        double last = 0;
+        bool given = !later;
+        while (p.status().state != Player::State::Stopped) {
+            const auto s = p.status();
+            if (!given && s.waiting) { given = p.setNext(queue[1]); }
+            else if (later && given && s.waiting) p.setNext(std::nullopt);
+            if (s.track == 0) last = std::max(last, s.position);
+            std::this_thread::sleep_for(1ms);
+        }
+        p.wait();
+        std::lock_guard l(r->mutex);
+        CHECK(r->samples.size() == (30000 + 40000 - 8820) * 2 && r->opened.size() == 1);
+        CHECK(last > 0.4 && last < 30000 / 44100.0 + 0.01);
+    }
+}
+static void silence() {
+    CHECK(SkipSilenceSettings::from(SkipSilenceSettings{700, -50}.preset()) == (SkipSilenceSettings{700, -50}) && SkipSilenceSettings::from({1}) == SkipSilenceSettings{});
+    const auto piece = [](size_t frames, double v) { return Samples(frames * 2, v); };
+    const auto all = [](std::initializer_list<Samples> parts) { Samples s; for (auto& p : parts) s.insert(s.end(), p.begin(), p.end()); return s; };
+    SkipSilence s({500, -60});
+    CHECK(through(s, all({piece(3000, 0), piece(100, 0.5), piece(400, 0.0005), piece(100, -0.5), piece(9000, 0.0009), piece(100, 0.002), piece(2000, 0)}), 1000, 2, bridge::kFlush, 0, false)
+          == all({piece(500, 0), piece(100, 0.5), piece(400, 0.0005), piece(100, -0.5), piece(500, 0.0009), piece(100, 0.002), piece(500, 0)}));
+    CHECK(through(s, piece(1000, 0), 1000, 2, 0, 0, false).empty()); // it goes on from one track to the next
+    s.reset();
+    Samples one = piece(1000, 0);
+    for (size_t i = 0; i < 1000; ++i) one[2 * i + 1] = 0.1; // only one side
+    CHECK(through(s, one, 1000, 2, 0, 0, false) == one);
+}
+
 static void usb() {
     const std::string text = "Some DAC at usb, high speed : USB Audio\n\nPlayback:\n  Status: Stop\n"
         "  Interface 1\n    Altset 1\n    Format: S32_LE\n    Channels: 2\n    Rates: 44100, 48000, 192000\n    Bits: 24\n    Channel map: FL FR\n"
@@ -905,6 +1048,10 @@ int main(int argc, char** argv) {
     else if (t == "loudness") loudness();
     else if (t == "equalizer") equalizer();
     else if (t == "resampler-dsp") resamplerDsp();
+    else if (t == "limiters") limiters();
+    else if (t == "channels") channels();
+    else if (t == "crossfader") crossfader();
+    else if (t == "silence") silence();
     else if (t == "cue") cue();
     else if (t == "resampling") resampling();
     else if (t == "usb") usb();

@@ -19,7 +19,9 @@
 #include "ui/playlist_view.h"
 #include "ui/shortcuts.h"
 #include "ui/awake.h"
+#include "ui/dsp_windows.h"
 #include "ui/equalizer_window.h"
+#include "audio/standard_dsps.h"
 #include "ui/on_top.h"
 #include "ui/resampler_window.h"
 #include "ui/radio_window.h"
@@ -679,8 +681,9 @@ static void equalizerWindow() {
     PreferencesDialog p(c.get(), nullptr);
     p.setAttribute(Qt::WA_DeleteOnClose, false);
     auto* available = p.findChild<QTreeWidget*>("available_dsps");
-    CHECK(available->topLevelItemCount() == 2 && available->topLevelItem(0)->text(0) == "Equalizer (Native)" && available->topLevelItem(1)->text(0) == "Resampler (SoX) (Native)");
-    emit available->itemClicked(available->topLevelItem(0), 1);
+    const auto ours = [](const QTreeWidget* list, const QString& name) { const auto all = list->findItems(name + " (Native)", Qt::MatchExactly); CHECK(all.size() == 1); return all[0]; };
+    CHECK(available->topLevelItemCount() == int(components::builtIn().dsps.size()) && ours(available, "Resampler (SoX)") && ours(available, "Crossfader"));
+    emit available->itemClicked(ours(available, "Equalizer"), 1);
     CHECK(c->dsps().size() == 1 && enabled->isChecked());
     audio::EqualizerBands all;
     all.gains.fill(-20);
@@ -703,8 +706,8 @@ static void equalizerWindow() {
     enabled->click();
     CHECK(c->dsps().empty());
     // The resampler: heard at once, and Cancel takes it back
-    const auto& ours = components::resampler();
-    c->setDsps({{components::builtIn().component, ours.guid, ours.name, true, ours.defaultPreset}});
+    const auto& resampler = components::resampler();
+    c->setDsps({{components::builtIn().component, resampler.guid, resampler.name, true, resampler.defaultPreset}});
     uint32_t rate = 0;
     CHECK(until([&] { c->heard(64, rate); return rate == 48000; }));
     {
@@ -717,7 +720,27 @@ static void equalizerWindow() {
         for (auto* b : r.findChildren<QCheckBox*>()) if (b->text() == "44100 Hz") b->setChecked(true);
         CHECK(until([&] { c->heard(64, rate); return rate == 44100; }));
         r.reject();
-        CHECK(c->dsps()[0].preset == ours.defaultPreset && until([&] { c->heard(64, rate); return rate == 48000; }));
+        CHECK(c->dsps()[0].preset == resampler.defaultPreset && until([&] { c->heard(64, rate); return rate == 48000; }));
+    }
+    { // One with only values to set, and all of them together: this is what the player offers
+        const auto skip = components::builtIn("skip-silence");
+        c->setDsps({{components::builtIn().component, skip.guid, skip.name, skip.hasConfig, skip.defaultPreset}});
+        DspWindow d(c.get(), 0);
+        d.show();
+        CHECK(DspWindow::covers(c->dsps()[0]) && d.windowTitle() == "Skip silence");
+        auto* level = d.findChild<QSlider*>("level");
+        level->setValue(-40);
+        const auto now = [&] { return audio::SkipSilenceSettings::from(c->dsps()[0].preset); };
+        CHECK(now().level == -40 && now().length == 1000);
+        d.findChild<QSpinBox*>()->setValue(700);
+        CHECK(now().length == 700);
+        d.reject();
+        CHECK(now() == audio::SkipSilenceSettings{});
+        std::vector<components::Dsp> all;
+        for (auto& o : components::builtIn().dsps) all.push_back({components::builtIn().component, o.guid, o.name, o.hasConfig, o.defaultPreset});
+        c->setDsps(all);
+        c->play();
+        CHECK(until([&] { c->heard(64, rate); return rate == 48000 && loud() > 0.1; }) && c->messages().empty());
     }
     c->stop();
     e->close();
@@ -837,6 +860,30 @@ static void toolbar() {
         }
         if (w.width() > width) break;
     }
+    // Its menu: a lock at the top, the parts, and at the bottom the way back
+    w.resize(1100, 600);
+    const auto entry = [&](int at, auto act) {
+        const std::unique_ptr<QMenu> m(w.createPopupMenu());
+        const auto all = m->actions();
+        CHECK(all.size() == 10 && all.first()->text() == "Lock the toolbar" && all[1]->isSeparator() && all[2]->text() == "Menu" && all.last()->text() == "Reset toolbar");
+        act(at < 0 ? all[all.size() + at] : all[at]);
+    };
+    const auto before = [&] { std::vector<int> x; QApplication::processEvents(); for (auto* b : w.findChildren<QToolBar*>()) x.push_back(b->isVisible() ? b->x() : -1); return x; };
+    entry(-1, [](QAction* a) { a->trigger(); });
+    const auto usual = before();
+    entry(0, [](QAction* a) { CHECK(!a->isChecked()); a->trigger(); });
+    CHECK(!bar("Volume")->isMovable() && !bar("Menu")->isMovable());
+    entry(0, [](QAction* a) { CHECK(a->isChecked()); });
+    MainWindow again(c.get());
+    CHECK(!again.findChild<QToolBar*>("Volume")->isMovable()); // it is remembered
+    entry(0, [](QAction* a) { a->trigger(); });
+    CHECK(bar("Volume")->isMovable() && before() == usual);
+    bar("Spectrum")->hide();
+    w.addToolBar(Qt::BottomToolBarArea, bar("Volume"));
+    w.insertToolBar(bar("Menu"), bar("Seekbar"));
+    CHECK(before() != usual);
+    entry(-1, [](QAction* a) { a->trigger(); });
+    CHECK(before() == usual && w.toolBarArea(bar("Volume")) == Qt::TopToolBarArea);
 }
 
 static void folders() {
@@ -2145,11 +2192,12 @@ static void componentPages() {
         CHECK(Controller::fileTypes().contains("*.flac ") && !Controller::fileTypes().contains("*.fake"));
         CHECK(until([&] { return !c->examining(); }) && c->offers().size() == 1 && Controller::fileTypes().contains("*.fake ") && c->messages().size() == 1 && c->messages()[0].contains("missing.zip"));
         auto* list = p.findChild<QTreeWidget*>("components");
-        CHECK(list->topLevelItemCount() == 4 && list->topLevelItem(0)->text(0) == "Fake component" && list->topLevelItem(0)->text(1) == "1.2" && list->topLevelItem(0)->text(2) == "foo_fake" && list->topLevelItem(0)->toolTip(0).contains("DSP: Fake"));
+        CHECK(list->topLevelItemCount() == 2 + int(components::builtIn().dsps.size()) && list->topLevelItem(0)->text(0) == "Fake component" && list->topLevelItem(0)->text(1) == "1.2" && list->topLevelItem(0)->text(2) == "foo_fake" && list->topLevelItem(0)->toolTip(0).contains("DSP: Fake"));
         { // Ours come last, and stay
             const auto removable = [&] { for (auto* b : list->parentWidget()->findChildren<QPushButton*>()) if (b->text() == "Remove") return b->isEnabled(); return false; };
             CHECK(list->topLevelItem(1)->text(0) == "Fake extras" && list->topLevelItem(1)->text(1).isEmpty() && list->topLevelItem(1)->text(2) == "foo_fake"); // two in one file
-            CHECK(list->topLevelItem(2)->text(0) == "Equalizer (Native)" && !list->topLevelItem(3)->text(1).isEmpty() && list->topLevelItem(3)->text(2) == APP_NAME && list->topLevelItem(3)->isDisabled());
+            const auto* sox = list->findItems("Resampler (SoX) (Native)", Qt::MatchExactly).value(0);
+            CHECK(sox && list->indexOfTopLevelItem(const_cast<QTreeWidgetItem*>(sox)) > 1 && !sox->text(1).isEmpty() && sox->text(2) == APP_NAME && sox->isDisabled());
             // Its menu, with what the component says about itself
             p.showPage("Components");
             const auto menu = [&](int row, bool canGo, const char* says) {
@@ -2166,7 +2214,7 @@ static void componentPages() {
                 CHECK(until([&] { return !about; }));
             };
             menu(0, true, "Fake component 1.2\nfoo_fake, 64-bit\n\nBy <nobody>\nFree");
-            menu(3, false, "LGPL");
+            menu(list->indexOfTopLevelItem(const_cast<QTreeWidgetItem*>(sox)), false, "LGPL");
             list->setCurrentItem(nullptr);
             CHECK(!removable());
             list->setCurrentItem(list->topLevelItem(0));
@@ -2485,14 +2533,15 @@ static void componentPages() {
         c->playItem(c->active(), 3);
         CHECK(until([&] { return level(*c) == 257 && decoder->text() == "FFmpeg"; }));
         auto *active = p.findChild<QTreeWidget*>("active_dsps"), *available = p.findChild<QTreeWidget*>("available_dsps");
-        CHECK(available->topLevelItemCount() == 3 && available->topLevelItem(0)->text(0) == "Equalizer (Native)" && active->topLevelItemCount() == 0);
-        emit available->itemClicked(available->topLevelItem(1), 1);
+        const auto fake = [&] { const auto all = available->findItems("Fake", Qt::MatchStartsWith); CHECK(all.size() == 1); return all[0]; }; // the rows are made anew each time
+        CHECK(available->topLevelItemCount() == int(components::builtIn().dsps.size()) + 1 && fake() && active->topLevelItemCount() == 0);
+        emit available->itemClicked(fake(), 1);
         CHECK(active->topLevelItemCount() == 1 && until([&] { return level(*c) == 128.5 && !c->status().bitPerfect; }));
         p.reject();
         CHECK(c->dsps().empty() && until([&] { return level(*c) == 257; }));
 
-        emit available->itemClicked(available->topLevelItem(1), 1);
-        emit available->itemClicked(available->topLevelItem(1), 1);
+        emit available->itemClicked(fake(), 1);
+        emit available->itemClicked(fake(), 1);
         CHECK(until([&] { return level(*c) == 128.5; }));
         // (the fake worker halves once, whatever it holds)
         // Its window; the fake one closes after two blocks of audio
@@ -3367,6 +3416,7 @@ int main(int argc, char** argv) {
     else if (t == "awake") return awake();
     else if (t == "equalizer") equalizerWindow();
     else if (t == "components_picture") { auto c = open(); ComponentsPage p(c.get()); p.resize(620, 300); p.show(); CHECK(p.grab().save(argv[2])); }
+    else if (t == "crossfader_picture") { auto c = open(); const auto o = components::builtIn("crossfader"); c->setDsps({{components::builtIn().component, o.guid, o.name, true, o.defaultPreset}}); DspWindow d(c.get(), 0); d.show(); CHECK(d.grab().save(argv[2])); }
     else if (t == "resampler_picture") { auto c = open(); const auto& o = components::resampler(); c->setDsps({{components::builtIn().component, o.guid, o.name, true, o.defaultPreset}}); ResamplerWindow r(c.get(), 0); r.show(); CHECK(r.grab().save(argv[2])); }
     else if (t == "equalizer_picture") { auto c = open(); EqualizerWindow e(c.get()); e.setAttribute(Qt::WA_DeleteOnClose, false); e.show({}); e.findChildren<QSlider*>()[5]->setValue(7); CHECK(e.grab().save(argv[2])); }
     else if (t == "stations_picture") { // of the real list: ui-test stations_picture OUT
