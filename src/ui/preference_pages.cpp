@@ -137,6 +137,17 @@ PlaylistViewPage::PlaylistViewPage(Controller* controller, QWidget* parent)
     layout->addWidget(columns, 5);
     layout->addWidget(headers);
     layout->addWidget(own, 2);
+    load();
+    // Headers of the playlist, Quick setup or a theme may change it, too
+    connect(c_, &Controller::styleChanged, this, [this] { if (state() == loaded_) load(); });
+}
+QStringList PlaylistViewPage::state() const {
+    QStringList out{group_->text()};
+    for (auto& r : columns_->rows()) out << r.name << r.pattern << QString::number(r.width) << QString::number(r.right + 2 * r.centre + 4 * r.shown);
+    for (auto& r : schemes_->rows()) out << r.name << r.pattern;
+    return out;
+}
+void PlaylistViewPage::load() {
     auto rows = rowsOf(loadColumns(c_->settings()));
     for (auto& c : ownColumns(c_->settings()))
         if (std::none_of(rows.begin(), rows.end(), [&](auto& r) { return r.name == c.title && r.pattern == c.format; })) rows.push_back({c.title, c.format, c.width, c.right, c.centre, false});
@@ -144,6 +155,7 @@ PlaylistViewPage::PlaylistViewPage(Controller* controller, QWidget* parent)
     schemes_->setRows(rowsOf(ownGroupings(c_->settings())));
     group_->setText(c_->settings().value("playlist_group").toString());
     showGroupings();
+    loaded_ = state();
 }
 void PlaylistViewPage::showGroupings() {
     grouping_->clear();
@@ -160,6 +172,8 @@ void PlaylistViewPage::reset() { // what the user made stays, hidden
     group_->clear();
 }
 void PlaylistViewPage::apply() {
+    if (state() == loaded_) return;
+    loaded_ = state();
     std::vector<Column> columns, own;
     for (auto& r : columns_->rows()) {
         const Column c{r.name, r.pattern, r.width, r.right, r.centre};

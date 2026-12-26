@@ -11,7 +11,7 @@ active playlist. `cmake -DUI=OFF` builds without it, and then without Qt.
 | Facets | The library as columns of values, such as genre, album artist and album. Each column shows what is left by those before it; Ctrl and Shift choose several values. What is chosen appears in the playlist "Library selection", which is replaced each time; other playlists stay as they are. Double-click or Enter plays it. Right-click a column's header to change, add or remove columns, also with a pattern of your own, or to do without that playlist: a double-click then adds to the active one. A file with several genres or artists counts for each. In the *Library* menu, in *Quick setup*, or as a panel. |
 | Tabs | One per playlist. Drag to reorder, double-click to rename, right-click for the rest. Tracks and files can be dropped on a tab, or beside the tabs for a new playlist. While they are held over a tab, its playlist opens. |
 | Playlist | Double-click plays. Drag to reorder, or drop files on it. Clicking a column's header sorts the playlist, which Undo reverts. Drag a header to move the column. Right-click the headers to choose columns, their alignment, album headers and covers. |
-| Status bar | The track, its decoder, and the output: sound server, device, "exclusive" or "direct" if no other program shares it, and "bit-perfect" whenever it is. The tooltip has what the device is given, the buffer size PipeWire uses, and why it is not bit-perfect. Clicking the decoder opens its settings, or the list of decoders for the built-in one. Clicking the output opens its preferences. |
+| Status bar | The track, its decoder, and the output: sound server, device, "exclusive" or "direct" if no other program shares it, and "bit-perfect" whenever it is. The tooltip has what the device is given, the buffer size PipeWire uses, and why it is not bit-perfect. Clicking the decoder opens its settings, or the list of decoders for the built-in one. Clicking the output opens its preferences. A double-click on the text shows the playing track in its playlist. A right-click can add how long what is selected is (or the whole playlist), and the volume. |
 
 *File > Open...* puts the files in place of what is in the active playlist and plays them at once; Undo brings the
 others back. *Add files...*, *Add folder...* and *Add location...* add to its end and play nothing.
@@ -159,6 +159,12 @@ of them. It counts after *Apply* or *OK*. Music folders, playlists, presets, com
 a colour of one's own for text, background and selection. These three are for lists and panels; the rest of the window
 keeps the theme's. The playlist, the album list with Facets, the playlist tabs and everything else can each have a font.
 *Default* takes a choice back. Quick setup offers the three themes too, and choosing one there removes the colours, not the fonts.
+
+## Themes
+
+*Import...* and *Export...* in *Preferences > Display > Default User Interface* read and write a file with the layout, colours and fonts,
+and the columns and grouping of playlists. When importing, one chooses which of them to use. Files from *View > Layout > Export
+layout* have only the first, and *Import layout* there takes only that from a theme. Themes of foobar2000 (`.fth`) cannot be read.
 
 ## Advanced options
 

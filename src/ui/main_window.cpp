@@ -15,6 +15,7 @@
 #include "on_top.h"
 #include "radio_window.h"
 #include "spectrum.h"
+#include "theme.h"
 #include "tray.h"
 
 #include <QActionGroup>
@@ -136,6 +137,12 @@ QIcon icon(Symbol symbol, const QColor& colour) {
     return QIcon(picture);
 }
 
+struct Clicked : QObject { // passes on double-clicks
+    std::function<void()> then;
+    Clicked(QObject* on, std::function<void()> f) : QObject(on), then(std::move(f)) { on->installEventFilter(this); }
+    bool eventFilter(QObject*, QEvent* e) override { if (e->type() != QEvent::MouseButtonDblClick) return false; then(); return true; }
+};
+
 // Loudness halves roughly every 10 dB, so the top of the range gets most of the slider.
 } // namespace
 double toDecibels(int v) { return v <= 0 ? -100 : std::round(std::max(-99.0, 50 * std::log10(v / 1000.0)) * 100) / 100; }
@@ -146,7 +153,7 @@ MainWindow::~MainWindow() { qDeleteAll(findChildren<ProgressDialog*>()); }
 
 MainWindow::MainWindow(Controller* controller)
     : c_(controller), layout_(new LayoutView(controller)), hidden_(new TrackView(controller, true, this)),
-      menus_(new QMenuBar), seek_(new Slider(false, 200, 60)), volume_(new Slider(true, 110, 50)), order_(new QComboBox), status_(new QLabel), decoder_(new QToolButton), output_(new QToolButton) {
+      menus_(new QMenuBar), seek_(new Slider(false, 200, 60)), volume_(new Slider(true, 110, 50)), order_(new QComboBox), status_(new QLabel), sums_(new QLabel), decoder_(new QToolButton), output_(new QToolButton) {
     setWindowTitle(APP_NAME);
     setWindowIcon(QIcon(":/icon.png"));
     resize(1100, 680);
@@ -165,6 +172,14 @@ MainWindow::MainWindow(Controller* controller)
     rows->addWidget(layout_, 1);
     setCentralWidget(middle);
     statusBar()->addWidget(status_, 1);
+    statusBar()->addPermanentWidget(sums_);
+    sums_->setObjectName("sums");
+    sums_->hide();
+    new Clicked(status_, [this] { showNowPlaying(); });
+    status_->setToolTip("Double-click to show the playing track");
+    statusBar()->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(statusBar(), &QWidget::customContextMenuRequested, this, [this](const QPoint& at) { statusMenu(statusBar()->mapToGlobal(at)); });
+    for (auto changed : {&Controller::selectionChanged, &Controller::listsChanged, &Controller::activeChanged, &Controller::optionsChanged}) connect(c_, changed, this, &MainWindow::showSums);
     for (auto* b : {decoder_, output_}) {
         b->setAutoRaise(true);
         b->hide();
@@ -207,6 +222,7 @@ MainWindow::MainWindow(Controller* controller)
     drawIcons();
     loadFormats();
     showOptions();
+    showSums();
     showTitle();
     showPosition();
     playlist()->setFocus();
@@ -661,6 +677,9 @@ void MainWindow::showPreferences(const QString& page) {
     preferences_ = d;
     if (!page.isEmpty()) d->showPage(page);
     connect(d, &PreferencesDialog::albumListWanted, this, &MainWindow::showAlbumList);
+    connect(d, &PreferencesDialog::quickSetupWanted, this, &MainWindow::showQuickSetup);
+    connect(d, &PreferencesDialog::themeWanted, this, [this, d](bool import) { if (import) importTheme(c_, layout_, d); else exportTheme(c_, layout_, d); });
+    connect(d, &PreferencesDialog::editingWanted, this, [this] { layout_->setEditing(true); });
     connect(d, &PreferencesDialog::displayChanged, this, [this] {
         emit c_->styleChanged();
         loadFormats();
@@ -684,6 +703,38 @@ void MainWindow::keepOnTop(bool on, bool asked) {
         if (asked) QMessageBox::information(this, "Always on top", "Under Wayland, only the desktop can keep a window on top, and this one does not do it for programs.\n\n"
             "Its own menu for windows may have it: right-click the title bar, or press Alt+F3 in KDE Plasma or Alt+Space in GNOME.");
     });
+}
+
+void MainWindow::showNowPlaying() {
+    const auto p = c_->lists().playing();
+    if (c_->state() == Controller::State::Stopped || !c_->lists().find(p.list)) return;
+    c_->setActive(p.list);
+    for (auto* v : layout_->findChildren<TrackView*>("playlist")) { v->clearSelection(); v->showPlaying(); }
+}
+void MainWindow::statusMenu(const QPoint& at) {
+    QMenu menu;
+    menu.addAction("Show the playing track", this, &MainWindow::showNowPlaying)->setEnabled(c_->state() != Controller::State::Stopped);
+    menu.addSeparator();
+    for (auto& [name, key] : {std::pair{"Length of what is selected", "status_selection"}, {"Volume", "status_volume"}}) {
+        auto* a = menu.addAction(name, this, [this, key](bool on) { c_->setOption(key, on); });
+        a->setCheckable(true);
+        a->setChecked(c_->settings().value(key, false).toBool());
+    }
+    menu.exec(at);
+}
+void MainWindow::showSums() {
+    QStringList parts;
+    if (c_->settings().value("status_selection", false).toBool()) {
+        double length = 0;
+        size_t count = 0;
+        const auto add = [&](const core::Track& t) { length += t.length; ++count; };
+        for (auto& t : c_->selection()) add(*t);
+        if (const auto* p = c_->lists().find(c_->active()); !count && p) for (auto& i : p->items) add(*i.track); // all, if nothing is
+        parts.append(QString("%1 %2, %3").arg(count).arg(count == 1 ? "track" : "tracks", qt(core::formatTime(length))));
+    }
+    if (c_->settings().value("status_volume", false).toBool()) parts.append(c_->volume() <= -100 ? "mute" : QString("%1 dB").arg(c_->volume(), 0, 'f', 1));
+    sums_->setText(parts.join(" | "));
+    sums_->setVisible(!parts.isEmpty());
 }
 
 void MainWindow::showConsole() { showView(new ConsoleView(c_), "Console", {700, 360}); }

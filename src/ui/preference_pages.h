@@ -45,6 +45,9 @@ public:
 
 private:
     Controller* c_;
+    void load();
+    QStringList state() const;
+    QStringList loaded_; // as in the settings, or as they were applied
     void showGroupings(); // to choose from
     PatternTable *columns_, *schemes_;
     QComboBox* grouping_;

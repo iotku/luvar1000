@@ -125,6 +125,9 @@ public:
 
 signals:
     void displayChanged();
+    void quickSetupWanted();
+    void themeWanted(bool import); // or to export it
+    void editingWanted(); // of the layout
     void albumListWanted();
 
 protected:

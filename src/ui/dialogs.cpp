@@ -461,8 +461,23 @@ QWidget* PreferencesDialog::standardPage() {
         form->addRow(label, e);
         all.push_back(e);
     }
-    auto* about = new QLabel("What the window is made of is chosen under View > Layout. The pages below this one have the rest.");
+    auto* about = new QLabel("The buttons work at once, without Apply. The pages below this one have the rest.");
     about->setWordWrap(true);
+    auto* themes = new QGroupBox("Theme");
+    auto* row = new QHBoxLayout(themes);
+    const auto button = [&](const char* text, const char* name, const char* tip, auto action) {
+        auto* b = new QPushButton(text);
+        b->setObjectName(name);
+        b->setToolTip(tip);
+        connect(b, &QPushButton::clicked, this, action);
+        row->addWidget(b);
+    };
+    button("Quick setup...", "quick_setup_button", "Whole layouts, colours and playlist styles to choose from", [this] { emit quickSetupWanted(); });
+    button("Import...", "import_theme", "Of a file, the layout, colours, fonts and playlist columns that you want of it", [this] { emit themeWanted(true); });
+    button("Export...", "export_theme", "Writes the layout, colours, fonts and playlist columns into a file", [this] { emit themeWanted(false); });
+    button("Edit layout", "edit_layout", "Layout editing mode, as in View > Layout", [this] { emit editingWanted(); });
+    row->addStretch();
+    layout->addWidget(themes);
     layout->addWidget(texts);
     layout->addWidget(about);
     layout->addStretch();

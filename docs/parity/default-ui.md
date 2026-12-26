@@ -18,3 +18,6 @@ State: *done*, *partly*, or *missing* with the reason.
 | Artwork: choice of picture | done | Front, back, disc, artist; for each panel. No icons |
 | Selection properties: editing in place, choice of parts | done | Two parts, Metadata and General, where the original has more |
 | Splitters: locked sizes | done | |
+| Themes: import and export, choosing parts | done | A format of our own. Reading `.fth` is missing: it is binary, undocumented, and names Windows components |
+| Status bar: double-click, length of the selection, volume | done | The last two are off at first |
+| Preferences page with Quick setup, themes and layout editing | done | |

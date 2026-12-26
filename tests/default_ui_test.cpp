@@ -7,9 +7,12 @@
 #include "ui/playlist_columns.h"
 #include "ui/preference_pages.h"
 #include "ui/file_history.h"
+#include "ui/look.h"
+#include "ui/theme.h"
 
 #include <QAbstractButton>
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QDialogButtonBox>
 #include <QDragEnterEvent>
@@ -24,6 +27,7 @@
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QTableWidget>
@@ -65,7 +69,7 @@ static std::unique_ptr<Controller> open() {
     s->setValue("device", "null");
     return std::make_unique<Controller>(path("library.db"), path("playlists.db"), s);
 }
-static void picture(QWidget& w, const char* name) { if (const auto to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) CHECK(w.grab().save(to + "/" + name + ".png")); }
+static void picture(QWidget& w, const char* name) { for (int i = 0; i < 5; ++i) QApplication::processEvents(); if (const auto to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) CHECK(w.grab().save(to + "/" + name + ".png")); }
 // By the names of the menus on the way
 static QAction* entry(QMenu& menu, const QStringList& way) {
     QMenu* m = &menu;
@@ -415,6 +419,87 @@ static void elements() {
     CHECK(cell("Duration") && cell("title") && c->settings().value("properties_hidden").toStringList().isEmpty());
 }
 
+static void themes() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.resize(1000, 500);
+    w.show();
+    c->lists().insert(c->active(), 0, someTracks(12));
+    c->edited();
+    LayoutView* l = w.layout();
+    const QJsonObject usual = l->layout();
+
+    // A theme comes back as it was, or parts of it
+    saveLook(c->settings(), Look{"dark", {{"selection", "#804020"}}, {}});
+    applyLook(loadLook(c->settings()));
+    auto mine = defaultColumns();
+    mine[2].right = false;
+    mine[2].centre = true;
+    mine.push_back({"Genre", "[%genre%]", 111});
+    setPlaylistStyle(c.get(), mine, "%genre%");
+    l->setLayout(QJsonObject{{"type", "playlist"}});
+    picture(w, "theme");
+    const QByteArray file = writeTheme(c.get(), l);
+    CHECK(readLayout(file) == l->layout()); // as an older version reads it, too
+    const auto back = [&] {
+        saveLook(c->settings(), {});
+        applyLook({});
+        setPlaylistStyle(c.get(), defaultColumns(), "");
+        l->setLayout(usual);
+    };
+    back();
+    const auto theme = readTheme(file);
+    applyTheme(c.get(), l, theme);
+    CHECK(l->layout()["type"] == "playlist" && loadLook(c->settings()).theme == "dark" && lookColour("selection") == QColor("#804020"));
+    CHECK(loadColumns(c->settings()).size() == 6 && loadColumns(c->settings())[5].width == 111 && loadColumns(c->settings())[2].centre && c->settings().value("playlist_group") == "%genre%");
+    back();
+    auto* d = new ThemeDialog(c.get(), l, theme, &w);
+    d->show();
+    d->findChild<QCheckBox*>("look")->setChecked(false);
+    d->findChild<QCheckBox*>("layout")->setChecked(false);
+    picture(*d, "theme-parts");
+    d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    CHECK(loadColumns(c->settings()).size() == 6 && loadLook(c->settings()) == Look{} && sameLayout(l->layout(), usual));
+    ThemeDialog some(c.get(), l, readTheme(writeLayout(usual)), nullptr);
+    CHECK(some.findChild<QCheckBox*>("layout")->isChecked() && !some.findChild<QCheckBox*>("look")->isEnabled());
+    CHECK_THROWS(readTheme("{}"), std::runtime_error);
+    CHECK_THROWS(readTheme(R"({"version":2,"look":{}})"), std::runtime_error);
+
+    // The page of the preferences follows what is changed elsewhere, and does not undo it
+    PlaylistViewPage p(c.get());
+    CHECK(p.findChild<QTableWidget*>("columns")->rowCount() == 6);
+    back();
+    CHECK(p.findChild<QTableWidget*>("columns")->rowCount() == 5);
+    p.apply();
+    CHECK(loadColumns(c->settings()).size() == 5);
+    PreferencesDialog prefs(c.get(), nullptr);
+    prefs.showPage("Default User Interface");
+    prefs.show();
+    picture(prefs, "theme-page");
+
+    // The status bar
+    auto *status = w.findChild<QLabel*>("status"), *sums = w.findChild<QLabel*>("sums");
+    CHECK(!sums->isVisible());
+    c->setOption("status_selection", true);
+    c->setSelection({});
+    CHECK(sums->isVisible() && sums->text() == "12 tracks, 43:42");
+    c->setSelection({c->lists().find(c->active())->items[1].track});
+    CHECK(sums->text() == "1 track, 3:07");
+    c->setOption("status_volume", true);
+    c->setVolume(-6);
+    CHECK(sums->text() == "1 track, 3:07 | -6.0 dB");
+    picture(w, "theme-status");
+    const uint64_t first = c->active(), second = c->lists().create("Second");
+    c->lists().insert(second, 0, {std::make_shared<core::Track>(library::readTracks(wav("s/one.wav")).at(0))});
+    c->edited();
+    c->playItem(second, 0);
+    CHECK(until([&] { return c->state() == Controller::State::Playing; }) && c->active() == first);
+    c->playOrPause();
+    QMouseEvent twice(QEvent::MouseButtonDblClick, QPointF(5, 5), status->mapToGlobal(QPointF(5, 5)), Qt::LeftButton, Qt::LeftButton, {});
+    QApplication::sendEvent(status, &twice);
+    CHECK(c->active() == second && w.playlist()->currentIndex().row() == 0);
+}
+
 int main(int argc, char** argv) {
     CHECK(argc >= 2);
     for (auto* name : {"XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "KDE_FULL_SESSION", "KDE_SESSION_VERSION", "GNOME_DESKTOP_SESSION_ID", "QT_QPA_PLATFORMTHEME", "QT_STYLE_OVERRIDE"}) qunsetenv(name);
@@ -427,5 +512,6 @@ int main(int argc, char** argv) {
     else if (t == "dropping") dropping();
     else if (t == "properties") properties();
     else if (t == "elements") elements();
+    else if (t == "themes") themes();
     else return 2;
 }
