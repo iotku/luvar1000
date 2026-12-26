@@ -396,6 +396,15 @@ static void replace(const std::string& path, const std::function<void(const std:
     }
 }
 
+TagChanges difference(const Tags& from, const Tags& to) {
+    TagChanges was, changes;
+    for (auto& [name, value] : from) was[name].push_back(value);
+    for (auto& [name, value] : to) changes[name].push_back(value);
+    for (auto& [name, values] : was)
+        if (const auto [at, gone] = changes.try_emplace(name); !gone && at->second == values) changes.erase(at);
+    return changes;
+}
+
 void writeTags(const std::string& path, const TagChanges& changes, bool direct) {
     for (auto& [name, values] : changes)
         if (name.empty() || core::lower(name) != name) throw Error("not a field name: \"" + name + "\"");

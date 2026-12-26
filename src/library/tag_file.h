@@ -12,6 +12,8 @@ std::optional<Tags> readTags(const std::string& path); // nothing if TagLib does
 // as pictures, stays. The change is made to a copy that then takes the file's place, so a crash or a
 // full disk cannot damage the file. Throws Error, leaving the file as it was.
 using TagChanges = std::map<std::string, std::vector<std::string>>;
+// What makes tags that are like the first be like the second.
+TagChanges difference(const Tags& from, const Tags& to);
 // direct: change the file itself, for one that is still being made.
 void writeTags(const std::string& path, const TagChanges& changes, bool direct = false);
 

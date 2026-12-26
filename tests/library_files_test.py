@@ -50,6 +50,7 @@ def format_test(d, ext):
         check("tta: APE tags are left alone", r.returncode == 1 and "APE" in r.stderr and path.read_bytes() == content, r)
         ffmpeg("-i", path, "-map_metadata", "-1", "-fflags", "+bitexact", "-c", "copy", d / "plain.tta")
         path = d / "plain.tta"
+    original = tags(path)
     before, had = audio(path), pictures(path)
     check(f"{ext}: has a picture to keep", bool(had) == (ext in WITH_PICTURE), had)
     os.chmod(path, 0o640)
@@ -72,6 +73,15 @@ def format_test(d, ext):
     got = tags(path)
     check(f"{ext}: own field removed", "my own field" not in got and got.get("replaygain_track_gain") == ["-3.21 dB"], got)
     check(f"{ext}: total removed", (got.get("tracknumber"), got.get("totaltracks")) == (["4"], None), got)
+    edited = tags(path)
+    def turn(now, wanted):  # as undo does it
+        run(TOOL, "tag", *[f"{n}={v}" for n in {**now, **wanted} if now.get(n) != wanted.get(n) for v in wanted.get(n, [""])], str(path))
+        got = tags(path)
+        if ext == "wma":  # which holds several values as one
+            got, wanted = ({n: "; ".join(v) for n, v in t.items()} for t in (got, wanted))
+        check(f"{ext}: old values come back", got == wanted, (got, wanted))
+    turn(edited, original)
+    turn(original, edited)
     check(f"{ext}: same audio", audio(path) == before)
     check(f"{ext}: same pictures", pictures(path) == had, pictures(path))
     check(f"{ext}: same permissions", stat.S_IMODE(path.stat().st_mode) == 0o640)

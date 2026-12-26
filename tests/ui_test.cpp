@@ -1,6 +1,7 @@
 // Drives the real windows without a screen, playing into silence.
 #include "../src/ui/component_pages.h"
 #include "check.h"
+#include "ui/file_history.h"
 #include "ui/advanced.h"
 #include "ui/album_list.h"
 #include "ui/facets.h"
@@ -3169,6 +3170,92 @@ static void files() {
     CHECK(d.current() == o);
     const auto finish = [&](ProgressDialog* p) { CHECK(p); p->setAttribute(Qt::WA_DeleteOnClose, false); CHECK(until([&] { return p->finished(); })); const QString s = p->problems(); delete p; return s; };
     CHECK(finish(convertTracks(c.get(), tracks(), o, &w)).isEmpty());
+// Changes of music files, taken back
+static void undoFilesTest() {
+    CHECK(QDir(g_dir->path()).mkpath("lib"));
+    const auto a = path("lib/a.wav"), b = path("lib/b.wav");
+    for (auto* n : {"lib/a.wav", "lib/b.wav"}) wav(n, 1);
+    library::writeTags(a, {{"title", {"One"}}, {"artist", {"X", "Y"}}, {"tracknumber", {"3"}}, {"totaltracks", {"12"}}});
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    c->addFiles({qt(a), qt(b)}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 2 && !c->unread(); }));
+    const auto tracks = [&] { std::vector<core::TrackRef> t; for (auto& i : c->lists().find(c->active())->items) t.push_back(i.track); return t; };
+    const auto copies = [&] { std::vector<core::Track> t; for (auto& i : tracks()) t.push_back(*i); return t; };
+    const auto finish = [&](ProgressDialog* p) { CHECK(p); p->setAttribute(Qt::WA_DeleteOnClose, false); CHECK(until([&] { return p->finished(); })); const QString s = p->problems(); delete p; return s; };
+    const auto undo = [&] { return finish(undoFiles(c.get(), true, &w)); };
+    const auto redo = [&] { return finish(undoFiles(c.get(), false, &w)); };
+    const auto next = [&](bool back) { const auto e = c->fileHistory().next(back); return e ? QString("%1 %2").arg(e->what).arg(e->files) : QString(); };
+    auto *undoing = action(w, "Library", "Undo file changes..."), *redoing = action(w, "Library", "Redo file changes...");
+    CHECK(undoing && redoing && !undoing->isEnabled() && !redoing->isEnabled() && !undoFiles(c.get(), true, &w));
+
+    // Tags: exactly what was there, in the file and in the playlist
+    const auto wasA = library::readTags(a), wasB = library::readTags(b);
+    c->writeTags(copies(), {{"title", {"New"}}, {"artist", {}}, {"tracknumber", {"4"}}, {"mood", {"Calm; \xc3\xa9"}}});
+    CHECK(until([&] { return next(true) == "Edit tags 2" && undoing->isEnabled(); }));
+    CHECK(until([&] { return tracks()[0]->values("title") == std::vector<std::string>{"New"}; }));
+    const auto isA = library::readTags(a), isB = library::readTags(b);
+    CHECK(isA != wasA && isB != wasB);
+    CHECK(undo().isEmpty() && library::readTags(a) == wasA && library::readTags(b) == wasB && tracks()[0]->values("artist").size() == 2);
+    CHECK(until([&] { return !undoing->isEnabled() && redoing->isEnabled(); }));
+    CHECK(redo().isEmpty() && library::readTags(a) == isA && library::readTags(b) == isB && next(true) == "Edit tags 2" && next(false).isEmpty());
+
+    // A file that was changed since stays; the others go back
+    library::writeTags(a, {{"title", {"Mine"}}});
+    CHECK(undo().contains("changed since") && library::readTags(b) == wasB && library::readTracks(a)[0].values("title") == std::vector<std::string>{"Mine"});
+    // Nothing could be done: it can be tried again, or forgotten
+    QFile::rename(qt(b), qt(b + ".away"));
+    CHECK(!redo().isEmpty() && next(false) == "Edit tags 2");
+    QFile::rename(qt(b + ".away"), qt(b));
+    CHECK(redo().contains("changed since") && library::readTags(b) == isB);
+    askUndoFiles(c.get(), true, &w);
+    auto* ask = w.findChild<QMessageBox*>("undo_files");
+    CHECK(ask && ask->text().contains("\"Edit tags\" of 2 files"));
+    for (auto* button : ask->buttons()) if (button->text().remove('&') == "Forget it") { button->click(); break; }
+    CHECK(next(true).isEmpty() && next(false).isEmpty() && library::readTags(b) == isB);
+    until([] { return false; }, 50);
+
+    // A change that changes nothing is no step
+    c->writeTags(copies(), {{"title", {}}, {"nothing", {}}});
+    CHECK(until([&] { return next(true) == "Edit tags 2"; }));
+    c->writeTags(copies(), {{"nothing", {}}});
+    until([] { return false; }, 300);
+    CHECK(next(true) == "Edit tags 2" && undo().isEmpty() && next(true).isEmpty());
+
+    // Moves, with folders; and after a restart
+    FileOperationsDialog m(c.get(), tracks(), FileOperationsDialog::Kind::Move, &w);
+    m.setAttribute(Qt::WA_DeleteOnClose, false);
+    m.show({{"folder", qt(path("other"))}, {"pattern", "new/%filename%"}});
+    CHECK(finish(m.start()).isEmpty() && QFile::exists(qt(path("other/new/a.wav"))) && !QFile::exists(qt(path("lib"))));
+    CHECK(next(true) == "Move files 2" && next(false).isEmpty()); // which took the place of the redo
+    CHECK(undo().isEmpty() && QFile::exists(qt(a)) && QFile::exists(qt(b)) && !QFile::exists(qt(path("other"))) && tracks()[0]->path == a);
+    CHECK(redo().isEmpty() && tracks()[1]->path == path("other/new/b.wav"));
+    CHECK(QDir().mkpath(qt(path("lib"))) && QFile::copy(qt(path("other/new/a.wav")), qt(a))); // something else is there now
+    CHECK(undo().contains("already exists") && QFile::exists(qt(path("other/new/a.wav"))) && QFile::exists(qt(b)));
+    CHECK(redo().contains("already exists") && QFile::exists(qt(path("other/new/b.wav")))); // a, which never went back
+    CHECK(next(true) == "Move files 2");
+    {
+        FileHistory again(path("undo"));
+        CHECK(again.next(true) && again.next(true)->what == "Move files" && again.read(*again.next(true)).moved.size() == 2);
+        // Stopped in the middle of a step
+        const auto e = again.next(true)->path;
+        CHECK(QFile::copy(e, qt(path("undo/77.open"))));
+        QFile f(qt(path("undo/77.open")));
+        CHECK(f.open(QIODevice::Append) && f.write("{\"path\":\"/ha") > 0);
+        f.close();
+        FileHistory third(path("undo"));
+        CHECK(third.next(true)->number == 77 && third.next(true)->files == 2 && third.read(*third.next(true)).moved.size() == 2);
+        third.forget(*third.next(true));
+        // Only so many, whatever bytes a name has
+        const std::string odd = path("lib/\xff\xe9.wav");
+        for (int i = 0; i < FileHistory::kSteps + 5; ++i) third.begin(QString::number(i))->moved({{odd, "/x"}});
+        CHECK(QDir(qt(path("undo"))).entryList(QDir::Files).size() == FileHistory::kSteps && third.next(true)->what == "24" && third.read(*third.next(true)).moved.begin()->first == odd);
+        const auto open = third.begin("busy");
+        CHECK(!third.next(true) && !third.next(false));
+    }
+}
+
     CHECK(*library::readTracks(path("converted/new/two.flac"))[0].information("codec") == "FLAC");
     CHECK(finish(convertTracks(c.get(), tracks(), o, &w)).count("exists") == 2); // nothing is replaced unasked
 
@@ -4035,6 +4122,7 @@ int main(int argc, char** argv) {
         }
     }
     else if (t == "picture") { // of a filled window: ui-test picture OUT FILE...
+    else if (t == "undo_files") undoFilesTest();
         auto c = open();
         if (qEnvironmentVariableIsSet("LUVAR_DEVICE")) c->settings().setValue("device", qEnvironmentVariable("LUVAR_DEVICE")); // to show more than silence
         MainWindow w(c.get());

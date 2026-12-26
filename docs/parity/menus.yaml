@@ -4,7 +4,7 @@
 # looked at yet. The top-level menus, and Ctrl+F, N, O, P, S and W, are confirmed by published
 # screenshots. The rest is from general knowledge and scattered documentation, so UNCONFIRMED.
 #
-# Known to be missing: opening audio CDs, some visualisations, and the undo of library changes.
+# Known to be missing: opening audio CDs and some visualisations.
 File:
   - Open... [Ctrl+O]
   - Add files...
@@ -48,6 +48,8 @@ Library:
   - Facets
   - Search
   - Rescan folders
+  - Undo file changes...
+  - Redo file changes...
   - Configure
 Help:
   - About

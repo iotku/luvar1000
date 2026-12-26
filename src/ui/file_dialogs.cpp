@@ -365,17 +365,20 @@ GainDialog::GainDialog(Controller* controller, std::vector<convert::ScannedTrack
 }
 
 using Work = std::vector<std::pair<core::Track, std::function<void(const std::string& path)>>>;
-static ProgressDialog* changeFiles(Controller* c, Work work, const QString& title, QWidget* parent) {
+static ProgressDialog* changeFiles(Controller* c, Work work, const QString& title, const QString& step, QWidget* parent) { // step: its name in the history, or empty
     const auto fresh = std::make_shared<std::vector<core::Track>>();
     auto* p = new ProgressDialog(title, parent);
-    p->run([p, c, fresh, work = std::move(work)] {
+    p->run([p, c, fresh, work = std::move(work), record = step.isEmpty() ? nullptr : c->fileHistory().begin(step)]() mutable {
+        const auto recorded = std::move(record); // until this is done
         size_t done = 0;
         for (auto& [track, change] : work) {
             if (*p->cancelled()) return;
-            try { for (auto& t : c->changeNow(track, change)) fresh->push_back(std::move(t)); }
+            const auto now = [&] { for (auto& t : c->changeNow(track, change)) fresh->push_back(std::move(t)); };
+            try { if (recorded) recorded->change(track, now); else now(); }
             catch (const std::exception& e) { p->problem(qt(e.what())); }
             p->step(++done, work.size(), qt(track.path));
         }
+        if (recorded && !recorded->problem().empty()) p->problem(qt(recorded->problem()));
     }, [p, c, fresh] {
         c->tagsWritten(*fresh);
         if (p->problems().isEmpty()) p->close();
@@ -389,14 +392,14 @@ static auto writing(library::TagChanges changes) { return [changes = std::move(c
 ProgressDialog* GainDialog::save() {
     Work work;
     for (auto& t : tracks_) work.emplace_back(t.track, writing(convert::gainTags(t)));
-    return changeFiles(c_, std::move(work), "Saving ReplayGain", parentWidget());
+    return changeFiles(c_, std::move(work), "Saving ReplayGain", "Save ReplayGain", parentWidget());
 }
 
 ProgressDialog* removeReplayGain(Controller* c, const Tracks& tracks, QWidget* parent) {
     Work work;
     std::set<std::string> files;
     for (auto& t : tracks) if (convert::hasGain(*t) && files.insert(t->path).second) work.emplace_back(*t, writing(convert::noGainTags()));
-    return work.empty() ? nullptr : changeFiles(c, std::move(work), "Removing ReplayGain", parent);
+    return work.empty() ? nullptr : changeFiles(c, std::move(work), "Removing ReplayGain", "Remove ReplayGain", parent);
 }
 
 void addGainActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent) {
@@ -482,7 +485,7 @@ ProgressDialog* TagTypesDialog::start() {
     const library::Mp3Tags want{(id3v1_->isChecked() ? library::kId3v1 : 0u) | (id3v2_->isChecked() ? library::kId3v2 : 0u) | (ape_->isChecked() ? library::kApe : 0u), version_->currentData().toInt()};
     Work work;
     for (auto& t : tracks_) work.emplace_back(*t, [want](const std::string& path) { library::setMp3Tags(path, want); });
-    return changeFiles(c_, std::move(work), "MP3 tag types", parentWidget());
+    return changeFiles(c_, std::move(work), "MP3 tag types", "", parentWidget());
 }
 
 void addTaggingActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent) {
@@ -618,8 +621,18 @@ ProgressDialog* FileOperationsDialog::start() {
     auto* p = new ProgressDialog(windowTitle(), parentWidget());
     const bool copy = kind_ == Kind::Copy;
     const auto done = std::make_shared<std::map<std::string, std::string>>();
-    p->run([p, copy, done, plan = plan_, keep = c_->library().folders()] {
+    p->run([p, copy, done, plan = plan_, keep = c_->library().folders(), record = copy ? nullptr : c_->fileHistory().begin(windowTitle())]() mutable {
+        const auto recorded = std::move(record);
+        if (recorded) { // first all of it, in case the player is stopped meanwhile
+            std::map<std::string, std::string> all;
+            for (auto& m : plan) if (m.problem.empty()) all[m.from] = m.to;
+            recorded->moved(all);
+        }
         auto r = library::runMoves(plan, copy, keep, [p](size_t n, size_t total) { p->step(n, total, QString("%1 of %2 files").arg(n).arg(total)); }, p->cancelled());
+        if (recorded) {
+            recorded->moved(r.done);
+            if (!recorded->problem().empty()) p->problem(qt(recorded->problem()));
+        }
         for (auto& e : r.errors) p->problem(qt(e));
         *done = std::move(r.done);
     }, [c = c_, copy, done] { c->filesMoved(copy ? std::map<std::string, std::string>{} : *done); });

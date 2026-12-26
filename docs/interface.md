@@ -235,6 +235,18 @@ A right-click on tracks offers both; the album list and Facets only converting a
 Name patterns are described in [converter.md](converter.md). Closing the progress window cancels.
 
 ## Notification area and quitting
+## Undoing file changes
+
+*Library > Undo file changes...* takes back the last edit of tags, change of ReplayGain values, move or rename, after asking; *Redo file changes...*
+does it again. The last 20 steps are kept, also after a restart, in `undo` beside the library's database. They hold old tags and paths.
+
+- A file that was changed since stays as it is and is reported. The rest goes back.
+- If nothing could be done, as when a network share is away, or it was cancelled, the step stays and can be tried again.
+  *Forget it* in the question drops it, so that the one before can be undone.
+- Tag values go back, not the file's exact bytes or date.
+- Not covered: *MP3 tag types*, which can lose values and pictures, copying and converting, and changes by `luvar-library`.
+- *Edit > Undo* is about playlists only.
+
 
 *Preferences > Display > Default User Interface > Background and Notifications* has the choices.
 

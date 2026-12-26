@@ -1,6 +1,7 @@
 // The player behind the windows: library, playlists, playback and settings. Lives in the main thread;
 // files are read in others.
 #pragma once
+#include "file_history.h"
 #include "audio/player.h"
 #include "components/components.h"
 #include "core/playlists.h"
@@ -70,6 +71,7 @@ public:
     std::vector<core::Track> changeNow(const core::Track& track, const std::function<void(const std::string& path)>& change) const;
     std::vector<core::Track> writeTagsNow(const core::Track& track, const TagChanges& changes) const; // throws
     void tagsWritten(const std::vector<core::Track>& fresh);
+    FileHistory& fileHistory() { return history_; } // what was done to files
 
     size_t unread() const { return unread_; } // entries whose tags are still being read
     static QString fileTypes(); // for file dialogs, with those that components play
@@ -268,6 +270,7 @@ private:
     core::Playlists::Choice choose(bool byUser);
 
     components::Store componentStore_;
+    FileHistory history_;
     std::vector<components::Offer> offers_;
     std::string reload_; // the component whose settings changed, until its workers know them
     QStringList refused_; // kinds of files that a component failed to play

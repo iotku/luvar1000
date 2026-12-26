@@ -33,7 +33,7 @@ using core::TrackRef;
 using core::Value;
 
 Controller::Controller(const std::string& libraryPath, const std::string& playlistsPath, QSettings* settings)
-    : settings_(settings), library_(libraryPath, false), store_(playlistsPath), componentStore_((fs::path(libraryPath).parent_path() / "components").string()), run_(std::to_string(QDateTime::currentMSecsSinceEpoch())) {
+    : settings_(settings), library_(libraryPath, false), store_(playlistsPath), componentStore_((fs::path(libraryPath).parent_path() / "components").string()), history_((fs::path(libraryPath).parent_path() / "undo").string()), run_(std::to_string(QDateTime::currentMSecsSinceEpoch())) {
     left_.setSingleShot(true);
     connect(&left_, &QTimer::timeout, this, [this] { leaving_.reset(); });
 #ifdef __GLIBC__
@@ -581,15 +581,17 @@ void Controller::tagsWritten(const std::vector<Track>& fresh) {
     rescan({false, {}, {files.begin(), files.end()}});
 }
 void Controller::writeTags(const std::vector<Track>& tracks, const TagChanges& changes) {
-    later([this, tracks, changes] {
+    later([this, tracks, changes, step = history_.begin("Edit tags")]() mutable {
         std::vector<Track> fresh;
         QStringList problems;
         std::set<std::string> done;
         for (auto& t : tracks) {
             if (!done.insert(t.path).second) continue;
-            try { for (auto& again : writeTagsNow(t, changes)) fresh.push_back(std::move(again)); }
+            try { step->change(t, [&] { for (auto& again : writeTagsNow(t, changes)) fresh.push_back(std::move(again)); }); }
             catch (const std::exception& e) { problems.append(qt(e.what())); }
         }
+        if (!step->problem().empty()) problems.append(qt(step->problem()));
+        step.reset();
         QMetaObject::invokeMethod(this, [this, fresh, problems] {
             for (auto& p : problems) report(p);
             tagsWritten(fresh);

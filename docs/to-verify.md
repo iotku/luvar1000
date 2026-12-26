@@ -105,6 +105,11 @@ bypasses the desktop volume.
       the status bar says "bit-perfect" at full volume
 - [ ] The volume follows the slider while dragging it, without crackling, through PipeWire and with `hw:`
 - [ ] The album list's filter with the whole Navidrome library: does it follow the typing now, and is it back at once when cleared?
+- [ ] Edit the tags of a few files (copies, at first), then Library > Undo file changes... and Redo. The same with a
+      rename, and with files on the NAS
+- [ ] Preferences > Playback > Output: PipeWire, ALSA and JACK as buttons, with the devices of each in the drop-down under
+      their full names. Changing between PipeWire and ALSA while something plays goes on playing
+- [ ] The output in the status bar is short: the sound server, the device's name, "exclusive" or "direct", and "bit-perfect" when it is
 - [ ] New panels (View > Layout > Enable layout editing mode, then right-click): console, equalizer, library search and peak
       meter. The peak meter moves with the music, and the equalizer's sliders are heard within a second
 - [ ] Library > Facets, or "Facets" in Quick setup, with your whole library: choosing genres, artists and albums is quick, the

@@ -6,6 +6,7 @@
 #include "layout.h"
 #include "panels.h"
 #include "file_dialogs.h"
+#include "file_history.h"
 #include "global_keys.h"
 #include "playlist_view.h"
 #include "shortcuts.h"
@@ -399,6 +400,17 @@ void MainWindow::makeMenus() {
     add(library, "&Facets", "", &MainWindow::showFacets);
     add(library, "&Search", "", [this] { (new SearchDialog(c_, false, this))->show(); });
     QAction* after = add(library, "&Rescan folders", "", [this] { c_->rescan(); });
+    QAction* undoFiles = add(library, "&Undo file changes...", "", [this] { askUndoFiles(c_, true, this); });
+    QAction* redoFiles = add(library, "R&edo file changes...", "", [this] { askUndoFiles(c_, false, this); });
+    const auto showHistory = [this, undoFiles, redoFiles] {
+        for (auto [a, undo] : {std::pair{undoFiles, true}, {redoFiles, false}}) {
+            const auto e = c_->fileHistory().next(undo);
+            a->setEnabled(e.has_value());
+            a->setStatusTip(e ? e->what : "");
+        }
+    };
+    connect(&c_->fileHistory(), &FileHistory::changed, library, showHistory);
+    showHistory();
     add(library, "&Configure", "", [this] { showPreferences("Media Library"); });
     const auto showViewers = [this, library, after] { // those of components
         qDeleteAll(viewers_);
