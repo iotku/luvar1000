@@ -4020,6 +4020,21 @@ static void panels() {
     CHECK(c->active() == other && w.playlist()->model()->rowCount() == 0);
     CHECK(lists->model()->moveRow({}, 1, {}, 0));
     CHECK(until([&] { return c->lists().all()[0].id == other; }) && lists->item(0)->text() == "Other (0)" && c->active() == other);
+
+    // The same in a window, of which there is one
+    auto* entry = action(w, "View", "Playlist manager");
+    entry->trigger();
+    entry->trigger();
+    CHECK(w.findChildren<PlaylistManager*>().size() == 2);
+    for (auto* m : w.findChildren<PlaylistManager*>()) if (m->window() != &w) { CHECK(m->isVisible() && m->count() == 2); m->setCurrentRow(1); }
+    CHECK(c->active() != other && lists->currentRow() == 1);
+    // Always on top and the layout stand apart
+    QString sections;
+    for (auto* a : entry->associatedObjects()) if (auto* m = qobject_cast<QMenu*>(a)) {
+        for (auto* x : m->actions()) sections += x->isSeparator() ? '-' : '.';
+        if (const QString shot = qEnvironmentVariable("LV_SHOT"); !shot.isEmpty()) { m->ensurePolished(); m->adjustSize(); m->grab().save(shot); }
+    }
+    CHECK(sections == ".-.....-.");
 }
 
 static void arrows() { // Breeze itself is not there in most tests, so its name does

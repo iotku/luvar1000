@@ -1,10 +1,11 @@
 # The main menu, compared with the program by tests/ui_test.cpp.
 #
-# The aim is that everything sits where users of the original expect it. No running copy has been
-# looked at yet. The top-level menus, and Ctrl+F, N, O, P, S and W, are confirmed by published
-# screenshots. The rest is from general knowledge and scattered documentation, so UNCONFIRMED.
+# The aim is that everything sits where users of the original expect it. A user of it compared the
+# File, Edit, View, Playback and Library menus on 2026-12-25; what differed in View was changed since.
+# Submenus and the other shortcuts than Ctrl+F, N, O, P, S and W are UNCONFIRMED.
 #
-# Known to be missing: opening audio CDs and some visualisations.
+# Left out on purpose: opening audio CDs. Ours alone: Undo and Redo file changes. Help is still short.
+# Known to be missing: some visualisations.
 File:
   - Open... [Ctrl+O]
   - Add files...
@@ -27,11 +28,12 @@ Edit:
   - Remove dead items
 View:
   - Always on top
-  - Console
-  - Layout
   - Visualisations
   - DSP
+  - Console
   - Internet radio
+  - Playlist manager
+  - Layout
 Playback:
   - Stop
   - Pause

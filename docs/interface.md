@@ -139,6 +139,7 @@ meanwhile; splitters and tabs do. *Undo layout change* takes back any of it.
 | VU meter | Loudness of each channel over 300 ms, and the highest sample as a line that falls slowly. A full-scale sine is 0 dB in both. |
 | Peak meter | The highest sample of each channel, at once. A line stays at the highest of the last second, then falls. |
 | Equalizer | The player's own, as in *View > DSP > Equalizer*. It changes the first one among the active DSPs. Where it does not fit, it scrolls. |
+| Playlist manager | The playlists, as in *View > Playlist manager*. A click shows one, a double-click renames it, dragging reorders them. |
 | Console | As *View > Console*. Right-click to copy or clear what is shown. |
 
 A double-click shows a visualisation on the whole screen, until another double-click or Escape. The cursor hides there after three seconds without a move. That

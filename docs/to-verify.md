@@ -110,6 +110,7 @@ bypasses the desktop volume.
 - [ ] Preferences > Playback > Output: PipeWire, ALSA and JACK as buttons, with the devices of each in the drop-down under
       their full names. Changing between PipeWire and ALSA while something plays goes on playing
 - [ ] The output in the status bar is short: the sound server, the device's name, "exclusive" or "direct", and "bit-perfect" when it is
+- [ ] View > Playlist manager opens the list of playlists in a window: a click shows one, a double-click renames it, dragging reorders them
 - [ ] New panels (View > Layout > Enable layout editing mode, then right-click): console, equalizer, library search and peak
       meter. The peak meter moves with the music, and the equalizer's sliders are heard within a second
 - [ ] Library > Facets, or "Facets" in Quick setup, with your whole library: choosing genres, artists and albums is quick, the

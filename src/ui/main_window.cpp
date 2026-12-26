@@ -338,20 +338,7 @@ void MainWindow::makeMenus() {
     alwaysOnTop_ = add(view, "Always on &top", "", [this] { keepOnTop(alwaysOnTop_->isChecked(), true); });
     alwaysOnTop_->setCheckable(true);
     alwaysOnTop_->setChecked(c_->settings().value("always_on_top", false).toBool());
-    add(view, "&Console", "", &MainWindow::showConsole);
-    QMenu* layout = view->addMenu("&Layout");
-    editLayout_ = add(layout, "Enable layout editing mode", "", [this] {
-        layout_->setEditing(editLayout_->isChecked());
-        say(layout_->editing() ? "Right-click anything to change the layout" : "");
-    });
-    editLayout_->setCheckable(true);
-    QAction* undoLayout = add(layout, "Undo layout change", "", [this] { layout_->undo(); });
-    connect(layout, &QMenu::aboutToShow, this, [this, undoLayout] { undoLayout->setEnabled(layout_->canUndo()); });
-    layout->addSeparator();
-    add(layout, "Quick setup...", "", &MainWindow::showQuickSetup);
-    add(layout, "Import layout...", "", &MainWindow::importLayout);
-    add(layout, "Export layout...", "", &MainWindow::exportLayout);
-
+    view->addSeparator();
     QMenu* visualisations = view->addMenu("&Visualisations");
     for (auto& kind : Visualisation::kinds())
         add(visualisations, kind.name, "", [this, kind] {
@@ -364,12 +351,29 @@ void MainWindow::makeMenus() {
             l->addWidget(Visualisation::make(kind.id, c_));
             d->show();
         });
-
     add(view->addMenu("&DSP"), "&Equalizer", "", [this] { EqualizerWindow::open(c_, this); });
+    add(view, "&Console", "", &MainWindow::showConsole);
     add(view, "&Internet radio", "", [this] {
         if (auto* open = findChild<RadioWindow*>()) { open->raise(); open->activateWindow(); }
         else (new RadioWindow(c_, this))->QDialog::show();
     });
+    add(view, "&Playlist manager", "", [this] {
+        for (auto* m : findChildren<PlaylistManager*>()) if (m->window() != this) { m->window()->raise(); m->window()->activateWindow(); return; }
+        showView(new PlaylistManager(c_), "Playlist manager", {300, 400});
+    });
+    view->addSeparator();
+    QMenu* layout = view->addMenu("&Layout");
+    editLayout_ = add(layout, "Enable layout editing mode", "", [this] {
+        layout_->setEditing(editLayout_->isChecked());
+        say(layout_->editing() ? "Right-click anything to change the layout" : "");
+    });
+    editLayout_->setCheckable(true);
+    QAction* undoLayout = add(layout, "Undo layout change", "", [this] { layout_->undo(); });
+    connect(layout, &QMenu::aboutToShow, this, [this, undoLayout] { undoLayout->setEnabled(layout_->canUndo()); });
+    layout->addSeparator();
+    add(layout, "Quick setup...", "", &MainWindow::showQuickSetup);
+    add(layout, "Import layout...", "", &MainWindow::importLayout);
+    add(layout, "Export layout...", "", &MainWindow::exportLayout);
 
     QMenu* playback = menus_->addMenu("&Playback");
     add(playback, "&Stop", "", [this] { c_->stop(); });
