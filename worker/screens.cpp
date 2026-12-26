@@ -54,3 +54,13 @@ BOOL WINAPI mousePosition(LPPOINT p) {
     if (p && mirrorMouse(*p)) return TRUE;
     return GetCursorPos(p);
 }
+// A panel that leaves our window for its own full screen lands on the first screen. Wine makes it a full screen there before it
+// moves it, and then KWin no longer lets it move. So it is on the player's screen before it is shown.
+HWND WINAPI putInto(HWND w, HWND parent) {
+    const bool leaves = (!parent || parent == GetDesktopWindow()) && inMirror(w);
+    MONITORINFO info = {sizeof info};
+    const bool known = leaves && GetMonitorInfoW(playerMonitor(), &info);
+    const HWND before = SetParent(w, parent);
+    if (before && known) SetWindowPos(w, nullptr, info.rcMonitor.left, info.rcMonitor.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    return before;
+}

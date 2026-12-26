@@ -134,6 +134,10 @@ Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above 
   elsewhere: full screen was on the wrong monitor, and menus at the edge of the player. The worker now answers for Windows
   (`worker/screens.cpp`). The player says which screen it is on as a place among all of them, as Wine may count pixels
   differently. Checked with Geiss, Matrix and two screens of 1280 x 800 side by side, without a window manager.
+- With KWin that was not enough when the primary screen is to the right of the player's. Both take their panel out of our
+  window (`SetParent`), which puts it on the primary screen, show it, and move it then. Wine 11 asks for the full screen before
+  it moves the window, and KWin does not move a full screen window. The worker now moves the panel before it is shown. Checked
+  with the player in KWin 6.8 (Wayland), Wine 11 and both orders of the screens, also with different scales.
 - Matrix's *Tuning...* needs the service that gives keys to windows without a loop of their own (`modeless_dialog_manager`).
 - Titles are formatted by the player's own code, `src/core/titleformat.cpp`, which the worker contains. Without that service
   a component that shows the title of what is played stops the worker: exception `0xAA67913C` is "service not found".

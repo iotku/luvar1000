@@ -40,6 +40,7 @@ const Ours kOurs[] = {
     {"user32.dll", "MonitorFromPoint", reinterpret_cast<void*>(&monitorAt)},
     {"user32.dll", "MonitorFromRect", reinterpret_cast<void*>(&monitorAround)},
     {"user32.dll", "GetCursorPos", reinterpret_cast<void*>(&mousePosition)},
+    {"user32.dll", "SetParent", reinterpret_cast<void*>(&putInto)},
     {"user32.dll", "TrackPopupMenu", reinterpret_cast<void*>(&trackMenuOld)},
     {"user32.dll", "TrackPopupMenuEx", reinterpret_cast<void*>(&trackMenu)},
 #ifdef _WIN64
