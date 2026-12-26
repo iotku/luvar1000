@@ -1,4 +1,5 @@
 #include "dialogs.h"
+#include "columns/interface.h"
 #include "advanced.h"
 #include "component_pages.h"
 #include "context_menu.h"
@@ -377,7 +378,7 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
     add("Context Menu", context, display);
     const auto known = [this](auto* p) { apply_.push_back([p] { p->apply(); }); reset_[p] = [p] { p->reset(); }; };
     known(context);
-    auto* standard = add("Default User Interface", standardPage(), display);
+    auto* standard = add(columns::active(c_->settings()) ? "Columns User Interface" : "Default User Interface", standardPage(), display);
     add("Background and Notifications", backgroundPage(), standard);
     add("Colours and fonts", lookPage(), standard);
     auto* playlist = new PlaylistViewPage(c_);
@@ -453,7 +454,7 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
     connect(stack_, &QStackedWidget::currentChanged, this, usable);
     usable();
     pages_->setCurrentItem(pages_->topLevelItem(0));
-    const auto apply = [this] { for (auto& f : apply_) f(); emit displayChanged(); };
+    const auto apply = [this] { for (auto& f : apply_) f(); emit displayChanged(); emit interfaceWanted(findChild<QRadioButton*>("interface_columns")->isChecked()); };
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::Apply);
     connect(buttons, &QDialogButtonBox::accepted, this, [this, apply] { apply(); accept(); });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -556,6 +557,28 @@ void PreferencesDialog::showComponentPages() {
 QWidget* PreferencesDialog::displayPage() {
     auto* page = new QWidget;
     auto* layout = new QVBoxLayout(page);
+    auto* interfaces = new QGroupBox("Interface");
+    auto* choices = new QVBoxLayout(interfaces);
+    auto *standard = new QRadioButton("Default"), *columns = new QRadioButton("Columns: captions on panels, groups in several levels, item details");
+    standard->setObjectName("interface_default");
+    columns->setObjectName("interface_columns");
+    (columns::active(c_->settings()) ? columns : standard)->setChecked(true);
+    auto* each = new QLabel("Each has a layout, playlist columns, colours and fonts of its own, and keeps them while the other one is in use.");
+    each->setWordWrap(true);
+    for (QWidget* w : std::initializer_list<QWidget*>{standard, columns, each}) choices->addWidget(w);
+    auto *import = new QPushButton("Import a layout..."), *undo = new QPushButton("Undo the last import");
+    import->setObjectName("import_layout");
+    import->setToolTip("From this player (.json), or from Columns UI (.fcl). Shows first what a .fcl file brings");
+    undo->setObjectName("undo_import");
+    undo->setToolTip("Brings back how the Columns interface was before a .fcl file was imported");
+    undo->setEnabled(columns::canUndo(c_->settings()));
+    connect(import, &QPushButton::clicked, this, &PreferencesDialog::importWanted);
+    connect(undo, &QPushButton::clicked, this, &PreferencesDialog::undoImportWanted);
+    auto* row = new QHBoxLayout;
+    for (auto* b : {import, undo}) { b->setAutoDefault(false); row->addWidget(b); }
+    row->addStretch();
+    choices->addLayout(row);
+    layout->addWidget(interfaces);
     auto* box = new QGroupBox("Selection viewers");
     auto* in = new QVBoxLayout(box);
     auto* text = new QLabel("Panels such as Artwork and Selection properties show:");

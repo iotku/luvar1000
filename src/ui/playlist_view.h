@@ -39,10 +39,10 @@ public:
     TrackModel(Controller* controller, QObject* parent);
     void setItems(std::vector<core::Item> items, uint64_t list); // list 0: not a playlist, so read-only
     void setColumns(std::vector<Column> columns);
-    void setGrouping(const QString& pattern, int coverRows); // empty: none; coverRows: that a cover takes up, or 0
+    void setGrouping(const QString& pattern, int coverRows); // empty: none, a line for each level; coverRows: that a cover takes up, or 0
     // Whether the group that starts with this track has a cover. Until told, room is kept for one.
     void setCover(const std::string& path, bool has);
-    struct Group { QString title; int row, rows; size_t first, count; }; // rows without the header; first: of its tracks
+    struct Group { QString title; int row, rows; size_t first, count; int level = 0; }; // rows without the header; first: of its tracks
     const std::vector<Group>& groups() const { return groups_; }
     const Group* header(int row) const;      // null if this is no header
     size_t item(int row) const;              // SIZE_MAX if this is no track
@@ -73,13 +73,16 @@ private:
     uint64_t list_ = 0;
     // Grouping
     void arrange();
+    std::string titlesOf(const core::Track& track) const;
     QString pattern_;
     core::TitleFormat groupFormat_;
+    std::vector<core::TitleFormat> levels_; // of the groups around the innermost ones, if there are several levels
+    std::vector<Group> outer_;              // and these groups. The rows of each begin after its header
     int coverRows_ = 0;
     std::set<std::string> bare_; // first tracks of groups without a cover
     int padded(size_t first, size_t count) const { return bare_.count(items_[first].track->path) ? int(count) : std::max(int(count), coverRows_); }
     std::vector<Group> groups_;
-    std::vector<int> rows_;   // item, or -1 - group for a header, or kEmpty
+    std::vector<int> rows_;   // item, or -1 - group for a header, or kOuter + one of outer_, or kEmpty
     std::vector<int> rowOf_;  // of each item
     std::vector<uint32_t> keys_;                          // of each item: its group's title
     std::unordered_map<std::string, uint32_t> titles_;    // and the number of each

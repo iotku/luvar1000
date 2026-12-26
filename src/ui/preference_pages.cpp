@@ -1,4 +1,5 @@
 #include "preference_pages.h"
+#include "columns/interface.h"
 #include "album_list.h"
 #include "facets.h"
 #include "file_types.h"
@@ -14,6 +15,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPointer>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSignalBlocker>
@@ -118,6 +120,16 @@ PlaylistViewPage::PlaylistViewPage(Controller* controller, QWidget* parent) : QW
     auto* form = new QFormLayout(headers);
     form->addRow("Headers", grouping_);
     form->addRow("Pattern", group_);
+    if (columns::active(c_->settings())) {
+        for (QWidget* w : std::initializer_list<QWidget*>{grouping_, group_}) form->setRowVisible(w, false);
+        levels_ = new QPlainTextEdit(c_->settings().value("playlist_group").toString());
+        levels_->setObjectName("group_levels");
+        levels_->setPlaceholderText("no headers");
+        levels_->setLineWrapMode(QPlainTextEdit::NoWrap);
+        levels_->setMaximumHeight(levels_->fontMetrics().lineSpacing() * 5 + 12);
+        form->addRow("Patterns", levels_);
+        form->addRow(note("One line for each level, the outermost first."));
+    }
     auto* layout = new QVBoxLayout(this);
     layout->addWidget(columns, 1);
     layout->addWidget(headers);
@@ -125,12 +137,16 @@ PlaylistViewPage::PlaylistViewPage(Controller* controller, QWidget* parent) : QW
     columns_->setRows(rowsOf(loadColumns(c_->settings())));
     group_->setText(c_->settings().value("playlist_group").toString());
 }
-void PlaylistViewPage::reset() { columns_->setRows(rowsOf(defaultColumns())); group_->clear(); }
+void PlaylistViewPage::reset() {
+    columns_->setRows(rowsOf(defaultColumns()));
+    group_->clear();
+    if (levels_) levels_->clear();
+}
 void PlaylistViewPage::apply() {
     std::vector<Column> columns;
     for (auto& r : columns_->rows()) columns.push_back({r.name, r.pattern, r.width, r.right});
     saveColumns(c_->settings(), columns);
-    c_->settings().setValue("playlist_group", group_->text());
+    c_->settings().setValue("playlist_group", levels_ ? levels_->toPlainText().trimmed() : group_->text());
 }
 
 // Album List and Facets

@@ -1,4 +1,7 @@
 #include "main_window.h"
+#include "look.h"
+#include "columns/import.h"
+#include "columns/interface.h"
 #include "menus.h"
 #include "album_list.h"
 #include "component_visual.h"
@@ -666,7 +669,54 @@ void MainWindow::showPreferences(const QString& page) {
         showOptions();
         showTitle();
     });
+    connect(d, &PreferencesDialog::interfaceWanted, this, [this](bool wanted) {
+        if (wanted != columns::active(c_->settings())) leavePreferences([&] { columns::switchTo(c_->settings(), wanted); });
+    }, Qt::QueuedConnection);
+    connect(d, &PreferencesDialog::importWanted, this, &MainWindow::importLayout);
+    connect(d, &PreferencesDialog::undoImportWanted, this, [this] { leavePreferences([&] { columns::undoImport(c_->settings()); }); }, Qt::QueuedConnection);
     d->show();
+}
+void MainWindow::leavePreferences(const std::function<void()>& change) {
+    const QPointer<PreferencesDialog> d = preferences_;
+    const bool open = d && d->isVisible();
+    if (d) {
+        preferences_ = nullptr;
+        if (open) d->reject();
+    }
+    save();
+    change();
+    adoptInterface();
+    if (open) showPreferences("Display");
+}
+void MainWindow::adoptInterface() {
+    QSettings& s = c_->settings();
+    applyLook(loadLook(s));
+    try { layout_->setLayout(readLayout(s.value("layout").toByteArray())); }
+    catch (const std::exception&) { layout_->setLayout(presets()[0].layout); }
+    layout_->forget();
+    if (!restoreState(s.value("window/toolbars").toByteArray(), 2)) {
+        for (auto* bar : bars_) { removeToolBarBreak(bar); removeToolBar(bar); }
+        for (auto* bar : bars_) { addToolBar(Qt::TopToolBarArea, bar); bar->show(); }
+    }
+    if (const QStringList wanted = s.value("window/bars").toStringList(); !wanted.isEmpty()) { // from an import
+        s.remove("window/bars");
+        for (auto* bar : bars_) { removeToolBarBreak(bar); removeToolBar(bar); }
+        for (QString name : wanted) {
+            const bool row = name.startsWith('|');
+            if (row) name.remove(0, 1);
+            const auto bar = std::find_if(bars_.begin(), bars_.end(), [&](auto* b) { return b->objectName() == name; });
+            if (bar == bars_.end()) continue;
+            if (row) addToolBarBreak(Qt::TopToolBarArea);
+            addToolBar(Qt::TopToolBarArea, *bar);
+            (*bar)->show();
+        }
+    }
+    loadFormats();
+    emit c_->styleChanged();
+    showOptions();
+    showTitle();
+    playlist()->setFocus();
+    save();
 }
 
 void MainWindow::showEvent(QShowEvent* e) {
@@ -727,13 +777,27 @@ void MainWindow::showFacets() { showView(new Facets(c_), "Facets", {720, 420}); 
 void MainWindow::showQuickSetup() { (new QuickSetup(c_, layout_, this))->show(); }
 
 void MainWindow::importLayout() {
-    const QString path = QFileDialog::getOpenFileName(this, "Import layout", {}, "Layouts (*.json)");
+    const QString path = QFileDialog::getOpenFileName(this, "Import layout", {}, "Layouts (*.json *.fcl)");
     if (path.isEmpty()) return;
+    if (path.endsWith(".fcl", Qt::CaseInsensitive)) return importColumns(path);
     QFile f(path);
     try {
         if (!f.open(QIODevice::ReadOnly)) throw std::runtime_error(std8(f.errorString()));
         layout_->setLayout(readLayout(f.readAll()));
     } catch (const std::exception& e) { QMessageBox::warning(this, "Import layout", qt(e.what())); }
+}
+void MainWindow::importColumns(const QString& path) {
+    std::optional<columns::ImportDialog> d;
+    try { d.emplace(QFileInfo(path).fileName(), columns::readFile(path), loadLook(c_->settings()), preferences_ && preferences_->isVisible() ? static_cast<QWidget*>(preferences_) : this); }
+    catch (const std::exception& e) { QMessageBox::warning(this, "Import layout", qt(e.what())); return; }
+    if (d->exec() != QDialog::Accepted) return;
+    const columns::Plan plan = d->chosen();
+    d.reset(); // before Preferences, which it may belong to
+    leavePreferences([&] {
+        columns::switchTo(c_->settings(), true);
+        columns::keepForUndo(c_->settings());
+        columns::take(c_->settings(), plan);
+    });
 }
 void MainWindow::exportLayout() {
     const QString path = QFileDialog::getSaveFileName(this, "Export layout", "layout.json", "Layouts (*.json)");

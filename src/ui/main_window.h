@@ -4,6 +4,7 @@
 
 #include <QTimer>
 #include <QMainWindow>
+#include <functional>
 #include <QPointer>
 
 class QComboBox;
@@ -39,6 +40,7 @@ public:
     GlobalKeys* globalKeys() const { return globalKeys_; }
     void showQuickSetup();
     void showPreferences(const QString& page = {});
+    void adoptInterface();              // takes over its layout, look and toolbars from the settings
     QMenu* createPopupMenu() override; // of the toolbar: a lock, which parts are shown, and a way back
     void present();    // shows it, and brings it to the front
     void showOrHide();
@@ -68,6 +70,8 @@ private:
     void showAlbumList();
     void showFacets();
     void importLayout();
+    void importColumns(const QString& path); // a file of Columns UI, after asking
+    void leavePreferences(const std::function<void()>& change); // whose pages have what is changed
     void exportLayout();
     void showTitle();
     void showPosition();

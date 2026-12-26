@@ -1,5 +1,8 @@
 #include "layout.h"
 #include "album_list.h"
+#include "columns/frame.h"
+#include "columns/interface.h"
+#include "columns/item_details.h"
 #include "component_visual.h"
 #include "dialogs.h"
 #include "equalizer_window.h"
@@ -49,6 +52,7 @@ constexpr Type kTypes[] = {
     {"search", "Library search", Type::Panel},
     {"artwork", "Artwork", Type::Panel},
     {"properties", "Selection properties", Type::Panel},
+    {"item_details", "Item details", Type::Panel},
     {"waveform", "Waveform seekbar", Type::Panel},
     {"spectrum", "Spectrum", Type::Panel},
     {"spectrogram", "Spectrogram", Type::Panel},
@@ -65,6 +69,7 @@ const Type* typeOf(const QString& id) {
 }
 QString nameOf(const QJsonObject& node) {
     const QString id = node["type"].toString();
+    if (id == "empty" && !node["wanted"].toString().isEmpty()) return node["wanted"].toString().left(60); // a panel of another player that is not there
     if (id == "component") return node[node["name"].toString().isEmpty() ? "component" : "name"].toString().left(60);
     const Type* t = typeOf(id);
     return t ? t->name : "Unknown element: " + id.left(60);
@@ -262,10 +267,15 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
         const bool any = hasPlaylist(node);
         QList<int> sizes;
         for (int i = 0; i < children.size(); ++i) {
-            s->addWidget(child(i));
+            QWidget* part = child(i);
+            const QJsonObject its = children[i].toObject();
+            if (columns::Frame::wanted(its)) part = new columns::Frame(part, its["title"].toString().isEmpty() ? nameOf(its) : its["title"].toString(), its, s->orientation(), node["sizes"].toArray().at(i).toInt());
+            s->addWidget(part);
             s->setStretchFactor(i, !any || hasPlaylist(children[i].toObject())); // the playlist takes what a larger window offers
             sizes.append(node.contains("sizes") ? std::max(1, node["sizes"].toArray().at(i).toInt()) : 1000);
+            if (auto* f = qobject_cast<columns::Frame*>(part)) sizes.back() = f->shownSize(sizes.back());
         }
+        columns::Frame::arrange(s);
         s->setSizes(sizes);
         w = s;
     } else if (type == "tabs") {
@@ -295,6 +305,7 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
             w->setParent(nullptr);
             w->setAttribute(Qt::WA_WState_ExplicitShowHide, false); // so that what it is put into shows it
         }
+        if (type == "facets") w->findChild<QSplitter*>()->setOrientation(node["stacked"].toBool() ? Qt::Vertical : Qt::Horizontal);
     }
     else if (type == "component") {
         const QString component = node["component"].toString(), id = node["id"].toString();
@@ -309,12 +320,13 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
         }
     }
     else if (type == "artwork") w = new ArtworkPanel(c_);
+    else if (type == "item_details") w = new columns::ItemDetails(c_, node);
     else if (type == "equalizer") w = EqualizerPanel::scrolling(c_);
     else if (type == "console") w = new ConsoleView(c_);
     else if (type == "waveform") w = new WaveformSeekbar(c_);
     else if (type == "properties") w = new PropertiesPanel(c_);
     else if (auto* v = Visualisation::make(type, c_)) w = v;
-    else w = new Placeholder(this, type == "empty" ? "" : nameOf(node));
+    else w = new Placeholder(this, type != "empty" ? nameOf(node) : !node["wanted"].toString().isEmpty() ? nameOf(node) + "\n(not available here)" : "");
     widgets_[path] = w;
     return w;
 }
@@ -328,12 +340,14 @@ QJsonObject LayoutView::capture(const QJsonObject& node, const Path& path) const
         const QList<int> sizes = s->sizes();
         if (std::accumulate(sizes.begin(), sizes.end(), 0) > 0) { // laid out
             QJsonArray a;
-            for (const int n : sizes) a.append(n);
+            for (int i = 0; i < sizes.size(); ++i) { auto* f = qobject_cast<columns::Frame*>(s->widget(i)); a.append(f ? f->openSize(sizes[i]) : sizes[i]); }
             out["sizes"] = a;
         }
     } else if (auto* t = qobject_cast<QTabWidget*>(w)) out["current"] = t->currentIndex();
     else if (auto* v = qobject_cast<ComponentVisual*>(w); v && !v->settings().empty())
         out["settings"] = QString(QByteArray(reinterpret_cast<const char*>(v->settings().data()), qsizetype(v->settings().size())).toBase64());
+    else if (auto* d = qobject_cast<columns::ItemDetails*>(w)) d->save(out);
+    if (auto* f = columns::Frame::around(w)) f->save(out);
     if (holds(node)) {
         QJsonArray children;
         const QJsonArray before = node["children"].toArray();
@@ -454,8 +468,10 @@ void LayoutView::setEditing(bool on) {
 }
 
 LayoutView::Path LayoutView::at(QWidget* widget) const {
-    for (QWidget* w = widget; w && w != this; w = w->parentWidget())
-        for (auto& [path, element] : widgets_) if (element == w) return path;
+    for (QWidget* w = widget; w && w != this; w = w->parentWidget()) {
+        const auto* f = qobject_cast<columns::Frame*>(w); // on a caption, its panel is meant
+        for (auto& [path, element] : widgets_) if (element == (f ? f->panel() : w)) return path;
+    }
     return {};
 }
 
@@ -500,6 +516,19 @@ void LayoutView::fillMenu(QMenu* menu, const Path& at) {
             const QString title = QInputDialog::getText(this, "Rename tab", "Name", QLineEdit::Normal, old, &ok);
             if (ok) renameTab(at, title);
         });
+    if (columns::active(c_->settings()) && (around["type"] == "horizontal" || around["type"] == "vertical")) {
+        menu->addSeparator();
+        for (auto& [name, key] : {std::pair{"Caption", "caption"}, {"Locked size", "locked"}}) {
+            auto* a = menu->addAction(name, this, [this, at, key = QString(key)] { change(at, [&](QJsonObject o) { if (o[key].toBool()) o.remove(key); else o[key] = true; return o; }); });
+            a->setCheckable(true);
+            a->setChecked(node[key].toBool());
+        }
+        menu->addAction("Rename caption...", this, [this, at, old = node["title"].toString()] {
+            bool ok = false;
+            const QString title = QInputDialog::getText(this, "Rename caption", "Name", QLineEdit::Normal, old, &ok);
+            if (ok) change(at, [&](QJsonObject o) { o["title"] = title; return o; });
+        });
+    }
     menu->addSeparator();
     fillMenu(menu->addMenu("Parent"), parent);
 }

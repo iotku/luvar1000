@@ -8,6 +8,7 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
+class QPlainTextEdit;
 class QPushButton;
 class QRadioButton;
 class QTableWidget;
@@ -45,6 +46,7 @@ private:
     PatternTable* columns_;
     QComboBox* grouping_;
     QLineEdit* group_;
+    QPlainTextEdit* levels_ = nullptr; // instead of both in the Columns interface
 };
 
 // Of the album list or of Facets: what it shows, what clicks do, and the playlist for what is selected
