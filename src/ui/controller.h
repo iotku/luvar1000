@@ -2,6 +2,7 @@
 // files are read in others.
 #pragma once
 #include "file_history.h"
+#include "secrets.h"
 #include "audio/player.h"
 #include "components/components.h"
 #include "core/playlists.h"
@@ -162,6 +163,19 @@ public:
     void applyReplayGain();
     void applyDop();
     void applyNetwork();
+    // The proxy that is chosen here. Its password is in the desktop's password store, and known once that has answered
+    struct Proxy {
+        QString server;
+        int port = 8080;
+        QString user, password;
+        bool login = false; // it wants these two
+        SecretKey key() const { return {"proxy", QString("%1:%2").arg(server).arg(port), user}; }
+    };
+    Proxy proxy() const;
+    void setProxy(const Proxy& proxy, bool typed); // typed: the password, else it stays
+    void findProxyPassword(bool again = false);
+    QString proxyNote() const; // where its password is, if not in the store
+    Secrets& secrets() { return secrets_; }
     void applyAdvanced();
     const QStringList& messages() const { return messages_; } // problems, which are also shown in the status bar
     static constexpr int kConsole = 5000; // lines that it keeps
@@ -202,6 +216,7 @@ signals:
     void dspPresetChanged(size_t index); // by setDspPreset()
     void statisticsChanged(); // some time after changeStatistics(), once for many
     void artworkChanged(); // where it is looked for
+    void proxyChanged(); // its password is known, or where that is kept
     void styleChanged(); // how playlists look, or what the viewers follow
     void stateChanged();
     void positionChanged();
@@ -291,6 +306,9 @@ private:
     void rememberScan(); // so that one cut short by closing the program goes on at the next start
     std::unique_ptr<audio::Source> openTrack(const audio::Track& track); // these two in any thread
     std::vector<core::Track> readTracks(const std::string& path) const;
+    void awaitProxy(const std::function<bool()>& stop = {}) const; // before a server is asked, not in the main thread
+    void moveProxyPassword(); // out of the settings
+    void saveProxyPassword(const SecretKey& key, const QString& password, std::function<void()> then);
 
     std::unique_ptr<QSettings> settings_;
     library::Library library_;
@@ -299,6 +317,11 @@ private:
     QTimer counted_; // until statisticsChanged()
     double listened_ = 0; // seconds of the track
     bool played_ = false; // it was counted
+    Secrets secrets_;
+    std::optional<QString> proxyPassword_; // not set: unknown
+    std::optional<SecretKey> proxyAsked_;  // whose password the store was asked for
+    Secrets::Result proxyStore_ = Secrets::Result::Good; // when it was asked last
+    std::atomic<bool> proxyAwaited_{false};
     core::Playlists lists_;
     uint64_t active_ = 0;
     size_t cursor_ = 0;

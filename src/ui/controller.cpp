@@ -19,6 +19,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSysInfo>
+#include <QUrl>
 
 #include <algorithm>
 #include <cmath>
@@ -26,6 +27,7 @@
 #include <filesystem>
 #include <random>
 #include <set>
+#include <thread>
 
 namespace lv::ui {
 
@@ -79,7 +81,15 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     stopAfter_ = settings_->value("stop_after_current", false).toBool();
     dop_ = settings_->value("dop", false).toBool();
     log(QString(APP_NAME " " APP_VERSION ", Qt %1, %2, %3").arg(qVersion(), QGuiApplication::platformName(), QSysInfo::prettyProductName()));
+    moveProxyPassword();
     applyAdvanced();
+    connect(&secrets_, &Secrets::removed, this, [this](const SecretKey& key) {
+        if (!proxyPassword_ || key != proxy().key()) return;
+        proxyPassword_.reset();
+        applyNetwork();
+        emit proxyChanged();
+    });
+    findProxyPassword();
     qApp->installEventFilter(this);
     showColours();
     loadComponents();
@@ -340,6 +350,7 @@ void Controller::find(const QStringList& paths, std::function<void(const std::ve
                 Track t;
                 t.path = f;
                 try {
+                    awaitProxy();
                     if (const std::string text = audio::fetchPlaylist(f, [this] { return bool(quit_); }); !text.empty()) {
                         const auto all = core::readWebPlaylist(text, f);
                         if (all.empty()) throw std::runtime_error("There is nothing to play in " + f);
@@ -887,6 +898,7 @@ std::unique_ptr<audio::Source> Controller::open(const audio::Track& t, bool dsd,
     }
 }
 std::unique_ptr<audio::Source> Controller::openTrack(const audio::Track& t) {
+    if (audio::isAddress(t.path)) awaitProxy(t.cancelled);
     return open(t, dop_, *decoders(), *own(), [&](const std::string& why) {
         // Once for each kind: some components claim .wv, but only play a few of those
         QMetaObject::invokeMethod(this, [this, why = qt(why), name = qt(t.path)] {
@@ -898,6 +910,7 @@ std::unique_ptr<audio::Source> Controller::openTrack(const audio::Track& t) {
     });
 }
 std::vector<Track> Controller::readTracks(const std::string& path) const {
+    if (audio::isAddress(path)) awaitProxy();
     if (audio::isStream(path)) return library::readAddress(path, [this] { return bool(quit_); });
     bringBack(qt(path), [this] { return bool(quit_); });
     const auto d = decoders();
@@ -915,6 +928,7 @@ void Controller::fetch(const QStringList& servers, const QString& what, std::sha
     webPool_.start([=, this] {
         QByteArray text;
         QString problem;
+        awaitProxy([&] { return bool(*stop); });
         for (auto& s : servers) {
             if (quit_ || *stop) return; // it may have waited for others
             problem.clear();
@@ -929,15 +943,95 @@ void Controller::fetch(const QStringList& servers, const QString& what, std::sha
 
 void Controller::applyNetwork() {
     audio::Network n;
-    const QString mode = settings_->value("proxy").toString(), server = settings_->value("proxy_server").toString();
+    const QString mode = settings_->value("proxy").toString();
+    const Proxy own = proxy();
+    const auto coded = [](const QString& text) { return QUrl::toPercentEncoding(text).toStdString(); };
     if (mode == "none") n.proxy = "";
-    if (mode == "http") n.proxy = server.isEmpty() ? "" : std8(server) + ":" + std::to_string(settings_->value("proxy_port", 8080).toInt());
+    if (mode == "http") n.proxy = own.server.isEmpty() ? "" : (own.login ? coded(own.user) + ":" + coded(own.password) + "@" : "") + std8(own.server) + ":" + std::to_string(own.port);
     n.checkCertificates = settings_->value("check_certificates", true).toBool();
     n.patience = advanced(*settings_, "patience").toInt();
     n.attempts = advanced(*settings_, "attempts").toInt();
     audio::setNetwork(n);
-    const QString proxy = mode == "http" && !server.isEmpty() ? "http://" + server : mode.isEmpty() ? "as the system says" : "none";
+    const QString proxy = mode == "http" && !own.server.isEmpty() ? "http://" + own.server : mode.isEmpty() ? "as the system says" : "none";
     if (const QString now = "Network: proxy " + proxy + ", certificates " + (n.checkCertificates ? "checked" : "not checked"); std::exchange(network_, now) != now) log(now);
+}
+
+Controller::Proxy Controller::proxy() const {
+    Proxy p{settings_->value("proxy_server").toString(), settings_->value("proxy_port", 8080).toInt(), settings_->value("proxy_user").toString(), proxyPassword_.value_or(""), settings_->contains("proxy_user")};
+    if (const auto at = p.server.lastIndexOf('@'); at >= 0) { // user:password@server, as older versions had it
+        p.user = QUrl::fromPercentEncoding(p.server.left(at).section(':', 0, 0).toUtf8());
+        p.server.remove(0, at + 1);
+        p.login = true;
+    }
+    return p;
+}
+void Controller::moveProxyPassword() {
+    const QString old = settings_->value("proxy_server").toString();
+    const auto at = old.lastIndexOf('@');
+    if (at < 0) return;
+    const Proxy now = proxy();
+    const auto moved = [this, old, now] {
+        if (settings_->value("proxy_server").toString() != old) return; // set anew meanwhile
+        settings_->setValue("proxy_user", now.user);
+        settings_->setValue("proxy_server", now.server);
+    };
+    const QString password = QUrl::fromPercentEncoding(old.left(at).section(':', 1).toUtf8());
+    if (password.isEmpty()) return moved();
+    proxyPassword_ = password;
+    saveProxyPassword(now.key(), password, moved);
+}
+void Controller::saveProxyPassword(const SecretKey& key, const QString& password, std::function<void()> then) {
+    secrets_.save(key, password, [this, key, then = std::move(then)](Secrets::Result r) {
+        if (r == Secrets::Result::Good) then();
+        if (key != proxy().key()) return;
+        proxyStore_ = r;
+        if (r != Secrets::Result::Good) report(proxyNote());
+        emit proxyChanged();
+    });
+}
+void Controller::setProxy(const Proxy& wanted, bool typed) {
+    const Proxy before = proxy();
+    if (wanted.key() == before.key() && !typed) return;
+    const bool login = !wanted.server.isEmpty() && (!wanted.user.isEmpty() || !wanted.password.isEmpty()), known = typed || proxyPassword_;
+    settings_->setValue("proxy_server", wanted.server);
+    settings_->setValue("proxy_port", wanted.port);
+    if (login) settings_->setValue("proxy_user", wanted.user);
+    else settings_->remove("proxy_user");
+    proxyStore_ = Secrets::Result::Good;
+    proxyPassword_.reset();
+    proxyAsked_.reset();
+    const auto forget = [this, before] { if (before.login) secrets_.remove(before.key(), {}); };
+    if (login && !wanted.password.isEmpty()) {
+        proxyPassword_ = wanted.password;
+        saveProxyPassword(wanted.key(), wanted.password, [forget, other = wanted.key() != before.key()] { if (other) forget(); });
+    } else if (known) forget();
+    emit proxyChanged();
+}
+void Controller::findProxyPassword(bool again) {
+    const Proxy p = proxy();
+    if (settings_->value("proxy").toString() != "http" || !p.login || proxyPassword_ || proxyAwaited_ || (!again && proxyAsked_ == p.key())) return;
+    proxyAsked_ = p.key();
+    proxyAwaited_ = true;
+    secrets_.read(p.key(), [this, key = p.key()](Secrets::Result r, const QString& password) {
+        const bool current = key == proxy().key() && !proxyPassword_;
+        if (current && r == Secrets::Result::Good) proxyPassword_ = password;
+        if (current) proxyStore_ = r;
+        applyNetwork();
+        proxyAwaited_ = false;
+        if (!current) return findProxyPassword();
+        if (const QString note = proxyNote(); !note.isEmpty()) report(note);
+        emit proxyChanged();
+    });
+}
+void Controller::awaitProxy(const std::function<bool()>& stop) const {
+    while (proxyAwaited_ && !quit_ && !(stop && stop())) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+}
+QString Controller::proxyNote() const {
+    if (proxyStore_ != Secrets::Result::Missing && proxyStore_ != Secrets::Result::Locked) return "";
+    const QString why = proxyStore_ == Secrets::Result::Missing ? "There is no password store here" : "The password store stayed locked";
+    if (settings_->value("proxy_server").toString().contains('@')) return why + ", so the proxy's password is still in the settings file.";
+    if (!proxyPassword_ && proxyStore_ == Secrets::Result::Locked) return why + ", so the proxy's password is not known.";
+    return why + ", so the proxy's password is only kept until " APP_NAME " is closed.";
 }
 void Controller::applyAdvanced() {
     applyNetwork();

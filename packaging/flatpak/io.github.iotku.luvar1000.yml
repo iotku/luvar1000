@@ -22,6 +22,7 @@ finish-args:
   - --own-name=org.mpris.MediaPlayer2.luvar1000.*
   - --talk-name=org.kde.StatusNotifierWatcher # the icon in the notification area, on all desktops that have one
   - --talk-name=org.freedesktop.Notifications # which song began, if wanted
+  - --talk-name=org.freedesktop.secrets # passwords, in KWallet or GNOME Keyring
   # Music may be anywhere: other disks, network shares mounted by the system or by the desktop
   - --filesystem=host
   - --filesystem=xdg-run/gvfs

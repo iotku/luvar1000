@@ -13,6 +13,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSignalBlocker>
@@ -287,6 +288,61 @@ void ShellPage::apply() {
     if (ours.isEmpty() && others.isEmpty()) return;
     try { setFileTypes(ours, others); } catch (const std::exception& e) { QMessageBox::warning(this, "Shell Integration", qt(e.what())); }
     showTypes(); // as it is now
+}
+
+SavedPasswordsPage::SavedPasswordsPage(Controller* controller, QWidget* parent)
+    : QWidget(parent), c_(controller), list_(new QTreeWidget), remove_(new QPushButton("Remove")), unlock_(new QPushButton("Unlock...")), note_(new QLabel) {
+    list_->setObjectName("saved_passwords");
+    list_->setRootIsDecorated(false);
+    list_->setAlternatingRowColors(true);
+    list_->setHeaderLabels({"Password for", "User name"});
+    list_->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    remove_->setObjectName("remove_password");
+    remove_->setToolTip("At once, not only after Apply");
+    remove_->setEnabled(false);
+    unlock_->setObjectName("unlock_passwords");
+    unlock_->hide();
+    note_->setObjectName("passwords_note");
+    note_->setWordWrap(true);
+    auto* row = new QHBoxLayout;
+    row->addWidget(remove_);
+    row->addWidget(unlock_);
+    row->addStretch();
+    auto* layout = new QVBoxLayout(this);
+    layout->addWidget(new QLabel("Saved passwords"));
+    layout->addWidget(list_, 1);
+    layout->addLayout(row);
+    layout->addWidget(note_);
+    connect(list_, &QTreeWidget::currentItemChanged, this, [this](auto* i) { remove_->setEnabled(i); });
+    connect(remove_, &QPushButton::clicked, this, [this] {
+        const int i = list_->indexOfTopLevelItem(list_->currentItem());
+        if (i < 0) return;
+        c_->secrets().remove(keys_[size_t(i)], [self = QPointer(this)](Secrets::Result r) { if (self && r != Secrets::Result::Good) self->reload(); });
+    });
+    connect(unlock_, &QPushButton::clicked, this, [this] {
+        c_->secrets().unlock([self = QPointer(this), c = c_](Secrets::Result r) {
+            if (r == Secrets::Result::Good) c->findProxyPassword(true);
+            if (self) self->reload();
+        });
+    });
+    connect(&c_->secrets(), &Secrets::changed, this, [this] { if (isVisible()) reload(); });
+}
+void SavedPasswordsPage::showEvent(QShowEvent* e) {
+    QWidget::showEvent(e);
+    reload();
+}
+void SavedPasswordsPage::reload() {
+    c_->secrets().list([self = QPointer(this)](Secrets::Result r, const std::vector<SecretKey>& keys) { if (self) self->show(r, keys); });
+}
+void SavedPasswordsPage::show(Secrets::Result result, const std::vector<SecretKey>& keys) {
+    keys_ = keys;
+    list_->clear();
+    for (auto& k : keys) new QTreeWidgetItem(list_, {k.shown(), k.user});
+    remove_->setEnabled(list_->currentItem());
+    unlock_->setVisible(result == Secrets::Result::Locked);
+    note_->setText(result == Secrets::Result::Missing ? "There is no password store here, such as KWallet or GNOME Keyring."
+                   : result == Secrets::Result::Locked ? "The password store is locked and does not tell what is in it."
+                   : keys.empty() ? "No passwords are saved." : "They are in the password store of the desktop.");
 }
 
 } // namespace lv::ui

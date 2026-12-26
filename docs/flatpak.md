@@ -22,6 +22,7 @@ becomes part of the player. The worker is not compiled there: it comes from `wor
 | own `ReserveDevice1.*` | asking PipeWire to let go of a card |
 | `org.kde.StatusNotifierWatcher` | the icon in the notification area |
 | `org.freedesktop.Notifications` | messages on song change, if wanted |
+| `org.freedesktop.secrets` | the password of a proxy, in KWallet or GNOME Keyring |
 | `host` files | music on any disk or mounted share; copying, moving and converting |
 | `network` | internet radio |
 | `xdg-run/gvfs`, `org.gtk.vfs` | network shares opened in GNOME's file manager, and mounting them again |

@@ -6,7 +6,9 @@
 
 class QCheckBox;
 class QComboBox;
+class QLabel;
 class QLineEdit;
+class QPushButton;
 class QRadioButton;
 class QTableWidget;
 class QTreeWidget;
@@ -82,6 +84,26 @@ private:
     QCheckBox* front_;
     QTreeWidget* types_;
     bool canChange_ = false; // which files open with the program
+};
+
+// What is in the desktop's password store of ours, never the passwords themselves
+class SavedPasswordsPage : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit SavedPasswordsPage(Controller* controller, QWidget* parent = nullptr);
+
+protected:
+    void showEvent(QShowEvent* e) override;
+
+private:
+    void reload();
+    void show(Secrets::Result result, const std::vector<SecretKey>& keys);
+    Controller* c_;
+    QTreeWidget* list_;
+    QPushButton *remove_, *unlock_;
+    QLabel* note_;
+    std::vector<SecretKey> keys_; // in the list
 };
 
 } // namespace lv::ui

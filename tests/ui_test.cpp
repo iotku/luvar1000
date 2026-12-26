@@ -31,6 +31,8 @@
 #include "ui/on_top.h"
 #include "ui/resampler_window.h"
 #include "ui/radio_window.h"
+#include "ui/preference_pages.h"
+#include "audio/stream.h"
 #include "ui/spectrum.h"
 #include "ui/visualisation.h"
 #include "ui/waveform.h"
@@ -4583,6 +4585,242 @@ struct Desktop : QDBusVirtualObject {
         return true;
     }
 };
+struct Wrapped { QDBusObjectPath session; QByteArray parameters, value; QString type; };
+static QDBusArgument& operator<<(QDBusArgument& a, const Wrapped& s) { a.beginStructure(); a << s.session << s.parameters << s.value << s.type; a.endStructure(); return a; }
+static const QDBusArgument& operator>>(const QDBusArgument& a, Wrapped& s) { a.beginStructure(); a >> s.session >> s.parameters >> s.value >> s.type; a.endStructure(); return a; }
+// The desktop's password store
+struct PasswordStore : QDBusVirtualObject {
+    using Attributes = QMap<QString, QString>;
+    struct Item { Attributes attributes; QByteArray secret; };
+    QDBusConnection bus;
+    QMap<QString, Item> items; // by path
+    QStringList calls;
+    bool locked = false, refuses = false, holds = false; // holds: the user has not answered yet
+    bool empty = false; // has no collection yet
+    int made = 0;
+    QDBusMessage asked; // Prompt
+    static constexpr char kPath[] = "/org/freedesktop/secrets", kName[] = "org.freedesktop.secrets", kBox[] = "/org/freedesktop/secrets/collection/box";
+
+    explicit PasswordStore(const QString& address) : bus(QDBusConnection::connectToBus(address, "passwords")) {
+        CHECK(bus.registerVirtualObject(kPath, this, QDBusConnection::SubPath));
+        offer();
+    }
+    ~PasswordStore() override { bus.unregisterService(kName); bus.unregisterObject(kPath, QDBusConnection::UnregisterTree); }
+    void offer() { CHECK(bus.registerService(kName)); }
+    void leave() { CHECK(bus.unregisterService(kName)); }
+    QString introspect(const QString&) const override { return {}; }
+    static QVariant path(const QString& p) { return QVariant::fromValue(QDBusObjectPath(p)); }
+    static QVariant paths(const QStringList& all) { QList<QDBusObjectPath> l; for (auto& p : all) l.append(QDBusObjectPath(p)); return QVariant::fromValue(l); }
+    void answer() { // by the user
+        if (!refuses) { locked = false; empty = false; }
+        auto m = QDBusMessage::createSignal(asked.path(), "org.freedesktop.Secret.Prompt", "Completed");
+        m << refuses << QVariant::fromValue(QDBusVariant(asked.path().endsWith("make") ? path(kBox) : paths({kBox})));
+        CHECK(bus.send(m));
+    }
+    bool handleMessage(const QDBusMessage& m, const QDBusConnection&) override {
+        const auto a = m.arguments();
+        const QString name = m.member(), at = m.path();
+        calls.append(name);
+        const auto reply = [&](const QVariantList& what = {}) { return bus.send(m.createReply(what)); };
+        const auto denied = [&] { return bus.send(m.createErrorReply("org.freedesktop.Secret.Error.IsLocked", "locked")); };
+        if (name == "OpenSession") { CHECK(m.signature() == "sv" && a[0] == "plain"); return reply({QVariant::fromValue(QDBusVariant("")), path(QString(kPath) + "/session/1")}); }
+        if (name == "Close") return reply();
+        if (name == "ReadAlias") return reply({path(empty ? "/" : kBox)});
+        if (name == "CreateCollection") return reply({path("/"), path(QString(kPath) + "/prompt/make")});
+        if (name == "SearchItems") {
+            CHECK(m.signature() == "a{ss}");
+            const auto wanted = qdbus_cast<Attributes>(a[0]);
+            QStringList found;
+            for (auto i = items.begin(); i != items.end(); ++i) if (std::all_of(wanted.keyBegin(), wanted.keyEnd(), [&](auto& k) { return i->attributes.value(k) == wanted[k]; })) found.append(i.key());
+            return reply({paths(locked ? QStringList() : found), paths(locked ? found : QStringList())});
+        }
+        if (name == "Unlock") { CHECK(m.signature() == "ao"); return locked ? reply({paths({}), path(QString(kPath) + "/prompt/unlock")}) : reply({a[0], path("/")}); }
+        if (name == "Prompt") { asked = m; reply(); if (!holds) answer(); return true; }
+        if (name == "CreateItem") {
+            CHECK(m.signature() == "a{sv}(oayays)b" && at == kBox && a[2].toBool() && !empty);
+            if (locked) return denied();
+            const auto about = qdbus_cast<QVariantMap>(a[0]);
+            const auto its = qdbus_cast<Attributes>(about["org.freedesktop.Secret.Item.Attributes"]);
+            CHECK(!about["org.freedesktop.Secret.Item.Label"].toString().isEmpty());
+            QString to;
+            for (auto i = items.begin(); i != items.end(); ++i) if (i->attributes == its) to = i.key();
+            if (to.isEmpty()) to = QString("%1/%2").arg(kBox).arg(++made);
+            items[to] = {its, qdbus_cast<Wrapped>(a[1]).value};
+            return reply({path(to), path("/")});
+        }
+        if (!items.contains(at)) return false;
+        if (name == "GetSecret") return locked ? denied() : reply({QVariant::fromValue(Wrapped{a[0].value<QDBusObjectPath>(), {}, items[at].secret, "text/plain"})});
+        if (name == "Get") return reply({QVariant::fromValue(QDBusVariant(QVariant::fromValue(locked ? Attributes() : items[at].attributes)))});
+        if (name == "Delete") { if (locked) return denied(); items.remove(at); return reply({path("/")}); }
+        return false;
+    }
+};
+static int secrets() {
+    QProcess daemon;
+    const QString address = startBus(daemon);
+    if (address.isEmpty()) return 77;
+    qDBusRegisterMetaType<PasswordStore::Attributes>();
+    qDBusRegisterMetaType<Wrapped>();
+    const auto used = [] { return audio::networkNow().proxy.value_or("-"); };
+    const auto rest = [] { until([] { return false; }, 200); };
+    const auto written = [&](Controller& c, const char* what) { c.settings().sync(); QFile f(qt(path("settings.ini"))); CHECK(f.open(QIODevice::ReadOnly)); return f.readAll().contains(what); };
+    const auto told = [](Controller& c, const char* what) { return (c.console() + c.messages()).join('\n').contains(what); };
+    struct Pages {
+        PreferencesDialog p;
+        QLineEdit *server = p.findChild<QLineEdit*>("proxy_server"), *user = p.findChild<QLineEdit*>("proxy_user"), *password = p.findChild<QLineEdit*>("proxy_password");
+        QLabel *note = p.findChild<QLabel*>("proxy_note"), *about = p.findChild<QLabel*>("passwords_note");
+        QTreeWidget* list = p.findChild<QTreeWidget*>("saved_passwords");
+        QPushButton *remove = p.findChild<QPushButton*>("remove_password"), *unlock = p.findChild<QPushButton*>("unlock_passwords");
+        explicit Pages(Controller& c) : p(&c, nullptr) { p.setAttribute(Qt::WA_DeleteOnClose, false); p.show(); }
+        void apply() { p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click(); }
+        void picture(const char* name) { if (const auto to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) CHECK(p.grab().save(to + "/" + name + ".png")); }
+    };
+    {
+        auto store = std::make_unique<PasswordStore>(address);
+        store->empty = true;
+        {
+            auto c = open();
+            Pages p(*c);
+            rest();
+            CHECK(store->calls.isEmpty()); // nobody is asked for nothing
+            p.p.showPage("Saved Passwords");
+            CHECK(until([&] { return p.about->text().startsWith("No passwords"); }) && !p.remove->isEnabled() && !p.unlock->isVisible());
+            p.p.showPage("Networking");
+            CHECK(p.password->echoMode() == QLineEdit::Password && !p.password->isEnabled() && !p.note->isVisible());
+            p.p.findChild<QRadioButton*>("proxy_http")->setChecked(true);
+            p.server->setText("127.0.0.1");
+            p.user->setText("m:e");
+            p.password->setText("s3cret@%\u00e9");
+            p.apply();
+            CHECK(used() == "m%3Ae:s3cret%40%25%C3%A9@127.0.0.1:8080"); // at once
+            CHECK(until([&] { return store->items.size() == 1; }) && store->items.first().secret == "s3cret@%\u00e9" && store->items.first().attributes["user"] == "m:e");
+            rest();
+            CHECK(p.note->text().isEmpty() && !written(*c, "s3cret") && !told(*c, "s3cret"));
+            p.picture("networking");
+            p.p.showPage("Saved Passwords");
+            CHECK(until([&] { return p.list->topLevelItemCount() == 1; }) && p.list->topLevelItem(0)->text(0) == "HTTP proxy 127.0.0.1:8080" && p.list->topLevelItem(0)->text(1) == "m:e");
+            p.picture("saved-passwords");
+        }
+        audio::setNetwork({});
+        { // after a restart
+            store->calls.clear();
+            auto c = open();
+            Pages p(*c);
+            CHECK(p.password->text().isEmpty());
+            p.apply(); // before it is known: that does not remove it
+            CHECK(until([&] { return used() == "m%3Ae:s3cret%40%25%C3%A9@127.0.0.1:8080"; }) && until([&] { return p.password->text() == "s3cret@%\u00e9"; }));
+            CHECK(store->calls.count("GetSecret") == 1 && !store->calls.contains("CreateItem") && !told(*c, "s3cret"));
+            p.user->setText("you"); // the password goes along, and the old entry goes
+            p.apply();
+            CHECK(until([&] { return store->items.size() == 1 && store->items.first().attributes["user"] == "you"; }) && store->items.first().secret == "s3cret@%\u00e9");
+            p.p.showPage("Saved Passwords");
+            CHECK(until([&] { return p.list->topLevelItemCount() == 1 && p.list->topLevelItem(0)->text(1) == "you"; }));
+            p.list->setCurrentItem(p.list->topLevelItem(0));
+            p.remove->click();
+            CHECK(until([&] { return store->items.isEmpty() && !p.list->topLevelItemCount(); }) && p.password->text().isEmpty() && used() == "you:@127.0.0.1:8080");
+            p.password->setText("other");
+            p.apply();
+            CHECK(until([&] { return store->items.size() == 1; }));
+            p.password->clear();
+            p.apply();
+            CHECK(until([&] { return store->items.isEmpty(); }));
+            p.password->setText("s3cret");
+            p.apply();
+            CHECK(until([&] { return store->items.size() == 1; }));
+            rest();
+        }
+        { // locked: whoever wants a server waits for the user, the window does not
+            Radio station;
+            store->locked = store->holds = true;
+            auto c = open();
+            Pages p(*c);
+            c->addFiles({wav("a.wav", 1), station.address + "list.pls"}, c->active(), 0);
+            CHECK(until([&] { return store->asked.type() == QDBusMessage::MethodCallMessage; }));
+            rest();
+            CHECK(c->messages().isEmpty() && count(*c) == 0 && used() == "you:@127.0.0.1:8080");
+            store->answer();
+            CHECK(until([&] { return used() == "you:s3cret@127.0.0.1:8080" && !c->messages().isEmpty(); })); // there is no proxy
+            CHECK(p.password->text() == "s3cret" && !p.note->isVisible());
+        }
+        { // refused
+            store->locked = store->refuses = true;
+            store->holds = false;
+            store->calls.clear();
+            auto c = open();
+            Pages p(*c);
+            p.p.showPage("Networking");
+            CHECK(until([&] { return p.note->text() == "The password store stayed locked, so the proxy's password is not known."; }) && p.note->isVisible());
+            p.apply();
+            rest();
+            CHECK(store->calls.count("Prompt") == 1 && store->items.size() == 1); // not again and again
+            p.p.showPage("Saved Passwords");
+            CHECK(until([&] { return p.unlock->isVisible(); }) && !p.list->topLevelItemCount() && store->calls.count("Prompt") == 1);
+            p.password->setText("n3w");
+            p.apply();
+            CHECK(until([&] { return p.note->text().contains("only kept until"); }) && used() == "you:n3w@127.0.0.1:8080" && !written(*c, "n3w") && store->items.first().secret == "s3cret");
+        }
+        {
+            store->refuses = false;
+            store->holds = true;
+            auto c = open();
+            Pages p(*c);
+            CHECK(until([&] { return store->calls.count("Prompt") == 3; }));
+            store->refuses = true;
+            store->answer();
+            CHECK(until([&] { return !p.note->text().isEmpty(); }));
+            store->refuses = store->holds = false;
+            p.p.showPage("Saved Passwords");
+            CHECK(until([&] { return p.unlock->isVisible(); }));
+            p.unlock->click();
+            CHECK(until([&] { return p.list->topLevelItemCount() == 1 && p.password->text() == "s3cret"; }) && !p.unlock->isVisible() && p.note->text().isEmpty() && used() == "you:s3cret@127.0.0.1:8080");
+        }
+        // As an older version had it. It stays in the settings until the store has it
+        const auto old = [] { QSettings s(qt(path("settings.ini")), QSettings::IniFormat); s.remove("proxy_user"); s.setValue("proxy_server", "me:0ld%40:x@localhost"); };
+        old();
+        store->items.clear();
+        store->leave();
+        {
+            auto c = open();
+            Pages p(*c);
+            CHECK(used() == "me:0ld%40%3Ax@localhost:8080" && p.server->text() == "localhost" && p.user->text() == "me" && p.password->text() == "0ld@:x");
+            CHECK(until([&] { return p.note->text() == "There is no password store here, so the proxy's password is still in the settings file."; }));
+            p.apply();
+            CHECK(written(*c, "0ld") && !told(*c, "0ld"));
+            p.p.showPage("Saved Passwords");
+            CHECK(until([&] { return p.about->text().startsWith("There is no password store"); }) && !p.unlock->isVisible());
+        }
+        store->offer();
+        {
+            auto c = open();
+            CHECK(until([&] { return store->items.size() == 1; }) && store->items.first().secret == "0ld@:x" && store->items.first().attributes["server"] == "localhost:8080");
+            CHECK(until([&] { return c->settings().value("proxy_server") == "localhost"; }) && c->settings().value("proxy_user") == "me" && !written(*c, "0ld"));
+            CHECK(used() == "me:0ld%40%3Ax@localhost:8080" && c->messages().isEmpty());
+        }
+        // No service: for this session only
+        store->leave();
+        {
+            auto c = open();
+            Pages p(*c);
+            CHECK(until([&] { return !p.note->text().isEmpty(); }));
+            p.password->setText("s3ssion");
+            p.apply();
+            CHECK(until([&] { return p.note->text() == "There is no password store here, so the proxy's password is only kept until " APP_NAME " is closed."; }) && used() == "me:s3ssion@localhost:8080");
+            CHECK(!written(*c, "s3ssion") && !told(*c, "s3ssion") && !c->messages().isEmpty()); // also seen when OK closed the window
+        }
+        // It ends while the user is asked
+        store->offer();
+        store->locked = store->holds = true;
+        store->asked = {};
+        auto c = open();
+        CHECK(until([&] { return store->asked.type() == QDBusMessage::MethodCallMessage; }));
+        store.reset();
+        QDBusConnection::disconnectFromBus("passwords");
+        CHECK(until([&] { return !c->proxyNote().isEmpty(); }));
+    }
+    daemon.kill();
+    daemon.waitForFinished();
+    return 0;
+}
 static int globalKeys() {
     using Keys = GlobalKeys::State;
     for (auto& [key, want] : {std::pair{"Ctrl+Alt+P", "CTRL+ALT+p"}, {"Meta+Shift+Right", "SHIFT+LOGO+Right"}, {"F9", "F9"}, {"Media Next", "XF86AudioNext"}, {"Ctrl+.", "CTRL+period"}, {"Alt+7", "ALT+7"},
@@ -4981,6 +5219,7 @@ int main(int argc, char** argv) {
     }
     if (t == "unread") { unread(); unreadable(); }
     else if (t == "network") network();
+    else if (t == "secrets") return secrets();
     else if (t == "advanced") advancedPage();
     else if (t == "tagging") tagging();
     else if (t == "foreign_playlist") foreignPlaylist();

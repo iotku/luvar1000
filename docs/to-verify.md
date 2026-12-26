@@ -188,6 +188,12 @@ bypasses the desktop volume.
 - [ ] The same page: messages on song change, with the cover, and on pause and volume. Also in the Flatpak
 - [ ] Stations and Navidrome over https:// still play, now that certificates are checked. If one is refused, the console says why, and
       Preferences > Networking can turn the check off. Also in the Flatpak
+- [ ] Preferences > Networking with a proxy that wants a password, on KDE and on GNOME, also in the Flatpak. So far tried with a
+      stand-in for the password store only
+  - [ ] After Apply the password is in KWallet or GNOME Keyring, not in `luvar1000.ini`, and Saved Passwords lists it
+  - [ ] After a restart a station plays through the proxy. With the store locked, the desktop asks to unlock it, the window is
+        there meanwhile, and the station begins afterwards
+  - [ ] Refusing that says so on the page; Remove takes the entry out of the store
 - [ ] Preferences > Advanced: with more seconds under "Read ahead / Files", music from the NAS plays on through a short break of the
       network
 - [ ] Starting the player from the menu while it runs brings its window to the front, also when that was hidden

@@ -63,7 +63,9 @@ line, or be in playlist files.
 - MP3, AAC, Ogg (Vorbis, Opus, FLAC) and HLS.
 - *Preferences > Networking* sets a proxy, and whether certificates of `https://` servers are checked, which they are at first.
   A server with a certificate that it made itself is refused until this is turned off or the system trusts its certificate.
-  A password for the proxy is kept as it is typed in the settings file.
+  The password for a proxy is kept in the desktop's password store (KWallet, GNOME Keyring or another with the Secret Service).
+  Without one, it is only kept until the player is closed. One that an older version wrote into the settings file is moved
+  to the store. *Saved Passwords*, below that page, lists what is there and removes it, at once.
 
 ## Music servers in the library
 
@@ -381,7 +383,7 @@ Menus are compared with `parity/menus.yaml` by a test. Published screenshots con
 menus, button order, default columns, window title and status bar. The entries inside the menus and
 most shortcuts are **not** confirmed yet.
 
-Missing: some visualisations, and in the preferences saved passwords, UPnP and a page of our own under Tools.
+Missing: some visualisations, and in the preferences UPnP and a page of our own under Tools.
 
 ## Structure
 

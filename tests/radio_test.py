@@ -5,7 +5,7 @@
 
 Needs ffmpeg to make what they send. Nothing is heard.
 """
-import concurrent.futures, http.server, os, re, shutil, socket, ssl, subprocess, sys, tempfile, threading, time
+import base64, concurrent.futures, http.server, os, re, shutil, socket, ssl, subprocess, sys, tempfile, threading, time
 
 player, worker = sys.argv[1:]
 folder = tempfile.mkdtemp()
@@ -170,6 +170,9 @@ class Proxy(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):  # each name is this computer
         self.asked.append(self.path)
+        if "login.invalid" in self.path and self.headers["Proxy-Authorization"] != "Basic " + base64.b64encode(b"me:p@ss%").decode():
+            self.wfile.write(b'HTTP/1.1 407 Who are you\r\nProxy-Authenticate: Basic realm="x"\r\nContent-Length: 0\r\n\r\n')
+            return
         with socket.create_connection(("127.0.0.1", server.server_port)) as to:
             path = "/" + self.path.split("/", 3)[3]
             to.sendall(f"GET {path} HTTP/1.0\r\n".encode() + b"".join(f"{k}: {v}\r\n".encode() for k, v in self.headers.items()) + b"\r\n")
@@ -300,6 +303,10 @@ def tunnel(port):
 def proxied():
     text, _, _ = play("http://station.invalid/mp3?safe", 3, "--proxy", proxy, whole=True)
     report("a proxy is asked, and knows the name", plays(text) and asked("station.invalid"), text + str(Proxy.asked))
+    text, _, _ = play("http://login.invalid/mp3?safe", 3, "--proxy", "me:p%40ss%25@" + proxy, whole=True)
+    report("a proxy with a password", plays(text) and asked("login.invalid"), text + str(Proxy.asked))
+    text, _, _ = play("http://login.invalid/mp3?safe", 3, "--proxy", "me:wrong@" + proxy, whole=True)
+    report("and a wrong one, which is not shown", "error" in text and "wrong" not in text, text)
     system = {"http_proxy": "http://" + proxy}
     text, _, _ = play("http://system.invalid/mp3?safe", 3, whole=True, more_environment=system)
     report("the proxy of the environment", plays(text) and asked("system.invalid"), text + str(Proxy.asked))

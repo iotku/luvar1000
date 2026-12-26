@@ -52,6 +52,7 @@
 #include <algorithm>
 #include <ctime>
 #include <map>
+#include <memory>
 #include <set>
 
 namespace lv::ui {
@@ -402,7 +403,7 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
         folders->setCurrentItem(folders->findItems(scheme, Qt::MatchStartsWith)[0]);
         showPage("Media Library");
     });
-    add("Networking", networkPage());
+    add("Saved Passwords", new SavedPasswordsPage(c_), add("Networking", networkPage()));
     auto* playback = add("Playback", playbackPage());
     auto* decoding = new DecodingPage(c_); // the pages of decoders go below it
     add("Decoding", decoding, playback);
@@ -605,20 +606,46 @@ QWidget* PreferencesDialog::networkPage() {
     auto* system = choice("As set for all programs (http_proxy in the environment)", "proxy_system", mode != "none" && mode != "http");
     auto* none = choice("None", "proxy_none", mode == "none");
     auto* own = choice("This HTTP proxy:", "proxy_http", mode == "http");
-    auto* server = new QLineEdit(s.value("proxy_server").toString());
+    const auto proxy = c_->proxy();
+    auto* server = new QLineEdit(proxy.server);
     server->setObjectName("proxy_server");
-    server->setPlaceholderText("server, or user:password@server");
-    server->setValidator(new QRegularExpressionValidator(QRegularExpression("[^/\\s]*"), server));
+    server->setPlaceholderText("server");
+    server->setValidator(new QRegularExpressionValidator(QRegularExpression("[^/\\s@]*"), server));
     auto* port = new QSpinBox;
     port->setObjectName("proxy_port");
     port->setRange(1, 65535);
-    port->setValue(s.value("proxy_port", 8080).toInt());
+    port->setValue(proxy.port);
     auto* row = new QHBoxLayout;
     row->addWidget(server, 1);
     row->addWidget(new QLabel("Port"));
     row->addWidget(port);
     in->addLayout(row);
-    for (QWidget* w : std::initializer_list<QWidget*>{server, port}) { w->setEnabled(own->isChecked()); connect(own, &QRadioButton::toggled, w, &QWidget::setEnabled); }
+    auto *user = new QLineEdit(proxy.user), *password = new QLineEdit(proxy.password);
+    user->setObjectName("proxy_user");
+    password->setObjectName("proxy_password");
+    password->setEchoMode(QLineEdit::Password);
+    auto* login = new QHBoxLayout;
+    login->addWidget(new QLabel("User name"));
+    login->addWidget(user, 1);
+    login->addWidget(new QLabel("Password"));
+    login->addWidget(password, 1);
+    in->addLayout(login);
+    auto* where = new QLabel;
+    where->setObjectName("proxy_note");
+    where->setWordWrap(true);
+    in->addWidget(where);
+    const auto shown = std::make_shared<QString>(proxy.password); // so that one that is not known yet does not count as none
+    const auto show = [this, password, where, shown] {
+        const QString now = c_->proxy().password, note = c_->proxyNote();
+        if (password->text() == *shown) password->setText(now);
+        *shown = now;
+        where->setText(note);
+        where->setVisible(!note.isEmpty());
+    };
+    where->hide(); // a layout shows the rest
+    show();
+    connect(c_, &Controller::proxyChanged, page, show);
+    for (QWidget* w : std::initializer_list<QWidget*>{server, port, user, password}) { w->setEnabled(own->isChecked()); connect(own, &QRadioButton::toggled, w, &QWidget::setEnabled); }
     layout->addWidget(proxies);
     auto* safety = new QGroupBox("Secure connections");
     auto* below = new QVBoxLayout(safety);
@@ -635,13 +662,13 @@ QWidget* PreferencesDialog::networkPage() {
     note->setWordWrap(true);
     layout->addWidget(note);
     layout->addStretch();
-    reset_[page] = [system, server, port, check] { system->setChecked(true); server->clear(); port->setValue(8080); check->setChecked(true); };
-    apply_.push_back([this, system, none, server, port, check] {
+    reset_[page] = [system, server, port, user, password, check] { system->setChecked(true); for (auto* e : {server, user, password}) e->clear(); port->setValue(8080); check->setChecked(true); };
+    apply_.push_back([this, system, none, server, port, user, password, shown, check] {
         auto& s = c_->settings();
         s.setValue("proxy", system->isChecked() ? "" : none->isChecked() ? "none" : "http");
-        s.setValue("proxy_server", server->text());
-        s.setValue("proxy_port", port->value());
+        c_->setProxy({server->text(), port->value(), user->text(), password->text()}, password->text() != *shown);
         s.setValue("check_certificates", check->isChecked());
+        c_->findProxyPassword();
         c_->applyNetwork();
     });
     return page;
