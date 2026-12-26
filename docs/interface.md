@@ -9,7 +9,7 @@ active playlist. `cmake -DUI=OFF` builds without it, and then without Qt.
 | Quick setup | On the first start, and under View > Layout: whole layouts, colours and playlist styles to choose from. What is in use is selected, and stays until something else is. |
 | Album list | The library as a tree, in one of six views. View and filter are below it. The filter takes the same queries as the search. Double-click a track to add it; right-click or drag anything. The numbers count files, however many tracks a cue sheet makes of one. |
 | Facets | The library as columns of values, such as genre, album artist and album. Each column shows what is left by those before it; Ctrl and Shift choose several values. What is chosen appears in the playlist "Library selection", which is replaced each time; other playlists stay as they are. Double-click or Enter plays it. Right-click a column's header to change, add or remove columns, also with a pattern of your own, or to do without that playlist: a double-click then adds to the active one. A file with several genres or artists counts for each. In the *Library* menu, in *Quick setup*, or as a panel. |
-| Tabs | One per playlist. Drag to reorder, double-click to rename, right-click for the rest. |
+| Tabs | One per playlist. Drag to reorder, double-click to rename, right-click for the rest. Tracks and files can be dropped on a tab, or beside the tabs for a new playlist. While they are held over a tab, its playlist opens. |
 | Playlist | Double-click plays. Drag to reorder, or drop files on it. Clicking a column's header sorts the playlist, which Undo reverts. Drag a header to move the column. Right-click the headers to choose columns, their alignment, album headers and covers. |
 | Status bar | The track, its decoder, and the output: sound server, device, "exclusive" or "direct" if no other program shares it, and "bit-perfect" whenever it is. The tooltip has what the device is given, the buffer size PipeWire uses, and why it is not bit-perfect. Clicking the decoder opens its settings, or the list of decoders for the built-in one. Clicking the output opens its preferences. |
 
@@ -178,7 +178,7 @@ splitters and tabs do. *Done* in the bar or Escape ends it.
 | VU meter | Loudness of each channel over 300 ms, and the highest sample as a line that falls slowly. A full-scale sine is 0 dB in both. |
 | Peak meter | The highest sample of each channel, at once. A line stays at the highest of the last second, then falls. |
 | Equalizer | The player's own, as in *View > DSP > Equalizer*. It changes the first one among the active DSPs. Where it does not fit, it scrolls. |
-| Playlist manager | The playlists, as in *View > Playlist manager*. A click shows one, a double-click renames it, dragging reorders them. |
+| Playlist manager | The playlists, as in *View > Playlist manager*. A click shows one, a double-click or F2 renames it, Enter plays it, Delete removes it, dragging reorders them. The one that plays is bold. Tracks and files can be dropped on it as on the tabs. |
 | Console | As *View > Console*. Right-click to copy or clear what is shown. |
 | Those of components | Visualisations of installed components, by their names, after ours. |
 

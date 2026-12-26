@@ -228,12 +228,11 @@ QMimeData* TrackModel::mimeData(const QModelIndexList& indexes) const {
     m->setUrls(urls); // for file managers
     return m;
 }
-bool TrackModel::dropMimeData(const QMimeData* m, Qt::DropAction action, int row, int, const QModelIndex&) {
-    if (!list_) return false;
-    const size_t at = row < 0 ? items_.size() : itemFrom(row);
+bool canDrop(const QMimeData* m) { return dynamic_cast<const TrackMime*>(m) || m->hasFormat(kRows) || m->hasUrls(); }
+void dropOn(Controller* c, uint64_t list, size_t at, const QMimeData* m, Qt::DropAction action) {
     if (const auto* dragged = dynamic_cast<const TrackMime*>(m)) {
-        if (c_->lists().insert(list_, at, dragged->tracks)) c_->edited();
-        return false;
+        if (c->lists().insert(list, at, dragged->tracks)) c->edited();
+        return;
     }
     if (m->hasFormat(kRows)) {
         QDataStream in(m->data(kRows));
@@ -241,19 +240,21 @@ bool TrackModel::dropMimeData(const QMimeData* m, Qt::DropAction action, int row
         in >> from;
         std::set<uint64_t> ids;
         while (!in.atEnd()) { in >> id; ids.insert(id); }
-        const core::Playlist* p = c_->lists().find(from);
-        if (!p) return false;
+        const core::Playlist* p = c->lists().find(from);
+        if (!p) return;
         std::vector<size_t> rows;
         std::vector<core::TrackRef> tracks;
         for (size_t i = 0; i < p->items.size(); ++i) if (ids.count(p->items[i].id)) { rows.push_back(i); tracks.push_back(p->items[i].track); }
-        if (from == list_ && action == Qt::MoveAction ? !c_->lists().moveItems(list_, rows, at) : !c_->lists().insert(list_, at, tracks)) return false;
-        c_->edited();
-        return false; // the view must not remove the rows itself
+        if (from == list && action == Qt::MoveAction ? c->lists().moveItems(list, rows, at) : c->lists().insert(list, at, tracks)) c->edited();
+        return;
     }
     QStringList paths;
     for (auto& u : m->urls()) paths.append(u.isLocalFile() ? u.toLocalFile() : u.toString(QUrl::FullyEncoded)); // network shares, too
-    c_->addFiles(paths, list_, at);
-    return false;
+    c->addFiles(paths, list, at);
+}
+bool TrackModel::dropMimeData(const QMimeData* m, Qt::DropAction action, int row, int, const QModelIndex&) {
+    if (list_) dropOn(c_, list_, row < 0 ? items_.size() : itemFrom(row), m, action);
+    return false; // the view must not remove the rows itself
 }
 
 // View

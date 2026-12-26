@@ -12,3 +12,5 @@ State: *done*, *partly*, or *missing* with the reason.
 | Playlist: grouping schemes | done | Built in and one's own, in the header menu |
 | Playlist: dimmed and highlighted text in columns | done | `<text>`, `>text<`. Before, these characters were shown as they are |
 | Playlist: columns as wide as the window | done | Off at first |
+| Dropping tracks on playlist tabs and the playlist manager | done | Beside them: a new playlist |
+| Playlist manager: keys, and which one plays | done | F2, Enter, Delete |

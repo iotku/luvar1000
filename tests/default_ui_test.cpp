@@ -9,6 +9,8 @@
 
 #include <QAbstractButton>
 #include <QApplication>
+#include <QDragEnterEvent>
+#include <QMimeData>
 #include <QComboBox>
 #include <QElapsedTimer>
 #include <QHeaderView>
@@ -164,6 +166,62 @@ static void columns() {
     CHECK(w.findChild<PreferencesDialog*>());
 }
 
+static void dropping() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.resize(1000, 500);
+    w.show();
+    const uint64_t first = c->active(), second = c->lists().create("Second"), third = c->lists().create("Automatic");
+    c->lists().insert(first, 0, someTracks(6));
+    c->lists().setQuery(third, "ALL", false);
+    c->edited();
+    const auto size = [&](uint64_t list) { return c->lists().find(list)->items.size(); };
+    // As the mouse would: over the widget, then let go
+    const auto drop = [](QWidget* on, QPoint at, const QMimeData* data) {
+        QDragEnterEvent enter(at, Qt::MoveAction | Qt::CopyAction, data, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(on, &enter);
+        QDragMoveEvent move(at, Qt::MoveAction | Qt::CopyAction, data, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(on, &move);
+        QDropEvent e(at, Qt::MoveAction | Qt::CopyAction, data, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(on, &e);
+        return enter.isAccepted() && move.isAccepted();
+    };
+    auto* tabs = w.findChild<PlaylistTabs*>();
+    const auto* model = w.playlist()->model();
+    const std::unique_ptr<QMimeData> two(model->mimeData({model->index(1, 0), model->index(3, 0)}));
+    CHECK(drop(tabs, tabs->tabRect(1).center(), two.get()) && size(second) == 2 && size(first) == 6 && c->active() == first);
+    CHECK(c->lists().find(second)->items[1].track == c->lists().find(first)->items[3].track);
+    drop(tabs, tabs->tabRect(2).center(), two.get());
+    CHECK(size(third) == 0);
+    // Beside the tabs, into a new one
+    CHECK(drop(tabs, {tabs->width() - 3, 5}, two.get()) && c->lists().all().size() == 4 && size(c->active()) == 2 && c->active() == c->lists().all().back().id);
+    QMimeData other;
+    other.setText("only words");
+    CHECK(!drop(tabs, tabs->tabRect(1).center(), &other) && size(second) == 2);
+    // Resting on a tab shows it, so that one can drop at a place in it
+    QDragEnterEvent enter(tabs->tabRect(1).center(), Qt::CopyAction, two.get(), Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(tabs, &enter);
+    QDragMoveEvent move(tabs->tabRect(1).center(), Qt::CopyAction, two.get(), Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(tabs, &move);
+    CHECK(c->active() != second && until([&] { return c->active() == second; }));
+
+    // The playlist manager
+    w.layout()->setLayout(QJsonObject{{"type", "playlist_manager"}});
+    auto* m = w.layout()->findChild<PlaylistManager*>();
+    QApplication::processEvents();
+    CHECK(drop(m->viewport(), m->visualItemRect(m->item(1)).center(), two.get()) && size(second) == 4);
+    CHECK(drop(m->viewport(), {20, m->viewport()->height() - 5}, two.get()) && c->lists().all().size() == 5);
+    const auto key = [&](int k) { QKeyEvent e(QEvent::KeyPress, k, Qt::NoModifier); QApplication::sendEvent(m, &e); };
+    key(Qt::Key_Delete);
+    CHECK(c->lists().all().size() == 4 && m->count() == 4);
+    m->setCurrentRow(2);
+    key(Qt::Key_Return); // nothing to play
+    CHECK(c->state() == Controller::State::Stopped && !m->item(1)->font().bold());
+    m->setCurrentRow(0);
+    key(Qt::Key_Return);
+    CHECK(c->lists().playing().list == first);
+}
+
 int main(int argc, char** argv) {
     CHECK(argc >= 2);
     for (auto* name : {"XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "KDE_FULL_SESSION", "KDE_SESSION_VERSION", "GNOME_DESKTOP_SESSION_ID", "QT_QPA_PLATFORMTHEME", "QT_STYLE_OVERRIDE"}) qunsetenv(name);
@@ -173,5 +231,6 @@ int main(int argc, char** argv) {
     g_dir = &dir;
     const std::string t = argv[1];
     if (t == "columns") columns();
+    else if (t == "dropping") dropping();
     else return 2;
 }

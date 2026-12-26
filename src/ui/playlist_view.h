@@ -90,6 +90,10 @@ private:
 
 void openFolderOf(const core::Track& track); // in the file manager
 
+// Tracks and files that are dragged onto a playlist, or onto its name in tabs and lists
+bool canDrop(const QMimeData* data);
+void dropOn(Controller* c, uint64_t list, size_t at, const QMimeData* data, Qt::DropAction action);
+
 class TrackView : public Steady<QTreeView> {
     Q_OBJECT
 

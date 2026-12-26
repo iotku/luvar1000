@@ -1,6 +1,7 @@
 #include "panels.h"
 #include "covers.h"
 #include "dialogs.h"
+#include "playlist_view.h"
 
 #include <QContextMenuEvent>
 #include <QFileDialog>
@@ -39,6 +40,17 @@ void savePlaylist(Controller* c, uint64_t list, QWidget* parent) {
     catch (const std::exception& e) { QMessageBox::warning(parent, "Save playlist", qt(e.what())); }
 }
 
+// Onto the name of a playlist, or none: into a new one
+static void dropOnto(Controller* c, uint64_t list, const QMimeData* data) {
+    if (const auto* p = c->lists().find(list); p && p->automatic()) return; // it follows the library
+    if (!list) {
+        list = c->lists().create("New playlist");
+        c->edited();
+        c->setActive(list);
+    }
+    dropOn(c, list, SIZE_MAX, data, Qt::CopyAction);
+}
+
 static void removePlaylist(Controller* c, uint64_t list) {
     // The neighbour becomes active rather than the first.
     const auto& all = c->lists().all();
@@ -69,7 +81,28 @@ PlaylistTabs::PlaylistTabs(Controller* controller, QWidget* parent) : QTabBar(pa
     connect(this, &QTabBar::tabBarDoubleClicked, this, [this](int i) { if (i >= 0) renamePlaylist(c_, list(i), window()); });
     connect(c_, &Controller::listsChanged, this, &PlaylistTabs::reload);
     connect(c_, &Controller::activeChanged, this, &PlaylistTabs::reload);
+    setAcceptDrops(true);
+    hover_.setSingleShot(true);
+    hover_.setInterval(700);
+    connect(&hover_, &QTimer::timeout, this, [this] { if (hovered_ >= 0 && hovered_ < count()) c_->setActive(list(hovered_)); }); // to drop at a place in it
     reload();
+}
+void PlaylistTabs::dragEnterEvent(QDragEnterEvent* e) { if (canDrop(e->mimeData())) e->acceptProposedAction(); }
+void PlaylistTabs::dragMoveEvent(QDragMoveEvent* e) {
+    if (!canDrop(e->mimeData())) return;
+    const int tab = tabAt(e->position().toPoint());
+    if (tab != hovered_) { hovered_ = tab; if (tab < 0) hover_.stop(); else hover_.start(); }
+    e->acceptProposedAction();
+}
+void PlaylistTabs::dragLeaveEvent(QDragLeaveEvent*) { hover_.stop(); hovered_ = -1; }
+void PlaylistTabs::dropEvent(QDropEvent* e) {
+    hover_.stop();
+    hovered_ = -1;
+    if (!canDrop(e->mimeData())) return;
+    const int tab = tabAt(e->position().toPoint());
+    dropOnto(c_, tab < 0 ? 0 : list(tab), e->mimeData());
+    e->setDropAction(Qt::CopyAction);
+    e->accept();
 }
 void PlaylistTabs::reload() {
     const QSignalBlocker quiet(this);
@@ -105,7 +138,30 @@ PlaylistManager::PlaylistManager(Controller* controller, QWidget* parent) : QLis
     }, Qt::QueuedConnection);
     connect(c_, &Controller::listsChanged, this, &PlaylistManager::reload);
     connect(c_, &Controller::activeChanged, this, &PlaylistManager::reload);
+    for (auto changed : {&Controller::trackChanged, &Controller::stateChanged}) connect(c_, changed, this, &PlaylistManager::reload);
     reload();
+}
+void PlaylistManager::keyPressEvent(QKeyEvent* e) {
+    const uint64_t p = list(currentItem());
+    if (!p || (e->modifiers() & ~Qt::KeypadModifier)) return QListWidget::keyPressEvent(e);
+    if (e->key() == Qt::Key_F2) renamePlaylist(c_, p, window());
+    else if (e->key() == Qt::Key_Delete) removePlaylist(c_, p);
+    else if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) { if (!c_->lists().find(p)->items.empty()) c_->playItem(p, 0); }
+    else QListWidget::keyPressEvent(e);
+}
+void PlaylistManager::dragEnterEvent(QDragEnterEvent* e) {
+    if (e->source() != this && canDrop(e->mimeData())) e->acceptProposedAction();
+    else QListWidget::dragEnterEvent(e);
+}
+void PlaylistManager::dragMoveEvent(QDragMoveEvent* e) {
+    if (e->source() != this && canDrop(e->mimeData())) e->acceptProposedAction();
+    else QListWidget::dragMoveEvent(e);
+}
+void PlaylistManager::dropEvent(QDropEvent* e) {
+    if (e->source() == this || !canDrop(e->mimeData())) return QListWidget::dropEvent(e);
+    dropOnto(c_, list(itemAt(e->position().toPoint())), e->mimeData());
+    e->setDropAction(Qt::CopyAction);
+    e->accept();
 }
 void PlaylistManager::reload() {
     const QSignalBlocker quiet(this);
@@ -116,6 +172,9 @@ void PlaylistManager::reload() {
         const auto& p = lists[size_t(i)];
         item(i)->setText(QString("%1 (%2)").arg(qt(p.name)).arg(p.items.size()));
         item(i)->setData(Qt::UserRole, qulonglong(p.id));
+        QFont f = font();
+        f.setBold(c_->state() != Controller::State::Stopped && c_->lists().playing().list == p.id); // as the playing track in a playlist
+        item(i)->setFont(f);
         if (p.id == c_->active()) setCurrentRow(i);
     }
 }

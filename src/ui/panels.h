@@ -7,6 +7,7 @@
 #include <QPlainTextEdit>
 #include <QTabBar>
 #include <QTableWidget>
+#include <QTimer>
 
 #include <atomic>
 
@@ -27,8 +28,14 @@ public:
 
 protected:
     void contextMenuEvent(QContextMenuEvent* e) override;
+    void dragEnterEvent(QDragEnterEvent* e) override;
+    void dragMoveEvent(QDragMoveEvent* e) override;
+    void dragLeaveEvent(QDragLeaveEvent* e) override;
+    void dropEvent(QDropEvent* e) override; // tracks and files, onto a playlist or, beside the tabs, into a new one
 
 private:
+    QTimer hover_; // until the tab under what is dragged is shown
+    int hovered_ = -1;
     void reload();
     uint64_t list(int tab) const { return tabData(tab).toULongLong(); }
     Controller* c_;
@@ -56,8 +63,13 @@ public:
 
 protected:
     void contextMenuEvent(QContextMenuEvent* e) override;
+    void keyPressEvent(QKeyEvent* e) override; // F2 renames, Delete removes, Enter plays
+    void dragEnterEvent(QDragEnterEvent* e) override;
+    void dragMoveEvent(QDragMoveEvent* e) override;
+    void dropEvent(QDropEvent* e) override; // as on tabs
 
 private:
+    uint64_t list(const QListWidgetItem* i) const { return i ? i->data(Qt::UserRole).toULongLong() : 0; }
     void reload();
     Controller* c_;
 };
