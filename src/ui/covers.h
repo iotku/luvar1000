@@ -31,13 +31,13 @@ public:
     ~Covers() override { gone_ = true; }
     void begin() { wanted_.clear(); } // of a repaint: forget what was wanted before
     void clear() { cache_.clear(); outdated_ = !loading_.isEmpty(); }
-    const QPixmap* get(const core::TrackRef& track, int size); // null for now; empty if it has none
+    const QPixmap* get(const core::TrackRef& track, QSize room); // as large as fits in there. Null for now; empty if it has none
 
 signals:
-    void ready(const QString& path, bool found); // of the track
+    void ready(const QString& path, double tall); // of the track; its height as a part of its width, or 0 if there is none
 
 private:
-    struct Wanted { QString key; core::TrackRef track; int size; };
+    struct Wanted { QString key; core::TrackRef track; QSize room; };
     void next();
     Controller* c_;
     QCache<QString, QPixmap> cache_{24000}; // kilobytes

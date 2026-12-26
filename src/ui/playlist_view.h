@@ -4,6 +4,7 @@
 #include "covers.h"
 #include "steady.h"
 
+#include <cmath>
 #include <set>
 #include <string>
 #include <QAbstractTableModel>
@@ -39,9 +40,19 @@ public:
     TrackModel(Controller* controller, QObject* parent);
     void setItems(std::vector<core::Item> items, uint64_t list); // list 0: not a playlist, so read-only
     void setColumns(std::vector<Column> columns);
-    void setGrouping(const QString& pattern, int coverRows); // empty: none, a line for each level; coverRows: that a cover takes up, or 0
-    // Whether the group that starts with this track has a cover. Until told, room is kept for one.
-    void setCover(const std::string& path, bool has);
+    // How covers are shown. A square: all are as wide or as high as that; else all are as wide, and at most kTallest times as high
+    struct CoverSpace {
+        int width = 0, row = 1; // 0: none are shown; row: its height
+        bool square = false;
+        static constexpr double kTallest = 2;
+        bool operator==(const CoverSpace&) const = default;
+        QSize room() const { return {width, square ? width : int(width * kTallest)}; }
+        int rows(double tall) const { return width && tall > 0 ? (int(std::ceil(width * (square ? 1 : std::min(tall, kTallest)))) + 4 + row - 1) / row : 0; }
+    };
+    void setGrouping(const QString& pattern, const CoverSpace& covers); // empty: none, a line for each level
+    // How high the cover of the group that starts with this track is, as a part of its width, or 0 if there is none. Until told, room is kept for a square.
+    void setCover(const std::string& path, double tall);
+    const CoverSpace& coverSpace() const { return space_; }
     struct Group { QString title; int row, rows; size_t first, count; int level = 0; }; // rows without the header; first: of its tracks
     const std::vector<Group>& groups() const { return groups_; }
     const Group* header(int row) const;      // null if this is no header
@@ -79,9 +90,9 @@ private:
     core::TitleFormat groupFormat_;
     std::vector<core::TitleFormat> levels_; // of the groups around the innermost ones, if there are several levels
     std::vector<Group> outer_;              // and these groups. The rows of each begin after its header
-    int coverRows_ = 0;
-    std::set<std::string> bare_; // first tracks of groups without a cover
-    int padded(size_t first, size_t count) const { return bare_.count(items_[first].track->path) ? int(count) : std::max(int(count), coverRows_); }
+    CoverSpace space_;
+    std::unordered_map<std::string, double> tall_; // what is known of covers, by the first tracks of groups
+    int padded(size_t first, size_t count) const { const auto known = tall_.find(items_[first].track->path); return std::max(int(count), space_.rows(known == tall_.end() ? 1 : known->second)); }
     std::vector<Group> groups_;
     std::vector<int> rows_;   // item, or -1 - group for a header, or kOuter + one of outer_, or kEmpty
     std::vector<int> rowOf_;  // of each item
@@ -139,8 +150,8 @@ private:
     void reload();
     void reload(bool style); // style: columns and grouping too, as set
     void showStyle();
-    void coverKnown(const QString& path, bool has);
-    int coverSize() const;
+    void coverKnown(const QString& path, double tall);
+    TrackModel::CoverSpace coverSpace() const; // as set, and as wide as the column is
     void headerMenu(const QPoint& at);
     void activate(const QModelIndex& index);
 

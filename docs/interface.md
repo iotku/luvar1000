@@ -102,8 +102,9 @@ The plain list is the default. Quick setup, or a right-click on the column heade
 
 - **Group by album**: a header above each run of tracks from one album. The pattern can be changed
   under *Preferences > Display > Default User Interface > Playlist View*, which also has the columns. Clicking a header selects its tracks.
-- **Album cover**: a column with the cover beside each album. It is as large as the column is wide.
-  Albums without one take no extra room.
+- **Album cover**: a column with the cover beside each album. It fills the width of the column and keeps its shape: a tall cover gets
+  more rows, up to twice as high as the column is wide, and a wide one fewer. Albums without a cover take no extra room.
+  *Fit covers into a square*, with a right-click on the column headers, gives all of them the same room.
   In the column settings its pattern is `%album_cover%`.
 
 Right-click the column headers for more:

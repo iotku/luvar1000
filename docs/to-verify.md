@@ -380,6 +380,8 @@ bypasses the desktop volume.
 - [ ] On copies: Tagging > Attach picture for an album, and the Artwork tab of Properties. The panels show the new picture at once,
       other programs show it too, and Library > Undo file changes... brings the old one back
 - [ ] With music playing, moving the mouse quickly between the playlist and the panels beside it no longer slows down visualisations
+- [ ] Album covers in the playlist fill the column from side to side, square ones too; tall ones are not cut off, and scrolling past
+      albums that were not seen yet does not jump
 - [ ] The artwork panel with another picture chosen, for files that have a back cover
 - [ ] With music playing: the options in the right-click menus of the spectrum, oscilloscope and spectrogram look right
 

@@ -71,10 +71,10 @@ QImage findArtwork(const core::Track& track, const components::Decoders* compone
 
 Covers::Covers(Controller* controller, QObject* parent) : QObject(parent), c_(controller) { pool_.setMaxThreadCount(1); }
 
-const QPixmap* Covers::get(const core::TrackRef& track, int size) {
-    const QString key = QString::number(size) + "/" + qt(track->path);
+const QPixmap* Covers::get(const core::TrackRef& track, QSize room) {
+    const QString key = QString("%1x%2/").arg(room.width()).arg(room.height()) + qt(track->path);
     if (const QPixmap* p = cache_.object(key)) return p;
-    if (key != loading_) wanted_.push_back({key, track, size});
+    if (key != loading_) wanted_.push_back({key, track, room});
     next();
     return nullptr;
 }
@@ -86,12 +86,13 @@ void Covers::next() {
     wanted_.erase(wanted_.begin());
     pool_.start([this, w, components = c_->decoders()] {
         QImage image = findArtwork(*w.track, components.get(), [this] { return bool(gone_); });
-        if (!image.isNull()) image = image.scaled(w.size, w.size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        QMetaObject::invokeMethod(this, [this, w, image] {
+        const double tall = image.isNull() ? 0 : double(image.height()) / image.width();
+        if (!image.isNull()) image = image.scaled(image.size().scaled(w.room, Qt::KeepAspectRatio).expandedTo({1, 1}), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        QMetaObject::invokeMethod(this, [this, w, image, tall] {
             loading_.clear();
             if (std::exchange(outdated_, false)) { wanted_.insert(wanted_.begin(), w); return next(); }
             cache_.insert(w.key, new QPixmap(QPixmap::fromImage(image)), 1 + int(image.sizeInBytes() / 1024));
-            emit ready(qt(w.track->path), !image.isNull());
+            emit ready(qt(w.track->path), tall);
             next();
         });
     });

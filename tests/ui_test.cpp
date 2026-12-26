@@ -1710,6 +1710,47 @@ static void playback() {
         c->next();
         CHECK(title() == "c"); // though the cursor is still at b
         c->settings().setValue("cursor_follows_playback", true);
+        { // With both, the cursor goes along, and still decides once it is moved: again and again, in any order, and in another playlist
+            const auto at = [&] { return int(view->model()->item(view->currentIndex().row())); };
+            const uint64_t list = c->active();
+            c->playItem(list, 0);
+            CHECK(until([&] { return at() == 0; }));
+            for (const int row : {3, 1, 3}) {
+                cursor(row);
+                c->next();
+                CHECK(title() == QString("abcd")[row] && until([&] { return at() == row; }));
+            }
+            CHECK(until([&] { return title() != "d"; }, 8000) && title() == "-"); // where nothing was moved, the order decides: that was the last
+            for (const int order : {2, 3, 4}) { // repeat track, random, shuffle
+                c->setOrder(order);
+                c->playItem(list, 0);
+                cursor(3);
+                c->next();
+                CHECK(title() == "d");
+                cursor(0);
+                CHECK(until([&] { return title() != "d"; }, 8000) && title() == "a" && until([&] { return at() == 0; })); // by itself
+            }
+            c->setOrder(0);
+            const uint64_t other = c->lists().create("Other");
+            c->lists().insert(other, 0, {c->lists().find(list)->items[2].track, c->lists().find(list)->items[1].track});
+            c->edited();
+            c->playItem(list, 0);
+            c->setActive(other);
+            cursor(1);
+            c->next();
+            CHECK(title() == "b" && c->lists().playing().list == other && until([&] { return at() == 1; }));
+            c->setActive(list);
+            c->lists().remove(other);
+            c->edited();
+            // Several that are selected stay so
+            c->playItem(list, 0);
+            view->selectAll();
+            c->next();
+            CHECK(title() == "b" && view->selection().size() == 4);
+            cursor(3);
+            c->next();
+            CHECK(title() == "d");
+        }
         action(w, "Playback", "Playback follows cursor")->trigger();
         CHECK(!follows());
     }
@@ -2910,7 +2951,8 @@ static void groups() {
     w.resize(1400, 700);
     const auto pixel = [&] {
         const QRect r = v->visualRect(m->index(0, m->coverColumn()));
-        return v->viewport()->grab().toImage().pixelColor(v->viewport()->mapFrom(v->viewport(), r.topLeft() + QPoint(60, 60)));
+        const QImage i = v->viewport()->grab().toImage();
+        return i.pixelColor((QPointF(r.topLeft() + QPoint(60, 60)) * i.devicePixelRatio()).toPoint());
     };
     CHECK(until([&] { return pixel() == QColor(Qt::red); }));
     // but none beside an album without a cover, once that is known
@@ -2922,6 +2964,57 @@ static void groups() {
     emit c->libraryChanged();
     v->viewport()->update();
     CHECK(until([&] { return m->groups()[1].rows == m->groups()[0].rows; }));
+
+    { // As wide as the column whatever their shape, with as many rows as that needs; or all in a square
+        std::vector<core::TrackRef> shapes;
+        const QSize sizes[] = {{60, 90}, {90, 90}, {90, 30}, {20, 200}};
+        for (int i = 0; i < 4; ++i) {
+            const std::string folder = "shape" + std::to_string(i);
+            CHECK(QDir(g_dir->path()).mkpath(qt(folder)));
+            QImage cover(sizes[i], QImage::Format_RGB32);
+            cover.fill(Qt::blue);
+            CHECK(cover.save(qt(path(folder + "/cover.png"))));
+            core::Track t;
+            t.path = path(folder + "/1.flac");
+            t.tags = {{"artist", "A"}, {"album", folder}, {"title", "s"}};
+            shapes.push_back(std::make_shared<core::Track>(t));
+        }
+        const uint64_t before = c->active(), list = c->lists().create("Shapes");
+        c->lists().insert(list, 0, shapes);
+        c->edited();
+        c->setActive(list);
+        w.resize(1400, 1100);
+        const int width = m->coverSpace().width, row = m->coverSpace().row;
+        const auto blue = [&](int g) { // what is painted beside that album
+            const QImage i = v->viewport()->grab().toImage();
+            const double ratio = i.devicePixelRatio();
+            const QRect r = v->visualRect(m->index(m->groups()[size_t(g)].row, m->coverColumn()));
+            const QRect all(int(r.x() * ratio), int(r.y() * ratio), int(r.width() * ratio), int(m->groups()[size_t(g)].rows * row * ratio));
+            QRect found;
+            for (int y = all.top(); y <= all.bottom(); ++y) for (int x = all.left(); x <= all.right(); ++x) if (i.valid(x, y) && i.pixelColor(x, y) == QColor(Qt::blue)) found |= QRect(x, y, 1, 1);
+            return (QSizeF(found.size()) / ratio).toSize();
+        };
+        const auto rows = [&](int g) { return m->groups()[size_t(g)].rows; };
+        const auto need = [&](double height) { return (int(std::ceil(height)) + 4 + row - 1) / row; };
+        const auto is = [&](int g, double w, double h) { const QSize s = blue(g); return std::abs(s.width() - w) <= 1 && std::abs(s.height() - h) <= 1; };
+        CHECK(width == 116 && until([&] { v->viewport()->update(); return is(0, width, width * 1.5) && is(1, width, width) && is(2, width, width / 3.0) && is(3, width / 5.0, width * 2); }));
+        CHECK(rows(0) == need(width * 1.5) && rows(1) == need(width) && rows(2) == need(width / 3.0) && rows(3) == need(width * 2) && rows(2) < rows(1) && rows(1) < rows(0));
+        for (auto& g : m->groups()) CHECK(m->row(g.first) == g.row && (g.row + g.rows == m->rowCount() || m->header(g.row + g.rows)));
+        if (const auto to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) CHECK(v->grab().save(to + "/cover-shapes.png"));
+        const auto press = [&] { QMenu menu; v->fillHeaderMenu(menu); for (auto* a : menu.actions()) if (a->text() == "Fit covers into a square") { const bool was = a->isChecked(); a->trigger(); return was; } CHECK(!"there"); return false; };
+        CHECK(!press());
+        CHECK(until([&] { v->viewport()->update(); return is(0, width / 1.5, width) && is(1, width, width) && is(2, width, width / 3.0) && is(3, width / 10.0, width); }));
+        for (int g = 0; g < 4; ++g) CHECK(rows(g) == need(width));
+        CHECK(press() && rows(0) == need(width * 1.5)); // still known
+        // A wider column has the same shapes
+        v->header()->resizeSection(m->coverColumn(), 204);
+        CHECK(until([&] { v->viewport()->update(); return m->coverSpace().width == 200 && rows(0) == need(300) && is(0, 200, 300); }));
+        setPlaylistStyle(c.get(), covers, kAlbumHeader);
+        c->setActive(before);
+        c->lists().remove(list);
+        c->edited();
+        w.resize(1400, 700);
+    }
 
     // Single tracks without covers take one row each, and closing the gaps does not move the view
     std::vector<core::TrackRef> singles;
@@ -2941,7 +3034,7 @@ static void groups() {
     const auto top = [&] { return m->itemFrom(v->indexAt({0, 0}).row()); };
     CHECK(top() == 150);
     CHECK(until([&] { return m->groups()[150].rows == 1 && m->groups()[155].rows == 1; }) && top() == 150);
-    m->setCover(path("none/0.flac"), false);
+    m->setCover(path("none/0.flac"), 0);
     for (auto& g : m->groups()) CHECK(m->row(g.first) == g.row && m->item(g.row) == g.first && (g.row + g.rows == m->rowCount() || m->header(g.row + g.rows)));
     CHECK(m->groups()[299].row + m->groups()[299].rows == m->rowCount());
     v->scrollToTop();
@@ -3537,7 +3630,7 @@ static void componentPages() {
             Covers covers(c.get());
             const core::TrackRef track = c->track();
             CHECK(until([&] { return art.image().size() == QSize(700, 600); }) || (art.image().width() > 0 && art.image().width() < 700));
-            CHECK(until([&] { const auto* p = covers.get(track, 70); return p && p->size() == QSize(70, 60); }));
+            CHECK(until([&] { const auto* p = covers.get(track, {70, 70}); return p && p->size() == QSize(70, 60); }));
         }
         c->stop();
         { std::ofstream(path("down")) << "x"; } // what is there stays while the server cannot be reached
