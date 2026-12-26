@@ -1135,6 +1135,22 @@ std::vector<Controller::Need> Controller::bitPerfectNeeds(const QString& device,
     return out;
 }
 
+std::vector<audio::Device> Controller::devices(std::vector<audio::Device> found) {
+    const QString device = settings_->value("device").toString();
+    const auto before = QJsonDocument::fromJson(settings_->value("pipewire_cards").toByteArray()).object();
+    QJsonObject known, now;
+    for (auto& d : found) if (!d.card.empty() && d.name.rfind("pipewire:", 0) == 0) { auto all = now[qt(d.card)].toArray(); all.append(QJsonObject{{"name", qt(d.name)}, {"description", qt(d.description)}}); now[qt(d.card)] = all; }
+    known = before;
+    for (auto i = now.begin(); i != now.end(); ++i) known[i.key()] = i.value();
+    if (known != before) settings_->setValue("pipewire_cards", QJsonDocument(known).toJson(QJsonDocument::Compact));
+    for (auto i = known.begin(); i != known.end(); ++i) {
+        const std::string card = std8(i.key());
+        const bool ours = (player_ || leaving_) && device.startsWith("hw:CARD=" + i.key() + ","), there = std::any_of(found.begin(), found.end(), [&](auto& d) { return d.card == card; });
+        if (ours && there && !now.contains(i.key())) for (auto s : i.value().toArray()) found.push_back({std8(s.toObject()["name"].toString()), std8(s.toObject()["description"].toString()) + " (in use directly by " APP_NAME ")", card});
+    }
+    return found;
+}
+
 std::map<QString, Controller::DeviceOptions> Controller::deviceOptions() const {
     std::map<QString, DeviceOptions> out;
     const QJsonObject all = QJsonDocument::fromJson(settings_->value("devices").toByteArray()).object();

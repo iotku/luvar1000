@@ -35,6 +35,8 @@ public:
     virtual std::string description() const = 0;
     virtual std::string brief() const { return description(); } // the sound server, the device, and whether we are alone there
     virtual unsigned underruns() const { return 0; }
+    // open() may wait for a device to come back, until this says so. Called without locks held
+    std::function<bool()> unwanted = [] { return false; };
 };
 
 // device is "pipewire", "pipewire:SINK", "jack", "null" (silence, for tests) or an ALSA name: "hw:CARD=...,DEV=0" has direct access.
@@ -44,7 +46,11 @@ public:
 // bits: of ALSA, no more than these reach the device; 0 for as many as it takes. DoP is left alone.
 std::unique_ptr<Output> openOutput(const std::string& device, int pipewireBuffer = 0, bool exclusive = false, uint32_t bits = 0);
 std::unique_ptr<Output> brokenOutput(const std::string& why); // fails with that when something is played
-struct Device { std::string name, description; };
+struct Device {
+    std::string name, description;
+    std::string card{}; // the sound card it belongs to, by ALSA's name for it; empty if to none
+    bool operator==(const Device&) const = default;
+};
 std::vector<Device> listDevices();
 bool hasPipewire(); // built with it, whether it runs or not
 bool hasJack();

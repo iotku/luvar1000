@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <thread>
 
 namespace lv::audio {
@@ -27,7 +28,8 @@ constexpr Speaker kSpeakers[] = {
 // The largest cycle the server allows, in samples at its usual rate, and that rate. Zeros if unknown.
 struct Limit { uint32_t frames = 0, rate = 0; };
 Limit serverLimit();
-template <class F> bool eachSink(F found);
+struct Sink { std::string name, description, card; }; // card: its number, only if asked for
+std::optional<std::vector<Sink>> findSinks(bool cards); // none if there is no server
 
 // The cycle to insist on, or 0 where asking is enough. A server scales its limit to our rate and rounds down to a
 // power of two, so one set to 128 at 48 kHz goes down to 64 at 44.1 kHz. Then it is told to keep its 128. Nothing
@@ -352,9 +354,12 @@ public:
 
     Format open(const Format& f) override {
         if (f.dop) throw CannotPlay("DSD needs direct access to the device: choose a hw: one");
-        if (bool there = target_.empty(); !there) {
-            const bool runs = eachSink([&](const char* name, const char*) { there |= target_ == name; });
-            if (runs && !there) throw Error("PipeWire has no output called " + target_);
+        for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(4); !target_.empty();) {
+            const auto sinks = findSinks(false);
+            if (!sinks || std::any_of(sinks->begin(), sinks->end(), [this](auto& s) { return s.name == target_; })) break;
+            // It comes back a moment after whoever used its card directly, such as we, let go of that
+            if (std::chrono::steady_clock::now() > until || unwanted()) throw Error("PipeWire has no output called " + target_);
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
         graphRate_ = connect(f);
         if (graphRate_ == f.rate) return f;
@@ -447,48 +452,69 @@ Limit serverLimit() {
     return state.force ? Limit{} : Limit{state.most, state.rate}; // a size that the user fixed is left alone
 }
 
-// Connects, and calls found(name, description) for each sink. False if there is no server.
-template <class F> bool eachSink(F found) {
+std::optional<std::vector<Sink>> findSinks(bool cards) {
     initialise();
-    struct State { pw_main_loop* loop; F& found; int pending; } state{pw_main_loop_new(nullptr), found, 0};
+    struct Found { Sink sink; pw_node* node = nullptr; spa_hook hook{}; };
+    struct State { pw_main_loop* loop; bool cards; pw_registry* registry = nullptr; int pending = 0; bool ended = false; std::vector<std::unique_ptr<Found>> found{}; } state{pw_main_loop_new(nullptr), cards};
     pw_context* context = pw_context_new(pw_main_loop_get_loop(state.loop), nullptr, 0);
     pw_core* core = context ? pw_context_connect(context, nullptr, 0) : nullptr; // no context without its configuration files
     if (core) {
-        pw_registry* registry = pw_core_get_registry(core, PW_VERSION_REGISTRY, 0);
+        state.registry = pw_core_get_registry(core, PW_VERSION_REGISTRY, 0);
         pw_core_events coreEvents{};
         coreEvents.version = PW_VERSION_CORE_EVENTS;
         coreEvents.done = [](void* p, uint32_t, int seq) { auto& s = *static_cast<State*>(p); if (seq == s.pending) pw_main_loop_quit(s.loop); };
-        coreEvents.error = [](void* p, uint32_t id, int, int, const char*) { if (id == PW_ID_CORE) pw_main_loop_quit(static_cast<State*>(p)->loop); };
+        coreEvents.error = [](void* p, uint32_t id, int, int, const char*) { if (id == PW_ID_CORE) { static_cast<State*>(p)->ended = true; pw_main_loop_quit(static_cast<State*>(p)->loop); } };
+        static const pw_node_events nodeEvents = [] {
+            pw_node_events e{};
+            e.version = PW_VERSION_NODE_EVENTS;
+            e.info = [](void* p, const pw_node_info* info) {
+                const char* card = info && info->props ? spa_dict_lookup(info->props, "alsa.card") : nullptr;
+                if (!card && info && info->props) card = spa_dict_lookup(info->props, "api.alsa.pcm.card");
+                if (card) static_cast<Found*>(p)->sink.card = card;
+            };
+            return e;
+        }();
         pw_registry_events registryEvents{};
         registryEvents.version = PW_VERSION_REGISTRY_EVENTS;
-        registryEvents.global = [](void* p, uint32_t, uint32_t, const char*, uint32_t, const spa_dict* props) {
+        registryEvents.global = [](void* p, uint32_t id, uint32_t, const char* type, uint32_t, const spa_dict* props) {
+            auto& s = *static_cast<State*>(p);
             const char* kind = props ? spa_dict_lookup(props, PW_KEY_MEDIA_CLASS) : nullptr;
             const char* name = props ? spa_dict_lookup(props, PW_KEY_NODE_NAME) : nullptr;
             const char* text = props ? spa_dict_lookup(props, PW_KEY_NODE_DESCRIPTION) : nullptr;
-            if (kind && name && !strcmp(kind, "Audio/Sink")) static_cast<State*>(p)->found(name, text ? text : "");
+            if (!kind || !name || strcmp(kind, "Audio/Sink")) return;
+            s.found.push_back(std::make_unique<Found>(Found{{name, text ? text : "", ""}}));
+            Found& f = *s.found.back();
+            if (s.cards && !strcmp(type, PW_TYPE_INTERFACE_Node)) f.node = static_cast<pw_node*>(pw_registry_bind(s.registry, id, type, PW_VERSION_NODE, 0));
+            if (f.node) pw_node_add_listener(f.node, &f.hook, &nodeEvents, &f);
         };
         spa_hook coreHook{}, registryHook{};
         pw_core_add_listener(core, &coreHook, &coreEvents, &state);
-        pw_registry_add_listener(registry, &registryHook, &registryEvents, &state);
-        state.pending = pw_core_sync(core, PW_ID_CORE, 0);
-        pw_main_loop_run(state.loop);
+        pw_registry_add_listener(state.registry, &registryHook, &registryEvents, &state);
+        for (int round = 0; round < (cards ? 2 : 1) && !state.ended; ++round) { // finds them, then hears about their cards
+            state.pending = pw_core_sync(core, PW_ID_CORE, 0);
+            pw_main_loop_run(state.loop);
+        }
+        for (auto& f : state.found) if (f->node) { spa_hook_remove(&f->hook); pw_proxy_destroy(reinterpret_cast<pw_proxy*>(f->node)); }
         spa_hook_remove(&registryHook);
         spa_hook_remove(&coreHook);
-        pw_proxy_destroy(reinterpret_cast<pw_proxy*>(registry));
+        pw_proxy_destroy(reinterpret_cast<pw_proxy*>(state.registry));
         pw_core_disconnect(core);
     }
     if (context) pw_context_destroy(context);
     pw_main_loop_destroy(state.loop);
-    return core != nullptr;
+    if (!core) return {};
+    std::vector<Sink> out;
+    for (auto& f : state.found) out.push_back(std::move(f->sink));
+    return out;
 }
 
 } // namespace
 
 std::unique_ptr<Output> openPipewire(const std::string& target, int buffer, bool exclusive) { return std::make_unique<PipewireOutput>(target, buffer, exclusive); }
-bool pipewireRuns() { return eachSink([](const char*, const char*) {}); }
-std::vector<Device> listPipewireDevices() {
+bool pipewireRuns() { return findSinks(false).has_value(); }
+std::vector<Device> listPipewireDevices() { // card is a number
     std::vector<Device> out;
-    eachSink([&](const char* name, const char* text) { out.push_back({"pipewire:" + std::string(name), text}); });
+    if (auto sinks = findSinks(true)) for (auto& s : *sinks) if (s.name != "auto_null") out.push_back({"pipewire:" + s.name, s.description, s.card}); // that stands in while there is no other
     return out;
 }
 

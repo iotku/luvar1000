@@ -117,6 +117,8 @@ bypasses the desktop volume.
 - [ ] Preferences > Playback: Decoding is the first page, with the pages of components below it. Turning a decoder off or
       dragging it changes what plays the current file, which the status bar names
 - [ ] Preferences > Playback > Output: the buffer size is below the device, and only there for PipeWire
+- [ ] Play with your sound card under ALSA, then choose the same one under PipeWire, where it says "in use directly": it goes on
+      there after a moment. Also after Stop. Tried so far on a virtual sound card (`LV_CARD=hw:... ui-test card_switch`)
 - [ ] Preferences > Playback > Output > Devices: an unchecked device is gone from the drop-down; a DSP preset becomes active
       on switching to its device; with a sound card under ALSA and 16 bits, the tooltip of the output says "16 used" or "16-bit"
 - [ ] New panels (View > Layout > Enable layout editing mode, then right-click): console, equalizer, library search and peak

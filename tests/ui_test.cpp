@@ -1778,6 +1778,101 @@ static void deviceOptions() {
     for (auto* b : list->parentWidget()->findChildren<QPushButton*>()) if (b->text() == "Reset page") b->click();
     apply();
     CHECK(!c->settings().contains("devices"));
+    p.reject();
+
+    // PipeWire has no device while we use its card directly, but it can still be chosen
+    const audio::Device card{"hw:CARD=A,DEV=0", "Card", "A"}, sink{"pipewire:sink.a", "Speakers", "A"}, other{"pipewire:sink.b", "Phones", "B"}, new_{"pipewire:sink.new", "Digital", "A"};
+    using List = std::vector<audio::Device>;
+    c->setDevice("null", 0);
+    c->addFiles({wav("a.wav", 30)}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 1; }));
+    CHECK(c->devices({card, sink, other}) == List({card, sink, other}) && c->devices({card, other}) == List({card, other}));
+    c->settings().setValue("device", "hw:CARD=A,DEV=0");
+    CHECK(c->devices({card}) == List({card})); // nothing has it yet
+    c->playItem(c->active(), 0);
+    auto now = c->devices({card, other});
+    CHECK(now.size() == 3 && now[2].name == "pipewire:sink.a" && now[2].description == "Speakers (in use directly by " APP_NAME ")");
+    CHECK(c->devices({other}) == List({other})); // unplugged
+    c->devices({card, new_, other}); // set to another kind of output since
+    now = c->devices({card});
+    CHECK(now.size() == 2 && now[1].name == "pipewire:sink.new");
+    c->settings().setValue("device", "null");
+    CHECK(c->devices({card}) == List({card}));
+    c->stop();
+
+    // The list follows while it is shown, and what is chosen stays
+    DevicePicker d({card, sink, other}, "pipewire:sink.b");
+    int told = 0;
+    QObject::connect(&d, &DevicePicker::changed, [&] { ++told; });
+    auto* names = d.findChild<QComboBox*>("devices");
+    d.setDevices({card, sink, new_, other});
+    CHECK(d.name() == "pipewire:sink.b" && names->currentText() == "Phones" && names->count() == 4);
+    d.setDevices({card, sink});
+    CHECK(d.name() == "pipewire:sink.b" && names->currentText().contains("not found now"));
+    d.setDevices({card, other, sink});
+    CHECK(d.name() == "pipewire:sink.b" && names->currentText() == "Phones" && names->count() == 3 && !told);
+}
+
+// By hand, with a real sound card that PipeWire has as well: from the one to the other and back, as a user does it.
+// LV_CARD is such as hw:CARD=Loopback,DEV=0
+static void cardSwitch() {
+    const QString direct = qEnvironmentVariable("LV_CARD");
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    c->addFiles({wav("a.wav", 60)}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 1; }));
+    PreferencesDialog p(c.get(), &w);
+    p.setAttribute(Qt::WA_DeleteOnClose, false);
+    p.showPage("Output");
+    p.show();
+    auto* device = p.findChild<DevicePicker*>();
+    auto* names = device->findChild<QComboBox*>("devices");
+    const auto apply = [&] { p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click(); };
+    const auto select = [&](const QString& part) { for (auto* b : device->findChildren<QRadioButton*>()) if (b->text() == "PipeWire") b->click(); for (int i = 0; i < names->count(); ++i) if (names->itemText(i).contains(part)) { names->setCurrentIndex(i); return true; } return false; };
+    const auto shown = [&](const char* part) { for (int i = 0; i < names->count(); ++i) if (names->itemText(i).contains(part)) return true; return false; };
+    CHECK(select("Loopback") && device->name().startsWith("pipewire:"));
+    const QString sink = device->name();
+    const auto plays = [&](const char* on) {
+        const double from = c->status().position;
+        const bool good = until([&] { return c->state() == State::Playing && QString::fromStdString(c->status().output).startsWith(on) && c->status().position > from + 0.5; });
+        std::fprintf(stderr, "%s, at %.1f s, %s\n", c->status().output.c_str(), c->status().position, c->status().outputError.c_str());
+        return good;
+    };
+    for (const bool playing : {true, false}) {
+        device->choose(direct);
+        apply();
+        c->playItem(c->active(), 0);
+        CHECK(plays("ALSA"));
+        CHECK(until([&] { return select("in use directly"); }) && device->name() == sink);
+        if (!playing) c->stop();
+        CHECK(!until([&] { return device->name() != sink; }, 4000) && names->currentText().contains("in use directly") == playing); // the list was looked up again. Stopping releases the card
+        const double at = c->status().position;
+        QElapsedTimer clock;
+        clock.start();
+        apply();
+        if (!playing) c->playItem(c->active(), 0);
+        CHECK(plays("PipeWire: Loopback") && (!playing || c->status().position >= at));
+        std::fprintf(stderr, "switched in %lld ms\n", clock.elapsed());
+        CHECK(until([&] { return !shown("in use directly") && shown("Loopback"); }));
+    }
+    // Straight to the default device
+    device->choose(direct);
+    apply();
+    CHECK(plays("ALSA"));
+    device->choose("");
+    apply();
+    CHECK(plays("PipeWire") && until([&] { return QString::fromStdString(c->status().output).contains("Loopback"); }));
+    // Waiting for a device that does not come holds up nothing
+    device->choose("pipewire:nowhere");
+    apply();
+    until([] { return false; }, 500);
+    QElapsedTimer clock;
+    clock.start();
+    c->stop();
+    c->setDevice("null", 0);
+    c->restartOutput();
+    CHECK(clock.elapsed() < 500);
 }
 
 // Which decoder plays a file: on or off, and in which order
@@ -4305,7 +4400,7 @@ int main(int argc, char** argv) {
     // The same on every desktop: its plugins would bring its looks, and connect to its bus before a test has one of its own
     if (!QByteArray(argv[1]).contains("picture")) {
         for (auto* name : {"XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "KDE_FULL_SESSION", "KDE_SESSION_VERSION", "GNOME_DESKTOP_SESSION_ID", "QT_QPA_PLATFORMTHEME", "QT_STYLE_OVERRIDE"}) qunsetenv(name);
-        if (QByteArray(argv[1]) != "tray_watcher" && QByteArray(argv[1]) != "on_top_client") qputenv("DBUS_SESSION_BUS_ADDRESS", "disabled:");
+        if (QByteArray(argv[1]) != "tray_watcher" && QByteArray(argv[1]) != "card_switch" && QByteArray(argv[1]) != "on_top_client") qputenv("DBUS_SESSION_BUS_ADDRESS", "disabled:");
     }
     QApplication app(argc, argv);
     QTemporaryDir dir;
@@ -4391,6 +4486,7 @@ int main(int argc, char** argv) {
     else if (t == "files") { files(); quitWhileMoving(); }
     else if (t == "undo_files") undoFilesTest();
     else if (t == "device_options") deviceOptions();
+    else if (t == "card_switch") cardSwitch();
     else if (t == "context_menu") contextMenu();
     else if (t == "gain") gain();
     else if (t == "shortcuts") shortcuts();

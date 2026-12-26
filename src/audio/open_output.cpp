@@ -8,7 +8,7 @@ namespace lv::audio {
 
 #ifdef HAVE_PIPEWIRE
 std::unique_ptr<Output> openPipewire(const std::string& target, int buffer, bool exclusive);
-std::vector<Device> listPipewireDevices();
+std::vector<Device> listPipewireDevices(); // card is a number
 bool pipewireRuns();
 #else
 static std::unique_ptr<Output> openPipewire(const std::string&, int, bool) { throw Error("built without PipeWire"); }
@@ -22,6 +22,7 @@ static std::unique_ptr<Output> openJack() { throw Error("built without JACK"); }
 #endif
 std::unique_ptr<Output> openAlsa(const std::string& device, uint32_t bits);
 std::vector<Device> listAlsaDevices();
+std::string alsaCard(int number);
 
 namespace {
 // Takes audio at the speed a device would.
@@ -87,7 +88,10 @@ bool hasJack() {
 }
 std::vector<Device> listDevices() {
     auto all = listAlsaDevices();
-    for (auto& d : listPipewireDevices()) all.push_back(d);
+    for (auto& d : listPipewireDevices()) {
+        if (!d.card.empty()) d.card = alsaCard(std::atoi(d.card.c_str()));
+        all.push_back(d);
+    }
     return all;
 }
 

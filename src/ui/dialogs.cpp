@@ -11,6 +11,8 @@
 #include "steady.h"
 #include "tray.h"
 
+#include <QThreadPool>
+#include <QPointer>
 #include <QAbstractItemView>
 #include <QApplication>
 #include <QCheckBox>
@@ -399,8 +401,9 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
     add("DSP Manager", dsp, playback);
     connect(this, &QDialog::rejected, dsp, &DspPage::revert);
     std::vector<audio::Device> found;
-    try { found = audio::listDevices(); } catch (const std::exception&) {}
-    auto* devices = new DevicesPage(c_, found);
+    try { found = c_->devices(audio::listDevices()); } catch (const std::exception&) {}
+    found_ = found;
+    auto* devices = devices_ = new DevicesPage(c_, found);
     apply_.push_back([devices] { devices->apply(); });
     add("Devices", devices, add("Output", outputPage(found, devices), playback));
     apply_.push_back([dsp] { dsp->keep(); }); // with those that came with the device
@@ -419,6 +422,7 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
         stack_->setCurrentIndex(i->data(0, Qt::UserRole).toInt());
     });
     connect(c_, &Controller::componentsChanged, this, &PreferencesDialog::showComponentPages);
+    connect(&look_, &QTimer::timeout, this, &PreferencesDialog::lookForDevices);
     pages_->setCurrentItem(pages_->topLevelItem(0));
     const auto apply = [this] { for (auto& f : apply_) f(); emit displayChanged(); };
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::Apply);
@@ -431,6 +435,34 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
     auto* layout = new QVBoxLayout(this);
     layout->addLayout(row, 1);
     layout->addWidget(buttons);
+}
+
+void PreferencesDialog::showEvent(QShowEvent* e) {
+    QDialog::showEvent(e);
+    look_.start(1500);
+}
+void PreferencesDialog::hideEvent(QHideEvent* e) {
+    look_.stop();
+    QDialog::hideEvent(e);
+}
+void PreferencesDialog::lookForDevices() {
+    if (looking_ || QApplication::activePopupWidget()) return;
+    looking_ = true;
+    QThreadPool::globalInstance()->start([self = QPointer(this)] {
+        std::vector<audio::Device> found;
+        bool good = true;
+        try { found = audio::listDevices(); } catch (const std::exception&) { good = false; }
+        QMetaObject::invokeMethod(qApp, [self, good, found = std::move(found)] {
+            if (!self) return;
+            self->looking_ = false;
+            if (!good || QApplication::activePopupWidget()) return; // a list that is open must not change
+            auto now = self->c_->devices(found);
+            if (now == self->found_) return;
+            self->found_ = now;
+            self->device_->setDevices(now);
+            self->devices_->setDevices(now);
+        });
+    });
 }
 
 void PreferencesDialog::showPage(const QString& name) {
@@ -914,17 +946,6 @@ DevicePicker::DevicePicker(const std::vector<audio::Device>& devices, const QStr
         connect(b, &QRadioButton::clicked, this, [this, at = servers_.size() - 1] { if (at != at_) { list(at); emit changed(); } });
     }
     row->addStretch(1);
-    servers_[0].button->setToolTip("Shares the device with other programs");
-    servers_[1].button->setToolTip("Straight to the device, which other programs cannot use while something plays");
-    servers_[2].button->setToolTip("For setups with a JACK server");
-    servers_[serverOf("")].items.push_back({"System default", ""});
-    for (auto& d : devices) servers_[serverOf(qt(d.name))].items.push_back({label(d), qt(d.name)});
-    if (audio::hasJack()) servers_[2].items.push_back({"JACK server", "jack"});
-    for (auto& s : servers_) { // two of the same kind can be told apart by their names
-        std::map<QString, int> count;
-        for (auto& i : s.items) ++count[i.text];
-        for (auto& i : s.items) if (count[i.text] > 1) i.text += " (" + i.name + ")";
-    }
     connect(devices_, &QComboBox::currentIndexChanged, this, [this](int i) {
         if (i < 0) return;
         servers_[at_].chosen = devices_->itemData(i).toInt();
@@ -935,11 +956,31 @@ DevicePicker::DevicePicker(const std::vector<audio::Device>& devices, const QStr
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addLayout(row);
     layout->addWidget(devices_);
+    at_ = serverOf(""); // which has something in any case
+    setDevices(devices);
     choose(current);
-    for (size_t i = 0; i < servers_.size(); ++i) {
-        servers_[i].button->setEnabled(!servers_[i].items.empty());
-        if (servers_[i].items.empty()) servers_[i].button->setToolTip(i == 1 ? "No sound cards were found" : "This build has no support for it");
+    for (auto& s : servers_) s.button->setEnabled(!s.items.empty());
+}
+void DevicePicker::setDevices(const std::vector<audio::Device>& devices) {
+    std::vector<std::optional<QString>> before;
+    for (auto& s : servers_) { before.push_back(s.items.empty() ? std::nullopt : std::optional(s.items[size_t(s.chosen)].name)); s.items.clear(); }
+    servers_[serverOf("")].items.push_back({"System default", ""});
+    for (auto& d : devices) servers_[serverOf(qt(d.name))].items.push_back({label(d), qt(d.name)});
+    if (audio::hasJack()) servers_[2].items.push_back({"JACK server", "jack"});
+    static constexpr const char* tips[] = {"Shares the device with other programs", "Straight to the device, which other programs cannot use while something plays", "For setups with a JACK server"};
+    for (size_t n = 0; n < servers_.size(); ++n) {
+        auto& s = servers_[n];
+        std::map<QString, int> count; // two of the same kind can be told apart by their names
+        for (auto& i : s.items) ++count[i.text];
+        for (auto& i : s.items) if (count[i.text] > 1) i.text += " (" + i.name + ")";
+        s.chosen = 0;
+        const auto at = std::find_if(s.items.begin(), s.items.end(), [&](auto& i) { return before[n] == i.name; });
+        if (at != s.items.end()) s.chosen = int(at - s.items.begin());
+        else if (before[n] && n == at_) { s.chosen = int(s.items.size()); s.items.push_back({*before[n] + " (not found now)", *before[n]}); }
+        s.button->setEnabled(!s.items.empty());
+        s.button->setToolTip(s.items.empty() ? n == 1 ? "No sound cards were found" : "This build has no support for it" : tips[n]);
     }
+    setHidden(hidden_);
 }
 size_t DevicePicker::serverOf(const QString& name) const {
     return name == "jack" ? 2 : name.isEmpty() ? (audio::hasPipewire() ? 0 : 1) : name.startsWith("pipewire") ? 0 : 1;
@@ -985,11 +1026,7 @@ QString DevicePicker::label(const audio::Device& d) { return qt(d.description.em
 
 // Output > Devices
 
-DevicesPage::DevicesPage(Controller* controller, const std::vector<audio::Device>& devices, QWidget* parent) : QWidget(parent), c_(controller), devices_(devices), list_(new QTreeWidget) {
-    devices_.insert(devices_.begin(), {"", "System default"});
-    if (audio::hasJack()) devices_.push_back({"jack", "JACK server"});
-    for (auto& [name, o] : c_->deviceOptions()) // also what is not connected now
-        if (std::none_of(devices_.begin(), devices_.end(), [&](auto& d) { return qt(d.name) == name; })) devices_.push_back({std8(name), std8(name) + " (not found now)"});
+DevicesPage::DevicesPage(Controller* controller, const std::vector<audio::Device>& devices, QWidget* parent) : QWidget(parent), c_(controller), list_(new QTreeWidget) {
     list_->setObjectName("output_devices");
     list_->setRootIsDecorated(false);
     list_->setAlternatingRowColors(true);
@@ -1007,9 +1044,21 @@ DevicesPage::DevicesPage(Controller* controller, const std::vector<audio::Device
     layout->addWidget(list_, 1);
     layout->addWidget(note);
     layout->addWidget(reset, 0, Qt::AlignLeft);
-    show(c_->deviceOptions());
+    fill(devices, c_->deviceOptions());
+}
+void DevicesPage::setDevices(std::vector<audio::Device> devices) { fill(std::move(devices), chosen()); }
+void DevicesPage::fill(std::vector<audio::Device> devices, const std::map<QString, Controller::DeviceOptions>& options) {
+    devices_ = std::move(devices);
+    devices_.insert(devices_.begin(), {"", "System default"});
+    if (audio::hasJack()) devices_.push_back({"jack", "JACK server"});
+    auto set = c_->deviceOptions(); // also what is not connected now
+    set.insert(options.begin(), options.end());
+    for (auto& [name, o] : set)
+        if (std::none_of(devices_.begin(), devices_.end(), [&](auto& d) { return qt(d.name) == name; })) devices_.push_back({std8(name), std8(name) + " (not found now)"});
+    show(options);
 }
 void DevicesPage::show(const std::map<QString, Controller::DeviceOptions>& options) {
+    const QString current = list_->currentItem() ? list_->currentItem()->data(0, Qt::UserRole).toString() : QString("\n");
     list_->clear();
     const QStringList presets = QJsonDocument::fromJson(c_->settings().value("dsp_presets").toByteArray()).object().keys();
     for (auto& d : devices_) {
@@ -1033,6 +1082,7 @@ void DevicesPage::show(const std::map<QString, Controller::DeviceOptions>& optio
         bits->setEnabled(alsa);
         list_->setItemWidget(i, 1, dsps);
         list_->setItemWidget(i, 2, bits);
+        if (name == current) list_->setCurrentItem(i);
     }
 }
 std::map<QString, Controller::DeviceOptions> DevicesPage::chosen() const {
@@ -1090,7 +1140,7 @@ void NeedsView::show(const std::vector<Controller::Need>& needs) {
 QWidget* PreferencesDialog::outputPage(const std::vector<audio::Device>& found, DevicesPage* devices) {
     auto* page = new QWidget;
     auto* layout = new QVBoxLayout(page);
-    auto* device = new DevicePicker(found, c_->settings().value("device").toString());
+    auto* device = device_ = new DevicePicker(found, c_->settings().value("device").toString());
     layout->addWidget(device);
     QStringList hidden;
     for (auto& [name, o] : c_->deviceOptions()) if (o.hidden) hidden.append(name);

@@ -28,6 +28,7 @@ std::string whyNoSamples(const std::string& codec) {
 
 Player::Player(Open open, std::unique_ptr<Output> output, std::shared_ptr<bridge::Processor> chain)
     : open_(std::move(open)), output_(std::move(output)), chain_(std::move(chain)) {
+    output_->unwanted = [this] { std::lock_guard lock(mutex_); return quit_ || flush_; }; // it only asks in open(), where nothing is locked
     decoder_ = std::thread([this] { decodeLoop(); });
     processor_ = std::thread([this] { processLoop(); });
     writer_ = std::thread([this] { outputLoop(); });

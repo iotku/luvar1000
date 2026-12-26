@@ -141,6 +141,9 @@ public:
     bool setBitPerfect(bool on); // whether that changed it, and opened the output anew
     void applyFades();    // after their settings changed
     void restartOutput(); // after the device changed
+    // The devices to choose from, from those that were found: also those of PipeWire that are only gone as we use their card directly.
+    // Remembers which card they belong to
+    std::vector<audio::Device> devices(std::vector<audio::Device> found);
     // What is set for a device, by its name in the settings
     struct DeviceOptions { bool hidden = false; QString dsps; uint32_t bits = 0; bool operator==(const DeviceOptions&) const = default; }; // dsps: a preset, active once this device is chosen
     std::map<QString, DeviceOptions> deviceOptions() const;

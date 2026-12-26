@@ -3,6 +3,7 @@
 #include "controller.h"
 
 #include <QDialog>
+#include <QTimer>
 
 class QComboBox;
 class QRadioButton;
@@ -77,6 +78,7 @@ public:
     DevicePicker(const std::vector<audio::Device>& devices, const QString& current, QWidget* parent = nullptr);
     QString name() const; // as in the settings
     void choose(const QString& name); // adds it if it is not there
+    void setDevices(const std::vector<audio::Device>& devices); // what is chosen stays so
     void setHidden(const QStringList& names); // not to be listed, but for the chosen one
     static QString label(const audio::Device& device);
     bool pipewire() const { return at_ == 0; }
@@ -101,6 +103,7 @@ class DevicesPage : public QWidget {
 
 public:
     DevicesPage(Controller* controller, const std::vector<audio::Device>& devices, QWidget* parent = nullptr);
+    void setDevices(std::vector<audio::Device> devices); // what is set stays so
     void apply();
 
 signals:
@@ -112,6 +115,7 @@ protected:
 private:
     void show(const std::map<QString, Controller::DeviceOptions>& options);
     std::map<QString, Controller::DeviceOptions> chosen() const;
+    void fill(std::vector<audio::Device> devices, const std::map<QString, Controller::DeviceOptions>& options);
     Controller* c_;
     std::vector<audio::Device> devices_;
     QTreeWidget* list_;
@@ -140,7 +144,17 @@ signals:
     void displayChanged();
     void albumListWanted();
 
+protected:
+    void showEvent(QShowEvent* e) override;
+    void hideEvent(QHideEvent* e) override;
+
 private:
+    void lookForDevices(); // in another thread, and shows them
+    DevicePicker* device_ = nullptr;
+    DevicesPage* devices_ = nullptr;
+    std::vector<audio::Device> found_; // shown now
+    QTimer look_;
+    bool looking_ = false;
     void showComponentPages(); // in the tree, where each component puts its own
     QWidget* displayPage();
     QWidget* lookPage();

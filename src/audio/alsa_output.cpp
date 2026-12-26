@@ -390,8 +390,19 @@ public:
 
 std::unique_ptr<Output> openAlsa(const std::string& device, uint32_t bits);
 std::vector<Device> listAlsaDevices();
+std::string alsaCard(int number); // its name; empty if there is none
 
 std::unique_ptr<Output> openAlsa(const std::string& device, uint32_t bits) { return std::make_unique<AlsaOutput>(device, bits); }
+
+std::string alsaCard(int number) {
+    snd_ctl_t* control = nullptr;
+    if (snd_ctl_open(&control, ("hw:" + std::to_string(number)).c_str(), 0) < 0) return "";
+    snd_ctl_card_info_t* info;
+    snd_ctl_card_info_alloca(&info);
+    const std::string id = snd_ctl_card_info(control, info) >= 0 ? snd_ctl_card_info_get_id(info) : "";
+    snd_ctl_close(control);
+    return id;
+}
 
 std::vector<Device> listAlsaDevices() { // direct hardware devices only
     std::vector<Device> out;
@@ -408,7 +419,7 @@ std::vector<Device> listAlsaDevices() { // direct hardware devices only
             snd_pcm_info_set_stream(pcm, SND_PCM_STREAM_PLAYBACK);
             if (snd_ctl_pcm_info(control, pcm) < 0) continue;
             out.push_back({"hw:CARD=" + std::string(snd_ctl_card_info_get_id(info)) + ",DEV=" + std::to_string(device),
-                           std::string(snd_ctl_card_info_get_name(info)) + ": " + snd_pcm_info_get_name(pcm)});
+                           std::string(snd_ctl_card_info_get_name(info)) + ": " + snd_pcm_info_get_name(pcm), snd_ctl_card_info_get_id(info)});
         }
         snd_ctl_close(control);
     }
