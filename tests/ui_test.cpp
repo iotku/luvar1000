@@ -1928,10 +1928,10 @@ static void decoding() {
     mouse(QEvent::MouseButtonRelease, list->visualItemRect(list->topLevelItem(list->topLevelItemCount() - 1)).center().y());
     CHECK(row("foo_fake") > row("WAV (FFmpeg)") && list->topLevelItem(row("foo_fake"))->checkState(0) == Qt::Checked);
     apply();
-    CHECK(plays(ours) && !c->decoder());
+    CHECK(plays(ours) && until([&] { return !c->decoder(); })); // the status follows what is heard
     list->topLevelItem(row("WAV (FFmpeg)"))->setCheckState(0, Qt::Unchecked);
     apply();
-    CHECK(plays(component) && c->decoder());
+    CHECK(plays(component) && until([&] { return c->decoder() != nullptr; }));
 
     // None at all: the file stays, and why it does not play is said
     list->topLevelItem(row("foo_fake"))->setCheckState(0, Qt::Unchecked);
