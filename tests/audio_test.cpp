@@ -304,8 +304,9 @@ static void changingDsps() {
     p.setAdjusting(true);
     eventually([&] { return p.status().position > 3; });
     const double soon = heardAfter(0.125, [&] { chain->gain = 0.25; });
-    if (soon >= 0.6) std::printf("heard after %.2f s\n", soon);
-    CHECK(soon < 0.6 && p.status().buffered > 8 && opened == 1);
+    // Not after the 9 s that were ready. The recorder sleeps instead of playing, which takes longer on some computers
+    if (soon >= 1) std::printf("heard after %.2f s\n", soon);
+    CHECK(soon < 1 && p.status().buffered > 8 && opened == 1);
 }
 
 // How much is read before it is heard, and how long a server may take, as set

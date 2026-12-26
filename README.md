@@ -66,7 +66,7 @@ Not every component works. [This list](docs/components.md) says which were tried
 rely on fails, [open an issue](https://github.com/iotku/luvar1000/issues).
 
 It is young and developed quickly. Layouts of Columns UI (`.fcl`) can be imported, but not every part of them is taken over.
-Scripted panels are planned, but not there yet.
+[Scripted panels](docs/scripted-panels.md) are new, need QuickJS from 2025 or later when building, and were not tried with scripts by others.
 The music and covers in the pictures are made up.
 
 This project is independent. It is not affiliated with, endorsed by, or derived from

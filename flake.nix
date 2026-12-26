@@ -31,6 +31,7 @@
               pkgs.dbus
               pkgs.systemdLibs # dbus-1.pc refers to it
               pkgs.qt6.qtbase
+              pkgs.quickjs
               pkgs.python3
               pkgs.openssl # certificates for a test
               pkgs.xwin

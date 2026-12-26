@@ -377,3 +377,13 @@ bypasses the desktop volume.
 - [ ] In layout editing, lock a part of a splitter: it keeps its size when the window changes
 - [ ] The artwork panel with another picture chosen, for files that have a back cover
 - [ ] With music playing: the options in the right-click menus of the spectrum, oscilloscope and spectrogram look right
+
+## Scripted panels
+
+- [ ] With QuickJS installed (Debian and Ubuntu: `libquickjs`), the player builds on your system and CMake says "with QuickJS".
+      Checked in a VM, with QuickJS 2025-04-26
+- [ ] The three samples work with it: cover and text, dragging in the seekbar, buttons with tooltips and the menu for the order
+- [ ] A script with `for (;;);` stops after a few seconds, and one that fills an array without an end is stopped, too; the player goes on
+- [ ] Under Wayland: menus of scripts open at the mouse, and tooltips follow it
+- [ ] Scripts and themes by others, made for Spider Monkey Panel: which run, and what the console says about the rest
+- [ ] With "Let it use the network" on, a script that fetches something gets it
