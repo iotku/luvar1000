@@ -203,6 +203,8 @@ bypasses the desktop volume.
 - [ ] View > Layout > Quick setup opens with your present layout selected and changes nothing by itself
 - [ ] Tracks added from Navidrome: no "CD1" after the album unless there are several discs
 - [ ] View > Layout: Quick setup, then layout editing mode; right-click to replace, add and remove things
+- [ ] The bar while the layout is edited is easy to notice in your colours, its text can be read, a left click on a
+      panel tells what is going on, and Done and Escape end it
 - [ ] Artwork shows for files with embedded pictures and for folders with cover.jpg
 - [ ] Right-click the playlist's column headers: "Group by album" and "Album cover" on your own albums.
       Are the headers right, and do covers appear quickly while scrolling?
@@ -277,7 +279,7 @@ bypasses the desktop volume.
 - [ ] Settings... on a second component opens that one's window beside the first
 - [x] DSP Manager: add one while music plays. It is heard within a moment; `…` opens its window, and
       changes there are heard while it is open (2026-12-24)
-- [ ] After `tools/build-worker.sh`: a component with a visualisation. So far only tried with a stand-in for the worker:
+- [ ] After `tools/build-worker.sh`: a component with a visualisation. So far only tried with test components:
   - [ ] It is in View > Visualisations, and moves smoothly and in time with the music
   - [ ] As a panel (View > Layout > Enable layout editing mode, right-click > Replace UI element): it fills its place, also after moving a
         splitter, without flicker

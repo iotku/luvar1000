@@ -21,6 +21,7 @@
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTimer>
+#include <QToolTip>
 #include <QVBoxLayout>
 
 #include <numeric>
@@ -449,6 +450,7 @@ void LayoutView::setEditing(bool on) {
     outline(nullptr);
     update();
     for (auto& [path, w] : widgets_) w->update();
+    emit editingChanged(on);
 }
 
 LayoutView::Path LayoutView::at(QWidget* widget) const {
@@ -525,12 +527,17 @@ bool LayoutView::eventFilter(QObject* object, QEvent* e) {
         return true;
     }
     case QEvent::MouseButtonPress:
+        if (auto* m = static_cast<QMouseEvent*>(e); !handle && m->button() == Qt::LeftButton) // or the mouse would seem to be broken
+            QToolTip::showText(m->globalPosition().toPoint(), "The layout is being edited: right-click to change it, Esc to finish", w);
+        [[fallthrough]];
     case QEvent::MouseButtonRelease:
     case QEvent::MouseButtonDblClick:
         return !handle || static_cast<QMouseEvent*>(e)->button() == Qt::RightButton;
+    case QEvent::KeyPress:
+        if (static_cast<QKeyEvent*>(e)->key() == Qt::Key_Escape) { setEditing(false); return true; }
+        [[fallthrough]];
     case QEvent::Wheel:
     case QEvent::DragEnter:
-    case QEvent::KeyPress:
         return !handle;
     default: return false;
     }

@@ -57,6 +57,7 @@ protected:
 
 private:
     void makeMenus();
+    QWidget* makeEditingBar();
     void makeToolbar();
     void lockToolbar(bool on);
     std::vector<QToolBar*> bars_; // the parts, in the order that they have at first

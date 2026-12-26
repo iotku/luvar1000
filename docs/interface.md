@@ -147,8 +147,10 @@ files are covers, and which kinds of tags new MP3 files get. Click a value to ch
 
 Everything between the toolbar and the status bar can be rearranged. With *View > Layout > Enable
 layout editing mode* on, a right-click on any part offers to replace, add, cut, copy, paste, remove
-or move it, and *Parent* does the same for what is around it. Panels do not react to clicks
-meanwhile; splitters and tabs do. *Undo layout change* takes back any of it.
+or move it, and *Parent* does the same for what is around it. *Undo layout change* takes back any of it.
+
+A coloured bar above the layout shows that the mode is on. Panels do not react to clicks meanwhile;
+splitters and tabs do. *Done* in the bar or Escape ends it.
 
 | Element | |
 |---|---|

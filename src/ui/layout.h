@@ -52,6 +52,7 @@ public:
 
 signals:
     void rebuilt(); // all panels are new
+    void editingChanged(bool on);
 
 protected:
     bool eventFilter(QObject* object, QEvent* event) override;

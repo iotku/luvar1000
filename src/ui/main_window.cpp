@@ -24,6 +24,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QInputDialog>
+#include <QFrame>
 #include <QLabel>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -156,7 +157,13 @@ MainWindow::MainWindow(Controller* controller)
     loadShortcuts(this, c_);
     hidden_->setObjectName("hidden");
     hidden_->hide();
-    setCentralWidget(layout_);
+    auto* middle = new QWidget;
+    auto* rows = new QVBoxLayout(middle);
+    rows->setContentsMargins(0, 0, 0, 0);
+    rows->setSpacing(0);
+    rows->addWidget(makeEditingBar());
+    rows->addWidget(layout_, 1);
+    setCentralWidget(middle);
     statusBar()->addWidget(status_, 1);
     for (auto* b : {decoder_, output_}) {
         b->setAutoRaise(true);
@@ -267,6 +274,36 @@ void MainWindow::loadFormats() {
 }
 
 // The names and places are listed in docs/parity/menus.yaml, and a test compares the two.
+QWidget* MainWindow::makeEditingBar() { // on top of the layout while clicks change it
+    auto* bar = new QFrame;
+    bar->setObjectName("editing_bar");
+    bar->setAutoFillBackground(true);
+    bar->setBackgroundRole(QPalette::Highlight);
+    auto* text = new QLabel("<b>Layout editing mode</b> &nbsp; Right-click anything to change it");
+    text->setForegroundRole(QPalette::HighlightedText);
+    text->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred); // it does not widen the window
+    auto* undo = new QPushButton("Undo");
+    auto* done = new QPushButton("Done");
+    undo->setObjectName("editing_undo");
+    done->setObjectName("editing_done");
+    done->setToolTip("Leaves layout editing mode (Esc)");
+    auto* row = new QHBoxLayout(bar);
+    row->setContentsMargins(8, 4, 8, 4);
+    row->addWidget(text, 1);
+    row->addWidget(undo);
+    row->addWidget(done);
+    connect(undo, &QPushButton::clicked, this, [this] { layout_->undo(); });
+    connect(done, &QPushButton::clicked, this, [this] { layout_->setEditing(false); });
+    connect(layout_, &LayoutView::rebuilt, undo, [this, undo] { undo->setEnabled(layout_->canUndo()); });
+    connect(layout_, &LayoutView::editingChanged, bar, [this, bar, undo](bool on) {
+        undo->setEnabled(layout_->canUndo());
+        bar->setVisible(on);
+        editLayout_->setChecked(on);
+    });
+    bar->hide();
+    return bar;
+}
+
 void MainWindow::makeMenus() {
     const auto add = [this](QMenu* menu, const QString& name, const char* key, auto action) {
         QAction* a = menu->addAction(name);
@@ -381,7 +418,6 @@ void MainWindow::makeMenus() {
     QMenu* layout = view->addMenu("&Layout");
     editLayout_ = add(layout, "Enable layout editing mode", "", [this] {
         layout_->setEditing(editLayout_->isChecked());
-        say(layout_->editing() ? "Right-click anything to change the layout" : "");
     });
     editLayout_->setCheckable(true);
     QAction* undoLayout = add(layout, "Undo layout change", "", [this] { layout_->undo(); });

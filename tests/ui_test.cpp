@@ -5408,7 +5408,23 @@ static void layout() {
             QApplication::sendEvent(list, &release);
             return w.playlist()->selection().size();
         };
+        auto* bar = w.findChild<QWidget*>("editing_bar");
+        QAction* mode = nullptr;
+        for (auto* a : w.findChildren<QAction*>()) if (a->text() == "Enable layout editing mode") mode = a;
+        CHECK(mode);
+        w.show();
+        CHECK(!bar->isVisible());
+        mode->trigger();
+        CHECK(l->editing() && bar->isVisible() && bar->y() < l->y());
+        if (const QString shot = qEnvironmentVariable("LV_SHOT"); !shot.isEmpty()) { QApplication::processEvents(); w.grab().save(shot + "-editing.png"); }
+        w.findChild<QPushButton*>("editing_done")->click();
+        CHECK(!l->editing() && !bar->isVisible() && !mode->isChecked());
+        mode->trigger();
+        QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QApplication::sendEvent(list, &escape);
+        CHECK(!l->editing() && !bar->isVisible() && !mode->isChecked());
         l->setEditing(true);
+        CHECK(bar->isVisible() && mode->isChecked());
         w.playlist()->clearSelection();
         CHECK(click() == 0);
         QMenu menu;
@@ -5578,6 +5594,52 @@ static void arrows() { // Breeze itself is not there in most tests, so its name 
     CHECK(width("breeze", true, false) == width("fusion", true, false) && width("breeze", false, true) == width("fusion", false, true));
 }
 
+// By hand, with Wine: LUVAR_WORKERS is the folder of the worker, LV_COMPONENT the fixture's foo_dsp_fixture.dll, whose
+// panels are as blue as what is heard is loud. LV_PANEL picks some. The screen has to be larger than the window
+static void realVisuals() {
+    const QString file = wav("steps.wav", 20);
+    QFile f(file);
+    CHECK(f.open(QIODevice::ReadWrite) && f.seek(44));
+    QByteArray b;
+    for (int i = 0; i < 20 * 8000; ++i) { const int v = i / 8000 % 4 < 2 ? 8192 : 16384; b.append(char(v & 255)).append(char(v >> 8)); } // another every 2 s
+    CHECK(f.write(b) == b.size() && f.flush());
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    c->installComponents({qEnvironmentVariable("LV_COMPONENT")});
+    CHECK(until([&] { return !c->examining() && c->offers().size() == 1; }, 120000));
+    c->addFiles({file}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 1 && !c->unread(); }));
+    if (const auto& o = c->offers()[0]; o.visuals.empty()) { std::printf("no visualisations: %s\n", o.problem.c_str()); CHECK(false); }
+    bool good = true;
+    for (auto& v : c->offers()[0].visuals) {
+        if (!v.panel || !qt(v.name).contains(qEnvironmentVariable("LV_PANEL"))) continue;
+        QElapsedTimer clock;
+        clock.start();
+        w.layout()->setLayout(QJsonObject{{"type", "component"}, {"component", "foo_dsp_fixture"}, {"id", qt(v.id)}, {"name", qt(v.name)}});
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); // the one before
+        auto* panel = w.layout()->findChild<ComponentVisual*>();
+        CHECK(panel);
+        const bool shown = until([&] { return !panel->view()->picture().isNull(); }, 60000);
+        const auto first = clock.elapsed();
+        c->playItem(c->active(), 0);
+        int pictures = 0;
+        QObject counter;
+        QObject::connect(panel->view(), &PageView::drawn, &counter, [&] { ++pictures; });
+        const auto blue = [&] { const QImage i = panel->view()->picture(); return i.isNull() ? -1 : qBlue(i.pixel(i.width() / 2, i.height() / 2)); };
+        double late[2] = {-1, -1};
+        for (int n = 0; n < 2; ++n) if (until([&] { return std::abs(blue() - (n ? 64 : 128)) < 6; }, 8000)) late[n] = c->status().position - 2 * (n + 1);
+        const double seconds = c->status().position;
+        const bool ok = shown && std::fabs(late[0]) < 0.25 && std::fabs(late[1]) < 0.25;
+        good &= ok;
+        std::printf("%s: %s, first picture after %lld ms, %.0f pictures a second, %.0f and %.0f ms after what is heard, %dx%d\n", v.name.c_str(), ok ? "good" : "BAD", first, pictures / std::max(0.1, seconds), late[0] * 1000, late[1] * 1000, panel->view()->picture().width(), panel->view()->picture().height());
+        std::fflush(stdout);
+        if (const QString to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) w.grab().save(to + "/real-" + qt(v.name).remove(' ') + ".png");
+        c->stop();
+    }
+    CHECK(good);
+}
+
 int main(int argc, char** argv) {
     CHECK(argc >= 3);
     // The same on every desktop: its plugins would bring its looks, and connect to its bus before a test has one of its own
@@ -5596,6 +5658,7 @@ int main(int argc, char** argv) {
     if (t == "unread") { unread(); unreadable(); }
     else if (t == "network") network();
     else if (t == "secrets") return secrets();
+    else if (t == "real_visuals") realVisuals();
     else if (t == "advanced") advancedPage();
     else if (t == "tagging") tagging();
     else if (t == "foreign_playlist") foreignPlaylist();
