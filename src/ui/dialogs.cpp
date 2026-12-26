@@ -168,17 +168,26 @@ void PropertiesDialog::apply() {
 
 // Search
 
-SearchDialog::SearchDialog(Controller* controller, bool playlist, QWidget* parent)
-    : QDialog(parent), c_(controller), playlist_(playlist), query_(new QLineEdit), note_(new QLabel), results_(new TrackView(controller, false)) {
+SearchDialog::SearchDialog(Controller* controller, bool playlist, QWidget* parent) : QDialog(parent) {
     setAttribute(Qt::WA_DeleteOnClose);
     setObjectName("search");
     setWindowTitle(playlist ? "Search playlist" : "Search library");
     resize(760, 480);
+    auto* view = new SearchView(controller, playlist);
+    (new QVBoxLayout(this))->addWidget(view);
+    view->setFocus();
+}
+
+SearchView::SearchView(Controller* controller, bool playlist, QWidget* parent)
+    : QWidget(parent), c_(controller), playlist_(playlist), query_(new QLineEdit), note_(new QLabel), results_(new TrackView(controller, false)) {
+    setObjectName("search_view");
+    setFocusProxy(query_);
     query_->setPlaceholderText("Words, or a query such as: artist HAS bach AND date AFTER 1990");
     query_->setClearButtonEnabled(true);
     auto* row = new QHBoxLayout;
     row->addWidget(note_, 1);
     auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(query_);
     layout->addWidget(results_, 1);
     layout->addLayout(row);
@@ -211,11 +220,13 @@ SearchDialog::SearchDialog(Controller* controller, bool playlist, QWidget* paren
     wait->setSingleShot(true);
     wait->setInterval(150);
     connect(query_, &QLineEdit::textChanged, wait, qOverload<>(&QTimer::start));
-    connect(wait, &QTimer::timeout, this, &SearchDialog::search);
-    query_->setFocus();
+    connect(wait, &QTimer::timeout, this, &SearchView::search);
+    // What was found belongs to the library as it was, and would keep all of that in memory
+    if (!playlist) for (auto signal : {&Controller::libraryChanged, &Controller::libraryGrew})
+        connect(c_, signal, wait, [this, wait] { if (!query_->text().isEmpty() && !wait->isActive()) wait->start(); });
 }
 
-void SearchDialog::search() {
+void SearchView::search() {
     std::vector<core::Item> items;
     rows_.clear();
     try {

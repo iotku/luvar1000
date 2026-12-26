@@ -14,14 +14,14 @@
 namespace lv::ui {
 
 const std::vector<Visualisation::Kind>& Visualisation::kinds() {
-    static const std::vector<Kind> all{{"spectrum", "Spectrum"}, {"spectrogram", "Spectrogram"}, {"oscilloscope", "Oscilloscope"}, {"vu_meter", "VU meter"}};
+    static const std::vector<Kind> all{{"spectrum", "Spectrum"}, {"spectrogram", "Spectrogram"}, {"oscilloscope", "Oscilloscope"}, {"vu_meter", "VU meter"}, {"peak_meter", "Peak meter"}};
     return all;
 }
 Visualisation* Visualisation::make(const QString& id, Controller* controller, QWidget* parent) {
     if (id == "spectrum") return new Spectrum(controller, false, parent);
     if (id == "spectrogram") return new Spectrogram(controller, parent);
     if (id == "oscilloscope") return new Oscilloscope(controller, parent);
-    if (id == "vu_meter") return new VuMeter(controller, parent);
+    if (id == "vu_meter" || id == "peak_meter") return new VuMeter(controller, id == "peak_meter", parent);
     return nullptr;
 }
 
@@ -245,22 +245,25 @@ QStringList channelNames(uint32_t channels, uint32_t mask) {
     return out;
 }
 
-VuMeter::VuMeter(Controller* controller, QWidget* parent) : Visualisation("vu_meter", controller, parent) { setMinimumSize(60, 40); }
+VuMeter::VuMeter(Controller* controller, bool peaks, QWidget* parent) : Visualisation(peaks ? "peak_meter" : "vu_meter", controller, parent), peaks_(peaks) { setMinimumSize(60, 40); }
 
 bool VuMeter::step() {
     std::vector<Level> now;
     if (playing()) {
-        const auto sound = c_->sound(c_->sound(0).rate * 3 / 10); // 300 ms, as such meters have it
+        const auto sound = c_->sound(c_->sound(0).rate * (peaks_ ? 5 : 30) / 100); // 300 ms, as VU meters have it; for peaks, a little more than between two pictures
         mask_ = sound.mask;
         now = measure(sound);
-        if (levels_.size() != now.size()) levels_.assign(now.size(), {});
+        if (peaks_) for (auto& l : now) l.loud = l.peak;
+        if (levels_.size() != now.size()) { levels_.assign(now.size(), {}); held_.assign(now.size(), 0); }
     }
     bool moving = playing();
     for (size_t c = 0; c < levels_.size(); ++c) {
         Level& l = levels_[c];
         const Level to = c < now.size() ? now[c] : Level{};
         l.loud = std::max(to.loud, l.loud - 1.5);
-        l.peak = std::max(to.peak, l.peak - 0.4);
+        if (to.peak >= l.peak) { l.peak = to.peak; held_[c] = peaks_ ? 30 : 0; } // a second
+        else if (held_[c] > 0) --held_[c];
+        else l.peak = std::max(to.peak, l.peak - 0.4);
         if (std::max(l.loud, l.peak) <= kFloor) l = {};
         else moving = true;
     }

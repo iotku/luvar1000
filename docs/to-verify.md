@@ -105,6 +105,8 @@ bypasses the desktop volume.
       the status bar says "bit-perfect" at full volume
 - [ ] The volume follows the slider while dragging it, without crackling, through PipeWire and with `hw:`
 - [ ] The album list's filter with the whole Navidrome library: does it follow the typing now, and is it back at once when cleared?
+- [ ] New panels (View > Layout > Enable layout editing mode, then right-click): console, equalizer, library search and peak
+      meter. The peak meter moves with the music, and the equalizer's sliders are heard within a second
 - [ ] Library > Facets, or "Facets" in Quick setup, with your whole library: choosing genres, artists and albums is quick, the
       playlist "Library selection" follows, and a double-click plays. Do the columns behave as you know them from the original?
 - [ ] While a song from Navidrome plays, change something in a DSP's window: it is heard within a second. Adding, removing

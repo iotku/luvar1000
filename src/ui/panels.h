@@ -4,6 +4,7 @@
 
 #include <QImage>
 #include <QListWidget>
+#include <QPlainTextEdit>
 #include <QTabBar>
 #include <QTableWidget>
 
@@ -31,6 +32,20 @@ private:
     void reload();
     uint64_t list(int tab) const { return tabData(tab).toULongLong(); }
     Controller* c_;
+};
+
+class ConsoleView : public QPlainTextEdit { // what goes on, as it does
+    Q_OBJECT
+
+public:
+    explicit ConsoleView(Controller* controller, QWidget* parent = nullptr);
+
+protected:
+    void showEvent(QShowEvent* e) override;
+    void contextMenuEvent(QContextMenuEvent* e) override;
+
+private:
+    bool seen_ = false;
 };
 
 class PlaylistManager : public QListWidget {

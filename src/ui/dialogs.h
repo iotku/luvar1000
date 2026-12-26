@@ -37,11 +37,11 @@ private:
 };
 
 // Searches the library, or the active playlist.
-class SearchDialog : public QDialog {
+class SearchView : public QWidget {
     Q_OBJECT
 
 public:
-    SearchDialog(Controller* controller, bool playlist, QWidget* parent);
+    SearchView(Controller* controller, bool playlist, QWidget* parent = nullptr); // playlist: searches the active one, otherwise the library
 
 private:
     void search();
@@ -51,6 +51,12 @@ private:
     QLabel* note_;
     TrackView* results_;
     std::vector<size_t> rows_; // of the results, in the playlist
+};
+class SearchDialog : public QDialog {
+    Q_OBJECT
+
+public:
+    SearchDialog(Controller* controller, bool playlist, QWidget* parent);
 };
 
 // Whole layouts and colours to choose from, seen at once in the window behind.

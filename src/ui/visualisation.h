@@ -64,7 +64,7 @@ void drawWave(QImage& onto, int top, int height, const std::vector<float>& value
 // Where to start drawing count frames, so that a steady tone stands still: at a rise through zero.
 size_t steadyStart(const audio::Player::Sound& sound, size_t count);
 
-// How loud each channel is, with the highest sample as a line that falls slowly.
+// How loud each channel is, or how high its samples go, with the highest one as a line that falls slowly.
 class VuMeter : public Visualisation {
     Q_OBJECT
 
@@ -72,7 +72,7 @@ public:
     struct Level { double loud = kSilent, peak = kSilent; }; // decibels; a full-scale sine is 0 in both
     static constexpr double kSilent = -200, kFloor = -60;
 
-    explicit VuMeter(Controller* controller, QWidget* parent = nullptr);
+    explicit VuMeter(Controller* controller, bool peaks = false, QWidget* parent = nullptr); // peaks: of samples, not of loudness
     const std::vector<Level>& levels() const { return levels_; }
 
 protected:
@@ -80,7 +80,9 @@ protected:
     void paintEvent(QPaintEvent* e) override;
 
 private:
+    const bool peaks_;
     std::vector<Level> levels_;
+    std::vector<int> held_; // for how many more pictures each line stays, among peaks
     uint32_t mask_ = 0;
 };
 std::vector<VuMeter::Level> measure(const audio::Player::Sound& sound);

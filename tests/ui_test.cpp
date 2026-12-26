@@ -1112,6 +1112,82 @@ static void filtering() {
     }
 }
 
+// Console, equalizer, library search and peak meter in the main window
+static void morePanels() {
+    CHECK(QDir(g_dir->path()).mkpath("found"));
+    for (auto* n : {"found/abc.wav", "found/abd.wav", "found/x.wav"}) wav(n, 30);
+    auto c = open();
+    MainWindow w(c.get());
+    w.resize(1100, 800);
+    w.show();
+    c->library().addFolder(path("found"));
+    c->rescan();
+    CHECK(until([&] { return !c->scanning() && c->library().tracks()->size() == 3; }));
+    const auto one = [](const char* type) { return QJsonObject{{"type", type}}; };
+    const auto with = [](const char* type, QJsonArray children) { return QJsonObject{{"type", type}, {"children", children}}; };
+    const QJsonObject all = with("vertical", {with("horizontal", {one("search"), one("console")}), with("horizontal", {one("peak_meter"), one("vu_meter")}), one("equalizer")});
+    w.layout()->setLayout(all);
+    until([] { return false; }, 100);
+
+    // The console begins at its end, and follows
+    auto* console = w.layout()->findChild<ConsoleView*>();
+    CHECK(console && console->isReadOnly() && console->toPlainText() == c->console().join('\n'));
+    for (int i = 0; i < 100; ++i) c->log(QString("line %1").arg(i));
+    CHECK(until([&] { return console->toPlainText().endsWith("line 99"); }) && until([&] { return console->verticalScrollBar()->value() == console->verticalScrollBar()->maximum(); }));
+
+    // The search stays as it is in another layout, and follows the library
+    auto* search = w.layout()->findChild<SearchView*>();
+    auto* results = search->findChild<TrackView*>("results");
+    search->findChild<QLineEdit*>()->setText("ab");
+    CHECK(until([&] { return results->model()->rowCount() == 2; }));
+    CHECK(w.playlist() != results);
+    w.layout()->setLayout(with("horizontal", {one("playlist"), one("search")}));
+    until([] { return false; }, 50);
+    CHECK(w.layout()->findChildren<SearchView*>().size() == 1 && w.layout()->findChild<SearchView*>() == search && search->isVisible() && results->model()->rowCount() == 2);
+    const std::weak_ptr<const std::vector<core::Track>> before = c->library().tracks();
+    wav("found/abe.wav", 1);
+    c->rescan();
+    CHECK(until([&] { return results->model()->rowCount() == 3; }));
+    CHECK(until([&] { return before.expired(); })); // nothing holds on to the library as it was
+    w.layout()->setLayout(all);
+    until([] { return false; }, 100);
+
+    // The equalizer: the same one as in the window
+    auto* e = w.layout()->findChild<EqualizerPanel*>();
+    CHECK(e && e->isVisible() && c->dsps().empty());
+    e->findChild<QCheckBox*>("enabled")->click();
+    e->findChildren<QSlider*>()[3]->setValue(6);
+    CHECK(c->dsps().size() == 1 && audio::EqualizerBands::from(c->dsps()[0].preset).gains[3] == 6);
+    EqualizerWindow::open(c.get(), &w);
+    QPointer<EqualizerWindow> window = w.findChild<EqualizerWindow*>();
+    CHECK(window && window->bands() == e->bands());
+    window->findChildren<QSlider*>()[4]->setValue(-7);
+    CHECK(until([&] { return e->bands().gains[4] == -7 && e->findChildren<QSlider*>()[4]->value() == -7; }));
+    window->close();
+    CHECK(until([&] { return !window; }));
+    e->findChild<QCheckBox*>("enabled")->click();
+    CHECK(c->dsps().empty());
+
+    // The peak meter: at once up to the highest sample, where the line stays for a second
+    c->addFiles({qt(path("found/abc.wav"))}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 1; }));
+    c->playItem(c->active(), 0);
+    auto* meter = w.layout()->findChild<VuMeter*>("peak_meter");
+    const double peak = 20 * std::log10(257 / 32768.0);
+    CHECK(until([&] { return meter->levels().size() == 1 && std::fabs(meter->levels()[0].loud - peak) < 0.1 && std::fabs(meter->levels()[0].peak - peak) < 0.1; }));
+    if (const QString shot = qEnvironmentVariable("LV_SHOT"); !shot.isEmpty()) w.grab().save(shot);
+    c->playOrPause();
+    CHECK(until([&] { return meter->levels()[0].loud < peak - 5; }));
+    CHECK(std::fabs(meter->levels()[0].peak - peak) < 0.1);
+    CHECK(until([&] { return meter->levels()[0].peak < peak - 1; }));
+    w.layout()->setLayout(one("console")); // with the others gone, and twice
+    w.layout()->setLayout(with("horizontal", {one("equalizer"), one("equalizer")}));
+    until([] { return false; }, 50);
+    w.resize(500, 300);
+    until([] { return false; }, 50);
+    CHECK(w.width() == 500); // it scrolls where it does not fit
+}
+
 // Columns of values that narrow each other
 static void facets() {
     auto c = open();
@@ -3887,6 +3963,7 @@ int main(int argc, char** argv) {
     else if (t == "counts") counts();
     else if (t == "same_album_list") sameAlbumList();
     else if (t == "facets") facets();
+    else if (t == "more_panels") morePanels();
     else if (t == "library") media();
     else if (t == "layout") layout();
     else if (t == "panels") panels();

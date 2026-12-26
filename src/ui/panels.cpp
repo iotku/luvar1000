@@ -9,6 +9,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
+#include <QTimer>
 
 
 namespace lv::ui {
@@ -230,5 +231,25 @@ void PropertiesPanel::reload() {
     section("General", details(tracks));
 }
 void PropertiesPanel::contextMenuEvent(QContextMenuEvent* e) { followMenu(e->globalPos(), c_); }
+
+// Console
+
+ConsoleView::ConsoleView(Controller* controller, QWidget* parent) : QPlainTextEdit(parent) {
+    setObjectName("console");
+    setReadOnly(true);
+    setMaximumBlockCount(Controller::kConsole);
+    setPlainText(controller->console().join('\n'));
+    connect(controller, &Controller::logged, this, &QPlainTextEdit::appendPlainText); // follows only while the end is in sight
+}
+void ConsoleView::showEvent(QShowEvent* e) {
+    QPlainTextEdit::showEvent(e);
+    if (!std::exchange(seen_, true)) QTimer::singleShot(0, this, [this] { moveCursor(QTextCursor::End); ensureCursorVisible(); });
+}
+void ConsoleView::contextMenuEvent(QContextMenuEvent* e) {
+    const std::unique_ptr<QMenu> menu(createStandardContextMenu());
+    menu->addSeparator();
+    menu->addAction("Clear", this, &QPlainTextEdit::clear)->setEnabled(!document()->isEmpty());
+    menu->exec(e->globalPos());
+}
 
 } // namespace lv::ui

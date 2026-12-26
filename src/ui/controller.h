@@ -90,7 +90,7 @@ public:
     void configureDsp(size_t index); // opens its window, if it is a component's
     void setDspPreset(size_t index, const bridge::Bytes& preset); // at once, for those built in
     std::vector<components::Offer> dspOffers() const; // ours, then those of components
-    void setEqualizing(bool on);     // while its window is open, changes are to be heard soon
+    void setEqualizing(bool on);     // while DSPs of ours are being changed, that is to be heard soon. Each one who turns it on turns it off again
     const components::Offer* decoder() const; // the component that decodes what is heard; null for the built-in decoder
     void setFileTypes(const QString& restrict, const QString& exclude); // of the library, as Library::setTypes() takes them
     void showFolders(); // after folders were added or removed: what was in them goes at once
@@ -136,6 +136,7 @@ public:
     void applyNetwork();
     void applyAdvanced();
     const QStringList& messages() const { return messages_; } // problems, which are also shown in the status bar
+    static constexpr int kConsole = 5000; // lines that it keeps
     const QStringList& console() const { return console_; }   // these, and what goes on
     void log(const QString& text); // only for the console
     // What is behind an address on the first server that answers, from another thread; then in this one, unless this ends before
@@ -170,6 +171,7 @@ signals:
     void selectionChanged();
     void componentsChanged();
     void dspsChanged();
+    void dspPresetChanged(size_t index); // by setDspPreset()
     void artworkChanged(); // where it is looked for
     void styleChanged(); // how playlists look, or what the viewers follow
     void stateChanged();
@@ -280,8 +282,8 @@ private:
     uint64_t chainVersion_ = 0;
     bool chainStarting_ = false;
     int configuring_ = 0; // windows of chain_ that are open
-    bool equalizing_ = false;
-    void adjust() { if (player_) player_->setAdjusting(configuring_ > 0 || equalizing_); }
+    int equalizing_ = 0; // how many want that
+    void adjust() { if (player_) player_->setAdjusting(configuring_ > 0 || equalizing_ > 0); }
     std::map<WindowKey, ComponentWindow> windows_;
     std::map<std::string, Listener> listeners_; // by component
     std::map<uint64_t, Follower> followers_;

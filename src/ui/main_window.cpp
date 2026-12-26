@@ -28,7 +28,6 @@
 #include <QPushButton>
 #include <QPainter>
 #include <QPainterPath>
-#include <QPlainTextEdit>
 #include <QSaveFile>
 #include <QSlider>
 #include <QStatusBar>
@@ -617,18 +616,7 @@ void MainWindow::keepOnTop(bool on, bool asked) {
     });
 }
 
-void MainWindow::showConsole() {
-    auto* d = new QDialog(this);
-    d->setAttribute(Qt::WA_DeleteOnClose);
-    d->setWindowTitle("Console");
-    d->resize(700, 360);
-    auto* text = new QPlainTextEdit(c_->console().join('\n'));
-    text->setReadOnly(true);
-    (new QVBoxLayout(d))->addWidget(text);
-    connect(c_, &Controller::logged, text, &QPlainTextEdit::appendPlainText);
-    d->show();
-    text->moveCursor(QTextCursor::End);
-}
+void MainWindow::showConsole() { showView(new ConsoleView(c_), "Console", {700, 360}); }
 
 TrackView* MainWindow::playlist() const {
     TrackView* first = nullptr;
@@ -639,7 +627,7 @@ TrackView* MainWindow::playlist() const {
     return first ? first : hidden_;
 }
 
-void MainWindow::showLibrary(QWidget* view, const QString& title, QSize size) {
+void MainWindow::showView(QWidget* view, const QString& title, QSize size) {
     auto* d = new QDialog(this);
     d->setAttribute(Qt::WA_DeleteOnClose);
     d->setWindowTitle(title);
@@ -647,8 +635,8 @@ void MainWindow::showLibrary(QWidget* view, const QString& title, QSize size) {
     (new QVBoxLayout(d))->addWidget(view);
     d->show();
 }
-void MainWindow::showAlbumList() { showLibrary(new AlbumList(c_), "Album List", {380, 560}); }
-void MainWindow::showFacets() { showLibrary(new Facets(c_), "Facets", {720, 420}); }
+void MainWindow::showAlbumList() { showView(new AlbumList(c_), "Album List", {380, 560}); }
+void MainWindow::showFacets() { showView(new Facets(c_), "Facets", {720, 420}); }
 
 void MainWindow::showQuickSetup() { (new QuickSetup(c_, layout_, this))->show(); }
 

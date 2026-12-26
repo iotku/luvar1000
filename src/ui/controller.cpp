@@ -111,7 +111,7 @@ QString withoutSecrets(const QString& text) {
 }
 void Controller::log(const QString& text) {
     console_.append(QDateTime::currentDateTime().toString("HH:mm:ss.zzz  ") + withoutSecrets(text));
-    if (console_.size() > 5000) console_.removeFirst();
+    if (console_.size() > kConsole) console_.removeFirst();
     emit logged(console_.back());
 }
 void Controller::report(const QString& text) {
@@ -836,13 +836,14 @@ void Controller::setDspPreset(size_t index, const bridge::Bytes& preset) {
     dsps_[index].preset = preset;
     settings_->setValue("dsps", QJsonDocument(writeDsps(dsps_)).toJson(QJsonDocument::Compact));
     if (const auto at = std::find(inChain_.begin(), inChain_.end(), index); chain_ && !chainStarting_ && at != inChain_.end()) chain_->set(size_t(at - inChain_.begin()), preset);
+    emit dspPresetChanged(index);
 }
 std::vector<components::Offer> Controller::dspOffers() const {
     std::vector<components::Offer> all{components::builtIn()};
     all.insert(all.end(), offers_.begin(), offers_.end());
     return all;
 }
-void Controller::setEqualizing(bool on) { equalizing_ = on; adjust(); }
+void Controller::setEqualizing(bool on) { equalizing_ += on ? 1 : -1; adjust(); }
 
 void Controller::startChain() {
     const uint64_t version = ++chainVersion_;
@@ -935,7 +936,7 @@ audio::Player* Controller::player() {
         errors_ = 0;
         player_->setGain(volume());
         player_->setAhead(advanced(*settings_, "ahead_files").toDouble(), advanced(*settings_, "ahead_servers").toDouble());
-        player_->setAdjusting(configuring_ > 0 || equalizing_);
+        player_->setAdjusting(configuring_ > 0 || equalizing_ > 0);
         applyReplayGain();
         applyFades();
     }

@@ -1,5 +1,7 @@
 #include "layout.h"
 #include "album_list.h"
+#include "dialogs.h"
+#include "equalizer_window.h"
 #include "facets.h"
 #include "panels.h"
 #include "playlist_view.h"
@@ -41,12 +43,16 @@ constexpr Type kTypes[] = {
     {"playlist_manager", "Playlist manager", Type::Panel},
     {"album_list", "Album list", Type::Panel},
     {"facets", "Facets", Type::Panel},
+    {"search", "Library search", Type::Panel},
     {"artwork", "Artwork", Type::Panel},
     {"properties", "Selection properties", Type::Panel},
     {"spectrum", "Spectrum", Type::Panel},
     {"spectrogram", "Spectrogram", Type::Panel},
     {"oscilloscope", "Oscilloscope", Type::Panel},
     {"vu_meter", "VU meter", Type::Panel},
+    {"peak_meter", "Peak meter", Type::Panel},
+    {"equalizer", "Equalizer", Type::Panel},
+    {"console", "Console", Type::Panel},
     {"empty", "Empty", Type::Panel}};
 
 const Type* typeOf(const QString& id) {
@@ -217,6 +223,7 @@ void LayoutView::rebuild() {
     };
     keep("album_list", static_cast<AlbumList*>(nullptr));
     keep("facets", static_cast<Facets*>(nullptr));
+    keep("search", static_cast<SearchView*>(nullptr));
     if (content_) { content_->hide(); content_->setParent(nullptr); content_->deleteLater(); std::erase(old_, nullptr); old_.push_back(content_); }
     widgets_.clear();
     content_ = build(root_, {});
@@ -263,9 +270,9 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
         l->addWidget(child(0), 1);
     } else if (type == "playlist") w = new TrackView(c_, true);
     else if (type == "playlist_manager") w = new PlaylistManager(c_);
-    else if (type == "album_list" || type == "facets") {
+    else if (type == "album_list" || type == "facets" || type == "search") {
         auto& spare = spare_[type];
-        if (spare.empty()) w = type == "facets" ? static_cast<QWidget*>(new Facets(c_)) : new AlbumList(c_);
+        if (spare.empty()) w = type == "facets" ? static_cast<QWidget*>(new Facets(c_)) : type == "search" ? static_cast<QWidget*>(new SearchView(c_, false)) : new AlbumList(c_);
         else {
             w = spare.front();
             spare.erase(spare.begin());
@@ -274,6 +281,8 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
         }
     }
     else if (type == "artwork") w = new ArtworkPanel(c_);
+    else if (type == "equalizer") w = EqualizerPanel::scrolling(c_);
+    else if (type == "console") w = new ConsoleView(c_);
     else if (type == "properties") w = new PropertiesPanel(c_);
     else if (auto* v = Visualisation::make(type, c_)) w = v;
     else w = new Placeholder(this, type == "empty" ? "" : nameOf(node));

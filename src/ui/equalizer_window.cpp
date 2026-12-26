@@ -13,6 +13,7 @@
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QScrollArea>
 #include <QScopedValueRollback>
 #include <QSlider>
 #include <QStyle>
@@ -35,8 +36,9 @@ public:
         setPageStep(3);
         setTickPosition(QSlider::TicksBothSides);
         setTickInterval(10);
-        setMinimumHeight(170);
+        setMinimumHeight(60);
     }
+    QSize sizeHint() const override { return {QSlider::sizeHint().width(), 170}; }
 
 protected:
     void mouseDoubleClickEvent(QMouseEvent*) override { setValue(0); }
@@ -46,10 +48,7 @@ QString frequency(double f) { return f < 1000 ? QString::number(f) : QString::nu
 QString decibels(int g) { return (g > 0 ? "+" : "") + QString::number(g); }
 } // namespace
 
-EqualizerWindow::EqualizerWindow(Controller* controller, QWidget* parent) : QDialog(parent), c_(controller), enabled_(new QCheckBox("Enable equalizer")), across_(new QCheckBox("Drag across bands")) {
-    setAttribute(Qt::WA_DeleteOnClose);
-    setObjectName("equalizer");
-    setWindowTitle("Equalizer");
+EqualizerPanel::EqualizerPanel(Controller* controller, QWidget* parent) : QWidget(parent), c_(controller), enabled_(new QCheckBox("Enable equalizer")), across_(new QCheckBox("Drag across bands")) {
     enabled_->setObjectName("enabled");
     across_->setObjectName("across");
     across_->setToolTip("Hold the mouse button and draw a curve: each band goes to where the mouse passes it");
@@ -82,16 +81,16 @@ EqualizerWindow::EqualizerWindow(Controller* controller, QWidget* parent) : QDia
         connect(slider, &QSlider::valueChanged, this, [this, i](int g) { bands_.gains[i] = g; changed(); });
     }
     grid->setRowStretch(1, 1);
-    auto *zero = new QPushButton("Zero all"), *level = new QPushButton("Auto level"), *load = new QPushButton("Load preset..."), *save = new QPushButton("Save preset..."), *close = new QPushButton("Close");
+    auto *zero = new QPushButton("Zero all"), *level = new QPushButton("Auto level"), *load = new QPushButton("Load preset..."), *save = new QPushButton("Save preset...");
     level->setToolTip("Moves all of it so that the highest is at 0 dB, which cannot distort");
-    auto* row = new QHBoxLayout;
-    row->addWidget(enabled_);
-    row->addWidget(across_);
-    row->addStretch(1);
-    for (auto* b : {zero, level, load, save, close}) { b->setAutoDefault(false); row->addWidget(b); }
+    buttons_ = new QHBoxLayout;
+    buttons_->addWidget(enabled_);
+    buttons_->addWidget(across_);
+    buttons_->addStretch(1);
+    for (auto* b : {zero, level, load, save}) { b->setAutoDefault(false); buttons_->addWidget(b); }
     auto* all = new QVBoxLayout(this);
     all->addLayout(grid, 1);
-    all->addLayout(row);
+    all->addLayout(buttons_);
 
     connect(zero, &QPushButton::clicked, this, [this] { setBands({}); });
     connect(level, &QPushButton::clicked, this, [this] {
@@ -100,9 +99,8 @@ EqualizerWindow::EqualizerWindow(Controller* controller, QWidget* parent) : QDia
         for (int& g : b.gains) g = std::max(g - most, -EqualizerBands::kMost);
         setBands(b);
     });
-    connect(load, &QPushButton::clicked, this, &EqualizerWindow::load);
-    connect(save, &QPushButton::clicked, this, &EqualizerWindow::save);
-    connect(close, &QPushButton::clicked, this, &QWidget::close);
+    connect(load, &QPushButton::clicked, this, &EqualizerPanel::load);
+    connect(save, &QPushButton::clicked, this, &EqualizerPanel::save);
     connect(enabled_, &QCheckBox::clicked, this, [this](bool on) {
         auto now = c_->dsps();
         QScopedValueRollback own(own_, true);
@@ -119,11 +117,52 @@ EqualizerWindow::EqualizerWindow(Controller* controller, QWidget* parent) : QDia
         display();
     });
     connect(c_, &Controller::dspsChanged, this, [this] { if (!own_) { find(); display(); } });
+    connect(c_, &Controller::dspPresetChanged, this, [this](size_t dsp) { if (!own_ && at_ == dsp) edit(dsp); }); // in another one of these
     try { bands_ = EqualizerBands::read(c_->settings().value("equalizer").toByteArray().toStdString()); } catch (const std::exception&) {} // flat
-    c_->setEqualizing(true);
+    quick_.setSingleShot(true);
+    quick_.setInterval(5000);
+    connect(&quick_, &QTimer::timeout, this, [this] { if (underMouse() && isVisible()) quick_.start(); else attend(false); });
+    find();
+    display();
 }
-EqualizerWindow::~EqualizerWindow() { c_->setEqualizing(false); }
+EqualizerPanel::~EqualizerPanel() { attend(false); }
 
+QWidget* EqualizerPanel::scrolling(Controller* controller) {
+    auto* area = new QScrollArea;
+    area->setFrameShape(QFrame::NoFrame);
+    area->setWidgetResizable(true);
+    area->setWidget(new EqualizerPanel(controller));
+    return area;
+}
+void EqualizerPanel::edit(std::optional<size_t> dsp) {
+    if (dsp && *dsp < c_->dsps().size()) {
+        at_ = dsp;
+        bands_ = EqualizerBands::from(c_->dsps()[*dsp].preset);
+    }
+    find();
+    display();
+}
+void EqualizerPanel::attend(bool on) { if (std::exchange(attending_, on) != on) c_->setEqualizing(on); }
+void EqualizerPanel::enterEvent(QEnterEvent* e) {
+    QWidget::enterEvent(e);
+    if (attending_ && !quick_.isActive()) return; // stays so anyway
+    attend(true);
+    quick_.start();
+}
+
+EqualizerWindow::EqualizerWindow(Controller* controller, QWidget* parent) : QDialog(parent), panel_(new EqualizerPanel(controller)) {
+    setAttribute(Qt::WA_DeleteOnClose);
+    setObjectName("equalizer");
+    setWindowTitle("Equalizer");
+    panel_->stayQuick();
+    auto* close = new QPushButton("Close");
+    close->setAutoDefault(false);
+    panel_->buttons()->addWidget(close);
+    connect(close, &QPushButton::clicked, this, &QWidget::close);
+    auto* all = new QVBoxLayout(this);
+    all->setContentsMargins(0, 0, 0, 0);
+    all->addWidget(panel_);
+}
 void EqualizerWindow::open(Controller* controller, QWidget* parent, std::optional<size_t> dsp) {
     while (parent && parent->parentWidget()) parent = parent->parentWidget(); // it stays when the preferences are closed
     auto* w = parent ? parent->findChild<EqualizerWindow*>() : nullptr;
@@ -131,27 +170,22 @@ void EqualizerWindow::open(Controller* controller, QWidget* parent, std::optiona
     w->show(dsp);
 }
 void EqualizerWindow::show(std::optional<size_t> dsp) {
-    if (dsp && *dsp < c_->dsps().size()) {
-        at_ = dsp;
-        bands_ = EqualizerBands::from(c_->dsps()[*dsp].preset);
-    }
-    find();
-    display();
+    panel_->edit(dsp);
     QDialog::show();
     raise();
     activateWindow();
 }
 
-bool EqualizerWindow::eventFilter(QObject* watched, QEvent* event) {
+bool EqualizerPanel::eventFilter(QObject* watched, QEvent* event) {
     const auto type = event->type();
     if (type == QEvent::MouseButtonRelease) drawn_.reset();
-    if (!across_->isChecked() || (type != QEvent::MouseButtonPress && type != QEvent::MouseMove)) return QDialog::eventFilter(watched, event);
+    if (!across_->isChecked() || (type != QEvent::MouseButtonPress && type != QEvent::MouseMove)) return QWidget::eventFilter(watched, event);
     const auto* e = static_cast<QMouseEvent*>(event);
-    if (type == QEvent::MouseButtonPress ? e->button() != Qt::LeftButton : !drawn_ || !(e->buttons() & Qt::LeftButton)) return QDialog::eventFilter(watched, event);
+    if (type == QEvent::MouseButtonPress ? e->button() != Qt::LeftButton : !drawn_ || !(e->buttons() & Qt::LeftButton)) return QWidget::eventFilter(watched, event);
     draw(static_cast<QWidget*>(watched)->mapTo(this, e->position().toPoint())); // the slider that was pressed hears of all moves
     return true;
 }
-void EqualizerWindow::draw(const QPoint& at) {
+void EqualizerPanel::draw(const QPoint& at) {
     int band = 0;
     const auto far = [&](int i) { return std::abs(sliders_[size_t(i)]->geometry().center().x() - at.x()); };
     for (int i = 1; i < int(sliders_.size()); ++i) if (far(i) < far(band)) band = i;
@@ -168,7 +202,7 @@ void EqualizerWindow::draw(const QPoint& at) {
     if (!(b == bands_)) setBands(b);
 }
 
-void EqualizerWindow::find() {
+void EqualizerPanel::find() {
     const auto& all = c_->dsps();
     const auto same = [&](size_t i) { return i < all.size() && isEqualizer(all[i]); };
     std::optional<size_t> found;
@@ -178,7 +212,7 @@ void EqualizerWindow::find() {
     at_ = found;
     if (at_) bands_ = EqualizerBands::from(all[*at_].preset);
 }
-void EqualizerWindow::display() {
+void EqualizerPanel::display() {
     enabled_->setChecked(at_.has_value());
     for (size_t i = 0; i < sliders_.size(); ++i) {
         const QSignalBlocker quiet(sliders_[i]);
@@ -186,15 +220,16 @@ void EqualizerWindow::display() {
         values_[i]->setText(decibels(bands_.gains[i]));
     }
 }
-void EqualizerWindow::changed() {
+void EqualizerPanel::changed() {
+    if (!attending_ || quick_.isActive()) { attend(true); quick_.start(); } // by the keyboard, too
     for (size_t i = 0; i < values_.size(); ++i) values_[i]->setText(decibels(bands_.gains[i]));
+    QScopedValueRollback own(own_, true);
     if (at_) c_->setDspPreset(*at_, bands_.preset());
     else c_->settings().setValue("equalizer", QByteArray::fromStdString(bands_.text()));
 }
-EqualizerBands EqualizerWindow::bands() const { return bands_; }
-void EqualizerWindow::setBands(const EqualizerBands& bands) { bands_ = bands; display(); changed(); }
+void EqualizerPanel::setBands(const EqualizerBands& bands) { bands_ = bands; display(); changed(); }
 
-void EqualizerWindow::load() {
+void EqualizerPanel::load() {
     const QString file = QFileDialog::getOpenFileName(this, "Load preset", c_->settings().value("equalizer_folder").toString(), "Equalizer presets (*.feq);;All files (*)");
     if (file.isEmpty()) return;
     c_->settings().setValue("equalizer_folder", QFileInfo(file).path());
@@ -204,7 +239,7 @@ void EqualizerWindow::load() {
         setBands(EqualizerBands::read(f.read(10000).toStdString()));
     } catch (const std::exception& e) { QMessageBox::warning(this, "Equalizer", QFileInfo(file).fileName() + ": " + qt(e.what())); }
 }
-void EqualizerWindow::save() {
+void EqualizerPanel::save() {
     QFileDialog d(this, "Save preset", c_->settings().value("equalizer_folder").toString(), "Equalizer presets (*.feq)");
     d.setAcceptMode(QFileDialog::AcceptSave);
     d.setDefaultSuffix("feq");
