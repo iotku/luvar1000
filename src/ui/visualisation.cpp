@@ -91,9 +91,9 @@ QFont Visualisation::small() const {
     return f;
 }
 
-QColor Visualisation::accent() const {
-    const QColor c = palette().color(QPalette::Highlight);
-    return palette().color(QPalette::Base).lightness() < 128 ? QColor::fromHsl(c.hslHue(), c.hslSaturation(), std::max(c.lightness(), 165)) : c;
+QColor accentColour(const QPalette& palette) {
+    const QColor c = palette.color(QPalette::Highlight);
+    return palette.color(QPalette::Base).lightness() < 128 ? QColor::fromHsl(c.hslHue(), c.hslSaturation(), std::max(c.lightness(), 165)) : c;
 }
 
 // Oscilloscope

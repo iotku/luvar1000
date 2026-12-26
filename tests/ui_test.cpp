@@ -31,6 +31,7 @@
 #include "ui/radio_window.h"
 #include "ui/spectrum.h"
 #include "ui/visualisation.h"
+#include "ui/waveform.h"
 
 #include <QInputDialog>
 #include <QApplication>
@@ -1188,6 +1189,134 @@ static void morePanels() {
     w.resize(500, 300);
     until([] { return false; }, 50);
     CHECK(w.width() == 500); // it scrolls where it does not fit
+}
+
+static void writeDll(const char* name);
+
+// The waveform of the playing track, and going somewhere in it
+static void waveform() {
+    // Made of blocks of any size, all channels together
+    const auto block = [](std::vector<double> samples, uint32_t channels) { audio::Block b; b.format.rate = 1000; b.format.channels = channels; b.samples = std::move(samples); return b; };
+    using Point = Waveform::Point;
+    WaveformBuilder two(2.048); // a frame for each point
+    two.add(block({1, -0.5, 0, 0}, 2));
+    two.add(block({-1, -1}, 2));
+    CHECK(two.now().points == std::vector<Point>({{-64, 127, 100}, {0, 0, 0}, {-127, -127, 127}}) || two.now().points == std::vector<Point>({{-63, 127, 100}, {0, 0, 0}, {-127, -127, 127}}));
+    for (const double told : {0.0, 1.0, 10.0}) { // length as the file says it, which is really 10 s
+        WaveformBuilder b(told);
+        for (int i = 0; i < 100; ++i) b.add(block(std::vector<double>(100, i == 50 ? 1 : 0.25), 1));
+        const Waveform w = b.now();
+        CHECK(w.points.size() >= 900 && w.points.size() <= 2 * Waveform::kPoints && std::fabs(w.seconds() - 10) < 2 * w.step);
+        CHECK(w.over(2, 3) == (Point{32, 32, 32}) && w.over(5.02, 5.08) == (Point{127, 127, 127}) && w.over(4, 6).high == 127 && w.over(4, 6).low == 32 && w.over(11, 12) == Point{});
+    }
+    CHECK(WaveformBuilder(1).now().points.empty() && Waveform{}.over(0, 1) == Point{});
+
+    // On disk, until the file changes
+    const WaveformStore store(qt(path("kept")));
+    const audio::Track file{std8(wav("kept.wav", 1))}, other{file.path, 1};
+    const Waveform some{0.5, {{-1, 2, 3}, {-127, 127, 255}}};
+    store.keep(file, WaveformStore::version(file), some);
+    CHECK(store.find(file) && store.find(file)->points == some.points && store.find(file)->step == 0.5 && !store.find(other));
+    wav("kept.wav", 2);
+    CHECK(!store.find(file));
+    CHECK(WaveformStore::version({path("nothing.wav")}).empty() && !WaveformStore("").find(file));
+    for (auto& f : QDir(qt(path("kept"))).entryInfoList(QDir::Files)) { QFile broken(f.filePath()); CHECK(broken.open(QIODevice::ReadWrite) && broken.resize(20)); }
+    CHECK(!store.find(file));
+
+    // Ten seconds of silence, twenty of a tone, thirty of a quiet one
+    qputenv("XDG_CACHE_HOME", QByteArray::fromStdString(path("cache")));
+    const auto shaped = [](const std::string& name) {
+        const QString file = wav(name, 60);
+        QFile f(file);
+        CHECK(f.open(QIODevice::ReadWrite) && f.seek(44));
+        QByteArray b;
+        for (int i = 0; i < 60 * 8000; ++i) { const double loud = i < 80000 ? 0 : i < 240000 ? 0.8 : 0.2; const auto v = int16_t(std::lround(32767 * loud * std::sin(i * 0.3))); b.append(char(v & 255)).append(char(v >> 8)); }
+        CHECK(f.write(b) == b.size());
+        return file;
+    };
+    auto c = open();
+    MainWindow w(c.get());
+    w.resize(900, 500);
+    w.show();
+    const auto one = [](const char* type) { return QJsonObject{{"type", type}}; };
+    const auto with = [](const char* type, QJsonArray children) { return QJsonObject{{"type", type}, {"children", children}}; };
+    w.layout()->setLayout(with("vertical", {one("playlist"), one("waveform")}));
+    auto* bar = w.layout()->findChild<WaveformSeekbar*>();
+    CHECK(bar && bar->waveform().points.empty() && !bar->whole());
+    c->addFiles({shaped("shaped.wav"), wav("next.wav", 30)}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 2 && !c->unread(); }));
+    c->playItem(c->active(), 0);
+    CHECK(until([&] { return bar->whole(); }));
+    const auto right = [&] {
+        const Waveform& v = bar->waveform();
+        return std::fabs(v.seconds() - 60) < 0.1 && v.over(1, 9) == Point{} && std::abs(v.over(11, 29).high - 102) <= 1 && std::abs(v.over(11, 29).low + 102) <= 1 && std::abs(v.over(11, 29).loud - 72) <= 1 && std::abs(v.over(31, 59).high - 25) <= 1;
+    };
+    CHECK(right());
+
+    // A click, or letting go after dragging, goes there; another button calls it off
+    const auto mouse = [&](QEvent::Type type, double part, Qt::MouseButton button = Qt::LeftButton) {
+        const QPointF at(bar->width() * part, 5);
+        QMouseEvent e(type, at, bar->mapToGlobal(at), type == QEvent::MouseMove ? Qt::NoButton : button, type == QEvent::MouseButtonRelease ? Qt::NoButton : button, {});
+        QApplication::sendEvent(bar, &e);
+    };
+    const auto near = [&](double seconds) { return until([&] { return std::fabs(c->status().position - seconds) < 1; }, 1500); };
+    mouse(QEvent::MouseButtonPress, 0.5);
+    mouse(QEvent::MouseButtonRelease, 0.5);
+    CHECK(near(30));
+    if (const QString shot = qEnvironmentVariable("LV_SHOT"); !shot.isEmpty()) { mouse(QEvent::MouseMove, 0.75); w.grab().save(shot + "-waveform.png"); }
+    mouse(QEvent::MouseButtonPress, 0.6);
+    mouse(QEvent::MouseMove, 0.2);
+    CHECK(c->status().position < 35);
+    mouse(QEvent::MouseButtonRelease, 0.2);
+    CHECK(near(12));
+    mouse(QEvent::MouseButtonPress, 0.8);
+    mouse(QEvent::MouseButtonPress, 0.8, Qt::RightButton);
+    mouse(QEvent::MouseButtonRelease, 0.8);
+    CHECK(!near(48));
+
+    // Another track, then this one again: from disk, unless it was changed
+    const auto files = [] { return QDir(WaveformStore::usual()).entryList(QDir::Files).size(); };
+    CHECK(WaveformStore::usual().startsWith(qt(path("cache"))) && until([&] { return files() == 1; }));
+    c->playItem(c->active(), 1);
+    CHECK(bar->waveform().points.empty() && until([&] { return bar->whole() && files() == 2; }) && std::fabs(bar->waveform().seconds() - 30) < 0.1);
+    QElapsedTimer clock;
+    clock.start();
+    c->playItem(c->active(), 0);
+    CHECK(until([&] { return bar->whole(); }) && right() && clock.elapsed() < 250); // sooner than a scan begins
+    c->stop();
+    CHECK(bar->waveform().points.empty());
+    mouse(QEvent::MouseButtonPress, 0.5); // nowhere to go
+    mouse(QEvent::MouseButtonRelease, 0.5);
+    CHECK(c->state() == State::Stopped);
+
+    // Not while nobody sees it, but once they do
+    w.layout()->setLayout(with("tabs", {one("playlist"), one("waveform")}));
+    bar = w.layout()->findChild<WaveformSeekbar*>();
+    wav("shaped.wav", 40); // changed
+    c->playItem(c->active(), 0);
+    until([] { return false; }, 600);
+    CHECK(!bar->isVisible() && bar->waveform().points.empty() && !bar->whole());
+    w.layout()->findChild<QTabWidget*>()->setCurrentIndex(1);
+    CHECK(until([&] { return bar->whole(); }) && std::fabs(bar->waveform().seconds() - 40) < 0.1);
+    c->playItem(c->active(), 1);
+    w.layout()->setLayout(one("playlist")); // goes while it may be reading
+    c->playItem(c->active(), 0);
+    c->stop();
+
+    // By a component, from the same worker as what is heard, which goes on meanwhile
+    setenv("LUVAR_FAKE_MASKS", "*.FAKE;*.WAV", 1);
+    writeDll("foo_fake.dll");
+    c->installComponents({qt(path("foo_fake.dll"))});
+    CHECK(until([&] { return !c->examining() && c->offers().size() == 1; }));
+    w.layout()->setLayout(with("vertical", {one("playlist"), one("waveform")}));
+    bar = w.layout()->findChild<WaveformSeekbar*>();
+    c->addFiles({wav("tune.long.fake.wav", 60)}, c->active(), 0);
+    CHECK(until([&] { return count(*c) >= 3 && !c->unread(); }));
+    c->playItem(c->active(), 0);
+    CHECK(until([&] { return c->state() == State::Playing && c->status().position > 0.2 && c->decoder(); }));
+    const double from = c->status().position;
+    CHECK(until([&] { return bar->whole(); }) && bar->waveform().over(0.1, 0.5) == (Point{32, 32, 32}) && bar->waveform().over(4, 10) == (Point{32, 32, 32})); // more than it says
+    CHECK(until([&] { return c->status().position > from + 0.5; }) && !c->status().underruns);
 }
 
 // Columns of values that narrow each other
@@ -4406,7 +4535,7 @@ int main(int argc, char** argv) {
     QTemporaryDir dir;
     g_dir = &dir;
     const std::string t = argv[1];
-    if (argc == 4 && (t == "components" || t == "quiet_decoder" || t == "decoding")) { // the stand-in for Wine and its worker
+    if (argc == 4 && (t == "components" || t == "quiet_decoder" || t == "decoding" || t == "waveform")) { // the stand-in for Wine and its worker
         qputenv("LUVAR_WORKER", QByteArray(argv[3]) + " gain");
         qputenv("LUVAR_WINEPREFIX", QByteArray::fromStdString(path("wine")));
     }
@@ -4487,6 +4616,7 @@ int main(int argc, char** argv) {
     else if (t == "undo_files") undoFilesTest();
     else if (t == "device_options") deviceOptions();
     else if (t == "card_switch") cardSwitch();
+    else if (t == "waveform") waveform();
     else if (t == "context_menu") contextMenu();
     else if (t == "gain") gain();
     else if (t == "shortcuts") shortcuts();

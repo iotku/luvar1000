@@ -117,6 +117,9 @@ bypasses the desktop volume.
 - [ ] Preferences > Playback: Decoding is the first page, with the pages of components below it. Turning a decoder off or
       dragging it changes what plays the current file, which the status bar names
 - [ ] Preferences > Playback > Output: the buffer size is below the device, and only there for PipeWire
+- [ ] The waveform seekbar (View > Layout > Enable layout editing mode, then right-click a panel): it appears soon after a track
+      starts, also for large files on the network share, and playback does not stutter meanwhile. The same with .miniusf files,
+      which the component then decodes twice at once
 - [ ] Play with your sound card under ALSA, then choose the same one under PipeWire, where it says "in use directly": it goes on
       there after a moment. Also after Stop. Tried so far on a virtual sound card (`LV_CARD=hw:... ui-test card_switch`)
 - [ ] Preferences > Playback > Output > Devices: an unchecked device is gone from the drop-down; a DSP preset becomes active

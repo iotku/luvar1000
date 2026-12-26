@@ -6,6 +6,7 @@
 #include "panels.h"
 #include "playlist_view.h"
 #include "visualisation.h"
+#include "waveform.h"
 
 #include <QApplication>
 #include <QContextMenuEvent>
@@ -46,6 +47,7 @@ constexpr Type kTypes[] = {
     {"search", "Library search", Type::Panel},
     {"artwork", "Artwork", Type::Panel},
     {"properties", "Selection properties", Type::Panel},
+    {"waveform", "Waveform seekbar", Type::Panel},
     {"spectrum", "Spectrum", Type::Panel},
     {"spectrogram", "Spectrogram", Type::Panel},
     {"oscilloscope", "Oscilloscope", Type::Panel},
@@ -283,6 +285,7 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
     else if (type == "artwork") w = new ArtworkPanel(c_);
     else if (type == "equalizer") w = EqualizerPanel::scrolling(c_);
     else if (type == "console") w = new ConsoleView(c_);
+    else if (type == "waveform") w = new WaveformSeekbar(c_);
     else if (type == "properties") w = new PropertiesPanel(c_);
     else if (auto* v = Visualisation::make(type, c_)) w = v;
     else w = new Placeholder(this, type == "empty" ? "" : nameOf(node));

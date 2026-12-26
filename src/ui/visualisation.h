@@ -7,6 +7,8 @@
 
 namespace lv::ui {
 
+QColor accentColour(const QPalette& palette); // the highlight colour, bright enough for thin lines
+
 class Visualisation : public QWidget {
     Q_OBJECT
 
@@ -25,7 +27,7 @@ protected:
     QFont small() const;       // for scales: grows with a full screen
     void pace(double ms);      // how long drawing took: 60 pictures a second if that is little, otherwise 30
     double unit() const;       // a pixel, or more on a full screen
-    QColor accent() const;     // the highlight colour, bright enough for thin lines
+    QColor accent() const { return accentColour(palette()); }
     bool playing() const { return c_->state() == Controller::State::Playing; }
     bool event(QEvent* e) override;
     void showEvent(QShowEvent* e) override;

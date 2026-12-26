@@ -2,6 +2,7 @@
 // argv[1] selects a behaviour.
 #include "bridge/protocol.h"
 
+#include <map>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -94,9 +95,10 @@ int main(int argc, char** argv) {
     bool listening = false;
     uint32_t shownPage = 0, pageWidth = 0, pageHeight = 0;
     uint32_t renamed = 0;
-    int processed = 0, readsLeft = 0;
-    bool lengthy = false;
-    double loudness = 0.25;
+    int processed = 0;
+    struct Input { bool lengthy = false; double loudness = 0.25; int readsLeft = 0; }; // an open file
+    std::map<uint32_t, Input> inputs;
+    uint32_t nextInput = 7;
     Header h;
     while (fread(&h, sizeof h, 1, stdin) == 1) {
         checkHeader(h);
@@ -296,25 +298,29 @@ int main(int argc, char** argv) {
                 r.u32(); r.end();
                 if (file == "missing") { sendError(h.id, "Object not found"); break; }
                 const bool elsewhere = file.rfind("fake://elsewhere", 0) == 0, afar = file.rfind("fake://", 0) == 0;
-                w.u32(elsewhere ? 0 : 7); w.u32(afar ? 1 : 3); w.u32(1); w.f64(2.5);
+                w.u32(elsewhere ? 0 : nextInput); w.u32(afar ? 1 : 3); w.u32(1); w.f64(2.5);
                 for (double v : {-6.5, double(NAN), 0.5, double(NAN)}) w.f64(v);
                 w.u32(1); w.str("codec"); w.str("Fake");
                 w.u32(2); w.str("artist"); w.str("A"); w.str("artist"); w.str("B" + std::to_string(subsong));
-                lengthy = file.find("long.fake") != file.npos;
-                { const char* loud = std::getenv("LUVAR_FAKE_LOUD"); loudness = loud && access(loud, F_OK) == 0 ? 0.5 : 0.25; } // a setting, as of when it was opened
-                readsLeft = file.find("long.fake") != file.npos || (afar && !elsewhere) ? 200 : 2; // long enough to look at while it plays
+                Input input;
+                input.lengthy = file.find("long.fake") != file.npos;
+                { const char* loud = std::getenv("LUVAR_FAKE_LOUD"); const double loudness = loud && access(loud, F_OK) == 0 ? 0.5 : 0.25; input.loudness = loudness; } // a setting, as of when it was opened
+                input.readsLeft = input.lengthy || (afar && !elsewhere) ? 200 : 2; // long enough to look at while it plays
+                if (!elsewhere) inputs[nextInput++] = input;
                 w.str(elsewhere ? file.substr(16) : ""); w.str(file.find("http://") != file.npos ? "X-Key: abc\r\n" : "");
                 send(Msg::InputOpened, h.id, w.data);
                 break;
             }
-            case Msg::ReadInput:
-                if (r.u32() != 7) { sendError(h.id, "no such open file"); break; }
+            case Msg::ReadInput: {
+                const auto input = inputs.find(r.u32());
+                if (input == inputs.end()) { sendError(h.id, "no such open file"); break; }
                 w.f64(0);
-                w.chunks(readsLeft-- > 0 ? std::vector<Chunk>{{44100, 1, 4, std::vector<double>(r.u32(), loudness)}} : std::vector<Chunk>{});
+                w.chunks(input->second.readsLeft-- > 0 ? std::vector<Chunk>{{44100, 1, 4, std::vector<double>(r.u32(), input->second.loudness)}} : std::vector<Chunk>{});
                 send(Msg::Audio, h.id, w.data);
                 break;
-            case Msg::SeekInput: r.u32(); readsLeft = lengthy ? 200 : r.f64() < 1 ? 2 : 1; send(Msg::Ok, h.id, {}); break;
-            case Msg::CloseInput: send(Msg::Ok, h.id, {}); break;
+            }
+            case Msg::SeekInput: { Input& input = inputs[r.u32()]; input.readsLeft = input.lengthy ? 200 : r.f64() < 1 ? 2 : 1; } send(Msg::Ok, h.id, {}); break;
+            case Msg::CloseInput: inputs.erase(r.u32()); send(Msg::Ok, h.id, {}); break;
             case Msg::Quit: return 0;
             default: sendError(h.id, "unknown message");
             }

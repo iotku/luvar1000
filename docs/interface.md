@@ -133,6 +133,7 @@ meanwhile; splitters and tabs do. *Undo layout change* takes back any of it.
 | Library search | The same as *Library > Search*. It keeps what was found, also in another layout, and follows changes of the library. |
 | Artwork | Embedded pictures, else front, cover, folder or album (.jpg, .png, .gif, .bmp) next to the file; *Preferences > Advanced* changes names and order. For tracks of a music server, what its component provides. |
 | Selection properties | Tags and details. This and artwork prefer the selection, or the playing track if so set; right-click them. |
+| Waveform seekbar | The whole playing track: how far its samples reach, and darker how loud it is. Click, or drag and let go, to go there; the right button calls it off. The panel reads each track once when it is first played, and keeps the result in `~/.cache` (in a Flatpak, its own) until the file changes. Tracks from servers have no waveform, as they would be fetched twice, but can be clicked all the same. |
 | Spectrum | What is being heard, 50 Hz to 20 kHz, 0 to -60 dB, with falling peaks. |
 | Spectrogram | The same notes over time, low ones at the bottom, the brighter the louder (down to -90 dB). It moves to the left, and stands still while nothing plays. |
 | Oscilloscope | The waveform, 25 ms of it, one line per channel. |
