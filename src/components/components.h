@@ -94,6 +94,7 @@ struct Dsp {
     std::string guid, name;
     bool hasConfig = false;
     bridge::Bytes preset;
+    bool off = false; // it stays in its place, but changes nothing
 };
 
 // What the player itself has, without Wine. It looks like a component that is always there.
@@ -109,7 +110,8 @@ class Chain : public bridge::Processor {
 public:
     // strict: a worker that dies throws from process(), as a file must not silently lack an effect.
     // Otherwise audio passes unchanged while it restarts.
-    explicit Chain(const std::vector<Dsp>& dsps, bool strict = false);
+    // onSwitched: a component switched one of these, in any thread; not if strict
+    explicit Chain(const std::vector<Dsp>& dsps, bool strict = false, const std::function<void(size_t dsp, bool off)>& onSwitched = {});
     bridge::ProcessResult process(const std::vector<bridge::Chunk>& in, uint32_t flags = 0) override;
     void reset() override;
     bool redirect(uint32_t from, uint32_t to) override;

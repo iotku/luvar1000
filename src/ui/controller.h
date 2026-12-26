@@ -256,6 +256,8 @@ private:
     void loadComponents();
     void useOffers(std::vector<components::Offer> offers);
     void startChain();
+    std::shared_ptr<components::Chain> audible() const; // chain_, or null if it is not to be used or all in it are off
+    void switched(size_t dsp, bool off); // by its component, in chain_
     // Windows of components, and those that listen to playback: component_windows.cpp
     struct WindowKey {
         std::string path;           // of the component

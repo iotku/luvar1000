@@ -1051,14 +1051,18 @@ void Controller::applyAdvanced() {
 
 QJsonArray Controller::writeDsps(const std::vector<components::Dsp>& dsps) {
     QJsonArray out;
-    for (auto& d : dsps) out.append(QJsonObject{{"component", qt(d.component.name)}, {"guid", qt(d.guid)}, {"name", qt(d.name)}, {"config", d.hasConfig}, {"preset", QString(base64(d.preset))}});
+    for (auto& d : dsps) {
+        QJsonObject o{{"component", qt(d.component.name)}, {"guid", qt(d.guid)}, {"name", qt(d.name)}, {"config", d.hasConfig}, {"preset", QString(base64(d.preset))}};
+        if (d.off) o["off"] = true;
+        out.append(o);
+    }
     return out;
 }
 std::vector<components::Dsp> Controller::readDsps(const QJsonArray& saved) const {
     std::vector<components::Dsp> out;
     for (auto v : saved) {
         const QJsonObject o = v.toObject();
-        components::Dsp d{{std8(o["component"].toString()), "", true}, std8(o["guid"].toString()), std8(o["name"].toString()), o["config"].toBool(), bytes(o["preset"])};
+        components::Dsp d{{std8(o["component"].toString()), "", true}, std8(o["guid"].toString()), std8(o["name"].toString()), o["config"].toBool(), bytes(o["preset"]), o["off"].toBool()};
         for (auto& offer : dspOffers())
             if (offer.component.name == d.component.name) for (auto& known : offer.dsps) if (known.guid == d.guid) d.component = offer.component;
         out.push_back(std::move(d));
@@ -1099,7 +1103,7 @@ void Controller::startChain() {
         inChain_ = where;
         std::swap(chain_, chain);
         for (size_t i = 0; chain_ && i < where.size(); ++i) chain_->set(i, dsps_[where[i]].preset); // may have changed while it started
-        if (player_ && !bitPerfect()) player_->setChain(chain_);
+        if (player_ && !bitPerfect()) player_->setChain(audible());
         if (chain) componentPool_.start([old = std::move(chain)]() mutable { old.reset(); }); // waits for its worker
         if (const auto waiting = std::exchange(pending_, {})) start(waiting->track, waiting->position, waiting->paused);
     };
@@ -1110,10 +1114,13 @@ void Controller::startChain() {
     log("Starting DSPs: " + names.join(", "));
     QElapsedTimer clock;
     clock.start();
-    componentPool_.start([this, usable, version, use, clock] {
+    const auto onSwitched = [this, version, where](size_t dsp, bool off) {
+        QMetaObject::invokeMethod(this, [this, version, index = where[dsp], off] { if (version == chainVersion_) switched(index, off); });
+    };
+    componentPool_.start([this, usable, version, use, clock, onSwitched] {
         std::shared_ptr<components::Chain> chain;
         QString problem;
-        try { chain = std::make_shared<components::Chain>(usable); }
+        try { chain = std::make_shared<components::Chain>(usable, false, onSwitched); }
         catch (const std::exception& e) { problem = qt(e.what()); }
         QMetaObject::invokeMethod(this, [this, chain = std::move(chain), problem, version, use, clock]() mutable {
             if (version != chainVersion_) { componentPool_.start([old = std::move(chain)]() mutable { old.reset(); }); return; }
@@ -1122,6 +1129,19 @@ void Controller::startChain() {
             use(std::move(chain));
         });
     });
+}
+
+std::shared_ptr<components::Chain> Controller::audible() const {
+    const bool any = std::any_of(inChain_.begin(), inChain_.end(), [this](size_t i) { return i < dsps_.size() && !dsps_[i].off; });
+    return any && !bitPerfect() ? chain_ : nullptr;
+}
+void Controller::switched(size_t index, bool off) { // the chain knows, and its window is open
+    if (index >= dsps_.size() || dsps_[index].off == off) return;
+    const auto before = audible();
+    dsps_[index].off = off;
+    settings_->setValue("dsps", QJsonDocument(writeDsps(dsps_)).toJson(QJsonDocument::Compact));
+    if (const auto now = audible(); player_ && now != before) player_->setChain(now);
+    emit dspsChanged();
 }
 
 void Controller::configureDsp(size_t index) {
@@ -1176,7 +1196,7 @@ audio::Player* Controller::player() {
         openedBits_ = o == options.end() ? 0 : o->second.bits;
         try { output = audio::openOutput(std8(settings_->value("device").toString()), settings_->value("pipewire_buffer", 0).toInt(), bitPerfect(), openedBits_); }
         catch (const std::exception& e) { output = audio::brokenOutput(e.what()); }
-        player_ = std::make_unique<audio::Player>([this](const audio::Track& t) { return openTrack(t); }, std::move(output), bitPerfect() ? nullptr : chain_);
+        player_ = std::make_unique<audio::Player>([this](const audio::Track& t) { return openTrack(t); }, std::move(output), audible());
         errors_ = 0;
         player_->setGain(volume());
         player_->setAhead(advanced(*settings_, "ahead_files").toDouble(), advanced(*settings_, "ahead_servers").toDouble());
@@ -1280,7 +1300,9 @@ std::vector<Controller::Need> Controller::bitPerfectNeeds(const QString& device,
     };
     ours("Volume at 100%", forced || volume_ == 0, QString("it is at %1 dB").arg(volume_, 0, 'f', 1));
     ours("ReplayGain off", forced || !settings_->value("replaygain/mode", 0).toInt(), "it is on, under Preferences > Playback");
-    ours("No active DSPs", forced || dsps_.empty(), dsps_.size() == 1 ? QString("there is one: %1").arg(qt(dsps_[0].name)) : QString("there are %1").arg(dsps_.size()));
+    QStringList dsps;
+    for (auto& d : dsps_) if (!d.off) dsps.append(qt(d.name));
+    ours("No active DSPs", forced || dsps.empty(), dsps.size() == 1 ? "there is one: " + dsps[0] : QString("there are %1").arg(dsps.size()));
     const Need unasked{"Exclusive access (needs the option above)", false, "PipeWire is only asked for it with \"Attempt bit-perfect output (exclusive mode)\". Without, it may mix in other sound or change the volume"};
     if (now) {
         for (auto& c : status_.conditions) {

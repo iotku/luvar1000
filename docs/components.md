@@ -64,7 +64,6 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 - Desktop: it loads, its window opens, and the bands can be set.
 - Automated testing: with 1 kHz raised by 12 dB and its automatic volume on, a 100 Hz tone fell by 11.8 dB, and a 1 kHz tone
   stayed the same.
-- "Enabled" in its window has no effect. Remove it from the active DSPs instead.
 
 ### Amplify
 

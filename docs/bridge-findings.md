@@ -123,8 +123,7 @@ Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above 
 - Stream titles and other information that changes during playback are not passed on, nor are
   album art or raw DSD. DoP carries the same bits, but only for decoders that can make it.
 - Components get no track information, so DSPs that read tags will not work yet.
-- A component cannot add, remove or reorder active DSPs. "Enabled" in Graphic Equalizer's window does
-  that, so it has no effect; remove the DSP from the list instead.
+- A component cannot add, remove or reorder active DSPs. It can switch its own off and on.
 - No automated test covers the end-of-track flag; only the manual Crossmix run does.
 
 ## Visualisations

@@ -4,6 +4,7 @@
 
 #include <zlib.h>
 
+#include <atomic>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -133,6 +134,24 @@ static void chain() {
     const auto out = c.process(in);
     CHECK(out.chunks.size() == 1 && out.chunks[0].samples == std::vector<double>(200, 0.1) && out.latency == 0.375);
     c.reset();
+
+    // Those that are off are passed by, here the second worker and one of ours
+    auto off = dsp(1);
+    off.off = true;
+    const auto mono = builtIn("stereo-to-mono");
+    Chain some({dsp(0), off, {builtIn().component, mono.guid, mono.name, false, {}, true}});
+    CHECK(some.process(in).chunks[0].samples == std::vector<double>(200, 0.4));
+    CHECK(Chain({off}, true).process(in).chunks[0].samples == in[0].samples);
+    setenv("LUVAR_FAKE_SWITCH", "1", 1);
+    std::atomic<int> switched{-1};
+    Chain tells({dsp(0), dsp(1)}, false, [&](size_t n, bool now) { switched = int(n) * 10 + now; });
+    std::thread its([&] { tells.configure(1); });
+    while (switched < 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    CHECK(switched == 11);
+    tells.process(in);
+    CHECK(tells.process(in).chunks[0].samples[0] == 0.4);
+    its.join();
+    unsetenv("LUVAR_FAKE_SWITCH");
 
     // The window of the last one, while audio plays; the fake one closes after two blocks
     bridge::Bytes preset;

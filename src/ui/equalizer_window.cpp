@@ -108,7 +108,9 @@ EqualizerPanel::EqualizerPanel(Controller* controller, QWidget* parent) : QWidge
             const auto& e = components::equalizer();
             now.insert(now.begin(), {components::builtIn().component, e.guid, e.name, e.hasConfig, bands_.preset()});
             at_ = 0;
-        } else if (!on && at_) {
+        } else if (on) {
+            now[*at_].off = false;
+        } else if (at_) {
             now.erase(now.begin() + long(*at_));
             at_.reset();
             c_->settings().setValue("equalizer", QByteArray::fromStdString(bands_.text())); // for when it is wanted again
@@ -213,7 +215,7 @@ void EqualizerPanel::find() {
     if (at_) bands_ = EqualizerBands::from(all[*at_].preset);
 }
 void EqualizerPanel::display() {
-    enabled_->setChecked(at_.has_value());
+    enabled_->setChecked(at_ && !c_->dsps()[*at_].off);
     for (size_t i = 0; i < sliders_.size(); ++i) {
         const QSignalBlocker quiet(sliders_[i]);
         sliders_[i]->setValue(bands_.gains[i]);

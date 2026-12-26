@@ -227,7 +227,8 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
   player is closed. Whether and when it reports something is up to its own settings; after they
   changed, that starts with the next track.
 - Each component has a window of its own. Asking for one that is open already brings it to the front.
-- *Playback > DSP Manager*: `+` adds, `✕` removes, `…` opens the component's own window, dragging
+- *Playback > DSP Manager*: the box before an active DSP switches it off, so that sound passes it by, and on again. Some components
+  have such a switch in their own window, which does the same. `+` adds, `✕` removes, `…` opens the component's own window, dragging
   changes the order. Everything is heard at once, and *Cancel* takes it back. Chains can be saved
   under a name.
 - *Equalizer* is the player's own and needs neither Wine nor a component. *View > DSP > Equalizer* opens it, too. It has 18

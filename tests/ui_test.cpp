@@ -4054,6 +4054,86 @@ static void componentVisuals() {
     unsetenv("LUVAR_FAKE_PAGE");
 }
 
+// DSPs that are in the chain but off, as set in the list or in their own window
+static void dspSwitches() {
+    writeDll("foo_fake.dll");
+    const auto level = [](Controller& c) { uint32_t rate; const auto v = c.heard(50, rate); return v[0] == v[49] ? double(std::lround(double(v[0]) * 32768 * 100)) / 100 : -1; };
+    {
+        auto c = open();
+        MainWindow w(c.get());
+        PreferencesDialog p(c.get(), &w);
+        p.setAttribute(Qt::WA_DeleteOnClose, false);
+        p.showPage("DSP Manager");
+        p.show();
+        c->installComponents({qt(path("foo_fake.dll"))});
+        CHECK(until([&] { return !c->examining() && c->offers().size() == 1; }));
+        c->addFiles({wav("tone.wav", 60)}, c->active(), 0);
+        CHECK(until([&] { return count(*c) == 1; }));
+        c->playItem(c->active(), 0);
+        const auto& d = c->offers()[0].dsps[0];
+        const auto swap = components::builtIn("swap-stereo");
+        const components::Dsp fake{c->offers()[0].component, d.guid, d.name, d.hasConfig, d.defaultPreset}, ours{components::builtIn().component, swap.guid, swap.name, swap.hasConfig, swap.defaultPreset};
+        auto* rows = p.findChild<QTreeWidget*>("active_dsps");
+        const auto row = [&](int i) { return rows->topLevelItem(i); };
+        const auto active = [&] { for (auto& n : c->bitPerfectNeeds("null", false)) if (n.what == "No active DSPs") return !*n.met; return false; };
+
+        // In the list
+        setenv("LUVAR_FAKE_SWITCH", "1", 1);
+        c->setDsps({fake});
+        CHECK(until([&] { return level(*c) == 128.5; }));
+        CHECK(row(0)->checkState(0) == Qt::Checked && until(active));
+        const auto black = row(0)->foreground(0);
+        row(0)->setCheckState(0, Qt::Unchecked);
+        CHECK(until([&] { return c->dsps()[0].off; }) && row(0)->checkState(0) == Qt::Unchecked && row(0)->foreground(0) != black && rows->currentItem() == row(0));
+        CHECK(until([&] { return level(*c) == 257 && c->status().why != "DSPs are active"; }) && !active());
+        QKeyEvent space(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier, " ");
+        QApplication::sendEvent(rows, &space);
+        CHECK(until([&] { return !c->dsps()[0].off && level(*c) == 128.5; }) && row(0)->checkState(0) == Qt::Checked);
+
+        // In its window, which stays open; the fake one closes after two blocks of audio
+        c->setDsps({ours, fake});
+        const auto starts = [&] { return c->console().filter("Starting DSPs").size(); };
+        CHECK(until([&] { return level(*c) == 128.5 && c->console().filter("The DSPs are ready").size() == starts(); }));
+        const auto before = starts();
+        c->configureDsp(1);
+        CHECK(until([&] { return c->dsps()[1].off; }) && row(1)->checkState(0) == Qt::Unchecked && !c->dsps()[0].off);
+        CHECK(until([&] { return level(*c) == 257 && c->dsps()[1].preset == bridge::Bytes(20, 42); }) && c->dsps()[1].off);
+        c->configureDsp(1); // though it is off
+        CHECK(until([&] { return !c->dsps()[1].off && level(*c) == 128.5; }) && row(1)->checkState(0) == Qt::Checked && starts() == before);
+        // The only one: then nothing goes through the worker, until it is switched on again
+        c->setDsps({fake});
+        CHECK(until([&] { return level(*c) == 128.5 && c->console().filter("The DSPs are ready").size() == starts(); }));
+        c->configureDsp(0);
+        CHECK(until([&] { return c->dsps()[0].off && level(*c) == 257 && c->status().why != "DSPs are active"; }));
+        unsetenv("LUVAR_FAKE_SWITCH");
+
+        // Those of ours, and cancelling
+        const auto& e = components::equalizer();
+        audio::EqualizerBands loud;
+        loud.gains.fill(6);
+        components::Dsp equalizer{components::builtIn().component, e.guid, e.name, true, loud.preset()};
+        c->setDsps({equalizer});
+        CHECK(until([&] { return std::abs(level(*c)) > 257 || level(*c) == -1; }));
+        equalizer.off = true;
+        PreferencesDialog other(c.get(), &w);
+        other.setAttribute(Qt::WA_DeleteOnClose, false);
+        c->setDsps({equalizer, fake});
+        CHECK(until([&] { return level(*c) == 128.5; }));
+        other.reject();
+        CHECK(c->dsps().size() == 1 && !c->dsps()[0].off);
+        c->setDsps({equalizer, fake});
+        c->stop();
+    }
+    auto c = open();
+    CHECK(c->dsps().size() == 2 && c->dsps()[0].off && !c->dsps()[1].off);
+    EqualizerWindow window(c.get());
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    auto* enabled = window.findChild<QCheckBox*>("enabled");
+    CHECK(!enabled->isChecked());
+    enabled->click();
+    CHECK(enabled->isChecked() && c->dsps().size() == 2 && !c->dsps()[0].off);
+}
+
 // The pages that change what lists of the library show and do, what other programs open, and going back to how it was
 // How often tracks were played, and their ratings
 static void statisticsOfTracks() {
@@ -5509,7 +5589,7 @@ int main(int argc, char** argv) {
     QTemporaryDir dir;
     g_dir = &dir;
     const std::string t = argv[1];
-    if (argc == 4 && (t == "components" || t == "quiet_decoder" || t == "decoding" || t == "waveform" || t == "component_visuals")) { // the stand-in for Wine and its worker
+    if (argc == 4 && (t == "components" || t == "quiet_decoder" || t == "decoding" || t == "waveform" || t == "component_visuals" || t == "dsp_switches")) { // the stand-in for Wine and its worker
         qputenv("LUVAR_WORKER", QByteArray(argv[3]) + " gain");
         qputenv("LUVAR_WINEPREFIX", QByteArray::fromStdString(path("wine")));
     }
@@ -5588,6 +5668,7 @@ int main(int argc, char** argv) {
     else if (t == "groups") { discs(); groups(); }
     else if (t == "components") componentPages();
     else if (t == "component_visuals") componentVisuals();
+    else if (t == "dsp_switches") dspSwitches();
     else if (t == "files") { files(); quitWhileMoving(); }
     else if (t == "undo_files") undoFilesTest();
     else if (t == "device_options") deviceOptions();

@@ -265,10 +265,11 @@ const bridge::DspInfo& builtIn(const std::string& guid) {
 const bridge::DspInfo& equalizer() { return builtIn("equalizer"); }
 const bridge::DspInfo& resampler() { return builtIn("resampler"); }
 
-Chain::Chain(const std::vector<Dsp>& dsps, bool strict) {
+Chain::Chain(const std::vector<Dsp>& dsps, bool strict, const std::function<void(size_t, bool)>& onSwitched) {
     for (size_t from = 0, to; from < dsps.size(); from = to) {
         if (isBuiltIn(dsps[from].component)) {
             auto& [host, index, set] = where_.emplace_back();
+            if (dsps[from].off) { to = from + 1; continue; }
             if (const auto* o = findOwn(dsps[from].guid)) parts_.push_back(o->make(dsps[from].preset, set));
             else if (const auto* plugin = native::findDsp(dsps[from].guid)) {
                 auto made = native::makeDsp(*plugin, dsps[from].preset);
@@ -280,7 +281,7 @@ Chain::Chain(const std::vector<Dsp>& dsps, bool strict) {
         }
         const bool wide = dsps[from].component.wide;
         std::vector<bridge::Stage> stages;
-        for (to = from; to < dsps.size() && dsps[to].component.wide == wide && !isBuiltIn(dsps[to].component); ++to) stages.push_back({bridge::toWinePath(dsps[to].component.path), dsps[to].preset});
+        for (to = from; to < dsps.size() && dsps[to].component.wide == wide && !isBuiltIn(dsps[to].component); ++to) stages.push_back({bridge::toWinePath(dsps[to].component.path), dsps[to].preset, dsps[to].off});
         if (strict) {
             auto worker = std::make_unique<bridge::WorkerClient>(workerOptions(wide));
             worker->setChain(stages);
@@ -288,7 +289,7 @@ Chain::Chain(const std::vector<Dsp>& dsps, bool strict) {
             where_.resize(to);
             continue;
         }
-        auto host = std::make_unique<bridge::ChainHost>(workerOptions(wide), stages);
+        auto host = std::make_unique<bridge::ChainHost>(workerOptions(wide), stages, [from, onSwitched](uint32_t stage, bool off) { if (onSwitched) onSwitched(from + stage, off); });
         for (size_t i = 0; i < stages.size(); ++i) where_.push_back({host.get(), uint32_t(i), {}});
         hosts_.push_back(host.get());
         parts_.push_back(std::move(host));

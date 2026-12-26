@@ -285,6 +285,8 @@ bypasses the desktop volume.
   - [ ] F11 fills the right screen, Escape or F11 ends it
   - [ ] Space, Ctrl+P and other shortcuts of the player after a click on the panel
   - [ ] It rests behind another tab (`top` shows its worker idle), and goes on when it is shown
+- [ ] DSP Manager: the box before a DSP switches it off and on while music plays; "Enabled" in Graphic Equalizer's window does the same,
+      and the box follows
 - [ ] After `tools/build-worker.sh`: drop-down lists in Graphic Equalizer's window show all their
       lines, and the windows of other components still look right
 - [ ] Cancel in Preferences brings the old sound back; OK keeps it after a restart

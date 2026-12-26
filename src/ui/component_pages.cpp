@@ -423,6 +423,16 @@ DspPage::DspPage(Controller* controller, QWidget* parent)
         if (column == 2) { auto now = c_->dsps(); now.erase(now.begin() + long(n)); change(std::move(now)); }
     });
     connect(active_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* i, int column) { if (column == 0 && !i->text(1).isEmpty()) ui::configureDsp(c_, i->data(0, Qt::UserRole).toUInt(), this); });
+    connect(active_, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* i, int column) {
+        if (column) return;
+        QMetaObject::invokeMethod(this, [this, n = i->data(0, Qt::UserRole).toUInt(), off = i->checkState(0) != Qt::Checked] { // later, as this makes the rows anew
+            auto now = c_->dsps();
+            if (n >= now.size() || now[n].off == off) return;
+            now[n].off = off;
+            change(std::move(now));
+            active_->setCurrentItem(active_->topLevelItem(int(n))); // for the keyboard
+        }, Qt::QueuedConnection);
+    });
     const auto add = [this](QTreeWidgetItem* i) {
         const auto o = c_->dspOffers();
         const size_t component = i->data(0, Qt::UserRole).toUInt(), n = i->data(0, Qt::UserRole + 1).toUInt();
@@ -465,6 +475,7 @@ DspPage::DspPage(Controller* controller, QWidget* parent)
 }
 
 void DspPage::reload() {
+    const QSignalBlocker quiet(active_);
     active_->drop();
     active_->clear();
     for (size_t n = 0; n < c_->dsps().size(); ++n) {
@@ -473,6 +484,9 @@ void DspPage::reload() {
         auto* i = new QTreeWidgetItem(active_, {shown(d.component, d.name) + (usable ? "" : " (not installed)"), usable && d.hasConfig ? "…" : "", "✕"});
         i->setData(0, Qt::UserRole, uint(n));
         i->setFlags(i->flags() & ~Qt::ItemIsDropEnabled); // between rows only
+        i->setCheckState(0, d.off ? Qt::Unchecked : Qt::Checked);
+        if (d.off) i->setForeground(0, palette().brush(QPalette::Disabled, QPalette::Text));
+        i->setToolTip(0, d.off ? "Off: sound passes it by" : "");
         i->setToolTip(1, "Configure");
         i->setToolTip(2, "Remove");
     }
