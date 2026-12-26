@@ -1,8 +1,7 @@
 #include "album_list.h"
 #include "look.h"
 #include "dialogs.h"
-#include "file_dialogs.h"
-#include "playlist_view.h"
+#include "library_actions.h"
 #include "core/text.h"
 
 #include <QComboBox>
@@ -38,26 +37,12 @@ public:
 protected:
     QStringList mimeTypes() const override { return {"text/uri-list"}; }
     QMimeData* mimeData(const QList<QTreeWidgetItem*>&) const override {
-        auto* m = new TrackMime;
-        m->tracks = owner_->selectedTracks();
-        QList<QUrl> urls;
-        for (auto& t : m->tracks) if (const QUrl u = QUrl::fromLocalFile(qt(t->path)); urls.isEmpty() || urls.back() != u) urls.append(u);
-        m->setUrls(urls);
-        return m;
+        return dragged(owner_->selectedTracks());
     }
     void contextMenuEvent(QContextMenuEvent* e) override {
         if (selectedItems().isEmpty()) return;
         QMenu menu(this);
-        menu.addAction("Send to current playlist", owner_, &AlbumList::sendToCurrent);
-        menu.addAction("Add to current playlist", owner_, &AlbumList::addToCurrent);
-        menu.addAction("Send to new playlist", owner_, &AlbumList::sendToNew);
-        menu.addSeparator();
-        const auto chosen = owner_->selectedTracks();
-        QMenu *gain = menu.addMenu("ReplayGain"), *tagging = menu.addMenu("Tagging"), *convert = menu.addMenu("Convert");
-        for (auto* m : {gain, tagging, convert}) m->setEnabled(std::none_of(chosen.begin(), chosen.end(), [](auto& t) { return audio::isAddress(t->path); }));
-        addGainActions(gain, owner_->c_, chosen, window());
-        addTaggingActions(tagging, owner_->c_, chosen, window());
-        addConvertActions(convert, owner_->c_, chosen, window());
+        fillLibraryMenu(&menu, owner_->c_, owner_->selectedTracks(), owner_->title(), window());
         menu.exec(e->globalPos());
     }
 
@@ -109,7 +94,7 @@ AlbumList::AlbumList(Controller* controller, QWidget* parent) : QWidget(parent),
         if (!item->childCount()) fill(item, item->data(0, Qt::UserRole).toUInt());
     });
     connect(tree_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) {
-        if (item->childIndicatorPolicy() != QTreeWidgetItem::ShowIndicator) addToCurrent(); // folders open and close
+        if (item->childIndicatorPolicy() != QTreeWidgetItem::ShowIndicator) addToCurrent(c_, selectedTracks(), title()); // folders open and close
     });
     connect(tree_, &QTreeWidget::itemSelectionChanged, this, [this] { if (auto t = selectedTracks(); !t.empty()) c_->setSelection(std::move(t)); });
     rebuild();
@@ -321,26 +306,9 @@ std::vector<core::TrackRef> AlbumList::selectedTracks() const {
     return out;
 }
 
-void AlbumList::sendToCurrent() {
-    const core::Playlist* p = c_->lists().find(c_->active());
-    if (p->automatic()) return sendToNew();
-    std::vector<size_t> all(p->items.size());
-    for (size_t i = 0; i < all.size(); ++i) all[i] = i;
-    if (!all.empty()) c_->lists().erase(p->id, all);
-    addToCurrent();
-}
-void AlbumList::addToCurrent() {
-    if (!c_->lists().insert(c_->active(), SIZE_MAX, selectedTracks())) return sendToNew();
-    c_->edited();
-}
-void AlbumList::sendToNew() {
-    const auto tracks = selectedTracks();
-    if (tracks.empty()) return;
+QString AlbumList::title() const {
     const auto* item = tree_->selectedItems().value(0);
-    const uint64_t list = c_->lists().create(std8(item->data(0, Qt::UserRole + 1).toString()));
-    c_->lists().insert(list, 0, tracks);
-    c_->edited();
-    c_->setActive(list);
+    return item ? item->data(0, Qt::UserRole + 1).toString() : "";
 }
 
 } // namespace lv::ui

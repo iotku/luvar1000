@@ -95,7 +95,7 @@ if(AUDIO)
   option(UI "Build the graphical interface (needs Qt 6.4)" ON)
   if(UI)
     find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets DBus)
-    add_library(ui STATIC src/ui/controller.cpp src/ui/component_windows.cpp src/ui/component_view.cpp src/ui/playlist_view.cpp src/ui/dialogs.cpp src/ui/album_list.cpp
+    add_library(ui STATIC src/ui/controller.cpp src/ui/component_windows.cpp src/ui/component_view.cpp src/ui/playlist_view.cpp src/ui/dialogs.cpp src/ui/album_list.cpp src/ui/facets.cpp src/ui/library_actions.cpp
                           src/ui/panels.cpp src/ui/covers.cpp src/ui/spectrum.cpp src/ui/visualisation.cpp src/ui/on_top.cpp src/ui/radio_window.cpp src/ui/fuzzy_box.cpp src/ui/equalizer_window.cpp src/ui/resampler_window.cpp src/ui/dsp_windows.cpp src/ui/native_dsp_window.cpp src/ui/component_pages.cpp
                           src/ui/file_dialogs.cpp src/ui/menus.cpp src/ui/shortcuts.cpp src/ui/layout.cpp src/ui/main_window.cpp
                           src/ui/places.cpp src/ui/mpris.cpp src/ui/tray.cpp src/ui/global_keys.cpp src/ui/look.cpp src/ui/notifications.cpp src/ui/awake.cpp src/ui/advanced.cpp)
@@ -157,7 +157,7 @@ if(AUDIO AND UI AND NOT SANITIZE_THREAD)
   add_executable(ui-test tests/ui_test.cpp)
   target_link_libraries(ui-test PRIVATE ui)
   set_target_properties(ui-test PROPERTIES AUTOMOC ON)
-  foreach(t menus arrows radio stations equalizer network unread foreign_playlist playlists opening filtering playback output_failure resuming awake folders toolbar counts same_album_list library layout panels groups visualisation components quiet_decoder files gain places look advanced tagging shortcuts global_keys on_top mpris tray notifications)
+  foreach(t menus arrows radio stations equalizer network unread foreign_playlist playlists opening filtering playback output_failure resuming awake folders toolbar counts same_album_list facets library layout panels groups visualisation components quiet_decoder files gain places look advanced tagging shortcuts global_keys on_top mpris tray notifications)
     add_test(NAME ui.${t} COMMAND ui-test ${t} ${CMAKE_SOURCE_DIR}/docs/parity/menus.yaml $<TARGET_FILE:fake-worker>)
     set_tests_properties(ui.${t} PROPERTIES TIMEOUT 60 ENVIRONMENT
       "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")

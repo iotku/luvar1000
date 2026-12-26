@@ -62,7 +62,9 @@ private:
     std::vector<QToolBar*> bars_; // the parts, in the order that they have at first
     void drawIcons();
     void showOptions();  // order, volume and so on, as they are
+    void showLibrary(QWidget* view, const QString& title, QSize size);
     void showAlbumList();
+    void showFacets();
     void importLayout();
     void exportLayout();
     void showTitle();

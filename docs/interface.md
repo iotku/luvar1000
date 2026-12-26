@@ -8,6 +8,7 @@ active playlist. `cmake -DUI=OFF` builds without it, and then without Qt.
 | Toolbar | Menus, playback buttons, order, a small spectrum, volume and seeking, in one row. In a narrow window the others shrink first, then the menus; the playback buttons always stay. The parts can be dragged around. A right-click offers to lock them in place, to hide or show each, and to reset them all. |
 | Quick setup | On the first start, and under View > Layout: whole layouts, colours and playlist styles to choose from. What is in use is selected, and stays until something else is. |
 | Album list | The library as a tree, in one of six views. View and filter are below it. The filter takes the same queries as the search. Double-click a track to add it; right-click or drag anything. The numbers count files, however many tracks a cue sheet makes of one. |
+| Facets | The library as columns of values, such as genre, album artist and album. Each column shows what is left by those before it; Ctrl and Shift choose several values. What is chosen appears in the playlist "Library selection", which is replaced each time; other playlists stay as they are. Double-click or Enter plays it. Right-click a column's header to change, add or remove columns, also with a pattern of your own, or to do without that playlist: a double-click then adds to the active one. A file with several genres or artists counts for each. In the *Library* menu, in *Quick setup*, or as a panel. |
 | Tabs | One per playlist. Drag to reorder, double-click to rename, right-click for the rest. |
 | Playlist | Double-click plays. Drag to reorder, or drop files on it. Clicking a column's header sorts the playlist, which Undo reverts. Right-click the headers for album headers and covers. |
 | Status bar | The track, its decoder, and what the device is given, with the buffer size PipeWire uses. Without "bit-perfect", the tooltip tells the reason. Clicking the decoder opens its settings, or the list of components for the built-in one. Clicking the output opens its preferences. |
@@ -108,7 +109,7 @@ more than once.
 
 *Preferences > Display > Default User Interface > Colours and fonts* has the theme (the system's, light or dark), and on top of it
 a colour of one's own for text, background and selection. These three are for lists and panels; the rest of the window
-keeps the theme's. The playlist, the album list, the playlist tabs and everything else can each have a font.
+keeps the theme's. The playlist, the album list with Facets, the playlist tabs and everything else can each have a font.
 *Default* takes a choice back. Quick setup offers the three themes too, and choosing one there removes the colours, not the fonts.
 
 ## Advanced options
@@ -128,7 +129,7 @@ meanwhile; splitters and tabs do. *Undo layout change* takes back any of it.
 | Splitter, left/right or top/bottom | Holds any number of others. Replacing a panel with one keeps the panel as its first part. |
 | Tabs | Holds any number of others, one shown at a time. |
 | Playlist tabs | One tab per playlist, around one other element. |
-| Playlist view, playlist manager, album list | |
+| Playlist view, playlist manager, album list, Facets | |
 | Artwork | Embedded pictures, else front, cover, folder or album (.jpg, .png, .gif, .bmp) next to the file; *Preferences > Advanced* changes names and order. For tracks of a music server, what its component provides. |
 | Selection properties | Tags and details. This and artwork prefer the selection, or the playing track if so set; right-click them. |
 | Spectrum | What is being heard, 50 Hz to 20 kHz, 0 to -60 dB, with falling peaks. |
@@ -215,7 +216,7 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
 
 ## Converting and moving files
 
-A right-click on tracks offers both; the album list only converting and ReplayGain.
+A right-click on tracks offers both; the album list and Facets only converting and ReplayGain.
 
 - *Convert > Choose format and folder...* chooses format, destination, names, ReplayGain and whether the active DSPs apply,
   and can save that under a name. Saved ones, and the last used, are then in the menu.

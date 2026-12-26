@@ -45,6 +45,7 @@ Playback:
   - Cursor follows playback
 Library:
   - Album list
+  - Facets
   - Search
   - Rescan folders
   - Configure

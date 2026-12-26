@@ -15,7 +15,7 @@ struct Look {
 };
 struct LookPart { const char *name, *title; };
 constexpr LookPart kColours[] = {{"text", "Text"}, {"background", "Background"}, {"selection", "Selection and highlights"}};
-constexpr LookPart kFonts[] = {{"general", "Everything else"}, {"playlist", "Playlist"}, {"album_list", "Album list"}, {"tabs", "Playlist tabs"}};
+constexpr LookPart kFonts[] = {{"general", "Everything else"}, {"playlist", "Playlist"}, {"album_list", "Album list and Facets"}, {"tabs", "Playlist tabs"}};
 
 Look loadLook(QSettings& settings);
 void saveLook(QSettings& settings, const Look& look);

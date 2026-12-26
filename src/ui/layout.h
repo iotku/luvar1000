@@ -15,8 +15,6 @@ class QMenu;
 
 namespace lv::ui {
 
-class AlbumList;
-
 struct Preset { QString name; QJsonObject layout; };
 const std::vector<Preset>& presets(); // the first is the default
 bool sameLayout(QJsonObject a, QJsonObject b); // but for sizes, and which tab is shown
@@ -69,7 +67,7 @@ private:
     QJsonObject copied_;
     QWidget* content_ = nullptr;
     std::vector<QPointer<QWidget>> old_; // replaced, but perhaps still handling an event
-    std::vector<AlbumList*> spare_; // hidden, for the next layout that has one
+    std::map<QString, std::vector<QWidget*>> spare_; // views of the library by type, hidden, for the next layout that has one
     QWidget* outline_ = nullptr;
     bool editing_ = false;
 };

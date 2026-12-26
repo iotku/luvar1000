@@ -1,5 +1,6 @@
 #include "layout.h"
 #include "album_list.h"
+#include "facets.h"
 #include "panels.h"
 #include "playlist_view.h"
 #include "visualisation.h"
@@ -15,6 +16,7 @@
 #include <QSplitter>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <numeric>
@@ -38,6 +40,7 @@ constexpr Type kTypes[] = {
     {"playlist", "Playlist view", Type::Panel},
     {"playlist_manager", "Playlist manager", Type::Panel},
     {"album_list", "Album list", Type::Panel},
+    {"facets", "Facets", Type::Panel},
     {"artwork", "Artwork", Type::Panel},
     {"properties", "Selection properties", Type::Panel},
     {"spectrum", "Spectrum", Type::Panel},
@@ -102,6 +105,22 @@ protected:
     }
 };
 
+class Splitter : public QSplitter { // its parts get as much each once it is seen, unless it is given sizes
+    bool even_;
+
+public:
+    Splitter(Qt::Orientation o, bool even) : QSplitter(o), even_(even) { setChildrenCollapsible(false); }
+
+protected:
+    void showEvent(QShowEvent* e) override {
+        QSplitter::showEvent(e);
+        if (std::exchange(even_, false)) QTimer::singleShot(0, this, [this] {
+            const int all = (orientation() == Qt::Horizontal ? width() : height()) - (count() - 1) * handleWidth();
+            setSizes(QList<int>(count(), std::max(1, all / std::max(1, count()))));
+        });
+    }
+};
+
 class Placeholder : public QWidget {
     const LayoutView* view_;
     const QString text_;
@@ -138,6 +157,7 @@ const std::vector<Preset>& presets() {
             {"Simple playlist + tabs", playlist},
             {"Visualisation + cover art + tabs", above(make("horizontal", {art, bars}, {200, 900}), playlist, 200, 450)},
             {"Playlist manager + cover art", make("horizontal", {above(make("playlist_manager"), art, 350, 310), make("playlist")}, {300, 850})},
+            {"Facets", above(make("facets"), playlist, 260, 400)},
         };
     }();
     return all;
@@ -187,21 +207,25 @@ bool LayoutView::undo() {
 
 void LayoutView::rebuild() {
     outline(nullptr);
-    // Album lists move to the new layout as they are: filling them takes a while if the library is large
-    if (content_) {
-        auto lists = content_->findChildren<AlbumList*>();
-        if (auto* a = qobject_cast<AlbumList*>(content_)) { lists.append(a); content_ = nullptr; }
-        for (auto* a : lists) { a->hide(); a->setParent(this); }
-        spare_.insert(spare_.begin(), lists.begin(), lists.end()); // before an older one
-    }
+    // Views of the library move to the new layout as they are: filling them takes a while if it is large
+    const auto keep = [this]<class T>(const char* type, T*) {
+        if (!content_) return;
+        auto views = content_->findChildren<T*>();
+        if (auto* v = qobject_cast<T*>(content_)) { views.append(v); content_ = nullptr; }
+        for (auto* v : views) { v->hide(); v->setParent(this); }
+        spare_[type].insert(spare_[type].begin(), views.begin(), views.end()); // before an older one
+    };
+    keep("album_list", static_cast<AlbumList*>(nullptr));
+    keep("facets", static_cast<Facets*>(nullptr));
     if (content_) { content_->hide(); content_->setParent(nullptr); content_->deleteLater(); std::erase(old_, nullptr); old_.push_back(content_); }
     widgets_.clear();
     content_ = build(root_, {});
     static_cast<QVBoxLayout*>(QWidget::layout())->addWidget(content_);
-    while (spare_.size() > 1) { // perhaps still handling an event
-        spare_.back()->deleteLater();
-        spare_.pop_back();
-    }
+    for (auto& [type, views] : spare_)
+        while (views.size() > 1) { // perhaps still handling an event
+            views.back()->deleteLater();
+            views.pop_back();
+        }
     emit rebuilt();
 }
 
@@ -211,8 +235,7 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
     const auto child = [&](int i) { Path p = path; p.push_back(i); return build(children[i].toObject(), p); };
     QWidget* w;
     if (type == "horizontal" || type == "vertical") {
-        auto* s = new QSplitter(type == "horizontal" ? Qt::Horizontal : Qt::Vertical);
-        s->setChildrenCollapsible(false);
+        auto* s = new Splitter(type == "horizontal" ? Qt::Horizontal : Qt::Vertical, !node.contains("sizes"));
         const bool any = hasPlaylist(node);
         QList<int> sizes;
         for (int i = 0; i < children.size(); ++i) {
@@ -240,11 +263,12 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
         l->addWidget(child(0), 1);
     } else if (type == "playlist") w = new TrackView(c_, true);
     else if (type == "playlist_manager") w = new PlaylistManager(c_);
-    else if (type == "album_list") {
-        if (spare_.empty()) w = new AlbumList(c_);
+    else if (type == "album_list" || type == "facets") {
+        auto& spare = spare_[type];
+        if (spare.empty()) w = type == "facets" ? static_cast<QWidget*>(new Facets(c_)) : new AlbumList(c_);
         else {
-            w = spare_.front();
-            spare_.erase(spare_.begin());
+            w = spare.front();
+            spare.erase(spare.begin());
             w->setParent(nullptr);
             w->setAttribute(Qt::WA_WState_ExplicitShowHide, false); // so that what it is put into shows it
         }

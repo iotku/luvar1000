@@ -1,6 +1,7 @@
 #include "main_window.h"
 #include "menus.h"
 #include "album_list.h"
+#include "facets.h"
 #include "dialogs.h"
 #include "layout.h"
 #include "panels.h"
@@ -396,6 +397,7 @@ void MainWindow::makeMenus() {
 
     QMenu* library = menus_->addMenu("&Library");
     add(library, "&Album list", "", &MainWindow::showAlbumList);
+    add(library, "&Facets", "", &MainWindow::showFacets);
     add(library, "&Search", "", [this] { (new SearchDialog(c_, false, this))->show(); });
     QAction* after = add(library, "&Rescan folders", "", [this] { c_->rescan(); });
     add(library, "&Configure", "", [this] { showPreferences("Media Library"); });
@@ -637,14 +639,16 @@ TrackView* MainWindow::playlist() const {
     return first ? first : hidden_;
 }
 
-void MainWindow::showAlbumList() {
+void MainWindow::showLibrary(QWidget* view, const QString& title, QSize size) {
     auto* d = new QDialog(this);
     d->setAttribute(Qt::WA_DeleteOnClose);
-    d->setWindowTitle("Album List");
-    d->resize(380, 560);
-    (new QVBoxLayout(d))->addWidget(new AlbumList(c_));
+    d->setWindowTitle(title);
+    d->resize(size);
+    (new QVBoxLayout(d))->addWidget(view);
     d->show();
 }
+void MainWindow::showAlbumList() { showLibrary(new AlbumList(c_), "Album List", {380, 560}); }
+void MainWindow::showFacets() { showLibrary(new Facets(c_), "Facets", {720, 420}); }
 
 void MainWindow::showQuickSetup() { (new QuickSetup(c_, layout_, this))->show(); }
 

@@ -3,6 +3,8 @@
 #include "check.h"
 #include "ui/advanced.h"
 #include "ui/album_list.h"
+#include "ui/facets.h"
+#include "ui/library_actions.h"
 #include "ui/covers.h"
 #include "ui/dialogs.h"
 #include "ui/layout.h"
@@ -1110,6 +1112,165 @@ static void filtering() {
     }
 }
 
+// Columns of values that narrow each other
+static void facets() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.resize(900, 600);
+    w.show();
+    const auto fill = [&](const std::string& folder, int count, std::function<core::Track(int)> make) {
+        library::ScanOptions options;
+        options.list = [=](const std::string&, const auto&) {
+            std::vector<core::Track> tracks;
+            for (int i = 0; i < count; ++i) { tracks.push_back(make(i)); tracks.back().path = folder + "/" + std::to_string(i) + ".flac"; tracks.back().modified = 1; tracks.back().length = 1; }
+            return tracks;
+        };
+        c->library().addFolder(folder);
+        c->library().scan([](const std::string&) { return std::vector<core::Track>{}; }, {}, nullptr, options);
+        emit c->libraryChanged();
+    };
+    fill("fake://few", 6, [](int i) {
+        core::Track t;
+        t.tags = std::vector<core::Fields>{{{"artist", "Zed"}, {"album", "One"}, {"genre", "Rock"}, {"genre", "Pop"}, {"date", "2001-02-03"}, {"tracknumber", "2"}},
+                                           {{"artist", "zed"}, {"album", "One"}, {"genre", "rock"}, {"date", "2001-02-03"}, {"tracknumber", "1"}},
+                                           {{"artist", "Abe"}, {"album", "Two"}, {"genre", "Jazz"}, {"date", "1999"}, {"tracknumber", "1"}},
+                                           {{"artist", "Guest"}, {"album artist", "Abe"}, {"album", "Two"}, {"genre", "Jazz"}, {"tracknumber", "10"}},
+                                           {{"artist", "Abe"}, {"album", "Two"}, {"genre", "Pop"}, {"tracknumber", "9"}},
+                                           {{"title", "nothing else"}}}[size_t(i)];
+        return t;
+    });
+    const uint64_t mine = c->active();
+    c->lists().insert(mine, 0, {std::make_shared<core::Track>()});
+    c->edited();
+    w.layout()->setLayout(QJsonObject{{"type", "vertical"}, {"children", QJsonArray{QJsonObject{{"type", "facets"}}, QJsonObject{{"type", "playlist"}}}}});
+    auto* f = w.layout()->findChild<Facets*>();
+    const auto column = [&](size_t i) {
+        CHECK(until([&] { return !f->busy(); }));
+        QStringList out;
+        auto* m = f->column(i)->model();
+        for (int r = 0; r < m->rowCount(); ++r) out.append(m->index(r, 0).data().toString());
+        return out.join("|");
+    };
+    const auto choose = [&](size_t i, QList<int> rows) {
+        auto* s = f->column(i)->selectionModel();
+        QItemSelection all;
+        for (const int r : rows) all.select(s->model()->index(r, 0), s->model()->index(r, 0));
+        s->select(all, QItemSelectionModel::ClearAndSelect);
+    };
+    const auto numbers = [&] {
+        std::string out;
+        for (auto& t : f->selectedTracks()) out += t->path.str().substr(t->path.str().rfind('/') + 1, 1);
+        return out;
+    };
+    CHECK(column(0) == "All (4)|? (1)|Jazz (2)|Pop (2)|Rock (2)"); // two genres count for both, and case does not matter
+    CHECK(column(1) == "All (3)|? (1)|Abe (3)|Zed (2)" && column(2) == "All (3)|? (1)|One (2)|Two (3)");
+    CHECK(until([] { return false; }, 200) || (c->active() == mine && c->lists().all().size() == 1)); // nothing was chosen yet
+    choose(0, {3}); // Pop
+    CHECK(column(0) == "All (4)|? (1)|Jazz (2)|Pop (2)|Rock (2)" && column(1) == "All (2)|Abe (1)|Zed (1)" && column(2) == "All (2)|One (1)|Two (1)");
+    choose(1, {1});
+    CHECK(column(2) == "All (1)|Two (1)" && numbers() == "4");
+    CHECK(until([&] { return c->active() != mine && count(*c) == 1; }) && c->lists().find(c->active())->name == "Library selection" && c->lists().find(mine)->items.size() == 1);
+    choose(0, {2, 3}); // Abe stays chosen
+    CHECK(column(1) == "All (2)|Abe (3)|Zed (1)" && f->column(1)->selectionModel()->selectedRows().value(0).row() == 1 && column(2) == "All (1)|Two (3)");
+    CHECK(numbers() == "243"); // in the order of dates, those without one last, then of track numbers
+    const uint64_t own = c->active();
+    CHECK(until([&] { return count(*c) == 3; }) && c->active() == own && c->lists().all().size() == 2);
+    choose(0, {4}); // Rock has none by Abe: all again
+    CHECK(column(1) == "All (1)|Zed (2)" && f->column(1)->selectionModel()->selectedRows().value(0).row() == 0 && numbers() == "10");
+    choose(0, {0});
+    CHECK(numbers().size() == 6);
+
+    // The filter
+    auto* filter = f->findChild<QLineEdit*>("facets_filter");
+    filter->setText("artist HAS guest");
+    CHECK(column(0) == "All (1)|Jazz (1)" && column(1) == "All (1)|Abe (1)" && until([&] { return count(*c) == 1; }));
+    filter->setText("artist HAS");
+    CHECK(column(0) == "All (0)" && numbers().empty());
+    filter->clear();
+    CHECK(column(0).startsWith("All (4)") && until([&] { return count(*c) == 6; }));
+
+    // A track that goes on playing, and lists of the user that have the name
+    c->lists().setQuery(own, "ALL", false);
+    c->edited();
+    choose(1, {3});
+    CHECK(until([&] { return c->active() != own && count(*c) == 2; }) && c->lists().all().size() == 3);
+
+    // Columns
+    const auto entry = [&](QMenu& m, const QString& sub, const QString& name) {
+        for (auto* a : m.actions()) {
+            if (sub.isEmpty() && a->text() == name) return a;
+            if (a->menu() && a->text() == sub) for (auto* b : a->menu()->actions()) if (b->text() == name) return b;
+        }
+        return static_cast<QAction*>(nullptr);
+    };
+    const auto press = [&](size_t at, const QString& sub, const QString& name) { QMenu m; f->fillColumnMenu(&m, at); auto* a = entry(m, sub, name); CHECK(a); if (a) a->trigger(); };
+    press(0, "Show", "Year");
+    CHECK(column(0) == "All (3)|1999 (1)|2001 (2)|? (3)");
+    press(0, "Add column", "Artist");
+    CHECK(f->fields().size() == 4 && column(1) == "All (4)|? (1)|Abe (2)|Guest (1)|Zed (2)");
+    press(2, "", "Remove column");
+    CHECK(f->fields().size() == 3 && f->fields()[2].title == "Album");
+    {
+        Facets again(c.get());
+        CHECK(again.fields() == f->fields());
+    }
+    f->setFields({{"First letter", "$upper($left(%artist%,1))"}});
+    CHECK(column(0) == "All (4)|? (1)|A (2)|G (1)|Z (2)");
+    { QMenu m; f->fillColumnMenu(&m, 0); CHECK(!entry(m, "", "Remove column")->isEnabled()); }
+    press(0, "", "Reset columns");
+    CHECK(f->fields().size() == 3 && column(0).startsWith("All (4)|? (1)|Jazz"));
+
+    // Without the playlist, a double-click adds
+    c->setActive(mine);
+    { QMenu m; f->fillColumnMenu(&m, 0); for (auto* a : m.actions()) if (a->isCheckable()) { CHECK(a->isChecked()); a->trigger(); } }
+    choose(0, {2});
+    until([] { return false; }, 200);
+    CHECK(c->active() == mine && count(*c) == 1);
+    emit f->column(0)->doubleClicked(f->column(0)->model()->index(2, 0));
+    CHECK(count(*c) == 3);
+    c->settings().setValue("facets/playlist", true);
+
+    // Another layout keeps it as it is
+    w.layout()->setLayout(QJsonObject{{"type", "horizontal"}, {"children", QJsonArray{QJsonObject{{"type", "playlist"}}, QJsonObject{{"type", "facets"}}}}});
+    QApplication::processEvents();
+    CHECK(w.layout()->findChildren<Facets*>().size() == 1 && w.layout()->findChild<Facets*>() == f);
+    CHECK(f->isVisible());
+    CHECK(numbers() == "23");
+    // Without sizes, both get as much
+    for (const char* type : {"facets", "album_list"}) {
+        w.layout()->setLayout(QJsonObject{{"type", "horizontal"}, {"children", QJsonArray{QJsonObject{{"type", "playlist"}}, QJsonObject{{"type", type}}}}});
+        const auto even = [&] { const auto s = w.layout()->layout()["sizes"].toArray(); return s.size() == 2 && std::abs(s[0].toInt() - s[1].toInt()) < 30; };
+        CHECK(until(even, 1000));
+        if (!even()) qWarning() << type << w.layout()->layout()["sizes"].toArray();
+    }
+    w.layout()->setLayout(QJsonObject{{"type", "facets"}});
+
+    // Many tracks
+    const int many = qEnvironmentVariableIntValue("LV_MANY") ? qEnvironmentVariableIntValue("LV_MANY") : 5000;
+    fill("fake://many", many, [](int i) {
+        core::Track t;
+        t.tags = {{"artist", "Artist " + std::to_string(i / 120)}, {"album", "Album " + std::to_string(i / 12)}, {"genre", i % 7 ? "Metal" : "Folk"}, {"title", "Song " + std::to_string(i)}, {"tracknumber", std::to_string(i % 12 + 1)}, {"date", std::to_string(1960 + i / 12 % 60)}};
+        return t;
+    });
+    QElapsedTimer time;
+    time.start();
+    emit c->libraryChanged();
+    CHECK(until([&] { return !f->busy(); }, 60000));
+    const auto read = time.restart();
+    CHECK(f->column(0)->selectionModel()->selectedRows().value(0).data().toString() == "Jazz (2)"); // still chosen
+    choose(0, {0});
+    const auto all = time.restart();
+    CHECK(until([&] { return count(*c) == size_t(many) + 6; }, 60000));
+    const auto sent = time.restart();
+    choose(1, {5});
+    const auto one = time.elapsed();
+    CHECK(until([&] { return count(*c) == 120; }));
+    emit f->column(1)->doubleClicked(f->column(1)->model()->index(5, 0));
+    CHECK(count(*c) == 120);
+    if (qEnvironmentVariableIsSet("LV_MANY")) qWarning("%d tracks: read %lld ms, choose all %lld ms, in the playlist after %lld ms, choose one %lld ms", many, read, all, sent, one);
+    if (const QString shot = qEnvironmentVariable("LV_SHOT"); !shot.isEmpty()) { until([] { return false; }, 300); w.grab().save(shot); }
+}
+
 // Open replaces the playlist and plays at once; Add files only adds
 static void opening() {
     auto c = open();
@@ -1354,7 +1515,7 @@ static void media() {
     folder()->setExpanded(true);
     CHECK(folder()->childCount() == 2);
     folder()->setSelected(true);
-    albums(w)->sendToCurrent();
+    sendToCurrent(c.get(), albums(w)->selectedTracks(), "");
     CHECK(count(*c) == 2);
 
     // A new file is noticed, and the tree stays open
@@ -3599,7 +3760,7 @@ static void panels() {
     CHECK(until([&] { return art->image().isNull(); }));
     c->stop();
 
-    w.layout()->setLayout(presets().back().layout); // with the playlist manager
+    w.layout()->setLayout(presets()[presets().size() - 2].layout); // with the playlist manager
     auto* lists = w.layout()->findChild<PlaylistManager*>();
     const uint64_t other = c->lists().create("Other");
     c->edited();
@@ -3701,6 +3862,7 @@ int main(int argc, char** argv) {
     else if (t == "toolbar") toolbar();
     else if (t == "counts") counts();
     else if (t == "same_album_list") sameAlbumList();
+    else if (t == "facets") facets();
     else if (t == "library") media();
     else if (t == "layout") layout();
     else if (t == "panels") panels();
@@ -4014,7 +4176,7 @@ int main(int argc, char** argv) {
         settle();
         now("album list filled");
         albums(w)->tree()->selectAll();
-        albums(w)->sendToCurrent();
+        sendToCurrent(c.get(), albums(w)->selectedTracks(), "");
         until([] { return false; }, 500);
         now("all in a playlist");
         c->lists().refresh(std::make_shared<const std::vector<core::Track>>(*c->library().tracks()), 0);
@@ -4158,7 +4320,7 @@ int main(int argc, char** argv) {
         CHECK(until([&] { return albums(w)->tree()->topLevelItem(0)->text(0) == QString("All Music (%1)").arg(n); }, 60000));
         lap("until it shows");
         albums(w)->tree()->selectAll();
-        albums(w)->sendToCurrent();
+        sendToCurrent(c.get(), albums(w)->selectedTracks(), "");
         lap("send everything to the playlist");
         QApplication::processEvents();
         lap("draw");

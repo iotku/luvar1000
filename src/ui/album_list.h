@@ -23,11 +23,6 @@ public:
     void rebuild(); // in the background if there is much
     bool busy() const { return shown_ != version_ || wait_.isActive(); } // what is shown is not what was asked for last
 
-public slots:
-    void sendToCurrent(); // replaces the active playlist
-    void addToCurrent();
-    void sendToNew();
-
 private:
     struct Node {
         uint32_t name = 0;                // where it starts in names
@@ -35,6 +30,7 @@ private:
         uint32_t track = 0, tracks = 0;   // which of the sorted tracks are inside, those of children too
     };
     class Tree;
+    QString title() const; // of what is selected
     QTreeWidgetItem* item(uint32_t node) const;
     void fill(QTreeWidgetItem* parent, uint32_t node);
     struct Built {
