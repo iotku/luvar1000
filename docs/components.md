@@ -33,7 +33,7 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 
 - Desktop: `.mid` files play with LibADLMIDI, its built-in synthesizer.
 - Automated testing: a generated file has the right length, and its information is read. All five settings pages are drawn.
-- Needs a version of the player newer than 0.0.7. Before, every file failed with "Service not found".
+- Needs version 0.0.8 of the player or later. Before, every file failed with "Service not found".
 - Not tried: SoundFonts with BASS MIDI or FluidSynth, MT-32 ROMs, VSTi and CLAP plug-ins, and formats other than `.mid`.
 - Its menu commands for single tracks are not available.
 
@@ -43,7 +43,7 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 - Automated testing, with DSD64 stereo as DSF and DFF:
   - As DoP, every bit matches the source, also after seeking.
   - As PCM at 44.1 kHz, test tones have the right level, with noise at least 62 dB below them.
-  - 48, 88.2, 96 and 192 kHz play, too. 48, 96 and 192 kHz need a version of the player newer than 0.0.7.
+  - 48, 88.2, 96 and 192 kHz play, too. 48, 96 and 192 kHz need version 0.0.8 of the player or later.
   - ID3v2 tags of DSF files are read.
 - Not tried: a DAC that plays DSD, SACD images, DST compression, WavPack DSD, more than two channels, rates above DSD64.
 

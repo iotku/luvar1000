@@ -1,29 +1,30 @@
 An early version. It works, but expect rough edges, and keep backups of files you move or convert with it.
 
-## DSPs without Wine
+## Sound through PipeWire
 
-These are built in, and marked *(Native)* in *Preferences > Playback > DSP Manager*:
+- **Tracks play from their very beginning.** About the first 23 ms were often lost, at the start and after seeking, when the file's rate was not the one PipeWire ran at.
+- **A device chosen by name works** with PipeWire 1.6, where playback could fail with "defined target not found".
 
-- **An 18-band equalizer**, also in *View > DSP*. *Drag across bands* lets you draw a curve with the mouse.
-- **A parametric equalizer** that loads the `ParametricEQ.txt` of [AutoEq](https://autoeq.app), for headphone corrections.
-- **A resampler** with libsoxr. If your device lacks the rate you choose, audio is still converted only once.
-- **Crossfader, skip silence, two limiters**, and conversions between mono, stereo and surround.
+## More components work
 
-Your Windows components work as before, and can be mixed with these. Active DSPs are easier to drag: a row changes places once it covers half of its neighbour.
+- **MIDI files play** with [foo_midi](https://github.com/stuerp/foo_midi).
+- **foo_input_dsd converts DSD to 48, 96 and 192 kHz**, too. It used to stop there.
+- **Changed settings of a decoder are heard at once**, in the track that plays. Internet radio is left alone until you start it again.
+- There is now a [list of components that were tried](https://github.com/iotku/luvar1000/blob/main/docs/components.md), and how far.
 
-## Internet radio
+## Fading, and bit-perfect output
 
-*View > Internet radio* searches the stations of [radio-browser.info](https://www.radio-browser.info) by name, country, language and tag, and remembers those you add. What you search for, and which stations you play, goes to that service.
+Both are under *Preferences > Playback > Output*:
 
-## Closer to what you know
+- **Fading** when pausing, stopping, seeking and changing tracks, with times you can set. Short fades are on at first, so that these no longer cut off.
+- **Try to force bit-perfect output** turns off DSPs, ReplayGain, fading and the volume slider, and asks PipeWire for the device alone. **Turn your amplifier down first**: the slider then has no effect.
 
-- **Playback follows cursor** in the *Playback* menu, and **Always on top** in *View*. Under Wayland the latter needs KDE Plasma.
-- **More playback options**: go on where you left off after a restart, stop after the current track, and keep the screen on while playing.
-- **The list of components** shows names, versions and modules. Right-click for *About* and *Remove*.
-- **The toolbar can be locked** and reset, by right-click.
-- **The console** says much more about what goes on, which helps when something does not work.
+## Smaller things
 
-ALSA's own resampler is no longer used for any device; the player converts instead, at better quality.
+- **Files that cannot be read stay in the playlist**, and are read again when you play them.
+- **Your place in a track is kept** when you close the window, if you have it go on after a restart.
+- **The icon's menu has *Now Playing***.
+- Messages at the bottom no longer overlap other text.
 
 If you build from source, build the workers again with `tools/build-worker.sh`.
 
