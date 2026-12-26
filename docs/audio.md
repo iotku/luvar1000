@@ -48,6 +48,9 @@ Source (FFmpeg or component) -> decoded sound -> ReplayGain, DSP chain -> proces
 - Many DACs use 24 bits of a 32-bit container. The player asks ALSA how many, and for USB devices
   reads `/proc/asound/cardN/streamN`, as ALSA does not tell there. It calls output
   bit-perfect only if the file fits. A 32-bit file is dithered to what the DAC uses.
+- *Preferences > Playback > Output* lists what bit-perfect output needs, each met or not, and `Output::conditions()` is what an
+  output says about itself. The first one that is not met is the reason in the status bar. With MP3 and other lossy formats
+  that is always the format, as they hold no exact samples.
 - PipeWire is asked to run at the file's rate (`node.force-rate`), as it otherwise stays at 48 kHz
   and converts with a lesser resampler. If something keeps it at another rate, soxr converts here.
   Samples up to 24 bits arrive unchanged as long as its mixer is at 100% and nothing else plays, but

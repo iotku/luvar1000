@@ -85,7 +85,7 @@ public:
     void drop() override { std::lock_guard l(r_->mutex); ++r_->drops; }
     bool pause(bool) override { std::lock_guard l(r_->mutex); if (canPause_) ++r_->pauses; return canPause_; }
     double delay() override { return 0; }
-    bool exact(const Format& f) const override { return f.bits != 0; }
+    std::vector<Condition> conditions(const Format&) const override { return {}; }
     std::string description() const override { return "recorder"; }
 };
 
@@ -477,9 +477,33 @@ static void gain() {
     auto r = std::make_shared<Record>();
     Player p(openNative, std::make_unique<Recorder>(r));
     p.setGain(-6);
-    p.play({{wav("g.wav", a, 44100, 2, 16), 0}});
+    const Track file{wav("g.wav", a, 44100, 2, 16), 0};
+    p.play({file});
     p.wait();
-    CHECK(!p.status().bitPerfect && !p.status().why.empty());
+    CHECK(!p.status().bitPerfect && p.status().why == "volume is applied");
+    { // With a file that holds no exact samples, that is the reason, whatever else there is
+        struct Other : Source {
+            std::unique_ptr<Source> source; TrackInfo i;
+            Other(const Track& t, const std::string& codec) : source(openNative(t)), i(source->info()) { i.codec = codec; i.format.bits = 0; }
+            const TrackInfo& info() const override { return i; }
+            bool read(Block& b) override { const bool more = source->read(b); b.format.bits = 0; return more; }
+            void seek(double s) override { source->seek(s); }
+        };
+        for (const auto& [codec, volume, why] : std::vector<std::tuple<std::string, double, std::string>>{{"mp3", 0, "the MP3 format is lossy"}, {"mp3float", -6, "the MP3 format is lossy"}, {"Vorbis", 0, "the Vorbis format is lossy"},
+                                                 {"pcm_f32le", 0, "the file holds floating-point samples"}, {"dsd_lsbf", 0, "DSD is converted"}, {"MIDI", 0, "the decoder gives floating-point"}, {"MIDI", -6, "volume is applied"}}) {
+            Player q([&, name = codec](const Track& t) { return std::make_unique<Other>(t, name); }, std::make_unique<Recorder>(std::make_shared<Record>()));
+            q.setGain(volume);
+            q.play({file});
+            q.wait();
+            const auto s = q.status();
+            CHECK(!s.bitPerfect && s.why.rfind(why, 0) == 0 && !s.conditions.empty() && !s.conditions[0].met && s.conditions[0].what == "The file holds exact samples");
+        }
+        // What is only processed is still a lossless file
+        Player q(openNative, std::make_unique<Recorder>(std::make_shared<Record>()), std::make_shared<Amplifier>());
+        q.play({file});
+        q.wait();
+        CHECK(!q.status().bitPerfect && q.status().why == "DSPs are active" && q.status().conditions[0].met);
+    }
     std::lock_guard l(r->mutex);
     CHECK(r->samples.size() == a.size());
     for (size_t i = 0; i < a.size(); ++i) CHECK(std::abs(r->samples[i] - a[i] * std::pow(10, -0.3)) < 1e-12);
@@ -991,7 +1015,7 @@ static void volume() { // reaches what is already queued for a sound server
     struct Server : RingOutput {
         Server() { allocate({1000, 2, 3, 0, false}); }
         Format open(const Format& f) override { return f; }
-        bool exact(const Format&) const override { return false; }
+        std::vector<Condition> conditions(const Format&) const override { return {{"Nothing in between", false, "in between"}}; }
         std::string description() const override { return ""; }
         double deviceDelay() override { return 0; }
         std::string failure() override { return ""; }
@@ -1039,7 +1063,7 @@ public:
         return f;
     }
     std::vector<float> heard() { std::lock_guard l(mutex_); return heard_; }
-    bool exact(const Format& f) const override { return f.bits != 0; }
+    std::vector<Condition> conditions(const Format&) const override { return {}; }
     std::string description() const override { return "ear"; }
     double deviceDelay() override { return 0; }
     std::string failure() override { return ""; }

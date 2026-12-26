@@ -40,7 +40,7 @@ public:
     void drop() override { end_ = {}; }
     bool pause(bool) override { return false; }
     double delay() override { return std::max(0.0, std::chrono::duration<double>(end_ - Clock::now()).count()); }
-    bool exact(const Format& f) const override { return f.bits != 0; }
+    std::vector<Condition> conditions(const Format&) const override { return {}; }
     std::string description() const override { return "silence, " + rateName(format_.rate); }
 };
 // One that could not even be made.
@@ -55,7 +55,7 @@ public:
     void drop() override {}
     bool pause(bool) override { return true; }
     double delay() override { return 0; }
-    bool exact(const Format&) const override { return false; }
+    std::vector<Condition> conditions(const Format&) const override { return {}; }
     std::string description() const override { return "nothing"; }
 };
 } // namespace

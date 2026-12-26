@@ -281,7 +281,7 @@ def not_there(port):
 
 def parts(good, own):
     text, _, _ = play(web(good, f"/hls/{good}"), 3, whole=True)
-    report("https: HLS", "aac, 44.1 kHz" in text and "cannot" not in text, text)
+    report("https: HLS", "aac, 44.1 kHz" in text and "error" not in text, text)
     text, _, _ = play(web(good, f"/hls/{own}"), 10, whole=True)
     report("https: parts of HLS from a server that is not trusted are refused", "aac, 44.1 kHz" not in text and "error" in text, text)
     text, _, _ = play(web(good, f"/hls/{own}"), 3, "--any-certificate", whole=True)

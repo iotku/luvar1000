@@ -192,24 +192,6 @@ class PipewireOutput : public RingOutput {
     }
 
     static std::string percent(float volume) { return std::to_string(std::lround(std::cbrt(volume) * 100)) + "%"; } // as mixers show it
-    std::string inexact(const Format& f) const { // why; empty if the device gets the samples as they are
-        const float v = volume_;
-        if (v == 0) return "muted in the system mixer";
-        if (v != 1) return "turned to " + percent(v) + " in the system mixer";
-        if (!wanted_) return "PipeWire may mix in other sound or change the volume";
-        if (!exclusive_) return "PipeWire did not give exclusive access to the device, perhaps as another program uses it";
-        Lock lock(loop_);
-        if (!watch_.node || watch_.volume < 0 || !watch_.bits) return "PipeWire does not tell what it does with the sound";
-        if (shared()) return "another program plays on the same device";
-        if (!watch_.hardware) return watch_.name + " is not a sound card, but may pass the sound on to one";
-        if (watch_.volume == 0) return "the device is muted in the system mixer";
-        if (watch_.volume != 1) return "the device is turned to " + percent(watch_.volume) + " in the system mixer";
-        if (watch_.rate != f.rate) return "PipeWire resamples to " + rateName(watch_.rate);
-        if (watch_.channels != f.channels) return "PipeWire mixes " + std::to_string(f.channels) + " channels to " + std::to_string(watch_.channels);
-        if (!f.bits || f.bits > watch_.bits) return "PipeWire passes on " + std::to_string(watch_.bits) + " bits";
-        return "";
-    }
-
     // A server that changes its rate for us loses the second cycle after that. Silence goes first, so that it is no music.
     bool settled(size_t frames) {
         if (settled_) return true;
@@ -381,8 +363,24 @@ public:
         return other;
     }
     std::string rateReason() const override { return "PipeWire runs at " + rateName(graphRate_); }
-    bool exact(const Format& f) const override { return inexact(f).empty(); }
-    std::string whyInexact() const override { return inexact(format_); }
+    std::vector<Condition> conditions(const Format& f) const override {
+        const float v = volume_;
+        const auto turned = [](float to) { return to == 0 ? std::string("muted") : "turned to " + percent(to); };
+        std::vector<Condition> out{{"The player at 100% in the system mixer", v == 1, turned(v) + " in the system mixer"},
+                                   {"Exclusive access through PipeWire", exclusive_, wanted_ ? "PipeWire did not give exclusive access to the device, perhaps as another program uses it"
+                                                                                             : "PipeWire may mix in other sound or change the volume"}};
+        if (!exclusive_) return out; // the rest is not watched
+        Lock lock(loop_);
+        const auto& w = watch_;
+        if (!w.node || w.volume < 0 || !w.bits) { out.push_back({"PipeWire tells what it does with the sound", false, "PipeWire does not tell what it does with the sound"}); return out; }
+        out.push_back({"No other program on the device", !shared(), "another program plays on the same device"});
+        out.push_back({"The output is a sound card", w.hardware, w.name + " is not a sound card, but may pass the sound on to one"});
+        out.push_back({"The device at 100% in the system mixer", w.volume == 1, "the device is " + turned(w.volume) + " in the system mixer"});
+        out.push_back({"PipeWire runs at the file's rate", w.rate == f.rate, "PipeWire resamples to " + rateName(w.rate)});
+        out.push_back({"As many channels as the file", w.channels == f.channels, "PipeWire mixes " + std::to_string(f.channels) + " channels to " + std::to_string(w.channels)});
+        if (f.bits) out.push_back({"PipeWire passes on all " + std::to_string(f.bits) + " bits", f.bits <= w.bits, "PipeWire passes on " + std::to_string(w.bits) + " bits"});
+        return out;
+    }
     std::string description() const override {
         const uint32_t cycle = cycle_;
         return "PipeWire" + (target_.empty() ? "" : " " + target_) + (exclusive_ ? ", exclusive" : "") + ", " + rateName(format_.rate) + (cycle ? ", buffer " + std::to_string(cycle) : "");

@@ -115,6 +115,10 @@ public:
     audio::Player::Sound sound(size_t frames) const { return player_ ? player_->sound(frames) : audio::Player::Sound{}; } // each channel
     std::vector<float> heard(size_t frames, uint32_t& rate) const { rate = 0; return player_ ? player_->heard(frames, rate) : std::vector<float>(frames); }
     core::TrackRef viewed() const; // what artwork and properties show: the selection or the playing track, as set
+    // Whether output through that device, forced to be bit-perfect or not, meets what that needs. met: not set if it only shows while something plays
+    struct Need { QString what; std::optional<bool> met; QString why; };
+    std::vector<Need> bitPerfectNeeds(const QString& device, bool forced) const;
+    bool hears(const QString& device, bool forced) const; // something plays like that now
     double volume() const { return bitPerfect() ? 0 : volume_; }       // decibels; 0 is unchanged, -100 is silence
     bool stopAfter() const { return stopAfter_; }
     // The tracks selected last, in whichever panel

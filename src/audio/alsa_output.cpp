@@ -362,11 +362,12 @@ public:
         if (!pcm_ || snd_pcm_delay(pcm_, &frames) < 0 || frames < 0) return 0;
         return double(frames) / format_.rate;
     }
-    bool exact(const Format& f) const override { return direct() && encoding_ && f.bits && f.bits <= bits_; }
-    std::string whyInexact() const override {
-        return direct() ? "the device uses " + std::to_string(bits_) + " bits" : Output::whyInexact();
-    }
     std::string rateReason() const override { return rateReason_; }
+    std::vector<Condition> conditions(const Format& f) const override {
+        std::vector<Condition> out{{"Direct access to the device", direct(), "\"" + device_ + "\" may convert the sound"}};
+        if (direct() && f.bits) out.push_back({"The device takes all " + std::to_string(f.bits) + " bits", encoding_ && f.bits <= bits_, "it uses " + std::to_string(bits_)});
+        return out;
+    }
     std::string description() const override {
         if (!encoding_) return device_;
         const std::string container = std::to_string(encoding_->bits) + "-bit container";

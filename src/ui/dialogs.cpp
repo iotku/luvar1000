@@ -918,8 +918,27 @@ QWidget* PreferencesDialog::outputPage() {
                       "  If one uses it already, it stays shared\n"
                       "- What the device cannot play as it is, such as an unsupported sample rate, is still converted\n"
                       "- JACK and other sound servers may still change the sound\n"
-                      "The status bar tells whether the output is bit-perfect, and if not, why.");
+                      "Below is what is met and what is not.");
     layout->addWidget(exact);
+    auto* state = new QLabel;
+    state->setObjectName("bit_perfect_state");
+    state->setTextFormat(Qt::PlainText);
+    state->setWordWrap(true);
+    state->setIndent(20);
+    layout->addWidget(state);
+    const auto showState = [this, device, exact, state] {
+        const QString name = device->currentItem() ? device->currentItem()->data(0, Qt::UserRole).toString() : "";
+        const bool forced = exact->isChecked(), now = c_->hears(name, forced), changed = name != c_->settings().value("device").toString() || forced != c_->bitPerfect();
+        QStringList lines{now ? c_->status().bitPerfect ? "What plays now is bit-perfect." : "What plays now is not bit-perfect: " + qt(c_->status().why) + "."
+                              : changed ? "After Apply:" : "Nothing plays now. What is known so far:"};
+        for (auto& n : c_->bitPerfectNeeds(name, forced))
+            lines.append(!n.met ? "?  " + n.what + " (known while something plays)" : *n.met ? QString::fromUtf8("✓  ") + n.what : QString::fromUtf8("✗  ") + n.what + ": " + n.why);
+        if (const QString text = lines.join('\n'); text != state->text()) state->setText(text);
+    };
+    for (auto signal : {&Controller::positionChanged, &Controller::stateChanged, &Controller::trackChanged, &Controller::optionsChanged, &Controller::dspsChanged}) connect(c_, signal, state, showState);
+    connect(exact, &QCheckBox::toggled, state, showState);
+    connect(device, &QTreeWidget::currentItemChanged, state, showState);
+    showState();
     auto* buffer = new QComboBox;
     buffer->setObjectName("pipewire_buffer");
     buffer->addItem("Automatic", 0);
@@ -981,7 +1000,7 @@ QWidget* PreferencesDialog::outputPage() {
         }
         c_->applyFades();
     });
-    apply_.push_back([this, device, dop, buffer, exact] {
+    apply_.push_back([this, device, dop, buffer, exact, showState] {
         c_->settings().setValue("dop", dop->isChecked());
         c_->applyDop();
         const QString now = device->currentItem()->data(0, Qt::UserRole).toString();
@@ -990,6 +1009,7 @@ QWidget* PreferencesDialog::outputPage() {
         c_->settings().setValue("device", now);
         c_->settings().setValue("pipewire_buffer", size);
         if (!c_->setBitPerfect(exact->isChecked()) && !same) c_->restartOutput();
+        showState();
     });
     return page;
 }

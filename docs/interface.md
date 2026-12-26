@@ -213,6 +213,9 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
 - *Try to force bit-perfect output* leaves out DSPs, the equalizer, ReplayGain, fading and the volume control, which is
   grey meanwhile, and asks PipeWire for the device alone. **Everything plays at full volume then**, and other programs
   are silent on that device. If one uses it already, it stays shared. The status bar tells whether it worked, and if not, why.
+  Below it, with the option on or off: whether what plays now is bit-perfect, the reason if not, and what that needs, each met (✓) or not (✗).
+  Some of it is known only while something plays (?), such as whether PipeWire gives exclusive access. MP3 and other
+  lossy formats never are, since they hold no exact samples.
 
 ## Converting and moving files
 

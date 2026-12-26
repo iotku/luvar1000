@@ -1453,6 +1453,30 @@ static void playback() {
             CHECK(notes.size() == 2);
             for (auto* n : notes) CHECK(n->isHidden() != c->bitPerfect());
         };
+        {
+            PreferencesDialog p(c.get(), &w);
+            auto* box = p.findChild<QCheckBox*>("bit_perfect");
+            auto* state = p.findChild<QLabel*>("bit_perfect_state");
+            auto* device = p.findChild<QTreeWidget*>("device");
+            const auto says = [&](const char* text) { return state->text().contains(text); };
+            c->playItem(c->active(), 0);
+            CHECK(until([&] { return says("What plays now is not bit-perfect: "); }) && says("✗  Volume at 100%: it is at -15.1 dB") && says("✗  ReplayGain off") && says("✗  No active DSPs: there is one: ") && says("✓  The file holds exact samples") && says("✓  No resampling"));
+            box->setChecked(true);
+            CHECK(says("After Apply:") && says("✓  Volume at 100%") && says("✓  No active DSPs") && !says("✗  ReplayGain"));
+            const auto choose = [&](const QString& name) { for (int i = 0; i < device->topLevelItemCount(); ++i) if (device->topLevelItem(i)->data(0, Qt::UserRole).toString() == name) device->setCurrentItem(device->topLevelItem(i)); };
+            const auto* before = device->currentItem();
+            choose("jack");
+            CHECK(says("✗  Nothing between the player and the device: JACK"));
+            choose("");
+            CHECK(says("?  Exclusive access through PipeWire (known while something plays)"));
+            box->setChecked(false);
+            CHECK(says("✗  Exclusive access through PipeWire: only asked for"));
+            device->setCurrentItem(const_cast<QTreeWidgetItem*>(before));
+            CHECK(says("What plays now is not"));
+            c->stop();
+            CHECK(says("Nothing plays now") && says("?  A lossless file"));
+            if (const QString shot = qEnvironmentVariable("LV_SHOT"); !shot.isEmpty()) { p.show(); p.showPage("Output"); c->playItem(c->active(), 0); until([] { return false; }, 500); p.grab().save(shot); }
+        }
         c->playItem(c->active(), 0);
         c->playOrPause();
         CHECK(c->state() == State::Paused);

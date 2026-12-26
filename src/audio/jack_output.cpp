@@ -77,8 +77,7 @@ public:
         return ours;
     }
     std::string rateReason() const override { return "JACK runs at " + rateName(format_.rate); }
-    bool exact(const Format&) const override { return false; }
-    std::string whyInexact() const override { return "JACK may mix in other sound"; }
+    std::vector<Condition> conditions(const Format&) const override { return {{"Nothing between the player and the device", false, "JACK may mix in other sound"}}; }
     std::string description() const override { return "JACK, " + rateName(format_.rate); }
 };
 

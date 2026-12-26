@@ -1024,6 +1024,31 @@ void Controller::reloadTrack() {
     if (!stopAfter_ && next.track && player_->setNext(forPlayer(*next.track))) choice_ = next;
 }
 
+bool Controller::hears(const QString& device, bool forced) const {
+    return playing_ && player_ && !status_.output.empty() && status_.outputError.empty() && device == settings_->value("device").toString() && forced == bitPerfect();
+}
+std::vector<Controller::Need> Controller::bitPerfectNeeds(const QString& device, bool forced) const {
+    const bool now = hears(device, forced);
+    std::vector<Need> out;
+    const auto ours = [&](const QString& what, bool met, const QString& why) {
+        if (met || !(now && status_.bitPerfect)) out.push_back({what, met, met ? "" : why}); // DSD as DoP is left alone by all of these
+    };
+    ours("Volume at 100%", forced || volume_ == 0, QString("it is at %1 dB").arg(volume_, 0, 'f', 1));
+    ours("ReplayGain off", forced || !settings_->value("replaygain/mode", 0).toInt(), "it is on, under Preferences > Playback");
+    ours("No active DSPs", forced || dsps_.empty(), dsps_.size() == 1 ? QString("there is one: %1").arg(qt(dsps_[0].name)) : QString("there are %1").arg(dsps_.size()));
+    if (now) {
+        for (auto& c : status_.conditions) out.push_back({qt(c.what), c.met, qt(c.why)});
+        return out;
+    }
+    if (device == "jack") out.push_back({"Nothing between the player and the device", false, "JACK may mix in other sound"});
+    else if (device.startsWith("hw:")) out.push_back({"Direct access to the device", true, ""});
+    else if (!device.isEmpty() && !device.startsWith("pipewire")) out.push_back({"Direct access to the device", false, '"' + device + "\" may convert the sound"});
+    else if (forced) out.push_back({"Exclusive access through PipeWire", std::nullopt, ""});
+    else out.push_back({"Exclusive access through PipeWire", false, "only asked for with the option above"});
+    out.push_back({"A lossless file with a sample rate that the device supports", std::nullopt, ""});
+    return out;
+}
+
 bool Controller::setBitPerfect(bool on) {
     if (on == bitPerfect()) return false;
     settings_->setValue("bit_perfect", on);

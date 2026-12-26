@@ -26,6 +26,7 @@ public:
         std::string output;  // device and format
         bool bitPerfect = false;
         std::string why;     // why not, if so
+        std::vector<Condition> conditions; // of the file and the output, met or not; not those that the user sets here, such as the volume
         double buffered = 0; // seconds
         unsigned underruns = 0;
         std::vector<std::string> errors; // tracks that failed, in order

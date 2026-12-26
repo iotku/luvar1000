@@ -264,6 +264,7 @@ bypasses the desktop volume.
       with `hw:`; try longer times under Preferences > Output > Fading. An album without gaps still has none
 - [ ] **Turn the amplifier down first.** "Try to force bit-perfect output" there: the volume slider is grey and its tooltip
       says why; through PipeWire the status bar says "exclusive" and "bit-perfect" with the device at 100% in the system mixer
+  - [ ] The list below that option fits what plays: try a FLAC and an MP3, with the option on and off, through PipeWire and `hw:`
   - [ ] Other programs are silent meanwhile, and work again after stopping
   - [ ] With a browser playing first: both are heard, and the status bar's tooltip says why it is not bit-perfect
   - [ ] Turned off again, the volume is what it was

@@ -9,6 +9,9 @@ namespace lv::audio {
 // The output works, but not for this format. Any other Error from an output means that nothing can be played.
 struct CannotPlay : Error { using Error::Error; };
 
+// Something that bit-perfect output needs.
+struct Condition { std::string what; bool met; std::string why; }; // why: it is not met
+
 class Output {
 public:
     virtual ~Output() = default;
@@ -28,8 +31,7 @@ public:
     virtual void drop() = 0;  // stops at once and forgets what was written
     virtual bool pause(bool on) = 0; // false if the device cannot
     virtual double delay() = 0;      // seconds written but not yet heard
-    virtual bool exact(const Format& format) const = 0; // samples reach the device unchanged
-    virtual std::string whyInexact() const { return "the output may convert it"; }
+    virtual std::vector<Condition> conditions(const Format& format) const = 0; // for samples to reach the device unchanged; the first ones matter most
     virtual std::string description() const = 0;
     virtual unsigned underruns() const { return 0; }
 };

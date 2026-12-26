@@ -6,6 +6,26 @@
 
 namespace lv::audio {
 
+namespace {
+std::string lower(std::string s) { for (char& c : s) if (c >= 'A' && c <= 'Z') c += 'a' - 'A'; return s; }
+// The name of a lossy format, by what FFmpeg or a component calls it; else null
+const char* lossy(const std::string& codec) {
+    static constexpr std::pair<const char*, const char*> kNames[] = {{"mp3", "MP3"}, {"mpeg layer 3", "MP3"}, {"mp2", "MP2"}, {"mp1", "MP1"}, {"aac", "AAC"}, {"vorbis", "Vorbis"},
+        {"opus", "Opus"}, {"eac3", "E-AC-3"}, {"ac3", "AC-3"}, {"dts", "DTS"}, {"dca", "DTS"}, {"wma", "WMA"}, {"musepack", "Musepack"}, {"atrac", "ATRAC"}, {"speex", "Speex"}};
+    const std::string c = lower(codec);
+    if (c.find("lossless") != std::string::npos) return nullptr;
+    for (auto& [part, name] : kNames) if (c.find(part) != std::string::npos) return name;
+    return nullptr;
+}
+std::string whyNoSamples(const std::string& codec) {
+    if (const char* name = lossy(codec)) return "the " + std::string(name) + " format is lossy: it does not store exact samples, so it cannot be bit-perfect";
+    const std::string c = lower(codec);
+    if (c.rfind("dsd", 0) == 0 || c == "dst") return "DSD is converted to PCM";
+    if (c.rfind("pcm", 0) == 0) return "the file holds floating-point samples, which devices do not take as they are";
+    return "the decoder gives floating-point samples instead of the exact ones of a lossless file";
+}
+} // namespace
+
 Player::Player(Open open, std::unique_ptr<Output> output, std::shared_ptr<bridge::Processor> chain)
     : open_(std::move(open)), output_(std::move(output)), chain_(std::move(chain)) {
     decoder_ = std::thread([this] { decodeLoop(); });
@@ -481,6 +501,8 @@ void Player::outputLoop() {
         const auto info = infos_.find(item.track);
         const double whole = info == infos_.end() ? 0 : info->second.length;
         const bool followed = item.track != began_; // the one before, by itself
+        const std::string codec = info == infos_.end() ? "" : info->second.codec;
+        const uint32_t before = info == infos_.end() ? 0 : info->second.format.bits;
         lock.unlock();
         changed_.notify_all();
 
@@ -530,8 +552,17 @@ void Player::outputLoop() {
         }
 
         const bool open = format.rate != 0;
-        const bool exact = open && !resampler_ && !scaled && output_->exact(original);
-        const std::string resampled = resampler_ ? "resampled, as " + output_->rateReason() : "";
+        std::vector<Condition> conditions;
+        if (open) {
+            Format file = original;
+            if (!file.bits) file.bits = before; // ReplayGain and DSPs left none
+            conditions = output_->conditions(file);
+            conditions.insert(conditions.begin(), {{"The file holds exact samples", file.bits != 0, file.bits ? "" : whyNoSamples(codec)},
+                                                   {"No resampling", !resampler_, resampler_ ? "resampled, as " + output_->rateReason() : ""}});
+        }
+        const auto unmet = std::find_if(conditions.begin(), conditions.end(), [](auto& c) { return !c.met; });
+        const bool exact = open && !scaled && original.bits && unmet == conditions.end();
+        const std::string why = unmet == conditions.end() ? "" : unmet->why;
         const std::string description = open ? output_->description() : "";
         lock.lock();
         if (!problem.empty() && !dead) status_.errors.push_back(problem);
@@ -571,9 +602,10 @@ void Player::outputLoop() {
         }
         status_.output = description;
         status_.bitPerfect = exact;
-        status_.why = exact ? "" : scaled ? "volume is applied" : item.replayGain ? "ReplayGain is applied"
-                    : chain_ && !original.dop ? "DSPs are active" : resampler_ ? resampled
-                    : !original.bits ? "the decoder outputs floating point" : output_->whyInexact();
+        // A lossy file comes first: nothing else would help
+        const std::string changes = scaled ? "volume is applied" : item.replayGain ? "ReplayGain is applied" : chain_ && !original.dop ? "DSPs are active" : "";
+        status_.why = status_.bitPerfect ? "" : !changes.empty() && !(open && !original.bits && lossy(codec)) ? changes : why;
+        status_.conditions = std::move(conditions);
         lock.unlock();
         updatePosition();
         lock.lock();
