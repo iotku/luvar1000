@@ -77,6 +77,7 @@ void Secrets::prompt(const QDBusMessage& reply, qsizetype argument, std::functio
     asker_ = reply.service();
     QDBusConnection::sessionBus().connect(asker_, path, "org.freedesktop.Secret.Prompt", "Completed", this, SLOT(prompted(bool, QDBusVariant)));
     auto* gone = new QDBusServiceWatcher(asker_, QDBusConnection::sessionBus(), QDBusServiceWatcher::WatchForUnregistration, this);
+    gone->addWatchedService(kService); // Qt 6.10 does not tell of the other
     connect(gone, &QDBusServiceWatcher::serviceUnregistered, this, [this, path] { if (prompt_ == path) prompted(true, {}); });
     connect(this, &Secrets::promptOver, gone, &QObject::deleteLater);
     call(path, "org.freedesktop.Secret.Prompt", "Prompt", {QString()}, [](auto&) {}, [this, path](auto&) { if (prompt_ == path) prompted(true, {}); });

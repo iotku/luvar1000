@@ -401,10 +401,15 @@ public:
     }
 };
 
+// To ask something. Without the module that asks the desktop for priority, which may keep us waiting
+pw_context* briefContext(pw_main_loop* loop) {
+    return pw_context_new(pw_main_loop_get_loop(loop), pw_properties_new("module.rt", "false", nullptr), 0);
+}
+
 Limit serverLimit() {
     initialise();
     struct State { pw_main_loop* loop; pw_registry* registry = nullptr; pw_metadata* metadata = nullptr; spa_hook hook{}; int pending = 0; uint32_t most = 0, rate = 0, force = 0; } state{pw_main_loop_new(nullptr)};
-    pw_context* context = pw_context_new(pw_main_loop_get_loop(state.loop), nullptr, 0);
+    pw_context* context = briefContext(state.loop);
     if (pw_core* core = context ? pw_context_connect(context, nullptr, 0) : nullptr) {
         state.registry = pw_core_get_registry(core, PW_VERSION_REGISTRY, 0);
         pw_core_events coreEvents{};
@@ -456,7 +461,7 @@ std::optional<std::vector<Sink>> findSinks(bool cards) {
     initialise();
     struct Found { Sink sink; pw_node* node = nullptr; spa_hook hook{}; };
     struct State { pw_main_loop* loop; bool cards; pw_registry* registry = nullptr; int pending = 0; bool ended = false; std::vector<std::unique_ptr<Found>> found{}; } state{pw_main_loop_new(nullptr), cards};
-    pw_context* context = pw_context_new(pw_main_loop_get_loop(state.loop), nullptr, 0);
+    pw_context* context = briefContext(state.loop);
     pw_core* core = context ? pw_context_connect(context, nullptr, 0) : nullptr; // no context without its configuration files
     if (core) {
         state.registry = pw_core_get_registry(core, PW_VERSION_REGISTRY, 0);
