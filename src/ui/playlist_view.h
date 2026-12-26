@@ -85,6 +85,8 @@ private:
     std::vector<core::Item> kept_;
 };
 
+void openFolderOf(const core::Track& track); // in the file manager
+
 class TrackView : public Steady<QTreeView> {
     Q_OBJECT
 

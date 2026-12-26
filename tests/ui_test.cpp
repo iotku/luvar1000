@@ -1918,19 +1918,47 @@ static int trayIcon(bool shown) { // shown: on a platform where Qt can show it, 
         CHECK(w->tray()->icon()->toolTip() == APP_NAME);
         QStringList names;
         for (auto* a : w->tray()->menu()->actions()) names.append(a->isSeparator() ? "-" : a->text());
-        CHECK(names.mid(1) == QStringList({"-", "Stop", "Play", "Previous", "Next", "Random", "-", "Preferences", "-", "Exit"}));
-        CHECK(item("Stop")->isChecked());
-        item("Stop")->trigger();
-        CHECK(item("Stop")->isChecked()); // still
+        CHECK(names.mid(1) == QStringList({"-", "", "-", "Stop", "Play", "Previous", "Next", "Random", "-", "Preferences", "-", "Exit"}));
+        for (auto* a : w->tray()->menu()->actions()) CHECK(!a->isCheckable()); // room for marks would make it wider
+        auto* now = w->tray()->menu()->actions().at(2);
+        CHECK(now->menu() && !now->isVisible() && !w->tray()->menu()->actions().at(3)->isVisible() && now->menu()->isEmpty());
         item("Play")->trigger(); // which is then Pause
         CHECK(c->state() == State::Playing && until([&] { return w->tray()->icon()->toolTip() == "a"; }));
         item("Next")->trigger();
         CHECK(until([&] { return w->tray()->icon()->toolTip() == "b"; }));
-        CHECK(!item("Play") && !item("Stop")->isChecked());
+        CHECK(!item("Play"));
+        { // What can be done with it
+            const auto entry = [&](const QString& name) -> QAction* { for (auto* a : now->menu()->actions()) if (a->text() == name) return a; return nullptr; };
+            CHECK(now->isVisible() && now->text() == "Now Playing: b");
+            QStringList entries;
+            for (auto* a : now->menu()->actions()) entries.append(a->isSeparator() ? "-" : a->text());
+            CHECK(entries == QStringList({"Add to playback queue", "Play", "Open containing folder", "Tagging", "File operations", "Convert", "ReplayGain", "-", "Properties"}));
+            for (auto* a : now->menu()->actions()) CHECK(a->isEnabled());
+            entry("Add to playback queue")->trigger();
+            CHECK(c->lists().queue().size() == 1 && c->lists().queue()[0].track->path == path("b.wav") && c->lists().queue()[0].list == c->active());
+            c->lists().clearQueue();
+            c->seek(20);
+            CHECK(until([&] { return c->status().position >= 20; }));
+            entry("Play")->trigger();
+            CHECK(until([&] { return c->state() == State::Playing && c->status().position < 10; }) && c->lists().playing().index == 1);
+            // Presets saved since are there when the menu opens
+            const auto before = entry("Convert")->menu()->actions().size();
+            c->settings().setValue("converter/presets", QByteArray(R"({"Mine":{"format":"flac"}})"));
+            emit w->tray()->menu()->aboutToShow();
+            CHECK(entry("Convert")->menu()->actions().size() > before && now->menu()->actions().size() == 9);
+            entry("Properties")->trigger();
+            auto* d = w->findChild<PropertiesDialog*>();
+            CHECK(d && d->isVisible());
+            d->close();
+        }
         item("Pause")->trigger();
         CHECK(!item("Pause") && c->state() == State::Paused && w->tray()->icon()->toolTip() == "b (paused)");
         item("Play")->trigger();
         CHECK(c->state() == State::Playing);
+        item("Stop")->trigger();
+        CHECK(c->state() == State::Stopped && !now->isVisible() && now->menu()->isEmpty());
+        item("Play")->trigger();
+        CHECK(until([&] { return c->state() == State::Playing && now->isVisible(); }));
 
         CHECK(until([&] { return w->windowHandle()->isExposed(); }));
         w->showOrHide();

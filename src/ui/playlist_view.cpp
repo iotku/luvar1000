@@ -507,6 +507,11 @@ void TrackView::copyToNewPlaylist() {
     c_->setActive(list);
 }
 
+void openFolderOf(const core::Track& track) {
+    const std::string path = track.path;
+    QDesktopServices::openUrl(QUrl::fromLocalFile(qt(path.substr(0, path.rfind('/')))));
+}
+
 void TrackView::addTrackActions(QMenu* menu) {
     const bool any = !selection().empty();
     const auto add = [&](const QString& name, auto slot, const QKeySequence& key = {}) {
@@ -525,10 +530,7 @@ void TrackView::addTrackActions(QMenu* menu) {
     menu->addSeparator();
     const auto chosen = selectedTracks();
     const bool local = any && std::none_of(chosen.begin(), chosen.end(), [](auto& t) { return audio::isAddress(t->path); });
-    add("Open containing folder", [this] {
-        const std::string path = selectedTracks().at(0)->path;
-        QDesktopServices::openUrl(QUrl::fromLocalFile(qt(path.substr(0, path.rfind('/')))));
-    });
+    add("Open containing folder", [this] { openFolderOf(*selectedTracks().at(0)); });
     menu->actions().back()->setEnabled(local);
     add("Copy names", [this] {
         static const core::TitleFormat name("[%artist% - ]%title%");

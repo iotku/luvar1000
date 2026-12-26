@@ -118,6 +118,7 @@ bypasses the desktop volume.
       after a restart without another question. Also "View / Show or hide the window", and in the Flatpak
 - [ ] The fish with headphones is the icon of the window, in the task bar, the menu and the notification area, and is clear enough there
 - [ ] The icon in the notification area: a click hides the window and brings it back, a middle click pauses, its menu works
+- [ ] *Now Playing* in that menu opens under Plasma, follows the track, and its windows also open while the main window is hidden
 - [ ] Preferences > Display > Default User Interface > Background and Notifications: with "Close hides" music plays on, and
       File > Exit ends it. With "Show only when hidden" the icon comes and goes with the window. An own icon is shown
 - [ ] DSP Manager > Resampler (SoX) (Native): with 96000 Hz on an interface that has it, the status shows 96 kHz; on one

@@ -28,11 +28,15 @@ protected:
 
 private:
     void showTrack();
+    void fillNow(); // what can be done with the playing track, if that or the presets changed
     Controller* c_;
     MainWindow* window_;
     QMenu menu_;
+    QMenu* now_;
+    core::TrackRef filledFor_;
+    QVariantList presets_; // that are in it
     QSystemTrayIcon icon_;
-    QAction *window_action_, *play_, *stop_;
+    QAction *window_action_, *play_, *line_; // line_: below now_
 };
 
 } // namespace lv::ui
