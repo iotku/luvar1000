@@ -14,6 +14,7 @@
 
 namespace lv::ui {
 
+static constexpr const char* kComponents = "components";
 static constexpr const char* kKey = "context_menu"; // the ids of those that are not as usual
 
 const std::vector<ContextItem>& contextItems() {
@@ -28,6 +29,7 @@ const std::vector<ContextItem>& contextItems() {
         {"convert", "Convert", true, {"Quick convert", "Choose format and folder..."}},
         {"replaygain", "ReplayGain", true, {"Scan per-file track gain", "Scan selection as a single album", "Scan selection as albums (by tags)", "Remove ReplayGain information from files"}},
         {"statistics", "Playback Statistics", true, {"Rating", "Write to file tags", "Read from file tags", "Reset..."}},
+        {kComponents, "Commands of components"}, // has those as parts
         {"names", "Copy names", false},
         {"new_playlist", "Send to new playlist", false},
         {"properties", "Properties"},
@@ -38,9 +40,36 @@ static bool usual(const QString& id) {
     for (auto& i : contextItems()) if (id == i.id) return i.usual;
     return true; // parts
 }
-bool contextShown(const QSettings& s, const QString& id) { return usual(id) != s.value(kKey).toStringList().contains(id); }
+static bool isShown(const QSettings& s, const QString& id, bool usual) { return usual != s.value(kKey).toStringList().contains(id); }
+bool contextShown(const QSettings& s, const QString& id) { return isShown(s, id, usual(id)); }
+static QString idOf(const QString& component, const bridge::TrackCommand& c) { return QString("%1/%2/%3").arg(kComponents, component, qt(c.id)); }
+bool contextShown(const QSettings& s, const QString& component, const bridge::TrackCommand& c) { return isShown(s, idOf(component, c), c.usual); }
+
+// Each goes where the component wants it, also into menus of ours
+static void addCommands(QMenu* menu, Controller* c, const Tracks& tracks, bool all) {
+    const auto plain = [](QString s) { return s.replace("&", "&&"); };
+    for (auto& o : c->offers()) {
+        const QString component = qt(o.component.name);
+        for (auto& command : o.commands) {
+            if (!all && !contextShown(c->settings(), component, command)) continue;
+            QMenu* to = menu;
+            for (auto& m : command.menu) {
+                const QString name = plain(qt(m));
+                const auto actions = to->actions();
+                const auto there = std::find_if(actions.begin(), actions.end(), [&](auto* a) { return a->menu() && a->text() == name && a->isEnabled(); });
+                if (there != actions.end()) { to = (*there)->menu(); continue; }
+                to = to->addMenu(name);
+                to->setToolTipsVisible(true);
+            }
+            QAction* a = to->addAction(plain(qt(command.name)), c, [c, component, id = qt(command.id), tracks] { c->runCommand(component, id, tracks); });
+            a->setToolTip(qt(command.about).toHtmlEscaped());
+            a->setEnabled(!tracks.empty());
+        }
+    }
+}
 
 void addContextPart(QMenu* menu, Controller* c, const Tracks& tracks, const char* id, QWidget* window, bool all) {
+    if (id == std::string_view(kComponents)) return addCommands(menu, c, tracks, all);
     for (auto& i : contextItems()) {
         if (i.id != std::string_view(id)) continue;
         std::vector<const char*> hidden;
@@ -64,7 +93,7 @@ void fillContextMenu(QMenu* menu, Controller* c, const Tracks& tracks, const Con
     };
     for (auto& i : contextItems()) {
         const std::string_view id = i.id;
-        if (!i.parts.empty()) { addContextPart(menu, c, tracks, i.id, window, all); continue; }
+        if (!i.parts.empty() || id == kComponents) { addContextPart(menu, c, tracks, i.id, window, all); continue; }
         if (!all && !contextShown(c->settings(), i.id)) continue;
         if (id == "queue" && actions.enqueue) add(i, actions.enqueue, "Q");
         else if (id == "unqueue" && actions.unqueue) add(i, actions.unqueue);
@@ -87,6 +116,9 @@ void fillContextMenu(QMenu* menu, Controller* c, const Tracks& tracks, const Con
 
 // Preferences
 
+static constexpr int kUsual = Qt::UserRole + 1; // set for commands of components
+static bool usualOf(const QTreeWidgetItem* i) { const QVariant v = i->data(0, kUsual); return v.isValid() ? v.toBool() : usual(i->data(0, Qt::UserRole).toString()); }
+
 ContextMenuPage::ContextMenuPage(Controller* controller, QWidget* parent) : QWidget(parent), c_(controller), tree_(new QTreeWidget) {
     tree_->setObjectName("context_menu");
     tree_->setHeaderHidden(true);
@@ -99,8 +131,21 @@ ContextMenuPage::ContextMenuPage(Controller* controller, QWidget* parent) : QWid
             p->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
             p->setData(0, Qt::UserRole, QString("%1/%2").arg(i.id, part));
         }
+        if (i.id != std::string_view(kComponents)) continue;
+        for (auto& o : c_->offers())
+            for (auto& command : o.commands) {
+                QStringList name;
+                for (auto& m : command.menu) name.append(qt(m));
+                auto* p = new QTreeWidgetItem(item, {(name << qt(command.name)).join(" / ")});
+                p->setToolTip(0, qt(o.component.name));
+                p->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
+                p->setData(0, Qt::UserRole, idOf(qt(o.component.name), command));
+                p->setData(0, kUsual, command.usual);
+            }
+        if (item->childCount()) item->setFlags(item->flags() | Qt::ItemIsAutoTristate);
+        else delete item;
     }
-    show([this](const QString& id, bool) { return contextShown(c_->settings(), id); });
+    show([this](const QString& id, bool usual) { return isShown(c_->settings(), id, usual); });
     auto* note = new QLabel("What a right-click on tracks offers, also for the playing one in the notification area's menu. "
                             "Hold Shift while right-clicking to see all of it.");
     note->setWordWrap(true);
@@ -112,7 +157,7 @@ void ContextMenuPage::show(const std::function<bool(const QString&, bool)>& on) 
     for (QTreeWidgetItemIterator i(tree_); *i; ++i) {
         if ((*i)->childCount()) continue; // it follows its parts
         const QString id = (*i)->data(0, Qt::UserRole).toString();
-        (*i)->setCheckState(0, on(id, usual(id)) ? Qt::Checked : Qt::Unchecked);
+        (*i)->setCheckState(0, on(id, usualOf(*i)) ? Qt::Checked : Qt::Unchecked);
     }
 }
 void ContextMenuPage::reset() { show([](const QString&, bool usual) { return usual; }); }
@@ -120,7 +165,7 @@ void ContextMenuPage::apply() {
     QStringList other;
     for (QTreeWidgetItemIterator i(tree_); *i; ++i) {
         const QString id = (*i)->data(0, Qt::UserRole).toString();
-        if (!(*i)->childCount() && ((*i)->checkState(0) == Qt::Checked) != usual(id)) other.append(id);
+        if (!(*i)->childCount() && ((*i)->checkState(0) == Qt::Checked) != usualOf(*i)) other.append(id);
     }
     if (other.isEmpty()) c_->settings().remove(kKey);
     else c_->settings().setValue(kKey, other);

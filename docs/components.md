@@ -26,6 +26,7 @@ Components are not part of this project and are not distributed with it. Get the
 | [Geiss](#geiss) (`foo_vis_geiss`) | 0.0.6 | Visualisation | Works | 64-bit |
 | [Matrix](#matrix) (`foo_vis_matrix`) | 0.0.7 | Visualisation | Works | 64-bit |
 | [MilkDrop 2](#milkdrop-2) (`foo_vis_milk2`) | 0.10.5 | Visualisation | - | 64-bit |
+| [BPM Analyser](#bpm-analyser) (`foo_bpm`) | 0.2.4.10 | Commands for tracks | - | 64-bit |
 | [Navidrome](#navidrome) (`foo_navidrome`) | 1.50.0 | Music server | Works very well | In part, without a real server |
 
 If a component comes with both a 64-bit and a 32-bit version, the player uses the 64-bit one.
@@ -38,7 +39,7 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 - Automated testing: a generated file has the right length, and its information is read. All five settings pages are drawn.
 - Needs version 0.0.8 of the player or later. Before, every file failed with "Service not found".
 - Not tried: SoundFonts with BASS MIDI or FluidSynth, MT-32 ROMs, VSTi and CLAP plug-ins, and formats other than `.mid`.
-- Its menu commands for single tracks are not available.
+- Not tried either: its menu commands for single tracks.
 
 ### DSD Decoder
 
@@ -123,6 +124,14 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
   folder it looks.
 - Not tried: presets, its settings and its own full screen.
 
+## Commands for tracks
+
+### BPM Analyser
+
+- Automated testing, in the player: it analysed two files with made-up beats of 120 and 96 a minute and said 119 and 95. *Update files*
+  in its window wrote that, and *Double* and *Halve* changed it. The window for tapping opens while a track plays.
+- Needs a version of the player later than 0.0.10. Before, it was listed as unsupported.
+
 ## Music servers
 
 ### Navidrome
@@ -141,7 +150,8 @@ What to expect:
 - **Visualisations** are supported as panels, in windows and on the whole screen. How well one works depends on what it needs.
   Many need a Wine that can use the graphics card. The one from `nix develop` cannot outside NixOS; use that of your distribution.
 - **Other panels** for the main window and other parts of the user interface do not work.
-- **Tag editing** through a component does not work.
+- **Commands in the menu of tracks** are supported, with the sound of the tracks and changes to their tags. Submenus that a
+  component builds only while the menu opens are not.
 
 To report how a component went, [open an issue](https://github.com/iotku/luvar1000/issues) with its name and version, what you
 tried, and the messages in *View > Console*. When a component misses something in the player, this names it:

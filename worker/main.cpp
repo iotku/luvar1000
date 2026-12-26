@@ -207,6 +207,7 @@ public:
 };
 service_factory_single_t<CallbackManager> g_callbackManagerFactory;
 
+bool callbacksWait() { std::lock_guard<std::mutex> lock(g_callbackMutex); return !g_callbacks.empty(); }
 void runCallbacks() {
     for (;;) {
         main_thread_callback::ptr p;
@@ -229,6 +230,7 @@ struct Component {
     Settings settings;
     Viewers viewers;
     Visuals visuals;
+    Commands commands;
     std::vector<componentversion::ptr> versions;
     std::vector<play_callback_static::ptr> listeners;
     std::vector<album_art_extractor::ptr> pictures;
@@ -299,6 +301,7 @@ const Component& component(const std::string& path) {
     collect(c.viewers.panels);
     collect(c.viewers.windows);
     collect(c.visuals.commands);
+    collect(c.commands.items);
     collect(c.listeners);
     collect(c.pictures);
     collect(c.versions);
@@ -467,14 +470,15 @@ void raiseWindows(uint32_t stage) {
 }
 
 // Most settings dialogs return when they are closed. Some open a window and return at once.
-void waitForWindows(const std::set<HWND>& before) {
+// work: also until nothing goes on in the background, which may open one when it is done
+void waitForWindows(const std::set<HWND>& before, bool work = false) {
     for (;;) {
         const std::set<HWND> now = openWindows();
-        if (std::includes(before.begin(), before.end(), now.begin(), now.end())) return;
+        if (std::includes(before.begin(), before.end(), now.begin(), now.end()) && !(work && (workInBackground() || callbacksWait()))) return;
         MSG m;
         const BOOL got = GetMessageW(&m, nullptr, 0, 0);
         if (got <= 0) { if (!got) PostQuitMessage(int(m.wParam)); return; }
-        if (std::any_of(now.begin(), now.end(), [&](HWND w) { return IsDialogMessageW(w, &m); })) continue;
+        if (isFiltered(m) || std::any_of(now.begin(), now.end(), [&](HWND w) { return IsDialogMessageW(w, &m); })) continue;
         TranslateMessage(&m);
         DispatchMessageW(&m);
     }
@@ -758,6 +762,39 @@ void handleOnMain(const Request& q) {
         listenToPlayer(c.listeners);
         c.visuals.open(id);
         waitForWindows(before);
+        saveConfig();
+        send(Msg::Ok, q.id);
+        return;
+    }
+    case Msg::ListCommands: {
+        const auto all = component(r.str()).commands.list();
+        r.end();
+        w.u32(uint32_t(all.size()));
+        for (auto& c : all) put(w, c);
+        send(Msg::CommandList, q.id, w.data);
+        return;
+    }
+    case Msg::RunCommand: { // others may run meanwhile, each inside the message loop of the one before
+        const auto& c = component(r.str());
+        const std::string id = r.str();
+        metadb_handle_list tracks;
+        for (uint32_t n = r.count(12); n; --n) {
+            TrackData t;
+            get(r, t);
+            tracks.add_item(trackAt(t.path.c_str(), t.subsong));
+            if (!t.known) continue;
+            file_info_impl info;
+            fill(info, t);
+            learn(tracks[tracks.get_count() - 1], info);
+        }
+        r.end();
+        const auto before = openWindows();
+        g_dialogs.push_back({0, before});
+        struct Guard { ~Guard() { g_dialogs.pop_back(); } } guard;
+        const Talking talking;
+        announceStart();
+        c.commands.run(id, tracks);
+        waitForWindows(before, true);
         saveConfig();
         send(Msg::Ok, q.id);
         return;
@@ -1151,6 +1188,14 @@ void readerThread() {
                 r.end();
                 useSound(std::move(data));
             });
+        } else if (q->type == Msg::Answer) {
+            guarded(*q, [](const Request& q) {
+                Reader r(q.payload);
+                SourceAnswer a;
+                get(r, a);
+                r.end();
+                answered(std::move(a));
+            });
         } else if (toOwnThread(*q)) { // this thread and the main one, which a window may keep busy, have no part in it
         } else if (q->type == Msg::ReadInput || q->type == Msg::SeekInput || q->type == Msg::CloseInput) {
             g_decodeQueue.push({std::move(*q), {}});
@@ -1284,6 +1329,7 @@ int main() {
     std::thread(readerThread).detach();
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {
+        if (isFiltered(m)) continue;
         TranslateMessage(&m);
         DispatchMessageW(&m);
     }

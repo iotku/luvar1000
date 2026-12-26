@@ -124,8 +124,8 @@ void WorkerClient::sendScreen(const Screen& screen) {
     if (const std::string problem = write(Msg::SetScreen, 0, w.data); !problem.empty()) fail(problem);
 }
 
-WorkerClient::WorkerClient(WorkerOptions options, PresetCallback cb, CommandCallback onCommand, PageCallbacks pages, SwitchCallback onSwitched)
-    : opt_(std::move(options)), onPreset_(std::move(cb)), onCommand_(std::move(onCommand)), pages_(std::move(pages)), onSwitched_(std::move(onSwitched)) {
+WorkerClient::WorkerClient(WorkerOptions options, PresetCallback cb, CommandCallback onCommand, PageCallbacks pages, SwitchCallback onSwitched, QuestionCallback onQuestion)
+    : opt_(std::move(options)), onPreset_(std::move(cb)), onCommand_(std::move(onCommand)), pages_(std::move(pages)), onSwitched_(std::move(onSwitched)), onQuestion_(std::move(onQuestion)) {
     // A dead worker must surface as a write error, not kill the player.
     struct sigaction sa{};
     if (sigaction(SIGPIPE, nullptr, &sa) == 0 && sa.sa_handler == SIG_DFL) std::signal(SIGPIPE, SIG_IGN);
@@ -279,6 +279,18 @@ void WorkerClient::readLoop() {
                     Reader r(payload);
                     const uint32_t stage = r.u32();
                     onSwitched_(stage, r.u32() != 0);
+                }
+                if (Msg(h.type) == Msg::Question) {
+                    Reader r(payload);
+                    SourceQuestion q;
+                    get(r, q);
+                    if (onQuestion_) onQuestion_(std::move(q));
+                    else if (q.kind != SourceQuestion::Close) { // or it would wait forever
+                        SourceAnswer a;
+                        a.number = q.number;
+                        a.problem = "unsupported kind of file";
+                        answer(a);
+                    }
                 }
                 if (Msg(h.type) == Msg::Copied && pages_.copied) pages_.copied(Reader(payload).str());
                 continue;
@@ -556,6 +568,30 @@ void WorkerClient::sound(const SoundData& sound) {
     Writer w;
     put(w, sound);
     if (const std::string problem = write(Msg::Sound, 0, w.data); !problem.empty()) fail(problem);
+}
+
+std::vector<TrackCommand> WorkerClient::listCommands(const std::string& component) {
+    Writer w;
+    w.str(component);
+    const Bytes b = call(Msg::ListCommands, w.data, Msg::CommandList, opt_.callTimeout);
+    Reader r(b);
+    std::vector<TrackCommand> out(r.count(20));
+    for (auto& c : out) get(r, c);
+    r.end();
+    return out;
+}
+void WorkerClient::runCommand(const std::string& component, const std::string& id, const std::vector<TrackData>& tracks) {
+    Writer w;
+    w.str(component); w.str(id); w.u32(uint32_t(tracks.size()));
+    for (auto& t : tracks) put(w, t);
+    if (w.data.size() > kMaxPayload) throw WorkerError("these are too many tracks at once");
+    call(Msg::RunCommand, w.data, Msg::Ok, kNoTimeout);
+}
+void WorkerClient::answer(const SourceAnswer& answer) {
+    if (!alive()) return;
+    Writer w;
+    put(w, answer);
+    if (const std::string problem = write(Msg::Answer, 0, w.data); !problem.empty()) fail(problem);
 }
 
 void WorkerClient::setPlayer(const PlayerState& state) {

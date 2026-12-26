@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <mutex>
 
 using namespace lv::bridge;
@@ -355,6 +356,53 @@ static void visualising(const WorkerOptions& opt, const std::string& dll) {
 }
 
 // DSPs that are off, whether by the player or by a box in a component's window
+// A command on tracks: their sound comes from here, and the tags that are changed come back
+static void onTracks(const WorkerOptions& opt, const std::string& dll) {
+    std::mutex mutex;
+    std::vector<PlayerCommand> told;
+    std::map<uint32_t, int> left; // of what is open, in blocks of 0.1 s
+    int asked = 0;
+    bool wrong = false;
+    WorkerClient* worker = nullptr;
+    WorkerClient w(opt, {}, [&](PlayerCommand c) { std::lock_guard l(mutex); told.push_back(std::move(c)); }, {}, {}, [&](SourceQuestion q) {
+        ++asked;
+        if (q.kind == SourceQuestion::Close) { left.erase(q.source); return; }
+        SourceAnswer a;
+        a.number = q.number;
+        if (q.kind == SourceQuestion::Open) {
+            wrong |= q.path != "/music/a.flac" && q.path != "/music/broken.flac" && q.path != "http://host/b";
+            if (q.path == "/music/broken.flac") a.problem = "cannot be read";
+            else left[q.number] = 30;
+            a.canSeek = q.path == "/music/a.flac";
+            a.track.known = true;
+            a.track.length = 3;
+        } else if (q.kind == SourceQuestion::Seek) left[q.source] = 30 - int(q.seconds * 10);
+        else for (double s = 0; s < q.seconds && left[q.source] > 0; s += 0.1) { --left[q.source]; a.chunks.push_back({44100, 2, 3, std::vector<double>(8820, 0.25)}); }
+        worker->answer(a);
+    });
+    worker = &w;
+    const auto all = w.listCommands(dll);
+    CHECK(all.size() == 2 && all[0].name == "Measure" && all[0].about == "Measures tracks." && all[0].menu == std::vector<std::string>{"Fixture tools"} && all[0].usual && !all[1].usual);
+    std::vector<TrackData> tracks(3);
+    tracks[0].path = toWinePath("/music/a.flac"); tracks[1].path = toWinePath("/music/broken.flac"); tracks[2].path = "http://host/b";
+    for (auto& t : tracks) { t.known = true; t.length = 3; t.tags = {{"TITLE", "T"}, {"ARTIST", "First"}, {"COMMENT", "x"}}; }
+    for (int again = 0; again < 2; ++again) {
+        told.clear();
+        const auto t = Clock::now();
+        w.runCommand(dll, all[0].id, tracks);
+        CHECK(Clock::now() - t < 20s);
+        std::lock_guard l(mutex);
+        CHECK(told.size() == 1 && told[0].kind == PlayerCommand::Tag && told[0].tracks.size() == 3 && !wrong && left.empty());
+        const auto tag = [&](size_t i, const char* name) { std::string out; for (auto& [n, v] : told[0].tracks[i].tags) if (!strcasecmp(n.c_str(), name)) out += v + ";"; return out; };
+        CHECK(told[0].tracks[0].path == "/music/a.flac" && told[0].tracks[1].path == "/music/broken.flac" && told[0].tracks[2].path == "http://host/b");
+        CHECK(tag(0, "measured") == "2.0 of 3.0 at 0.25;" && tag(1, "measured") == "cannot be read;" && tag(2, "measured") == "3.0 of 3.0 at 0.25;");
+        CHECK(tag(0, "artist") == "First;Second;" && tag(0, "title").empty() && tag(0, "comment") == ";" && tag(0, "replaygain_track_gain") == "-6.50 dB;");
+    }
+    CHECK(asked > 10);
+    CHECK_THROWS(w.runCommand(dll, all[1].id, tracks), WorkerError);
+    CHECK_THROWS(w.runCommand(dll, std::string(32, '0'), tracks), WorkerError);
+}
+
 static void switching(const WorkerOptions& opt, const std::string& dll, Stage gain, const Stage& hold) {
     std::mutex mutex;
     std::vector<std::pair<uint32_t, bool>> told;
@@ -543,6 +591,8 @@ int main(int argc, char** argv) {
     switching(opt, dll, stage(0), stage(2));
     pass("DSPs are switched off and on, also by components");
     if (std::getenv("LUVAR_ONLY_VISUALS")) return 0;
+    onTracks(opt, dll);
+    pass("commands on tracks get their sound, and their tags are changed");
     decoding(c, dll);
     pass("decoder: tags, subsongs, seeking and samples are exact");
 

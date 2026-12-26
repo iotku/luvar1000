@@ -8,15 +8,15 @@
 #include <algorithm>
 #include <memory>
 
-namespace {
-
-using lv::bridge::Bytes;
-
 std::string idOf(const GUID& g) {
     std::string out;
     for (size_t i = 0; i < sizeof g; ++i) { const uint8_t b = reinterpret_cast<const uint8_t*>(&g)[i]; out += "0123456789abcdef"[b >> 4]; out += "0123456789abcdef"[b & 15]; }
     return out;
 }
+
+namespace {
+
+using lv::bridge::Bytes;
 
 bool g_dark = false;
 

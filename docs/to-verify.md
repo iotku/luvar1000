@@ -293,6 +293,11 @@ bypasses the desktop volume.
   - [ ] Geiss goes on for some minutes in a panel that is much higher than wide, and while a splitter is dragged
   - [ ] foo_vis_milk2 starts and draws; with some presets in the folder that its list names, it shows them; its settings open;
         a double-click fills the screen
+- [ ] After `tools/build-worker.sh`, foo_bpm: right-click tracks > BPM Analyser. So far tried in a VM with made-up beats
+  - [ ] *Automatically analyse BPMs* gives believable values for real music, and *Update files* writes them
+  - [ ] *Double* and *Halve* change them, and *Library > Undo file changes...* takes it back
+  - [ ] *Manually tap BPM for current track* counts clicks and writes the result while that track plays
+  - [ ] Its windows open on the monitor of the player
 - [ ] After `tools/build-worker.sh`: a component with a visualisation. So far tried with test components, and Geiss as a panel:
   - [ ] It is in View > Visualisations, and moves smoothly and in time with the music
   - [ ] As a panel (View > Layout > Enable layout editing mode, right-click > Replace UI element): it fills its place, also after moving a

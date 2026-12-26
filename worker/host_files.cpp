@@ -332,6 +332,7 @@ public:
         input_entry::g_find_inputs_by_path_ex(list, path, [&](input_entry::ptr e) { return usable(e, flags); });
         if (what == input_decoder::class_guid && (flags & flagFromRedirect))
             if (service_ptr left = leaveToPlayer(hint, path, list.get_count() > 0, abort); left.is_valid()) return left;
+        if (!list.get_count() && (what == input_decoder::class_guid || what == input_info_reader::class_guid)) return playersDecoder(path); // for those that work on the sound of any track
         return input_entry::g_open_from_list(list, what, hint, path, log, abort, used);
     }
     void get_enabled_inputs(pfc::list_base_t<input_entry::ptr>& out) override {
@@ -375,6 +376,12 @@ std::string playerPath(const char* path) {
     if (char* name = toUnix ? toUnix(native.c_str()) : nullptr) {
         const std::string out = name;
         HeapFree(GetProcessHeap(), 0, name);
+        return out;
+    }
+    // Wine only knows it if its folder is there. The player calls everything Z:, so that it can say what is missing
+    if (const size_t drive = native.rfind(L"\\\\?\\", 0) == 0 ? 4 : 0; (native[drive] | 32) == L'z' && native[drive + 1] == L':') {
+        std::string out(pfc::stringcvt::string_utf8_from_wide(native.c_str() + drive + 2));
+        std::replace(out.begin(), out.end(), '\\', '/');
         return out;
     }
     throw exception_io_no_handler_for_path();

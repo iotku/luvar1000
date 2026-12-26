@@ -102,7 +102,9 @@ public:
 
     using SwitchCallback = std::function<void(uint32_t stage, bool off)>; // a component switched a DSP of the chain
 
-    explicit WorkerClient(WorkerOptions options, PresetCallback onPresetChanged = {}, CommandCallback onCommand = {}, PageCallbacks pages = {}, SwitchCallback onSwitched = {});
+    using QuestionCallback = std::function<void(SourceQuestion question)>; // wants an answer(), but not in this thread, which is one of the client
+
+    explicit WorkerClient(WorkerOptions options, PresetCallback onPresetChanged = {}, CommandCallback onCommand = {}, PageCallbacks pages = {}, SwitchCallback onSwitched = {}, QuestionCallback onQuestion = {});
     ~WorkerClient() override;
     WorkerClient(const WorkerClient&) = delete;
     WorkerClient& operator=(const WorkerClient&) = delete;
@@ -137,6 +139,10 @@ public:
     void openVisual(const std::string& component, const std::string& id); // its own window; blocks until the user closes it
     std::pair<uint32_t, uint32_t> showPanel(const std::string& component, const std::string& id, const Bytes& settings, uint32_t width, uint32_t height); // the least size it needs. No settings: the usual ones
     void sound(const SoundData& sound); // does not wait for the worker
+    // What components do with tracks
+    std::vector<TrackCommand> listCommands(const std::string& component);
+    void runCommand(const std::string& component, const std::string& id, const std::vector<TrackData>& tracks); // blocks until that is done, and its windows are closed. Files have Windows paths
+    void answer(const SourceAnswer& answer); // does not wait for the worker
     // Components that want to know what is played, such as those that report it to a server
     bool listens(const std::string& component);
     void listen(const std::string& component); // from now on it is told
@@ -184,6 +190,7 @@ private:
     CommandCallback onCommand_;
     PageCallbacks pages_;
     SwitchCallback onSwitched_;
+    QuestionCallback onQuestion_;
     pid_t pid_ = -1;
     int in_ = -1, out_ = -1;
     std::string ident_;

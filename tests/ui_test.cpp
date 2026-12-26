@@ -3937,6 +3937,82 @@ static std::set<int> workers() {
 }
 
 // Visualisations of components: in the layout, in windows of ours, and in one of the component
+// What components do with tracks, from their menu
+static void componentCommands() {
+    writeDll("foo_fake.dll");
+    const std::string a = std8(wav("a.wav", 1)), b = std8(wav("b.wav", 2));
+    library::writeTags(a, {{"title", {"One"}}, {"comment", {"Gone"}}});
+    const auto wasA = library::readTags(a);
+    const auto find = [](const QMenu& m, const QString& name) -> QAction* { for (auto* x : m.actions()) if (x->text() == name) return x; return nullptr; };
+    const auto run = [&](TrackView* view, const char* name) {
+        QMenu m;
+        view->fillMenu(&m, false);
+        CHECK(find(m, "Fake tools"));
+        QAction* x = find(*find(m, "Fake tools")->menu(), name);
+        CHECK(x && x->isEnabled());
+        x->trigger();
+    };
+    {
+        auto c = open();
+        MainWindow w(c.get());
+        w.show();
+        QStringList messages;
+        QObject::connect(c.get(), &Controller::message, [&](const QString& m) { messages.append(m); });
+        c->addFiles({qt(a), qt(b)}, c->active(), 0);
+        CHECK(until([&] { return count(*c) == 2 && !c->unread(); }));
+        auto* view = w.playlist();
+        view->selectAll();
+        { QMenu m; view->fillMenu(&m, false); CHECK(!find(m, "Fake tools")); }
+        c->installComponents({qt(path("foo_fake.dll"))});
+        CHECK(until([&] { return !c->offers().empty() && c->offers()[0].commands.size() == 3; }));
+        {
+            QMenu m, all;
+            view->fillMenu(&m, false);
+            view->fillMenu(&all, true);
+            const auto* tools = find(m, "Fake tools")->menu();
+            CHECK(find(*tools, "Measure && write")->toolTip() == "Writes down how long tracks are." && find(*find(*tools, "More")->menu(), "Crash"));
+            CHECK(!find(*find(m, "Tagging")->menu(), "Seldom used") && find(*find(all, "Tagging")->menu(), "Seldom used")); // in the menu that is there
+            int tagging = 0;
+            for (auto* x : all.actions()) tagging += x->text() == "Tagging";
+            CHECK(tagging == 1);
+        }
+        const auto values = [&](size_t row, const char* tag) { return c->lists().find(c->active())->items[row].track->values(tag); };
+        const auto before = workers().size();
+        run(view, "Measure && write");
+        CHECK(until([&] { return values(0, "bpm") == std::vector<std::string>{"7"} && values(1, "bpm") == std::vector<std::string>{"17"}; })); // from 0.3 s on
+        CHECK(values(0, "genre") == (std::vector<std::string>{"A", "B"}) && values(0, "comment").empty() && values(0, "title") == std::vector<std::string>{"One"});
+        CHECK(until([&] { return !c->commandsRunning(); }) && workers().size() == before + 1);
+        // As one step that can be undone
+        auto* undoing = action(w, "Library", "Undo file changes...");
+        CHECK(until([&] { return undoing->isEnabled(); }) && c->fileHistory().next(true)->files == 2);
+        auto* p = undoFiles(c.get(), true, &w);
+        CHECK(p && until([&] { return p->finished(); }) && library::readTags(a) == wasA);
+        // The same worker does the next one. Another takes the place of one that crashed
+        run(view, "Measure && write");
+        CHECK(until([&] { return values(0, "bpm").size() == 1 && !c->commandsRunning(); }) && workers().size() == before + 1);
+        const auto said = messages.size();
+        c->runCommand("foo_fake", "00000000000000000000000000000003", {});
+        CHECK(until([&] { return messages.size() > said && !c->commandsRunning(); }) && messages.back().startsWith("Crash: "));
+        c->runCommand("foo_fake", "00000000000000000000000000000002", {});
+        CHECK(until([&] { return messages.back() == "Seldom used: not for these tracks" && !c->commandsRunning(); }));
+        // Which are shown is chosen in the preferences
+        PreferencesDialog prefs(c.get(), &w);
+        prefs.showPage("Context Menu");
+        prefs.show();
+        auto* tree = prefs.findChild<QTreeWidget*>("context_menu");
+        const auto item = [&](const char* name) { const auto found = tree->findItems(name, Qt::MatchExactly | Qt::MatchRecursive); CHECK(found.size() == 1); return found[0]; };
+        CHECK(item("Commands of components")->checkState(0) == Qt::PartiallyChecked && item("Tagging / Seldom used")->checkState(0) == Qt::Unchecked);
+        item("Tagging / Seldom used")->setCheckState(0, Qt::Checked);
+        item("Fake tools / Measure & write")->setCheckState(0, Qt::Unchecked);
+        prefs.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+        QMenu m;
+        view->fillMenu(&m, false);
+        CHECK(find(*find(m, "Tagging")->menu(), "Seldom used") && !find(*find(m, "Fake tools")->menu(), "Measure && write"));
+    }
+    auto c = open(); // it is remembered what there is
+    CHECK(!c->examining() && c->offers().size() == 1 && c->offers()[0].commands.size() == 3 && c->offers()[0].commands[2].menu.size() == 2 && !c->offers()[0].commands[1].usual);
+}
+
 static void componentVisuals() {
     constexpr char kPanel[] = "0123456789abcdef0123456789abcdef";
     writeDll("foo_fake.dll");
@@ -5773,6 +5849,70 @@ static void realVisuals() {
     CHECK(good);
 }
 
+// foo_bpm itself, from LV_COMPONENT. By hand, with xdotool on an X server
+static void realBpm() {
+    const auto beats = [](const char* name, double bpm) {
+        const QString file = wav(name, 40);
+        QFile f(file);
+        CHECK(f.open(QIODevice::ReadWrite) && f.seek(44));
+        QByteArray b;
+        for (int i = 0; i < 40 * 8000; ++i) {
+            const double since = std::fmod(i / 8000.0, 60 / bpm);
+            const int v = int(20000 * std::exp(-30 * since) * std::sin(1200 * since));
+            b.append(char(v & 255)).append(char(v >> 8));
+        }
+        CHECK(f.write(b) == b.size());
+        return file;
+    };
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    c->installComponents({qEnvironmentVariable("LV_COMPONENT")});
+    CHECK(until([&] { return !c->examining() && c->offers().size() == 1; }, 120000));
+    for (auto& x : c->offers()[0].commands) {
+        std::string menu;
+        for (auto& m : x.menu) menu += m + " / ";
+        std::printf("%s%s%s\n", menu.c_str(), x.name.c_str(), x.usual ? "" : " (hidden)");
+    }
+    c->addFiles({beats("a.wav", 120), beats("b.wav", 96)}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 2 && !c->unread(); }));
+    const auto tracks = [&] { std::vector<core::TrackRef> t; for (auto& i : c->lists().find(c->active())->items) t.push_back(i.track); return t; };
+    const auto bpm = [&](size_t n) { const auto v = tracks()[n]->values("bpm"); return v.empty() ? 0 : std::atof(v[0].c_str()); };
+    const auto run = [&](const char* part) {
+        for (auto& x : c->offers()[0].commands) if (qt(x.name).contains(part)) return c->runCommand(qt(c->offers()[0].component.name), qt(x.id), tracks());
+        CHECK(!"there");
+    };
+    const auto press = [&](const char* window, const char* key) { // once it is there
+        QElapsedTimer t;
+        t.start();
+        const QString find = QString("w=$(xdotool search --onlyvisible --name '%1' 2>/dev/null | head -1); [ -n \"$w\" ]").arg(window);
+        CHECK(until([&] { return std::system(qPrintable(find)) == 0; }, 60000));
+        std::printf("%s after %lld ms\n", window, t.elapsed());
+        if (const QString to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty() && std::system(qPrintable(find + " && sleep 0.5 && import -window $w " + to + "/bpm-" + QString(window).remove(' ') + ".png")) != 0) {}
+        CHECK(until([&] { return std::system(qPrintable(find + QString(" && xdotool windowfocus $w key --window $w %1").arg(key))) != 0; }, 10000)); // until it is closed
+    };
+    const auto said = [&] { return qPrintable(c->console().join("\n")); };
+    run("Automatically");
+    press("BPM Analysis Results", "Return");
+    if (!until([&] { return bpm(0) > 0 && bpm(1) > 0 && !c->commandsRunning(); }, 20000)) { std::printf("%s\n", said()); CHECK(false); }
+    std::printf("120: %.2f, 96: %.2f\n", bpm(0), bpm(1));
+    const double was = bpm(0);
+    CHECK(std::fabs(was - 120) < 2 && std::fabs(bpm(1) - 96) < 2);
+    QElapsedTimer t;
+    t.start();
+    run("Double");
+    CHECK(until([&] { return std::fabs(bpm(0) - 2 * was) < 0.1; }, 20000));
+    std::printf("doubled after %lld ms\n", t.elapsed());
+    run("Halve");
+    CHECK(until([&] { return std::fabs(bpm(0) - was) < 0.1 && !c->commandsRunning(); }, 20000));
+    c->playItem(c->active(), 0);
+    CHECK(until([&] { return c->state() == State::Playing; }));
+    run("Manually");
+    press("Manual BPM Calculation", "Escape");
+    CHECK(until([&] { return !c->commandsRunning(); }, 10000));
+    std::printf("%s\n", said());
+}
+
 int main(int argc, char** argv) {
     CHECK(argc >= 3);
     // The same on every desktop: its plugins would bring its looks, and connect to its bus before a test has one of its own
@@ -5784,7 +5924,7 @@ int main(int argc, char** argv) {
     QTemporaryDir dir;
     g_dir = &dir;
     const std::string t = argv[1];
-    if (argc == 4 && (t == "components" || t == "quiet_decoder" || t == "decoding" || t == "waveform" || t == "component_visuals" || t == "dsp_switches")) { // the stand-in for Wine and its worker
+    if (argc == 4 && (t == "components" || t == "quiet_decoder" || t == "decoding" || t == "waveform" || t == "component_visuals" || t == "component_commands" || t == "dsp_switches")) { // the stand-in for Wine and its worker
         bridge::setEnvironment("LUVAR_WORKER", QByteArray(argv[3]) + " gain");
         bridge::setEnvironment("LUVAR_WINEPREFIX", QByteArray::fromStdString(path("wine")));
     }
@@ -5792,6 +5932,7 @@ int main(int argc, char** argv) {
     else if (t == "network") network();
     else if (t == "secrets") return secrets();
     else if (t == "real_visuals") realVisuals();
+    else if (t == "real_bpm") realBpm();
     else if (t == "advanced") advancedPage();
     else if (t == "tagging") tagging();
     else if (t == "foreign_playlist") foreignPlaylist();
@@ -5864,6 +6005,7 @@ int main(int argc, char** argv) {
     else if (t == "groups") { discs(); groups(); }
     else if (t == "components") componentPages();
     else if (t == "component_visuals") componentVisuals();
+    else if (t == "component_commands") componentCommands();
     else if (t == "dsp_switches") dspSwitches();
     else if (t == "files") { files(); quitWhileMoving(); }
     else if (t == "undo_files") undoFilesTest();

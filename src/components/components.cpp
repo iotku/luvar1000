@@ -186,6 +186,8 @@ std::vector<Offer> examine(const std::vector<Component>& which) {
             catch (const bridge::WorkerError&) {}
             try { o.visuals = worker->listVisuals(path); }
             catch (const bridge::WorkerError&) {}
+            try { o.commands = worker->listCommands(path); }
+            catch (const bridge::WorkerError&) {}
             o.listens = worker->listens(path);
             for (auto& i : inputs.inputs) o.decoders.push_back(i.name);
             for (auto& mask : inputs.masks)
@@ -205,8 +207,16 @@ std::vector<Offer> examine(const std::vector<Component>& which) {
     return out;
 }
 
-Host::Host(const Component& c, bridge::WorkerClient::CommandCallback onCommand, bridge::PageCallbacks pages)
-    : component_(c), worker_(workerOptions(c.wide), {}, std::move(onCommand), std::move(pages)) {}
+Host::Host(const Component& c, bridge::WorkerClient::CommandCallback onCommand, bridge::PageCallbacks pages, Open open, std::shared_ptr<Given> given)
+    : component_(c), given_(given ? std::move(given) : std::make_shared<Given>()),
+      sources_(std::move(open), given_, [this](const bridge::SourceAnswer& a) { worker_.answer(a); }),
+      worker_(workerOptions(c.wide), {}, std::move(onCommand), std::move(pages), {}, [this](bridge::SourceQuestion q) { sources_.ask(std::move(q)); }) {}
+void Host::runCommand(const std::string& id, const std::vector<std::shared_ptr<const core::Track>>& tracks) {
+    std::vector<bridge::TrackData> all;
+    all.reserve(tracks.size());
+    for (auto& t : tracks) if (t) all.push_back(given_->add(*t));
+    worker_.runCommand(bridge::toWinePath(component_.path), id, all);
+}
 void Host::showPage(uint32_t page, uint32_t width, uint32_t height) { worker_.showPage(bridge::toWinePath(component_.path), page, width, height); }
 bool Host::openSettings(uint32_t page) { return worker_.openSettings(bridge::toWinePath(component_.path), component_.name + " settings", page); }
 void Host::openViewer(const std::string& viewer) { worker_.openViewer(bridge::toWinePath(component_.path), viewer, viewer); }

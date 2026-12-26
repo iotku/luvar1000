@@ -18,7 +18,7 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 12;
+constexpr uint32_t kVersion = 13;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
@@ -30,8 +30,9 @@ enum class Msg : uint32_t {
     ListViewers = 40, OpenViewer, SetPlayer, Plays, CloseWindow, Listens, Listen, ListFolder, FindArtwork, ListVersions,
     ShowPage = 60, PageInput, ApplyPages, ResetPage, SetColours, SetScreen,
     ListVisuals = 70, OpenVisual, ShowPanel, Sound,
-    Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed, ViewerList, FolderList, PageShown, Artwork, VersionList, VisualList,
-    PresetChanged = 200, Command, Picture, Choices, Copied, Menu, PanelChanged, StageSwitched,
+    ListCommands = 80, RunCommand, Answer,
+    Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed, ViewerList, FolderList, PageShown, Artwork, VersionList, VisualList, CommandList,
+    PresetChanged = 200, Command, Picture, Choices, Copied, Menu, PanelChanged, StageSwitched, Question,
 };
 
 enum ProcessFlags : uint32_t { kEndOfTrack = 1, kFlush = 2 };
@@ -244,12 +245,13 @@ struct PlayerState {
 };
 
 struct PlayerCommand {
-    enum Kind : uint32_t { Create = 1, Remove, Rename, Insert, Erase, Activate, Focus, Play, Resume, Stop, Pause, Next, Previous, Random, Seek };
+    enum Kind : uint32_t { Create = 1, Remove, Rename, Insert, Erase, Activate, Focus, Play, Resume, Stop, Pause, Next, Previous, Random, Seek, Tag };
     uint32_t kind = 0, list = 0;
     uint32_t index = kEnd;         // of the playlist (Create) or entry
     std::string name;              // Create, Rename
     std::vector<uint32_t> entries; // Erase
-    std::vector<TrackData> tracks; // Insert
+    std::vector<TrackData> tracks; // Insert. Tag: those whose files are to be changed, with only the tags that change, in
+                                   // all their values; a single empty one means that the tag goes
     double seconds = 0;            // Seek
 };
 
@@ -311,6 +313,47 @@ inline void get(Reader& r, PlayerCommand& c) {
     for (auto& t : c.tracks) get(r, t);
     c.seconds = r.f64();
 }
+
+// What a component does with tracks, in their menu
+struct TrackCommand {
+    std::string id;                // 32 hex digits
+    std::string name, about;
+    std::vector<std::string> menu; // the menus that it is in, from the outside
+    bool usual = true;             // whether it is there unless the user wants it
+    bool operator==(const TrackCommand& o) const { return id == o.id && name == o.name && about == o.about && menu == o.menu && usual == o.usual; }
+};
+inline void put(Writer& w, const TrackCommand& c) {
+    w.str(c.id); w.str(c.name); w.str(c.about); w.u32(c.usual);
+    w.u32(uint32_t(c.menu.size()));
+    for (auto& m : c.menu) w.str(m);
+}
+inline void get(Reader& r, TrackCommand& c) {
+    c.id = r.str(); c.name = r.str(); c.about = r.str(); c.usual = r.u32() != 0;
+    c.menu.resize(r.count(4));
+    for (auto& m : c.menu) m = r.str();
+}
+
+// Components that work on the sound of a track, of whatever kind, get it from the player's decoders
+struct SourceQuestion {
+    enum Kind : uint32_t { Open = 1, Read, Seek, Close };
+    uint32_t number = 0; // the Answer has the same. There is none to Close
+    uint32_t kind = 0;
+    uint32_t source = 0; // the number of the question that opened it; not for Open
+    std::string path;    // Open: a Linux file, or an address
+    uint32_t subsong = 0;
+    double seconds = 0;  // Seek; Read: how much at least, unless it ends before
+};
+struct SourceAnswer {
+    uint32_t number = 0;
+    std::string problem;       // why not, if so
+    bool canSeek = false;      // Open
+    TrackData track;           // Open
+    std::vector<Chunk> chunks; // Read; none at the end
+};
+inline void put(Writer& w, const SourceQuestion& q) { w.u32(q.number); w.u32(q.kind); w.u32(q.source); w.str(q.path); w.u32(q.subsong); w.f64(q.seconds); }
+inline void get(Reader& r, SourceQuestion& q) { q.number = r.u32(); q.kind = r.u32(); q.source = r.u32(); q.path = r.str(); q.subsong = r.u32(); q.seconds = r.f64(); }
+inline void put(Writer& w, const SourceAnswer& a) { w.u32(a.number); w.str(a.problem); w.u32(a.canSeek); put(w, a.track); w.chunks(a.chunks); }
+inline void get(Reader& r, SourceAnswer& a) { a.number = r.u32(); a.problem = r.str(); a.canSeek = r.u32() != 0; get(r, a.track); a.chunks = r.chunks(); }
 
 inline Header makeHeader(Msg t, uint32_t id, size_t size) {
     if (size > kMaxPayload) throw ProtocolError("message too large");

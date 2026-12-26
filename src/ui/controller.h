@@ -127,6 +127,8 @@ public:
     void settingsApplied(const std::string& path, bool changed, const QString& problem);
     void openViewer(const QString& component, const QString& viewer); // a library that the component shows. What is chosen there goes into playlists
     void openVisual(const QString& component, const QString& id); // a visualisation that opens a window itself
+    void runCommand(const QString& component, const QString& id, const std::vector<core::TrackRef>& tracks); // of a component, from the menu of tracks
+    size_t commandsRunning() const; // or their windows are open
     std::vector<components::Dsp> readDsps(const QJsonArray& saved) const;
     static QJsonArray writeDsps(const std::vector<components::Dsp>& dsps);
 
@@ -294,6 +296,12 @@ private:
         bool renew = false;               // with the next track, as it may know of too little
         bool starting = false, stale = false; // stale: to be started once more, as something changed
     };
+    // The worker for commands on tracks stays for a while after one, as more may follow
+    struct Commander {
+        HostRef host;
+        int running = 0;
+        bool old = false; // its component or the settings changed
+    };
     HostRef makeHost(const components::Component& component, bridge::PageCallbacks pages = {}); // in another thread; null if we are quitting
     void follow(uint64_t id, const HostRef& host, uint32_t skip, const std::string& listensFor = "");
     void openWindow(const components::Component& component, const std::string& viewer, uint32_t page = bridge::kEnd); // page: of the preferences
@@ -303,7 +311,9 @@ private:
     void listenAll();                                // those that are missing, once track_ is known
     void restartListeners(const std::string& path = ""); // of this component, or all
     void closeWindows();
-    void obey(uint64_t from, const bridge::PlayerCommand& command);
+    void obey(uint64_t from, const bridge::PlayerCommand& command, const std::shared_ptr<const components::Given>& given);
+    void changeTags(const bridge::PlayerCommand& command, const components::Given& given);
+    void dropCommanders(const std::string& path = ""); // of this component, or all, once they are done
     void followPlayback();
     // Folders of the library that only components know. In the thread of a scan
     std::vector<core::Track> listFolder(const std::vector<components::Offer>& offers, const std::string& address, const std::function<void(size_t)>& looking);
@@ -369,6 +379,8 @@ private:
     std::map<WindowKey, ComponentWindow> windows_;
     std::map<std::string, Listener> listeners_; // by component
     std::map<uint64_t, Follower> followers_;
+    std::map<uint64_t, std::pair<std::string, Commander>> commanders_; // by the id of the host, with the component
+    QTimer resting_; // when they go
     std::atomic<uint64_t> nextFollower_{1};
     std::mutex hostsMutex_;
     std::weak_ptr<components::Host> lister_;

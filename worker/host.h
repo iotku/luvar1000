@@ -3,7 +3,9 @@
 #include <SDK/foobar2000.h>
 #include <SDK/advconfig.h>
 #include <SDK/component.h>
+#include <SDK/contextmenu.h>
 #include <SDK/filesystem.h>
+#include <SDK/input.h>
 #include <SDK/library_manager.h>
 #include <SDK/menu.h>
 #include <SDK/metadb_handle.h>
@@ -30,6 +32,8 @@ struct Elsewhere { std::string where, headers; };
 std::optional<Elsewhere> takeElsewhere(); // what this thread opened last, since the previous call
 // Null if a component is to open it here. decodable: whether one can
 service_ptr leaveToPlayer(file::ptr hint, const char* path, bool decodable, abort_callback& abort);
+input_decoder::ptr playersDecoder(const char* path); // the sound comes from the player, when it is asked for
+void answered(lv::bridge::SourceAnswer answer);       // of the player. Any thread
 
 // runtime.cpp
 void fillRuntime(HMODULE component); // once it is loaded, and before anything in it is called
@@ -51,9 +55,11 @@ public:
 metadb_handle_ptr trackAt(const char* path, uint32_t subsong); // path: as components or as Windows write it
 void learn(const metadb_handle_ptr& track, const file_info& info); // what get_info() says from then on
 void describe(lv::bridge::TrackData& out, const file_info& info);
+void fill(file_info& out, const lv::bridge::TrackData& track); // the other way round. host_playlists.cpp
 
 // The player's playlists and playback, as components see them. host_playlists.cpp, main thread only
-void sendCommand(const lv::bridge::PlayerCommand& command); // to the player; main.cpp
+void sendCommand(const lv::bridge::PlayerCommand& command); // to the player; main.cpp. Only for tellPlayer()
+void tellPlayer(const lv::bridge::PlayerCommand& command);  // the same, and counts it
 void usePlayer(lv::bridge::PlayerState state);              // what the player says of itself. Tells components what is new
 void listenToPlayer(const std::vector<play_callback_static::ptr>& listeners); // these too, from now on
 void playerGone();                                         // tells them that playback stopped
@@ -103,6 +109,18 @@ struct Viewers {
     void show(const std::string& name, const std::string& title) const; // until it is closed, unless the component opens it
 };
 
+int workInBackground(); // of components, that is not done yet
+
+// What components offer in the menu of tracks. commands.cpp, main thread only
+struct Commands {
+    std::vector<contextmenu_item::ptr> items;
+    std::vector<lv::bridge::TrackCommand> list() const;
+    void run(const std::string& id, metadb_handle_list_cref tracks) const; // throws
+};
+bool isFiltered(MSG& m); // and done with, by a component that has a look at all messages
+// Has the player change the files of those for which change() returns true. False if the tags of some are not known
+bool changeTags(metadb_handle_list_cref tracks, const std::function<bool(size_t track, file_info& info)>& change);
+
 // Pictures that components draw past the window. capture.cpp
 void watchDrawing(HWND window);          // in it, from now on. Again and again, as they may load what they draw with at any time
 void addDrawing(HWND window, HDC to);    // the latest ones, where they belong
@@ -131,6 +149,7 @@ void addComponentFolder(const char* dll); // before it is used. host_files.cpp
 void toFront(HWND window); // also where the desktop ignores a window that merely asks for that. main.cpp
 
 // Visualisations. visual.cpp
+std::string idOf(const GUID& id); // as the player gets it
 struct Visual { std::string id, name; bool panel; };
 struct Visuals {
     std::vector<ui_element::ptr> panels;

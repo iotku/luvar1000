@@ -11,6 +11,8 @@
 #include <SDK/coreversion.h>
 #include <SDK/hasher_md5.h>
 #include <SDK/metadb.h>
+#include <SDK/completion_notify.h>
+#include <SDK/file_info_filter.h>
 #include <SDK/metadb_index.h>
 #include <SDK/metadb_handle.h>
 #include <SDK/output.h>
@@ -149,15 +151,15 @@ class DatabaseAccess : public metadb_io_v3 {
     using Tracks = metadb_handle_list_cref;
     using Notify = completion_notify_ptr;
     using Stats = pfc::list_base_const_t<t_filestats>;
-    static void fail(Notify n) { if (n.is_valid()) n->on_completion_async(load_info_errors); } // reading and writing files is the player's
+    static void fail(Notify n) { if (n.is_valid()) n->on_completion_async(load_info_errors); } // reading files is the player's
 
 public:
     bool is_busy() override { return false; }
-    bool is_updating_disabled() override { return true; }
-    bool is_file_updating_blocked() override { return true; }
+    bool is_updating_disabled() override { return false; }
+    bool is_file_updating_blocked() override { return false; }
     void highlight_running_process() override {}
     t_load_info_state load_info_multi(Tracks, t_load_info_type, fb2k::hwnd_t, bool) override { return load_info_errors; }
-    t_update_info_state update_info_multi(Tracks, const pfc::list_base_const_t<file_info*>&, fb2k::hwnd_t, bool) override { return update_info_errors; }
+    t_update_info_state update_info_multi(Tracks t, const pfc::list_base_const_t<file_info*>& now, fb2k::hwnd_t, bool) override { return changeTags(t, [&](size_t i, file_info& info) { info = *now[i]; return true; }) ? update_info_success : update_info_errors; }
     t_update_info_state rewrite_info_multi(Tracks, fb2k::hwnd_t, bool) override { return update_info_errors; }
     t_update_info_state remove_info_multi(Tracks, fb2k::hwnd_t, bool) override { return update_info_errors; }
     void hint_multi(Tracks t, const pfc::list_base_const_t<const file_info*>& infos, const Stats& stats, const bit_array& fresh) override {
@@ -170,9 +172,18 @@ public:
     void path_to_handles_simple(const char* path, metadb_handle_list_ref out) override { out.remove_all(); out.add_item(trackAt(path, 0)); }
     void dispatch_refresh(Tracks) override {}
     void load_info_async(Tracks, t_load_info_type, fb2k::hwnd_t, t_uint32, Notify n) override { fail(n); }
-    void update_info_async(Tracks, service_ptr_t<file_info_filter>, fb2k::hwnd_t, t_uint32, Notify n) override { fail(n); }
+    // The player writes the files. It says itself what goes wrong there
+    static void change(Tracks t, Notify n, const std::function<bool(const metadb_handle_ptr&, file_info&)>& how) {
+        fb2k::inMainThread([tracks = metadb_handle_list(t), n, how] { // later, as the player does
+            bool good = false;
+            try { good = changeTags(tracks, [&](size_t i, file_info& info) { return how(tracks[i], info); }); }
+            catch (std::exception const& e) { fprintf(stderr, "changing tags: %s\n", e.what()); }
+            if (n.is_valid()) n->on_completion(good ? update_info_success : update_info_errors);
+        });
+    }
+    void update_info_async(Tracks t, service_ptr_t<file_info_filter> f, fb2k::hwnd_t, t_uint32, Notify n) override { change(t, n, [f](const metadb_handle_ptr& track, file_info& info) { return f->apply_filter(track, track->get_filestats(), info); }); }
     void rewrite_info_async(Tracks, fb2k::hwnd_t, t_uint32, Notify n) override { fail(n); }
-    void remove_info_async(Tracks, fb2k::hwnd_t, t_uint32, Notify n) override { fail(n); }
+    void remove_info_async(Tracks t, fb2k::hwnd_t, t_uint32, Notify n) override { change(t, n, [](const metadb_handle_ptr&, file_info& info) { info.meta_remove_all(); info.reset_replaygain(); return true; }); }
     metadb_hint_list::ptr create_hint_list() override { return new service_impl_t<Hints>(); }
     void register_callback(metadb_io_callback_dynamic*) override {} // nothing changes but by hints
     void unregister_callback(metadb_io_callback_dynamic*) override {}

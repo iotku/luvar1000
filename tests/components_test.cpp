@@ -5,6 +5,7 @@
 #include <zlib.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -243,6 +244,53 @@ static void decoders() {
     CHECK(offers[0].viewers == std::vector<std::string>{"Fake library"});
 }
 
+// What a component does with tracks: it gets their sound from us, and says which tags are to be written
+static void commands() {
+    const auto offers = examine({{"foo_fake", "/c/foo_fake.dll", true}, {"plain", "/c/plain.dll", true}});
+    CHECK(offers[0].commands.size() == 3 && offers[1].commands.empty());
+    CHECK((offers[0].commands[0] == bridge::TrackCommand{"00000000000000000000000000000001", "Measure & write", "Writes down how long tracks are.", {"Fake tools"}, true}));
+    struct Tone : audio::Source { // two seconds in all
+        audio::TrackInfo info_;
+        double at = 0, end;
+        explicit Tone(const audio::Track& t) : at(t.start), end(t.end > 0 ? t.end : 2) { info_.format = {1000, 2, 3, 16, false}; info_.length = end - at; info_.canSeek = true; }
+        const audio::TrackInfo& info() const override { return info_; }
+        bool read(audio::Block& b) override {
+            const auto frames = size_t(std::lround(std::min(0.1, end - at) * 1000));
+            b = {info_.format, std::vector<double>(frames * 2, 0.5)};
+            at += double(frames) / 1000;
+            return frames > 0;
+        }
+        void seek(double) override {}
+    };
+    std::mutex mutex;
+    std::vector<audio::Track> opened;
+    std::vector<bridge::PlayerCommand> told;
+    const auto given = std::make_shared<Given>();
+    Host host(offers[0].component, [&](bridge::PlayerCommand c) { std::lock_guard l(mutex); told.push_back(std::move(c)); }, {}, [&](const audio::Track& t) -> std::unique_ptr<audio::Source> {
+        std::lock_guard l(mutex);
+        opened.push_back(t);
+        if (std::string(t.path).find("broken") != std::string::npos) throw audio::Error("cannot be read");
+        return std::make_unique<Tone>(t);
+    }, given);
+    const auto track = [](const char* path, const char* sheet = "", double start = 0, double end = 0) {
+        core::Track t;
+        t.path = path; t.sheet = sheet; t.start = start; t.end = end;
+        t.tags = {{"title", "T"}, {"comment", "gone"}};
+        return std::make_shared<const core::Track>(t);
+    };
+    host.runCommand(offers[0].commands[0].id, {track("/m/a.flac"), track("/m/broken.flac"), track("/m/b.flac", "/m/b.cue", 0, 0.5), track("/m/b.flac", "/m/b.cue", 0.5, 2)});
+    std::lock_guard l(mutex);
+    CHECK(opened.size() == 4 && opened[0].path == "/m/a.flac" && opened[3].path == "/m/b.flac" && opened[3].start == 0.5 && opened[3].end == 2);
+    CHECK(told.size() == 1 && told[0].kind == bridge::PlayerCommand::Tag && told[0].tracks.size() == 4);
+    const auto& t = told[0].tracks;
+    CHECK((t[0].path == "/m/a.flac" && t[0].tags == bridge::Fields{{"BPM", "20"}, {"GENRE", "A"}, {"Genre", "B"}, {"COMMENT", ""}}));
+    CHECK((t[1].tags == bridge::Fields{{"PROBLEM", "cannot be read"}}));
+    CHECK(t[2].path == "/m/b.cue" && t[2].tags[0].second == "5" && t[3].path == "/m/b.cue" && t[3].tags[0].second == "15");
+    CHECK(given->find(t[3].path, t[3].subsong)->start == 0.5 && given->find(t[2].path, t[2].subsong)->end == 0.5 && !given->find("/m/c.flac", 0));
+    CHECK_THROWS(host.runCommand(offers[0].commands[1].id, {}), bridge::WorkerError);
+    CHECK_THROWS(host.runCommand(offers[0].commands[2].id, {}), bridge::WorkerGone);
+}
+
 int main(int argc, char** argv) {
     CHECK(argc == 3);
     bridge::setEnvironment("FAKE", argv[2]);
@@ -256,6 +304,7 @@ int main(int argc, char** argv) {
     else if (t == "store") store();
     else if (t == "chain") chain();
     else if (t == "decoders") decoders();
+    else if (t == "commands") commands();
     else return 2;
     fs::remove_all(g_dir);
 }

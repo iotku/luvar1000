@@ -74,6 +74,9 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     pool_.setMaxThreadCount(4);
     componentPool_.setMaxThreadCount(4);
     windowPool_.setMaxThreadCount(1000);
+    resting_.setSingleShot(true);
+    resting_.setInterval(60000);
+    connect(&resting_, &QTimer::timeout, this, [this] { dropCommanders(); });
     tellPool_.setMaxThreadCount(1);
     tell_.setSingleShot(true);
     connect(&tell_, &QTimer::timeout, this, &Controller::tellFollowers);
@@ -719,7 +722,8 @@ void Controller::loadComponents() {
             offer.extensions = strings(o["extensions"]);
             for (auto v : o["versions"].toArray()) offer.versions.push_back({std8(v.toObject()["name"].toString()), std8(v.toObject()["version"].toString()), std8(v.toObject()["about"].toString())});
             for (auto v : o["visuals"].toArray()) offer.visuals.push_back({std8(v.toObject()["id"].toString()), std8(v.toObject()["name"].toString()), v.toObject()["panel"].toBool()});
-            if (!o.contains("versions") || !o.contains("visuals")) continue; // from an older version, which did not ask
+            for (auto v : o["commands"].toArray()) offer.commands.push_back({std8(v.toObject()["id"].toString()), std8(v.toObject()["name"].toString()), std8(v.toObject()["about"].toString()), strings(v.toObject()["menu"]), v.toObject()["usual"].toBool()});
+            if (!o.contains("versions") || !o.contains("visuals") || !o.contains("commands")) continue; // from an older version, which did not ask
             for (auto p : o["settings"].toArray()) offer.settings.push_back(strings(p));
             offer.folder = std8(o["folder"].toString());
             offer.viewers = strings(o["viewers"]);
@@ -745,16 +749,18 @@ void Controller::examineComponents() {
             QJsonArray all;
             for (auto& o : offers) {
                 if (!o.problem.empty()) { report("Component " + qt(o.component.name) + ": " + qt(o.problem)); continue; } // tried again next time
-                log(QString("Component %1 (%2-bit): %3 DSPs, %4 decoders, %5 pages of settings, %6 library viewers, %7 visualisations").arg(qt(o.component.name)).arg(o.component.wide ? 64 : 32).arg(o.dsps.size()).arg(o.decoders.size()).arg(o.settings.size()).arg(o.viewers.size()).arg(o.visuals.size()));
+                log(QString("Component %1 (%2-bit): %3 DSPs, %4 decoders, %5 pages of settings, %6 library viewers, %7 visualisations, %8 commands for tracks").arg(qt(o.component.name)).arg(o.component.wide ? 64 : 32).arg(o.dsps.size()).arg(o.decoders.size()).arg(o.settings.size()).arg(o.viewers.size()).arg(o.visuals.size()).arg(o.commands.size()));
                 QJsonArray dsps;
                 for (auto& d : o.dsps) dsps.append(QJsonObject{{"guid", qt(d.guid)}, {"name", qt(d.name)}, {"config", d.hasConfig}, {"preset", QString(base64(d.defaultPreset))}});
                 QJsonArray versions;
                 for (auto& v : o.versions) versions.append(QJsonObject{{"name", qt(v.name)}, {"version", qt(v.version)}, {"about", qt(v.about)}});
                 QJsonArray visuals;
                 for (auto& v : o.visuals) visuals.append(QJsonObject{{"id", qt(v.id)}, {"name", qt(v.name)}, {"panel", v.panel}});
+                QJsonArray commands;
+                for (auto& c : o.commands) commands.append(QJsonObject{{"id", qt(c.id)}, {"name", qt(c.name)}, {"about", qt(c.about)}, {"menu", strings(c.menu)}, {"usual", c.usual}});
                 QJsonArray pages;
                 for (auto& p : o.settings) pages.append(strings(p));
-                all.append(QJsonObject{{"path", qt(o.component.path)}, {"changed", double(stamp(o.component))}, {"versions", versions}, {"dsps", dsps}, {"decoders", strings(o.decoders)}, {"extensions", strings(o.extensions)}, {"settings", pages}, {"folder", qt(o.folder)}, {"viewers", strings(o.viewers)}, {"visuals", visuals}, {"listens", o.listens}});
+                all.append(QJsonObject{{"path", qt(o.component.path)}, {"changed", double(stamp(o.component))}, {"versions", versions}, {"dsps", dsps}, {"decoders", strings(o.decoders)}, {"extensions", strings(o.extensions)}, {"settings", pages}, {"folder", qt(o.folder)}, {"viewers", strings(o.viewers)}, {"visuals", visuals}, {"commands", commands}, {"listens", o.listens}});
             }
             settings_->setValue("components", QJsonDocument(all).toJson(QJsonDocument::Compact));
             useOffers(offers);
@@ -859,6 +865,7 @@ void Controller::useOffers(std::vector<components::Offer> offers) {
         }
     startChain();
     listenAll();
+    dropCommanders();
     closeVisuals([this](auto& path) { return std::none_of(offers_.begin(), offers_.end(), [&](auto& o) { return o.component.path == path; }); }, false);
     emit componentsChanged();
     emit dspsChanged();

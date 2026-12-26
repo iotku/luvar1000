@@ -100,7 +100,7 @@ public:
 
 // Messages and questions
 
-int g_talking = 0;
+int g_talking = 0, g_working = 0;
 
 class Popup : public popup_message {
 public:
@@ -209,6 +209,7 @@ public:
     static std::shared_ptr<Progress> start(threaded_process_callback::ptr work, unsigned flags, HWND parent, const char* title, t_size length) {
         std::shared_ptr<Progress> p(new Progress(work, flags, parent, wide(std::string(title, pfc::strlen_max(title, length)).c_str())));
         work->on_init(p->window);
+        ++g_working;
         if (!(flags & threaded_process::flag_silent)) SetTimer(p->window, kShow, flags & threaded_process::flag_show_delayed ? 500 : 1, nullptr);
         std::thread([p] {
             p->run();
@@ -216,6 +217,7 @@ public:
                 p->aborted = p->abort_.is_aborting();
                 try { p->work_->on_done(p->window, p->aborted); } catch (std::exception const& e) { fprintf(stderr, "background work: %s\n", e.what()); }
                 p->over = true;
+                --g_working;
                 DestroyWindow(p->window);
             });
         }).detach();
@@ -252,6 +254,7 @@ service_factory_single_t<Processes> g_processes;
 
 } // namespace
 
+int workInBackground() { return g_working; }
 Talking::Talking() { ++g_talking; }
 Talking::~Talking() { --g_talking; }
 

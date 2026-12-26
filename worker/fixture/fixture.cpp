@@ -14,9 +14,12 @@
 #include <SDK/hasher_md5.h>
 #include <SDK/input_impl.h>
 #include <SDK/completion_notify.h>
+#include <SDK/contextmenu.h>
 #include <SDK/coreversion.h>
+#include <SDK/file_info_filter.h>
 #include <SDK/http_client.h>
 #include <SDK/initquit.h>
+#include <SDK/message_loop.h>
 #include <SDK/metadb.h>
 #include <SDK/modeless_dialog.h>
 #include <SDK/metadb_index.h>
@@ -617,6 +620,72 @@ public:
     ui_element_children_enumerator_ptr enumerate_children(ui_element_config::ptr) override { return nullptr; }
 };
 service_factory_single_t<LibraryElement> g_library;
+
+// Measures tracks in the background, writes down how loud and long they are, and shows a window for a moment
+struct Measure : threaded_process_callback {
+    metadb_handle_list tracks;
+    std::vector<std::string> results;
+    explicit Measure(metadb_handle_list_cref t) : tracks(t), results(t.get_count()) {}
+
+    void run(threaded_process_status&, abort_callback& abort) override {
+        for (size_t i = 0; i < results.size(); ++i) try {
+            input_decoder::ptr in;
+            input_entry::g_open_for_decoding(in, nullptr, tracks[i]->get_path(), abort);
+            in->initialize(tracks[i]->get_subsong_index(), input_flag_no_looping, abort);
+            file_info_impl info;
+            in->get_info(tracks[i]->get_subsong_index(), info, abort);
+            if (in->can_seek()) in->seek(1, abort);
+            audio_chunk_impl c;
+            double seconds = 0, peak = 0;
+            while (in->run(c, abort)) { seconds += c.get_duration(); peak = std::max(peak, double(c.get_peak())); }
+            results[i] = pfc::format(pfc::format_float(seconds, 0, 1), " of ", pfc::format_float(info.get_length(), 0, 1), " at ", pfc::format_float(peak, 0, 2)).c_str();
+        } catch (const std::exception& e) { results[i] = e.what(); }
+    }
+    struct Filter : file_info_filter {
+        metadb_handle_list tracks;
+        std::vector<std::string> results;
+        bool apply_filter(metadb_handle_ptr t, t_filestats, file_info& info) override {
+            const size_t at = tracks.find_item(t); // the same pointer as before
+            if (at == SIZE_MAX) return false;
+            info.meta_set("measured", results[at].c_str());
+            info.meta_add("artist", "Second");
+            info.meta_remove_field("comment");
+            replaygain_info gain = info.get_replaygain();
+            gain.m_track_gain = -6.5f;
+            info.set_replaygain(gain);
+            return true;
+        }
+    };
+    struct Window : message_filter_impl_base {
+        HWND window = CreateWindowExW(0, L"STATIC", L"Fixture result", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 200, 60, nullptr, nullptr, nullptr, nullptr);
+        Window() : message_filter_impl_base(WM_APP + 7, WM_APP + 7) { PostMessageW(window, WM_APP + 7, 0, 0); }
+        bool pretranslate_message(MSG* m) override {
+            if (m->hwnd != window) return false;
+            DestroyWindow(window);
+            fb2k::inMainThread([this] { delete this; });
+            return true;
+        }
+    };
+    void on_done(ctx_t, bool aborted) override {
+        if (aborted) return;
+        auto filter = fb2k::service_new<Filter>();
+        filter->tracks = tracks;
+        filter->results = results;
+        metadb_io_v2::get()->update_info_async(tracks, filter, core_api::get_main_window(), 0, fb2k::makeCompletionNotify([](unsigned code) { if (code == metadb_io::update_info_success) new Window; }));
+    }
+};
+contextmenu_group_popup_factory g_menu(id(110), contextmenu_groups::root, "Fixture tools");
+struct TrackCommands : contextmenu_item_simple {
+    GUID get_parent() override { return id(110); }
+    unsigned get_num_items() override { return 2; }
+    t_enabled_state get_enabled_state(unsigned i) override { return i ? DEFAULT_OFF : DEFAULT_ON; }
+    void get_item_name(unsigned i, pfc::string_base& out) override { out = i ? "Not now" : "Measure"; }
+    bool get_item_description(unsigned i, pfc::string_base& out) override { if (!i) out = "Measures tracks."; return !i; }
+    GUID get_item_guid(unsigned i) override { return id((unsigned char)(111 + i)); }
+    bool context_get_display(unsigned i, metadb_handle_list_cref, pfc::string_base& out, unsigned&, const GUID&) override { get_item_name(i, out); return !i; }
+    void context_command(unsigned, metadb_handle_list_cref t, const GUID&) override { threaded_process::g_run_modeless(new service_impl_t<Measure>(t), threaded_process::flag_show_abort, core_api::get_main_window(), "Fixture measures"); }
+};
+contextmenu_item_factory_t<TrackCommands> g_trackCommands;
 
 dsp_factory_nopreset_t<Gain> f1;
 dsp_factory_nopreset_t<HalfRate> f2;

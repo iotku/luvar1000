@@ -358,11 +358,14 @@ struct {
     lv::bridge::Fields tags;
 } g_told;
 
+} // namespace
+void tellPlayer(const PlayerCommand& c) { tell(c); }
 void fill(file_info& info, const TrackData& t) {
     info.set_length(t.length);
     for (auto& [name, value] : t.tech) info.info_set(name.c_str(), value.c_str());
     for (auto& [name, value] : t.tags) if (!info.info_set_replaygain(name.c_str(), value.c_str())) info.meta_add(name.c_str(), value.c_str());
 }
+namespace {
 
 void CALLBACK everySecond(HWND, UINT, UINT_PTR, DWORD) {
     if (!g_told.on || g_told.reported || !g_now.on || g_now.paused) return;

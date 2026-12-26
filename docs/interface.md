@@ -362,6 +362,10 @@ A right-click on tracks has the original's order: *Play*, what changes the playl
 Holding Shift while right-clicking shows all of it, as *Edit > Selection* always does. *Copy names* and *Send to new playlist* are
 hidden at first.
 
+Components can add commands of their own, such as those of foo_bpm, in the menus where they want them. They are under *Commands of
+components* on that page, once there are any. The player decodes the tracks for them, and writes the tags that they change, so
+*Library > Undo file changes...* takes that back.
+
 *Cut*, *Copy* and *Paste* (Ctrl+X, C, V) move tracks within and between playlists. Pasting goes after what is selected, and also takes files
 copied in a file manager. *Sort...* sorts only what is selected.
 

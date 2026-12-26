@@ -1,0 +1,125 @@
+#include "components.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <condition_variable>
+#include <deque>
+
+namespace lv::components {
+
+// Tracks of a cue sheet are known by the sheet, as they share a file. Where they start tells them apart
+bridge::TrackData Given::add(const core::Track& t) {
+    const bool part = !t.sheet.empty() || t.start > 0 || t.end > 0;
+    const std::string path = part && !t.sheet.empty() ? std::string(t.sheet) : std::string(t.path);
+    const uint32_t subsong = part ? uint32_t(std::lround(t.start * 75)) + 1 : t.subsong;
+    bridge::TrackData out = fromTrack(t);
+    out.path = bridge::toWinePath(path);
+    out.subsong = subsong;
+    std::lock_guard lock(mutex_);
+    tracks_.insert_or_assign({path, subsong}, t);
+    return out;
+}
+std::optional<core::Track> Given::find(const std::string& path, uint32_t subsong) const {
+    std::lock_guard lock(mutex_);
+    const auto found = tracks_.find({path, subsong});
+    return found == tracks_.end() ? std::nullopt : std::optional(found->second);
+}
+
+struct Sources::State {
+    Open open;
+    std::shared_ptr<const Given> given;
+    Answer answer;
+    std::mutex mutex;
+    std::condition_variable ready;
+    std::deque<bridge::SourceQuestion> questions;
+    std::atomic<bool> over{false};
+};
+
+Sources::Sources(Open open, std::shared_ptr<const Given> given, Answer answer) : state_(std::make_shared<State>()) {
+    state_->open = std::move(open);
+    state_->given = std::move(given);
+    state_->answer = std::move(answer);
+}
+void Sources::stop() {
+    { std::lock_guard lock(state_->mutex); state_->over = true; }
+    state_->ready.notify_one();
+    if (!thread_.joinable()) return;
+    if (thread_.get_id() == std::this_thread::get_id()) thread_.detach(); // what it closed was the last to need this worker
+    else thread_.join();
+}
+void Sources::ask(bridge::SourceQuestion question) {
+    std::lock_guard lock(state_->mutex);
+    if (state_->over) return;
+    state_->questions.push_back(std::move(question));
+    if (!thread_.joinable()) thread_ = std::thread([state = state_] { run(state); });
+    state_->ready.notify_one();
+}
+
+static std::vector<bridge::Chunk> read(audio::Source& source, double seconds) {
+    constexpr size_t kMost = bridge::kMaxPayload / sizeof(double) / 4; // samples; a block more still fits
+    std::vector<bridge::Chunk> out;
+    size_t samples = 0;
+    audio::Block b;
+    for (double done = 0; done < seconds && samples < kMost && source.read(b);) {
+        done += b.seconds();
+        samples += b.samples.size();
+        out.push_back({b.format.rate, b.format.channels, b.format.mask, std::move(b.samples)});
+        b = {};
+    }
+    return out;
+}
+
+void Sources::run(const std::shared_ptr<State>& s) {
+    std::map<uint32_t, std::unique_ptr<audio::Source>> open;
+    for (;;) {
+        bridge::SourceQuestion q;
+        {
+            std::unique_lock lock(s->mutex);
+            s->ready.wait(lock, [&] { return s->over || !s->questions.empty(); });
+            if (s->over) return;
+            q = std::move(s->questions.front());
+            s->questions.pop_front();
+        }
+        using Kind = bridge::SourceQuestion;
+        if (q.kind == Kind::Close) { open.erase(q.source); continue; }
+        bridge::SourceAnswer a;
+        a.number = q.number;
+        try {
+            if (q.kind == Kind::Open) {
+                if (!s->open) throw audio::Error("the player gives no sound here");
+                const auto known = s->given ? s->given->find(q.path, q.subsong) : std::nullopt;
+                audio::Track t;
+                t.path = q.path;
+                t.subsong = q.subsong;
+                if (known) { t.path = known->path; t.subsong = known->subsong; t.start = known->start; t.end = known->end; }
+                t.cancelled = [s] { return bool(s->over); };
+                auto source = s->open(t);
+                const audio::TrackInfo& info = source->info();
+                a.canSeek = info.canSeek;
+                a.track.path = q.path;
+                a.track.subsong = q.subsong;
+                a.track.known = true;
+                a.track.length = info.length;
+                a.track.tech = info.tech;
+                a.track.tags = info.tags;
+                if (known) { a.track = fromTrack(*known); if (info.length > 0) a.track.length = info.length; }
+                a.track.tech.emplace_back("samplerate", std::to_string(info.format.rate));
+                a.track.tech.emplace_back("channels", std::to_string(info.format.channels));
+                open[q.number] = std::move(source);
+            } else {
+                const auto at = open.find(q.source);
+                if (at == open.end()) throw audio::Error("this is not open");
+                if (q.kind == Kind::Seek) at->second->seek(std::isfinite(q.seconds) ? std::max(q.seconds, 0.0) : 0);
+                else a.chunks = read(*at->second, std::clamp(q.seconds, 0.01, 10.0));
+            }
+        } catch (const std::exception& e) {
+            a.problem = *e.what() ? e.what() : "the player cannot decode this";
+            a.chunks.clear();
+        }
+        if (s->over) return;
+        s->answer(a);
+    }
+}
+
+} // namespace lv::components

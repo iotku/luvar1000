@@ -158,6 +158,12 @@ Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above 
 - A component cannot add, remove or reorder active DSPs. It can switch its own off and on.
 - No automated test covers the end-of-track flag; only the manual Crossmix run does.
 
+## Commands on tracks
+
+- Components decode through `input_manager`, so that is where the worker steps in: if no loaded component knows the file, it
+  asks the player for the sound. Tags that a component changes are compared before and after, and only the difference goes to the player.
+- Dialogs that derive from `message_filter_impl_base` crash in their constructor without the service `message_loop`.
+
 ## Visualisations
 
 Checked with Wine 10.0 in a container, with software rendering, by `tests/wine_test.cpp`; the fixture draws one panel in each way.

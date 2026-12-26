@@ -18,6 +18,7 @@ struct ContextItem {
 };
 const std::vector<ContextItem>& contextItems(); // in their order
 bool contextShown(const QSettings& s, const QString& id); // id: of one without parts, or "ID/PART"
+bool contextShown(const QSettings& s, const QString& component, const bridge::TrackCommand& command);
 
 // What depends on where the tracks are. Those that are missing are left out
 struct ContextActions {

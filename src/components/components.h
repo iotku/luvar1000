@@ -6,6 +6,7 @@
 #include "audio/source.h"
 #include "bridge/chain_host.h"
 #include "core/track.h"
+#include "sources.h"
 
 #include <utility>
 #include <mutex>
@@ -50,6 +51,7 @@ struct Offer {
     std::vector<bridge::SettingsPage> settings; // its preferences
     std::vector<std::string> viewers;    // names of the libraries it can show
     std::vector<bridge::VisualInfo> visuals; // visualisations
+    std::vector<bridge::TrackCommand> commands; // for the menu of tracks
     std::string folder;                  // how addresses of its own folders begin, for the library; empty if unknown
     bool listens = false;                // wants to know what is played
     std::vector<std::string> extensions; // that these play, in lower case
@@ -59,7 +61,9 @@ struct Offer {
 class Host {
 public:
     // What the user does in a library may add to playlists or play something. onCommand is told, in any thread.
-    explicit Host(const Component& component, bridge::WorkerClient::CommandCallback onCommand = {}, bridge::PageCallbacks pages = {});
+    // open: what decodes the tracks that a component works on; given: gets to know those of runCommand()
+    explicit Host(const Component& component, bridge::WorkerClient::CommandCallback onCommand = {}, bridge::PageCallbacks pages = {}, Open open = {}, std::shared_ptr<Given> given = {});
+    ~Host() { sources_.stop(); } // it answers through the worker
     bool openSettings(uint32_t page);             // until they are closed; whether something changed, which workers started from then on see
     // The same pages inside a window of ours, see WorkerClient
     void showPage(uint32_t page, uint32_t width, uint32_t height);
@@ -68,6 +72,7 @@ public:
     void resetPage() { worker_.resetPage(); }
     void openViewer(const std::string& viewer);   // a library, until its window is closed
     void openVisual(const std::string& id);       // a visualisation with a window of its own, until that is closed
+    void runCommand(const std::string& id, const std::vector<std::shared_ptr<const core::Track>>& tracks); // until its windows are closed and its work is done
     void showPanel(const std::string& id, const bridge::Bytes& settings, uint32_t width, uint32_t height); // any other, inside a window of ours
     void sound(const bridge::SoundData& sound) { worker_.sound(sound); }
     // The tracks in a folder that only this component knows; none if it does not. May take minutes
@@ -83,6 +88,8 @@ public:
 private:
     friend class Decoders;
     const Component component_;
+    const std::shared_ptr<Given> given_;
+    Sources sources_;
     bridge::WorkerClient worker_;
 };
 bridge::TrackData fromTrack(const core::Track& track); // for tell()

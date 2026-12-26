@@ -1,4 +1,4 @@
-# Bridge protocol, version 12
+# Bridge protocol, version 13
 
 Framed messages over the worker's stdin (requests) and stdout (replies, events).
 stderr is free-form diagnostics. The single source of truth for constants is
@@ -10,7 +10,7 @@ version 4 the settings of components, version 5 windows that show a library,
 version 6 the places of preferences pages,
 version 7 pages inside the player's own window, version 8 its colours,
 version 9 covers, version 10 names and versions, version 11 visualisations, menus and switching DSPs off,
-version 12 the player's screen.
+version 12 the player's screen, version 13 commands on tracks.
 
 ## Frame
 
@@ -54,6 +54,9 @@ payload gets an `Error` reply and the stream carries on.
 | ResetPage | | Ok. Sets the page shown to its defaults, not applied yet |
 | SetColours | u32 1 if dark, u32 count, count times: u32 number of a Windows colour (COLOR_...), u32 0xRRGGBB | none. For all windows of components, also those that are open |
 | SetScreen | u32 x, u32 y: the middle of the screen that the player is on, in 65536ths of all screens together | none. Where windows of components open |
+| ListCommands | string component | CommandList: u32 n, n × (string id, string name, string description, u32 k, k × string: the menus that it is in, from the outside, u32 1 if it is to be shown at first) |
+| RunCommand | string component, string id, u32 n, n × track (`TrackData`) | Ok, once its windows are closed and its work in the background is done. Others may run meanwhile |
+| Answer | u32 number of the Question, string problem (empty if it went well), u32 1 if it can seek, track, chunks (`SourceAnswer`). No chunks after a Read means the end | none |
 | ListViewers | string component | ViewerList: u32 n, n × string name of a library it can show, string how addresses begin that ListFolder takes (empty if unknown) |
 | ListVisuals | string component | VisualList: u32 n, n × (string id, string name, u32 panel). Those that are no panels open a window themselves |
 | OpenVisual | string component, string id | Ok, once the window closes |
@@ -99,10 +102,19 @@ frames than asked for.
 | Choices | u32 page, i32 x, y, width, current, u32 count, count strings: a drop-down list was opened. The player answers with PageInput Choose, -1 for none |
 | Menu | u32 page, i32 x, y, entries (see `PageMenu`): the page opened a menu. The player answers with PageInput Choose and the number of the entry, -1 for none |
 | PanelChanged | blob, the settings of the panel, to be given to ShowPanel the next time |
+| Question | u32 number, u32 kind, u32 source, string path, u32 subsong, f64 seconds (`SourceQuestion`): a component wants the sound of a track that only the player can decode. The player replies with Answer, except to Close |
 | StageSwitched | u32 stage, u32 off: a component switched one of its DSPs of the chain off or on |
 | Copied | string text that the page put on the clipboard |
 
-## Playlists and playback
+## Commands on tracks
+
+RunCommand gives the tracks with their tags. If the component changes tags, a Command of kind Tag has the files, each with
+only the tags that change and all their values; a single empty value removes a tag. The player writes them.
+
+A component may decode the tracks to look at their sound. What no loaded component decodes comes from the player: Question
+Open with the path, then Read, Seek and Close with the number of that Open as `source`. The worker names files as the
+player does, with a Unix path. Tracks of a cue sheet are named by the sheet and a number that is only good for that worker.
+
 
 Components expect answers at once, so the worker holds a copy of the playlists. What a component
 changes there is also sent as a Command, and the player sends SetPlayer whenever something changed.

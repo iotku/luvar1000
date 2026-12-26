@@ -85,6 +85,59 @@ static bool told(const PlayerState& s) {
     return false;
 }
 
+// A command on tracks: reads each to its end, and has the player write down how long it is. One after the other
+struct Job {
+    uint32_t id = 0, asked = 0, source = 0;
+    std::vector<TrackData> tracks;
+    size_t at = 0;
+    double seconds = 0;
+    PlayerCommand result;
+
+    static std::string file(std::string path) {
+        if (path.rfind("Z:", 0)) return path;
+        path.erase(0, 2);
+        for (char& c : path) if (c == '\\') c = '/';
+        return path;
+    }
+    void ask(uint32_t kind) {
+        SourceQuestion q;
+        q.number = kind == SourceQuestion::Close ? 0 : ++asked;
+        q.kind = kind;
+        q.source = source;
+        q.seconds = 0.3;
+        if (kind == SourceQuestion::Open) { q.path = file(tracks[at].path); q.subsong = tracks[at].subsong; }
+        Writer w;
+        put(w, q);
+        send(Msg::Question, 0, w.data);
+    }
+    void next() {
+        if (at < tracks.size()) return ask(SourceQuestion::Open);
+        if (!result.tracks.empty()) command(result);
+        send(Msg::Ok, std::exchange(id, 0), {});
+    }
+    void answered(const SourceAnswer& a) {
+        if (!id || a.number != asked) return;
+        TrackData t;
+        t.path = file(tracks[at].path); t.subsong = tracks[at].subsong; t.known = true;
+        if (!a.problem.empty()) t.tags = {{"PROBLEM", a.problem}};
+        else if (!source) {
+            source = a.number;
+            seconds = 0;
+            return ask(a.canSeek && a.track.tags == tracks[at].tags ? SourceQuestion::Seek : SourceQuestion::Read); // to 0.3 s
+        } else if (a.chunks.empty() && a.number != source + 1) t.tags = {{"BPM", std::to_string(std::lround(seconds * 10))}, {"GENRE", "A"}, {"Genre", "B"}, {"COMMENT", ""}};
+        else {
+            for (auto& c : a.chunks) seconds += double(c.frames()) / c.rate;
+            return ask(SourceQuestion::Read);
+        }
+        if (source) ask(SourceQuestion::Close);
+        source = 0;
+        result.kind = PlayerCommand::Tag;
+        result.tracks.push_back(t);
+        ++at;
+        next();
+    }
+};
+
 int main(int argc, char** argv) {
     const std::string mode = argc > 1 ? argv[1] : "gain";
     if (mode == "exit") return 1;
@@ -96,6 +149,7 @@ int main(int argc, char** argv) {
     uint32_t visualId = 0;
     uint32_t configureId = 0, heldId = 0, viewerId = 0;
     bool listening = false;
+    Job job;
     uint32_t shownPage = 0, pageWidth = 0, pageHeight = 0;
     uint32_t renamed = 0;
     int processed = 0;
@@ -243,6 +297,28 @@ int main(int argc, char** argv) {
                 w.str("fedcba9876543210fedcba9876543210"); w.str("Fake window"); w.u32(0);
                 send(Msg::VisualList, h.id, w.data);
                 break;
+            case Msg::ListCommands:
+                if (r.str().find("foo_fake") == std::string::npos) { w.u32(0); send(Msg::CommandList, h.id, w.data); break; }
+                w.u32(3);
+                put(w, TrackCommand{"00000000000000000000000000000001", "Measure & write", "Writes down how long tracks are.", {"Fake tools"}, true});
+                put(w, TrackCommand{"00000000000000000000000000000002", "Seldom used", "", {"Tagging"}, false});
+                put(w, TrackCommand{"00000000000000000000000000000003", "Crash", "", {"Fake tools", "More"}, true});
+                send(Msg::CommandList, h.id, w.data);
+                break;
+            case Msg::RunCommand: {
+                r.str();
+                const std::string which = r.str();
+                job = {};
+                job.id = h.id;
+                job.tracks.resize(r.count(12));
+                for (auto& t : job.tracks) get(r, t);
+                r.end();
+                if (which.back() == '3') abort();
+                if (which.back() != '1') { sendError(h.id, "not for these tracks"); break; }
+                job.next();
+                break;
+            }
+            case Msg::Answer: { SourceAnswer a; get(r, a); r.end(); job.answered(a); break; }
             case Msg::OpenVisual: // until it is raised or closed
                 r.str(); noteInput("visual-" + r.str().substr(0, 4)); r.end();
                 visualId = h.id;

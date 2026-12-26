@@ -1,6 +1,7 @@
 // Windows that components open: their preferences, and libraries that they show. Each has a worker of
 // its own, which gets a copy of what the playlists and the player do, and sends commands for them.
 #include "component_visual.h"
+#include "core/text.h"
 
 #include <QApplication>
 #include <QEvent>
@@ -46,9 +47,10 @@ void Controller::openWindow(const components::Component& component, const std::s
 Controller::HostRef Controller::makeHost(const components::Component& component, bridge::PageCallbacks pages) {
     const uint64_t id = nextFollower_++;
     QMetaObject::invokeMethod(this, [this, name = qt(component.name), wide = component.wide] { log(QString("Starting a %1-bit worker for %2").arg(wide ? 64 : 32).arg(name)); });
-    auto host = std::make_shared<components::Host>(component, [this, id](bridge::PlayerCommand command) {
-        QMetaObject::invokeMethod(this, [this, id, command = std::move(command)] { obey(id, command); });
-    }, std::move(pages));
+    const auto given = std::make_shared<components::Given>();
+    auto host = std::make_shared<components::Host>(component, [this, id, given](bridge::PlayerCommand command) {
+        QMetaObject::invokeMethod(this, [this, id, given, command = std::move(command)] { obey(id, command, given); });
+    }, std::move(pages), [this](const audio::Track& t) { return opener()(t); }, given);
     host->id = id;
     std::lock_guard lock(hostsMutex_);
     if (quit_) return nullptr;
@@ -123,10 +125,87 @@ void Controller::settingsApplied(const std::string& path, bool changed, const QS
         w.again = true;
         componentPool_.start([host] { try { host->close(); } catch (const std::exception&) {} });
     }
+    dropCommanders(path);
     emit componentSettingsChanged(qt(path));
     reload_ = path;
     examineComponents(); // it may play other files now. This also replaces the workers for that
     if (automatic()) rescanAddresses();
+}
+
+// What components do with tracks
+
+size_t Controller::commandsRunning() const {
+    size_t n = 0;
+    for (auto& [id, c] : commanders_) n += size_t(c.second.running);
+    return n;
+}
+void Controller::runCommand(const QString& component, const QString& id, const std::vector<core::TrackRef>& tracks) {
+    const auto offer = std::find_if(offers_.begin(), offers_.end(), [&](auto& o) { return o.component.name == std8(component); });
+    if (offer == offers_.end()) return report(component + " is not installed any more");
+    const auto command = std::find_if(offer->commands.begin(), offer->commands.end(), [&](auto& c) { return c.id == std8(id); });
+    if (command == offer->commands.end()) return report(component + " has no such command");
+    HostRef host;
+    for (auto& [n, c] : commanders_) if (c.first == offer->component.path && !c.second.old && c.second.host->alive()) host = c.second.host;
+    // One that talks to a server does so from a single worker
+    if (const auto l = listeners_.find(offer->component.path); !host && l != listeners_.end() && l->second.host && l->second.host->alive()) host = l->second.host;
+    const auto started = [this, path = offer->component.path](const HostRef& h) {
+        auto& [component, c] = commanders_[h->id];
+        component = path;
+        c.host = h;
+        ++c.running;
+    };
+    if (host) started(host);
+    windowPool_.start([this, started, component = offer->component, name = qt(command->name), id = command->id, tracks, host]() mutable {
+        QString problem;
+        try {
+            if (!host) {
+                if (!(host = makeHost(component))) return;
+                QMetaObject::invokeMethod(this, [this, started, host] {
+                    follow(host->id, host, 0);
+                    started(host);
+                });
+            }
+            host->runCommand(id, tracks);
+        } catch (const std::exception& e) { problem = qt(e.what()); }
+        QMetaObject::invokeMethod(this, [this, name, problem, id = host ? host->id : 0] {
+            if (!problem.isEmpty()) report(name + ": " + problem);
+            const auto at = commanders_.find(id);
+            if (at == commanders_.end()) return;
+            --at->second.second.running;
+            if (at->second.second.old || !at->second.second.host->alive()) dropCommanders(at->second.first);
+            resting_.start();
+        });
+        host.reset(); // not the last one, as commanders_ has it
+    });
+}
+void Controller::dropCommanders(const std::string& path) {
+    for (auto i = commanders_.begin(); i != commanders_.end();) {
+        auto& [component, c] = i->second;
+        if (!path.empty() && component != path) { ++i; continue; }
+        c.old = true;
+        if (c.running) { ++i; continue; }
+        componentPool_.start([old = std::move(c.host)]() mutable { old.reset(); }); // may take a moment
+        i = commanders_.erase(i);
+    }
+}
+void Controller::changeTags(const bridge::PlayerCommand& c, const components::Given& given) {
+    std::vector<std::pair<core::Track, TagChanges>> work;
+    for (auto& t : c.tracks) {
+        auto track = given.find(t.path, t.subsong);
+        if (!track && track_ && track_->path == t.path && track_->subsong == t.subsong) track = *track_; // it asked what is played
+        if (!track) {
+            track.emplace();
+            track->path = t.path;
+            track->subsong = t.subsong;
+        }
+        TagChanges changes;
+        for (auto& [name, value] : t.tags) {
+            auto& values = changes[core::lower(name)];
+            if (!value.empty()) values.push_back(value);
+        }
+        if (!changes.empty()) work.emplace_back(std::move(*track), std::move(changes));
+    }
+    if (!work.empty()) writeEach(std::move(work));
 }
 
 // Pages of preferences inside our window
@@ -251,6 +330,8 @@ void Controller::closeWindows() {
             if (key.viewer.empty() && key.visual.empty()) host->kill();
             else componentPool_.start([host] { try { host->close(); } catch (const std::exception&) {} });
         }
+    for (auto& [id, c] : commanders_) if (c.second.running) c.second.host->kill(); // what it has not done yet is lost, as when it is cancelled
+    commanders_.clear();
     if (!windows_.empty() && !windowPool_.waitForDone(3000)) for (auto& h : all) h->kill();
     listeners_.clear();
     {
@@ -290,7 +371,7 @@ void Controller::rescanAddresses() {
 
 // Commands from a library's window
 
-void Controller::obey(uint64_t from, const bridge::PlayerCommand& c) {
+void Controller::obey(uint64_t from, const bridge::PlayerCommand& c, const std::shared_ptr<const components::Given>& given) {
     using Kind = bridge::PlayerCommand;
     Follower& w = followers_[from]; // the first command may be faster than follow()
     // Its worker ignores what was written before we knew of this, so that has to be told again
@@ -337,6 +418,7 @@ void Controller::obey(uint64_t from, const bridge::PlayerCommand& c) {
     case Kind::Next: return next();
     case Kind::Previous: return previous();
     case Kind::Random: return playRandom();
+    case Kind::Tag: return changeTags(c, *given);
     case Kind::Seek: if (std::isfinite(c.seconds)) seek(c.seconds); return;
     }
 }
