@@ -347,6 +347,8 @@ bypasses the desktop volume.
 - [ ] **Never tried with a real file:** export your layout in Columns UI (its preferences can do that), and
       import the `.fcl` file with View > Layout > Import layout. Does it open, and does the list of what is taken over fit? If it is refused, or
       something is wrong in it, that file helps to correct [the notes](fcl-format.md)
+- [ ] The imported layout beside the original: sizes, captions, columns, groups, colours, fonts and toolbars
+- [ ] Preferences > Display > Undo the last import
 
 ## The Columns interface
 

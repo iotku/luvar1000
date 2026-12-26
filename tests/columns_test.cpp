@@ -2,6 +2,7 @@
 #include "check.h"
 #include "fcl_writer.h"
 #include "ui/columns/frame.h"
+#include "ui/columns/import.h"
 #include "ui/columns/interface.h"
 #include "ui/columns/item_details.h"
 #include "ui/columns/styling.h"
@@ -16,8 +17,14 @@
 #include <QAbstractTextDocumentLayout>
 #include <QApplication>
 #include <QDialogButtonBox>
+#include <QComboBox>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QFileDialog>
 #include <QJsonArray>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRadioButton>
@@ -25,6 +32,7 @@
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QThread>
+#include <QTimer>
 #include <QToolBar>
 #include <QTreeWidget>
 
@@ -254,6 +262,18 @@ static void frames() {
     for (int i = 0; i < 3; ++i) { frame(i)->setFolded(true); QApplication::processEvents(); }
     for (int i = 0; i < 3; ++i) CHECK(frame(i)->folded());
     for (int i = 0; i < 3; ++i) { frame(i)->setFolded(false); QApplication::processEvents(); CHECK(frame(i)->panel()->isVisible() && frame(i)->height() > 40); }
+
+    // Beside each other: a strip with its title turned
+    w.layout()->setLayout({{"type", "horizontal"}, {"sizes", QJsonArray{250, 750}}, {"children", QJsonArray{named, panel("playlist", false)}}});
+    QApplication::processEvents();
+    auto* side = w.layout()->findChild<columns::Frame*>();
+    side->setFolded(true);
+    QApplication::processEvents();
+    CHECK(side->width() < 40 && side->height() > 500 && side->findChild<QWidget*>("caption")->height() == side->height() && w.playlist()->width() > 900);
+    picture(w, "columns-strip");
+    side->setFolded(false);
+    QApplication::processEvents();
+    CHECK(std::abs(side->width() - 250) <= 5);
 }
 
 static void switching() {
@@ -326,6 +346,133 @@ static void switching() {
     CHECK(node["pattern"] == "$rgb(255,0,0)%title%" && node["across"] == 0 && node["down"] == 2 && !node["wraps"].toBool() && node["caption"].toBool());
 }
 
+static void planning() {
+    using namespace fcl::panels;
+    const fcl::File f = fcl::read(everything());
+    const columns::Plan p = columns::plan(f, 0, false, {"", {{"text", "#123456"}}, {{"general", "kept"}}});
+    std::printf("%s\n--\n%s\n", qPrintable(p.taken.join('\n')), qPrintable(p.missing.join('\n')));
+    const auto in = [](const QJsonObject& o, std::initializer_list<int> path) { QJsonObject n = o; for (int i : path) n = n["children"].toArray()[i].toObject(); return n; };
+    CHECK(p.layout["type"] == "horizontal" && in(p.layout, {0})["type"] == "vertical" && in(p.layout, {0, 0})["type"] == "playlist_manager" && in(p.layout, {0, 0})["title"] == "Lists" && in(p.layout, {0, 0})["caption"].toBool());
+    CHECK(in(p.layout, {0, 1})["type"] == "artwork" && in(p.layout, {0, 1})["locked"].toBool() && in(p.layout, {0, 2})["type"] == "item_details" && in(p.layout, {0, 2})["down"] == 2 && !in(p.layout, {0, 2}).contains("caption"));
+    CHECK(in(p.layout, {1, 0})["type"] == "facets" && !in(p.layout, {1, 0})["stacked"].toBool() && in(p.layout, {1, 1, 0})["type"] == "playlist");
+    CHECK(in(p.layout, {1, 2})["wanted"] == "Lyrics of a stranger" && in(p.layout, {1, 2})["hidden"].toBool() && p.layout["sizes"].toArray() == (QJsonArray{300, 900}));
+    CHECK(p.filters.size() == 2 && p.filters[0].format == "%genre%" && p.filters[1].title == "Artist" && p.filters[1].format == "%album artist%");
+    CHECK(p.columns->size() == 4 && (*p.columns)[0].format == kCover && (*p.columns)[0].width == 180 && (*p.columns)[1].right && (*p.columns)[2].format == "%title%" && (*p.columns)[3].title == "Length");
+    CHECK(core::TitleFormat(std8((*p.columns)[1].format))(*track("Ann", "First", "1999", 7, "x")) == "07"); // with the variable
+    CHECK(p.groups == "%album artist%\n[%date% - ]%album%" && p.windowTitle == "%title% - %artist%" && p.statusBar == "%codec%");
+    CHECK(p.look->theme == "dark" && p.look->colours == (QMap<QString, QString>{{"text", "#c0d0e0"}, {"background", "#001020"}, {"selection", "#204080"}}) && p.look->fonts["general"] == "kept");
+    QFont font;
+    CHECK(font.fromString(p.look->fonts["playlist"]) && font.family() == "DejaVu Serif" && font.pointSizeF() == 11.5 && font.bold() && font.fromString(p.look->fonts["tabs"]) && font.pointSizeF() == 9);
+    CHECK(p.bars == (QStringList{"Menu", "Playback buttons", "|Seekbar"}));
+    const QString missing = p.missing.join('\n');
+    for (auto* part : {"Lyrics of a stranger", "Filter search", "Columns that are not shown: Hidden", "Column Title: its script", "Column Title: colours", "Column Length: centred", "colours and styles", "other layouts", "Of another component"})
+        if (!missing.contains(part)) { std::fprintf(stderr, "not reported: %s\n", part); CHECK(false); }
+
+    CHECK(columns::plan(f, 1, false, {}).layout["type"] == "tabs" && columns::plan(f, 1, false, {}).layout["current"] == 1 && columns::plan(f, 2, false, {}).layout["type"] == "empty" && columns::plan(f, 99, false, {}).layout.isEmpty());
+
+    // Filters in several places are one panel, and what they leave empty goes
+    const auto layout = [](const Guid& guid, const Bytes& settings) { return Set{Guid::of("2CF00365-F2D7-4E78-9FCA-C1D56E2707D8"), "Layout", Out().u32(0).u32(0).u32(1).guid(guid).text("One").sized(settings).b}; };
+    const auto one = [](const char* name) { return Child{kFilter, filter(name)}; };
+    const auto spread = columns::plan(fcl::read(file({layout(kRow, splitter({{kColumn, splitter({one("Genre"), one("A;B")})}, {kPlaylistView, {}}, {kColumn, splitter({one("Date")})}, {kTabs, tabs({one("Codec")}, 0)}}))})), 0, false, {});
+    CHECK(spread.layout["children"].toArray().size() == 2 && in(spread.layout, {0})["stacked"].toBool() && spread.filters.size() == 4 && spread.filters[1].format == "$if2(%a%,%b%)" && spread.missing.join(' ').contains("several places"));
+    CHECK(!spread.columns && !spread.groups && !spread.look && !spread.bars);
+
+    // Functions that are not known, columns for single playlists, and texts that do not end
+    const auto odd = columns::plan(fcl::read(file({{Guid::of("2415AAE7-7F5E-4AD8-94E2-1E730A2139EF"), "", fclwriter::columns({{"Odd", "$nonsense(1)"}, {"", "$rgb(1"}})}})), 0, false, {});
+    CHECK(odd.columns->size() == 2 && odd.missing.join(' ').contains("Column Odd: uses functions") && odd.layout.isEmpty());
+
+    // Whatever is changed in a file, what is read of it makes a plan
+    const Bytes good = everything();
+    std::mt19937 random(2);
+    int read = 0;
+    for (int i = 0; i < 3000; ++i) {
+        Bytes b = good;
+        for (int n = 1 + int(random() % 4); n--;) b[random() % b.size()] = random() % 3 ? uint8_t(random()) : random() % 2 ? 0xFF : 0;
+        try { const fcl::File x = fcl::read(b); ++read; for (size_t k = 0; k <= x.presets.size(); ++k) columns::plan(x, k, k % 2, {}); } catch (const std::runtime_error&) {}
+    }
+    CHECK(read > 1000);
+}
+
+static void importing() {
+    auto c = open();
+    QSettings& s = c->settings();
+    MainWindow w(c.get());
+    w.resize(1200, 800);
+    w.show();
+    fill(c.get());
+    setPlaylistStyle(c.get(), {{"Mine", "%title%", 321}}, "%genre%");
+    QApplication::processEvents();
+    const QJsonObject before = w.layout()->layout();
+    const auto write = [](const std::string& name, const Bytes& b) { QFile f(qt(path(name))); CHECK(f.open(QIODevice::WriteOnly) && f.write(reinterpret_cast<const char*>(b.data()), qint64(b.size())) == qint64(b.size())); };
+    write("mine.fcl", everything());
+    Bytes half = everything();
+    half.resize(half.size() / 2);
+    write("half.fcl", half);
+    // Through the menu, and through Preferences
+    QString told;
+    const auto choose = [&](const char* name, const std::function<void(columns::ImportDialog*)>& then, const std::function<void()>& start) {
+        QTimer::singleShot(0, &w, [&, name, then] {
+            QFileDialog* files = nullptr;
+            CHECK(until([&] { files = qobject_cast<QFileDialog*>(QApplication::activeModalWidget()); return files; }));
+            QTimer::singleShot(0, &w, [&, then] {
+                CHECK(until([&] { return QApplication::activeModalWidget() && !qobject_cast<QFileDialog*>(QApplication::activeModalWidget()); }));
+                if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) { told = box->text(); box->reject(); }
+                else then(qobject_cast<columns::ImportDialog*>(QApplication::activeModalWidget()));
+            });
+            files->findChild<QLineEdit*>("fileNameEdit")->setText(qt(path(name)));
+            QMetaObject::invokeMethod(files, "accept");
+        });
+        start();
+    };
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    const auto menu = [&] { for (auto* a : w.findChildren<QAction*>()) if (a->text() == "Import layout...") return a->trigger(); };
+    choose("half.fcl", {}, menu);
+    CHECK(told == "This file is damaged or incomplete." && !columns::active(s));
+    choose("mine.fcl", [&](auto* d) { d->reject(); }, menu);
+    CHECK(!columns::active(s) && w.layout()->layout() == before);
+
+    choose("mine.fcl", [&](auto* d) {
+        CHECK(d->template findChild<QComboBox*>("presets")->count() == 3 && d->template findChild<QListWidget*>("taken")->count() > 5);
+        const int lost = d->template findChild<QListWidget*>("missing")->count();
+        d->template findChild<QComboBox*>("presets")->setCurrentIndex(1);
+        CHECK(d->template findChild<QListWidget*>("missing")->count() < lost); // the strange panel is only in the first
+        d->template findChild<QComboBox*>("presets")->setCurrentIndex(0);
+        QApplication::processEvents();
+        picture(*d, "import-report");
+        d->accept();
+    }, menu);
+    QApplication::processEvents();
+    CHECK(columns::active(s) && w.layout()->findChild<columns::ItemDetails*>() && w.layout()->findChild<PlaylistManager*>() && w.layout()->findChild<Facets*>());
+    CHECK(loadColumns(s).size() == 4 && loadLook(s).theme == "dark" && lookColour("background") == QColor("#001020") && lookFont("playlist").family() == "DejaVu Serif");
+    CHECK(w.findChild<QToolBar*>("Seekbar")->isVisible() && !w.findChild<QToolBar*>("Volume")->isVisible() && w.toolBarBreak(w.findChild<QToolBar*>("Seekbar")) && !s.contains("window/bars"));
+    CHECK(Facets::stored(s).size() == 2);
+    w.playlist()->setCurrentIndex(w.playlist()->model()->index(3, 0));
+    until([&] { return false; }, 300);
+    picture(w, "import-done");
+    for (auto* f : w.layout()->findChildren<columns::Frame*>()) // the one that is hidden leaves its room to the others
+        if (f->folded()) CHECK(f->height() < 40 && f->geometry().bottom() >= f->parentWidget()->height() - 2);
+    const QJsonObject imported = w.layout()->layout();
+
+    // Again over it, from Preferences, and back
+    w.showPreferences("Display");
+    auto* d = w.findChild<PreferencesDialog*>();
+    CHECK(d->findChild<QPushButton*>("undo_import")->isEnabled());
+    QApplication::processEvents();
+    picture(*d, "columns-choice");
+    choose("mine.fcl", [&](auto* i) { i->template findChild<QComboBox*>("presets")->setCurrentIndex(1); i->accept(); }, [&] { d->findChild<QPushButton*>("import_layout")->click(); });
+    QApplication::processEvents();
+    CHECK(w.layout()->layout()["type"] == "tabs");
+    CHECK(until([&] { return w.findChildren<PreferencesDialog*>().size() == 1; }));
+    w.findChild<PreferencesDialog*>()->findChild<QPushButton*>("undo_import")->click();
+    CHECK(until([&] { return w.findChildren<PreferencesDialog*>().size() == 1 && sameLayout(w.layout()->layout(), imported); }));
+    d = w.findChild<PreferencesDialog*>();
+    CHECK(!d->findChild<QPushButton*>("undo_import")->isEnabled());
+    d->findChild<QRadioButton*>("interface_default")->setChecked(true);
+    d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    CHECK(until([&] { return !columns::active(s) && !w.findChild<PreferencesDialog*>(); }));
+    CHECK(sameLayout(w.layout()->layout(), before) && loadColumns(s)[0].width == 321 && s.value("playlist_group") == "%genre%" && loadLook(s) == Look{} && Facets::stored(s) == Facets::usual());
+}
+
 int main(int argc, char** argv) {
     const std::string t = argc > 1 ? argv[1] : "";
     if (t == "reading") reading();
@@ -338,6 +485,8 @@ int main(int argc, char** argv) {
         else if (t == "levels") levels();
         else if (t == "frames") frames();
         else if (t == "switching") switching();
+        else if (t == "planning") planning();
+        else if (t == "importing") importing();
         else return 2;
     }
 }

@@ -411,6 +411,8 @@ File read(std::span<const uint8_t> data) {
     } catch (const Damaged&) { throw std::runtime_error("This file is damaged or incomplete."); }
 
     size_t good = 0;
+    static const Guid kOldFonts = Guid::of("0A297BE7-DE43-49DA-8D8E-C8D888CF1014"); // of old versions, beside the new ones
+    for (auto& p : f.parts) if (p.guid != kOldFonts && std::ranges::find(known(), p.guid, &Part::guid) == known().end()) f.unknown.push_back(p);
     for (auto& [guid, set] : sets)
         for (auto& part : known()) {
             if (part.guid != guid) continue;

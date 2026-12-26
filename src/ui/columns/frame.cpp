@@ -72,6 +72,7 @@ void Frame::showParts() {
     bar_->setVisible(caption_ || hidden_); // or there would be no way back
     panel_->setVisible(!hidden_);
     bar_->setSizePolicy(QSizePolicy::Preferred, bar_->upright() ? QSizePolicy::Expanding : QSizePolicy::Fixed);
+    static_cast<QVBoxLayout*>(layout())->setStretchFactor(bar_, bar_->upright());
     layout()->setAlignment(bar_, bar_->upright() ? Qt::AlignLeft : Qt::Alignment());
     bar_->update();
 }
@@ -126,6 +127,7 @@ void Frame::resizeEvent(QResizeEvent* e) {
     if (!hidden_ && !locked_ && isVisible()) open_ = size(); // a locked one may only be filling the window
 }
 
+int Frame::shownSize(int open) const { return hidden_ ? bar_->thickness() : open; }
 void Frame::save(QJsonObject& node) const {
     for (auto& [key, on] : {std::pair{"caption", caption_}, {"hidden", hidden_}, {"locked", locked_}}) if (on) node[key] = true; else node.remove(key);
 }

@@ -78,7 +78,8 @@ struct File {
     bool forOneself = false;
     struct Named { Guid guid; std::string name; };
     std::vector<Named> needed;  // panels
-    std::vector<Named> parts;   // all in the file, also those that are not known here
+    std::vector<Named> parts;   // all in the file
+    std::vector<Named> unknown; // of these, those that this does not read
     std::vector<std::string> damaged; // names of parts that could not be read, and why
 
     std::vector<Preset> presets;

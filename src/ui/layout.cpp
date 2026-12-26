@@ -273,6 +273,7 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
             s->addWidget(part);
             s->setStretchFactor(i, !any || hasPlaylist(children[i].toObject())); // the playlist takes what a larger window offers
             sizes.append(node.contains("sizes") ? std::max(1, node["sizes"].toArray().at(i).toInt()) : 1000);
+            if (auto* f = qobject_cast<columns::Frame*>(part)) sizes.back() = f->shownSize(sizes.back());
         }
         columns::Frame::arrange(s);
         s->setSizes(sizes);

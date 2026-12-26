@@ -25,6 +25,7 @@ public:
     void setFolded(bool on);
     void setLocked(bool on);
     int openSize(int now) const { return hidden_ && open_ ? open_ : now; } // that it has, or had before it was hidden
+    int shownSize(int open) const; // that it takes if this is its size while it is not hidden
     void save(QJsonObject& node) const;
     void fillMenu(QMenu* menu);
     static void arrange(QSplitter* splitter); // holds those that keep their size

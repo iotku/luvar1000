@@ -208,6 +208,29 @@ everything back as it was.
 - **Item details** understands `$rgb(200,80,0)`, `$set_format(font-size: 14; font-weight: bold)`, `$reset_format()`, `$set_font(Sans,14,bold;italic)` and
   `$reset_font()` in its pattern, and `%default_font_size%` and `%default_font_face%`. Columns and headers of the playlist do not: there, one colour and font is used.
 
+### Layouts from Columns UI
+
+*View > Layout > Import layout* and *Preferences > Display* also take the `.fcl` files that Columns UI exports. The reader was written from
+[notes about them](fcl-format.md) and tested with files made from the same notes. **It was never tried with a real one.**
+
+Before anything changes, a list says what is taken over and what is not. A file may hold several layouts, of which one is chosen. All of it goes into the
+Columns interface; *Undo the last import* in *Preferences > Display* brings back how that was before.
+
+| Of the file | Becomes |
+|---|---|
+| Splitters, tabs, captions, hidden and locked panels | The same. Captions at the side go above the panel. |
+| Playlist view, playlist tabs, switcher, artwork, item details, item properties, spectrum, album list | Our panels |
+| Filter panels | Columns of one Facets panel, where the first of them was |
+| Other panels | An empty place with the panel's name |
+| Toolbars | Order, rows and which are shown |
+| Columns and groups | Name, pattern, width and side; each level of groups. Not: columns that are hidden or only for some playlists, patterns for sorting, and scripts for colours |
+| Variables of the playlist view | Are put into the patterns that use them |
+| Colours | Text, background and selection, with the light or dark theme |
+| Fonts | Those of the playlist, the filters and the playlist tabs. A font that is not installed is reported |
+| Window title, status bar text | The same |
+
+A file that is cut off or damaged is refused. If only one part of it is damaged, the others can be taken over, and the list says so.
+
 In a layout file, a panel in a splitter can have `caption`, `hidden`, `locked` (each `true`) and `title`.
 
 ## Components
