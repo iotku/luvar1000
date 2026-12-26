@@ -20,6 +20,7 @@
 #include <QRegularExpression>
 #include <QSysInfo>
 #include <QUrl>
+#include <QWindow>
 
 #include <algorithm>
 #include <cmath>
