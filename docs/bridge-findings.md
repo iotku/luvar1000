@@ -118,6 +118,11 @@ Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above 
 - 32-bit Wine does not start correctly under Rosetta. Test x86 components on real x86-64.
 
 
+- Some components (Geiss) open files by plain Windows paths, such as `Z:\folder\file`, instead of `file://` ones. The worker's file
+  system takes both. It lets components write, but only inside their profile folder.
+- Titles are formatted by the player's own code, `src/core/titleformat.cpp`, which the worker contains. Without that service
+  a component that shows the title of what is played stops the worker: exception `0xAA67913C` is "service not found".
+
 ## Known gaps
 
 - Stream titles and other information that changes during playback are not passed on, nor are

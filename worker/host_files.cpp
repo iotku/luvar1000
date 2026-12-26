@@ -1,7 +1,7 @@
-// File access that decoders expect from the player: a read-only file:// file system,
+// File access that components expect from the player: a file:// file system,
 // in-memory temporary files, and a way to open other files through loaded decoders.
 //
-// Writing is refused on purpose. Tag editing belongs to the player, not to a component.
+// Writing is refused on purpose, except where components keep files of their own. Tag editing belongs to the player, not to a component.
 
 #include "host.h"
 
@@ -36,9 +36,12 @@ t_filestats2 makeStats(const Data& d) {
     return s;
 }
 
+bool isPlain(const char* p) { return (pfc::char_is_ascii_alpha(p[0]) && p[1] == ':' && (p[2] == '\\' || p[2] == '/')) || (p[0] == '\\' && p[1] == '\\'); } // C:\ or \\server, which some use as they are
+
 std::wstring nativePath(const char* given) {
     pfc::string8 native;
-    std::string path = given;
+    std::string path = isPlain(given) ? std::string("file://") + given : given;
+    given = path.c_str();
     std::replace(path.begin() + (matchProtocol(given, "file") ? 7 : 0), path.end(), '/', '\\'); // the long form of a path knows only these
     // Linux names may hold characters that Windows paths cannot, such as "Why?.flac".
     // Wine opens those through its own prefix. Z: is always the Linux root.
@@ -51,16 +54,28 @@ std::wstring nativePath(const char* given) {
     return pfc::stringcvt::string_wide_from_utf8(native.c_str()).get_ptr();
 }
 
+// Whether it is where components keep files of their own
+bool isOwn(const char* path) {
+    static const std::wstring folder = nativePath(core_api::get_profile_path()) + L"\\";
+    const std::wstring p = nativePath(path) + L"\\";
+    return p.size() > folder.size() && !_wcsnicmp(p.c_str(), folder.c_str(), folder.size()) && p.find(L"\\..\\") == p.npos;
+}
+void needOwn(const char* path, abort_callback& abort) {
+    abort.check();
+    if (!isOwn(path)) throw exception_io_denied();
+}
+
 std::mutex g_missingMutex;
 std::string g_missing;
 
-class LocalFile : public file_readonly_t<file_v2> {
+class LocalFile : public file_v2 {
     HANDLE handle_ = INVALID_HANDLE_VALUE;
+    const bool writes_;
 
 public:
-    explicit LocalFile(const char* path) {
-        handle_ = CreateFileW(nativePath(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    LocalFile(const char* path, filesystem::t_open_mode mode) : writes_(mode != filesystem::open_mode_read) {
+        handle_ = CreateFileW(nativePath(path).c_str(), GENERIC_READ | (writes_ ? GENERIC_WRITE : 0), FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              nullptr, mode == filesystem::open_mode_write_new ? CREATE_ALWAYS : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (handle_ != INVALID_HANDLE_VALUE) return;
         const DWORD error = GetLastError();
         if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
@@ -85,6 +100,26 @@ public:
         }
         return done;
     }
+    void write(const void* in, t_size bytes, abort_callback& abort) override {
+        if (!writes_) throw exception_io_denied();
+        auto p = static_cast<const uint8_t*>(in);
+        while (bytes) {
+            abort.check();
+            DWORD done = 0;
+            WIN32_IO_OP(WriteFile(handle_, p, DWORD(std::min<t_size>(bytes, 1 << 20)), &done, nullptr));
+            p += done;
+            bytes -= done;
+        }
+    }
+    void resize(t_filesize size, abort_callback& abort) override {
+        if (!writes_) throw exception_io_denied();
+        const t_filesize before = get_position(abort);
+        LARGE_INTEGER n;
+        n.QuadPart = LONGLONG(size);
+        WIN32_IO_OP(SetFilePointerEx(handle_, n, nullptr, FILE_BEGIN) && SetEndOfFile(handle_));
+        n.QuadPart = LONGLONG(std::min(before, size));
+        WIN32_IO_OP(SetFilePointerEx(handle_, n, nullptr, FILE_BEGIN));
+    }
     t_filesize get_size(abort_callback& abort) override {
         abort.check();
         LARGE_INTEGER n;
@@ -107,7 +142,9 @@ public:
         abort.check();
         BY_HANDLE_FILE_INFORMATION d;
         WIN32_IO_OP(GetFileInformationByHandle(handle_, &d));
-        return makeStats(d);
+        auto s = makeStats(d);
+        s.set_readonly(!writes_);
+        return s;
     }
     bool can_seek() override { return true; }
     bool get_content_type(pfc::string_base&) override { return false; }
@@ -120,7 +157,7 @@ class LocalFileSystem : public filesystem_v3 {
 
 public:
     bool get_canonical_path(const char* path, pfc::string_base& out) override {
-        if (is_our_path(path)) { out = path; return true; }
+        if (matchProtocol(path, "file")) { out = path; return true; }
         const bool drive = pfc::char_is_ascii_alpha(path[0]) && path[1] == ':';
         if (hasScheme(path) || !(drive || (path[0] == '\\' && path[1] == '\\'))) return false;
         pfc::string8 p = path;
@@ -129,7 +166,7 @@ public:
         out += p;
         return true;
     }
-    bool is_our_path(const char* path) override { return matchProtocol(path, "file"); }
+    bool is_our_path(const char* path) override { return matchProtocol(path, "file") || isPlain(path); }
     bool get_display_path(const char* path, pfc::string_base& out) override { return extract_native_path(path, out); }
     bool is_remote(const char*) override { return false; }
     bool supports_content_types() override { return false; }
@@ -137,14 +174,17 @@ public:
 
     void open(file::ptr& out, const char* path, t_open_mode mode, abort_callback& abort) override {
         abort.check();
-        if ((mode & open_mode_mask) != open_mode_read) throw exception_io_denied();
-        out = new service_impl_t<LocalFile>(path);
+        mode &= open_mode_mask;
+        if (mode != open_mode_read) needOwn(path, abort);
+        out = new service_impl_t<LocalFile>(path, mode);
     }
     t_filestats2 get_stats2(const char* path, uint32_t, abort_callback& abort) override {
         abort.check();
         WIN32_FILE_ATTRIBUTE_DATA d;
         WIN32_IO_OP(GetFileAttributesExW(nativePath(path).c_str(), GetFileExInfoStandard, &d));
-        return makeStats(d);
+        auto s = makeStats(d);
+        s.set_readonly(!isOwn(path));
+        return s;
     }
     void list_directory_v3(const char* path, directory_callback_v3& callback, unsigned mode, abort_callback& abort) override {
         std::wstring dir = nativePath(path);
@@ -167,11 +207,31 @@ public:
         } while (FindNextFileW(h, &d));
     }
 
-    void remove(const char*, abort_callback&) override { throw exception_io_denied(); }
-    void move(const char*, const char*, abort_callback&) override { throw exception_io_denied(); }
-    void move_overwrite(const char*, const char*, abort_callback&) override { throw exception_io_denied(); }
-    void create_directory(const char*, abort_callback&) override { throw exception_io_denied(); }
-    void make_directory(const char*, abort_callback&, bool*) override { throw exception_io_denied(); }
+    void remove(const char* path, abort_callback& abort) override {
+        needOwn(path, abort);
+        const std::wstring p = nativePath(path);
+        const DWORD kind = GetFileAttributesW(p.c_str());
+        WIN32_IO_OP(kind != INVALID_FILE_ATTRIBUTES && kind & FILE_ATTRIBUTE_DIRECTORY ? RemoveDirectoryW(p.c_str()) : DeleteFileW(p.c_str()));
+    }
+    void move(const char* from, const char* to, abort_callback& abort) override { move(from, to, abort, 0); }
+    void move_overwrite(const char* from, const char* to, abort_callback& abort) override { move(from, to, abort, MOVEFILE_REPLACE_EXISTING); }
+    void create_directory(const char* path, abort_callback& abort) override {
+        needOwn(path, abort);
+        WIN32_IO_OP(CreateDirectoryW(nativePath(path).c_str(), nullptr));
+    }
+    void make_directory(const char* path, abort_callback& abort, bool* made) override {
+        needOwn(path, abort);
+        const bool now = CreateDirectoryW(nativePath(path).c_str(), nullptr);
+        if (!now && GetLastError() != ERROR_ALREADY_EXISTS) exception_io_from_win32(GetLastError());
+        if (made) *made = now;
+    }
+
+private:
+    static void move(const char* from, const char* to, abort_callback& abort, DWORD how) {
+        needOwn(from, abort);
+        needOwn(to, abort);
+        WIN32_IO_OP(MoveFileExW(nativePath(from).c_str(), nativePath(to).c_str(), how));
+    }
 };
 
 class MemoryFile : public file_v2 {
@@ -293,7 +353,7 @@ service_factory_single_t<ReadAhead> g_readAhead;
 } // namespace
 
 std::string playerPath(const char* path) {
-    if (!matchProtocol(path, "file")) return path;
+    if (!matchProtocol(path, "file") && !isPlain(path)) return path;
     using ToUnix = char*(__cdecl*)(const wchar_t*);
     static const auto toUnix = ToUnix(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "wine_get_unix_file_name"));
     const std::wstring native = nativePath(path);

@@ -12,6 +12,18 @@
 namespace lv::core {
 namespace {
 
+#ifdef _WIN32 // for components
+using locale_t = _locale_t;
+wint_t towupper_l(wint_t c, locale_t l) { return _towupper_l(c, l); }
+wint_t towlower_l(wint_t c, locale_t l) { return _towlower_l(c, l); }
+int iswalnum_l(wint_t c, locale_t l) { return _iswalnum_l(c, l); }
+locale_t unicode() {
+    static const locale_t l = _create_locale(LC_CTYPE, ".UTF-8");
+    return l;
+}
+constexpr char32_t kLast = 0xFFFF; // that these take
+#else
+constexpr char32_t kLast = 0x10FFFF;
 locale_t unicode() {
     static const locale_t l = [] {
         for (const char* name : {"C.UTF-8", "en_US.UTF-8"})
@@ -20,6 +32,7 @@ locale_t unicode() {
     }();
     return l;
 }
+#endif
 
 // Base letters of U+00C0 to U+017F; a space where there is no single one.
 constexpr char kBase[] =
@@ -68,11 +81,11 @@ std::string encode(std::u32string_view text) {
     return out;
 }
 
-char32_t upper(char32_t c) { return c < 0x80 ? (c >= 'a' && c <= 'z' ? c - 32 : c) : char32_t(towupper_l(wint_t(c), unicode())); }
-char32_t lower(char32_t c) { return c < 0x80 ? (c >= 'A' && c <= 'Z' ? c + 32 : c) : char32_t(towlower_l(wint_t(c), unicode())); }
+char32_t upper(char32_t c) { return c < 0x80 ? (c >= 'a' && c <= 'z' ? c - 32 : c) : c > kLast ? c : char32_t(towupper_l(wint_t(c), unicode())); }
+char32_t lower(char32_t c) { return c < 0x80 ? (c >= 'A' && c <= 'Z' ? c + 32 : c) : c > kLast ? c : char32_t(towlower_l(wint_t(c), unicode())); }
 bool isLetterOrDigit(char32_t c) {
     if (c < 0x80) return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-    return iswalnum_l(wint_t(c), unicode()) != 0;
+    return c <= kLast && iswalnum_l(wint_t(c), unicode()) != 0;
 }
 
 int columns(char32_t c) {

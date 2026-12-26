@@ -38,7 +38,12 @@ std::string formatDate(int64_t seconds) {
     const time_t t = time_t(seconds);
     tm parts{};
     char text[64];
-    if (!localtime_r(&t, &parts) || !std::strftime(text, sizeof text, "%Y-%m-%d %H:%M:%S", &parts)) return "?";
+#ifdef _WIN32 // for components
+    const bool good = !localtime_s(&parts, &t);
+#else
+    const bool good = localtime_r(&t, &parts);
+#endif
+    if (!good || !std::strftime(text, sizeof text, "%Y-%m-%d %H:%M:%S", &parts)) return "?";
     return text;
 }
 

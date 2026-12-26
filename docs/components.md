@@ -1,7 +1,7 @@
 # Tested components
 
 What has been tried with real foobar2000 components, and how far. A component that is not here is not known to fail:
-nobody has written down how it went. As of 2026-12-25, with the current source; older releases may do less.
+nobody has written down how it went. As of 2026-12-26, with the current source; older releases may do less.
 
 Components are not part of this project and are not distributed with it. Get them from their authors.
 
@@ -23,6 +23,7 @@ Components are not part of this project and are not distributed with it. Get the
 | [Dehum](#dehum) (`foo_dsp_dehum`) | 1.1.3 | DSP | - | 64-bit, 32-bit |
 | [Declick](#declick) (`foo_dsp_declick`) | 1.1.4 | DSP | - | 64-bit, 32-bit |
 | [Crossmix](#crossmix) (`foo_dsp_crossmix`) | 0.6.1 | DSP | - | 64-bit; 32-bit without mixing |
+| [Geiss](#geiss) (`foo_vis_geiss`) | 0.0.6 | Visualisation | - | 64-bit |
 | [Navidrome](#navidrome) (`foo_navidrome`) | 1.50.0 | Music server | Works very well | In part, without a real server |
 
 If a component comes with both a 64-bit and a 32-bit version, the player uses the 64-bit one.
@@ -84,6 +85,16 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 - Automated testing: a 20 s fade-out and a 40 s fade-in were mixed, 60 s in all, and became 50.55 s. Its window opens.
 - It only mixes what is quieter than its threshold. Tracks that end louder pass through as they are.
 - With the 32-bit version, only a single track was passed through, which does not mix anything.
+
+## Visualisations
+
+### Geiss
+
+- Automated testing: as a panel it kept drawing for 15 seconds of music, at 17 to 36 pictures a second on two slow cores
+  without a graphics card.
+- Needs a version of the player later than 0.0.10. Before, its worker stopped after a few pictures, and the console said
+  "presets_first_run failed: Invalid path".
+- Not tried: its settings, and saving and loading presets.
 
 ## Music servers
 

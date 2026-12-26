@@ -79,10 +79,14 @@ public:
     void get_browse_info_ref(Info& info, Info& browse) const override { info = get_info_ref(); browse.release(); }
     Info get_info_ref() const override { std::lock_guard<std::mutex> lock(mutex_); return info_; }
     Info get_async_info_ref() const override { return get_info_ref(); }
-    bool format_title(Hook*, pfc::string_base& out, const Script&, Filter*) override { out.reset(); return false; }
-    bool format_title_nonlocking(Hook*, pfc::string_base& out, const Script&, Filter*) override { out.reset(); return false; }
-    void format_title_from_external_info(const file_info&, Hook*, pfc::string_base& out, const Script&, Filter*) override { out.reset(); }
-    void format_title_from_external_info_nonlocking(const file_info&, Hook*, pfc::string_base& out, const Script&, Filter*) override { out.reset(); }
+    bool format_title(Hook* hook, pfc::string_base& out, const Script& script, Filter* filter) override {
+        const Info i = get_info_ref();
+        formatTitle(out, location_, i.is_valid() ? &i->info() : nullptr, i.is_valid() ? i->stats() : filestats_invalid, script, hook, filter);
+        return i.is_valid();
+    }
+    bool format_title_nonlocking(Hook* hook, pfc::string_base& out, const Script& script, Filter* filter) override { return format_title(hook, out, script, filter); }
+    void format_title_from_external_info(const file_info& info, Hook* hook, pfc::string_base& out, const Script& script, Filter* filter) override { formatTitle(out, location_, &info, get_filestats(), script, hook, filter); }
+    void format_title_from_external_info_nonlocking(const file_info& info, Hook* hook, pfc::string_base& out, const Script& script, Filter* filter) override { format_title_from_external_info(info, hook, out, script, filter); }
 };
 
 std::mutex Track::mutex_;

@@ -279,7 +279,10 @@ bypasses the desktop volume.
 - [ ] Settings... on a second component opens that one's window beside the first
 - [x] DSP Manager: add one while music plays. It is heard within a moment; `…` opens its window, and
       changes there are heard while it is open (2026-12-24)
-- [ ] After `tools/build-worker.sh`: a component with a visualisation. So far only tried with test components:
+- [ ] After `tools/build-worker.sh`: Geiss keeps drawing, and the console no longer says "Invalid path". It can save a preset,
+      and still has it after a restart
+- [ ] After `tools/build-worker.sh`: foo_vis_matrix, which had the same message. Not tried here
+- [ ] After `tools/build-worker.sh`: a component with a visualisation. So far tried with test components, and Geiss as a panel:
   - [ ] It is in View > Visualisations, and moves smoothly and in time with the music
   - [ ] As a panel (View > Layout > Enable layout editing mode, right-click > Replace UI element): it fills its place, also after moving a
         splitter, without flicker

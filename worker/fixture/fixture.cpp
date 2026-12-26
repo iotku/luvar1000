@@ -459,6 +459,49 @@ public:
 };
 play_callback_static_factory_t<Listener> g_listener;
 
+// Whether titles can be formatted, also with fields of our own
+bool formats(const metadb_handle_ptr& track) {
+    struct Hook : titleformat_hook {
+        bool process_field(titleformat_text_out* out, const char* name, t_size length, bool& found) override {
+            if (pfc::stricmp_ascii_ex(name, length, "own", SIZE_MAX)) return found = false;
+            out->write(titleformat_inputtypes::unknown, "mine");
+            return found = true;
+        }
+        bool process_function(titleformat_text_out*, const char*, t_size, titleformat_hook_function_params*, bool& found) override { return found = false; }
+    } hook;
+    titleformat_object::ptr script;
+    titleformat_compiler::get()->compile_force(script, "%own%|$upper(%title%)|%length%[|%artist%]|%isplaying%");
+    pfc::string8 out, played;
+    track->format_title(&hook, out, script, nullptr);
+    if (!playback_control::get()->is_playing()) return out == "mine|TITLE OF FIXTURE://WEB/A|0:07|?";
+    playback_control::get()->playback_format_title(&hook, played, script, nullptr, playback_control::display_level_all);
+    return out == "mine|PLAYED|0:07|Someone|?" && played == "mine|PLAYED|0:07|Someone|1";
+}
+
+// Whether files of our own can be kept in the profile and nowhere else, also by plain Windows paths
+bool keepsFiles() {
+    try {
+        auto& a = fb2k::noAbort;
+        const pfc::string8 folder = core_api::pathInProfile("own"), plain = filesystem::g_get_native_path(folder);
+        if (plain[1] != ':' || !filesystem::g_is_valid_directory("Z:\\tmp", a)) return false;
+        auto fs = filesystem::get(plain);
+        if (!fs->directory_exists(plain, a)) fs->make_directory(plain, a);
+        const pfc::string8 one = pfc::format(plain, "\\one.txt"), two = pfc::format(folder, "\\two.txt");
+        { file::ptr f; filesystem::g_open_write_new(f, one, a); f->write("12345", 5, a); f->resize(3, a); }
+        fs->move_overwrite(one, two, a);
+        { file::ptr f; filesystem::g_open_read(f, two, a); if (f->get_size(a) != 3) return false; }
+        if (filesystem::g_exists(one, a)) return false;
+        fs->remove(two, a);
+        fs->remove(folder, a);
+        if (filesystem::g_exists(folder, a)) return false;
+        for (const char* other : {"Z:\\tmp\\luvar-not-allowed", "file://Z:\\tmp\\luvar-not-allowed"}) {
+            try { file::ptr f; filesystem::g_open_write_new(f, other, a); return false; } catch (const exception_io_denied&) {}
+        }
+        try { file::ptr f; filesystem::g_open_write_new(f, pfc::format(core_api::get_profile_path(), "\\..\\luvar-not-allowed"), a); return false; } catch (const exception_io_denied&) {}
+        return true;
+    } catch (const std::exception& e) { console::error(e.what()); return false; }
+}
+
 class Library : public ui_element_instance {
     HWND window_;
     int step_ = 0;
@@ -497,6 +540,7 @@ class Library : public ui_element_instance {
             hints->on_done();
             file_info_impl back;
             if (!tracks[0]->get_info(back) || strcmp(back.meta_get("title", 0), "Title of fixture://web/a")) return;
+            if (!formats(tracks[0]) || !keepsFiles()) return;
             const t_size list = lists->create_playlist("Old", SIZE_MAX, SIZE_MAX);
             lists->playlist_add_items(list, tracks, pfc::bit_array_false());
             lists->playlist_clear(list);
@@ -510,7 +554,7 @@ class Library : public ui_element_instance {
             if (!player->is_playing() || !player->playback_can_seek()) return;
             t_size list = 0, index = 0;
             metadb_handle_ptr now;
-            if (!lists->get_playing_item_location(&list, &index) || list != 2 || index != 1 || !player->get_now_playing(now)) return;
+            if (!lists->get_playing_item_location(&list, &index) || list != 2 || index != 1 || !player->get_now_playing(now) || !formats(now)) return;
             player->playback_seek(3);
             popup_message_v3::query_t question;
             question.title = "Fixture question"; question.msg = "Sure?"; question.buttons = popup_message_v3::buttonOK;

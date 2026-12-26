@@ -161,7 +161,10 @@ public:
     bool playlist_redo_restore(t_size) override { return false; }
     bool playlist_is_undo_available(t_size) override { return false; }
     bool playlist_is_redo_available(t_size) override { return false; }
-    void playlist_item_format_title(t_size, t_size, titleformat_hook*, pfc::string_base& out, const Script&, titleformat_text_filter*, playback_control::t_display_level) override { out.reset(); }
+    void playlist_item_format_title(t_size list, t_size item, titleformat_hook* hook, pfc::string_base& out, const Script& script, titleformat_text_filter* filter, playback_control::t_display_level) override {
+        out.reset();
+        if (at(list) && item < at(list)->items.size() && at(list)->items[item].is_valid()) at(list)->items[item]->format_title(hook, out, script, filter);
+    }
     bool get_playing_item_location(t_size* list, t_size* index) override {
         const size_t i = g_now.on ? indexOf(g_now.playing) : SIZE_MAX;
         if (i == SIZE_MAX || g_now.index == kEnd) return false;
@@ -236,7 +239,14 @@ public:
     void playback_seek_delta(double by) override { playback_seek(std::max(0.0, playback_get_position() + by)); }
     bool playback_can_seek() override { return g_now.on && g_now.canSeek; }
     double playback_get_position() override { return g_now.on ? g_now.position + (g_now.paused ? 0 : double(GetTickCount64() - g_nowTime) / 1000) : 0; }
-    bool playback_format_title(titleformat_hook*, pfc::string_base& out, const service_ptr_t<titleformat_object>&, titleformat_text_filter*, t_display_level) override { out.reset(); return false; }
+    bool playback_format_title(titleformat_hook* hook, pfc::string_base& out, const service_ptr_t<titleformat_object>& script, titleformat_text_filter* filter, t_display_level) override {
+        out.reset();
+        metadb_handle_ptr track;
+        if (!get_now_playing(track)) return false;
+        PlayingFields fields(hook, g_now.paused, playback_get_position(), g_now.track.length);
+        track->format_title(&fields, out, script, filter);
+        return true;
+    }
     float get_volume_step() override { return 1; }
     bool custom_volume_is_active() override { return false; }
     int custom_volume_get() override { return 0; }

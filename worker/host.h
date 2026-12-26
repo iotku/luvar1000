@@ -9,6 +9,7 @@
 #include <SDK/metadb_handle.h>
 #include <SDK/play_callback.h>
 #include <SDK/preferences_page.h>
+#include <SDK/titleformat.h>
 #include <SDK/ui_element.h>
 
 #include <windows.h>
@@ -32,6 +33,19 @@ service_ptr leaveToPlayer(file::ptr hint, const char* path, bool decodable, abor
 
 // runtime.cpp
 void fillRuntime(HMODULE component); // once it is loaded, and before anything in it is called
+
+// formatting.cpp
+void formatTitle(pfc::string_base& out, const playable_location& location, const file_info* info, const t_filestats& stats, const titleformat_object::ptr& script, titleformat_hook* hook, titleformat_text_filter* filter);
+class PlayingFields : public titleformat_hook { // of what is played, after those of another hook
+    titleformat_hook* const hook_;
+    const bool paused_;
+    const double position_, length_;
+
+public:
+    PlayingFields(titleformat_hook* hook, bool paused, double position, double length) : hook_(hook), paused_(paused), position_(position), length_(length) {}
+    bool process_field(titleformat_text_out* out, const char* name, t_size length, bool& found) override;
+    bool process_function(titleformat_text_out* out, const char* name, t_size length, titleformat_hook_function_params* parameters, bool& found) override;
+};
 
 // host_player.cpp
 metadb_handle_ptr trackAt(const char* path, uint32_t subsong); // path: as components or as Windows write it

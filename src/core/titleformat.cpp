@@ -148,8 +148,30 @@ std::string roman(long long n) {
     return out;
 }
 
+// x * y / by, however large the product is; saturates. nearest: rounded, otherwise cut off
+long long scale(long long x, long long y, long long by, bool nearest) {
+    if (!by) return 0;
+    const auto size = [](long long n) { return n < 0 ? 0 - uint64_t(n) : uint64_t(n); };
+    const uint64_t a = size(x), b = size(y), d = size(by), most = uint64_t(1) << 63;
+    uint64_t q = 0, rest = 0; // of what was multiplied so far
+    const auto carry = [&] { if (rest >= d) { rest -= d; ++q; } };
+    for (int bit = 63; bit >= 0; --bit) {
+        if (q >= most) { q = most; break; }
+        q *= 2;
+        rest *= 2;
+        carry();
+        if (!(a >> bit & 1)) continue;
+        q = b / d > most - std::min(q, most) ? most : q + b / d;
+        rest += b % d;
+        carry();
+    }
+    if (nearest && q < most && rest >= d - d / 2) ++q;
+    const bool negative = (x < 0) != (y < 0) ? by > 0 : by < 0;
+    if (negative) return q >= most ? LLONG_MIN : -(long long)q;
+    return q >= most ? LLONG_MAX : (long long)q;
+}
 long long scaled(long long at, long long length, long long range, long long most) {
-    return (long long)std::clamp<__int128>(__int128(at) * length / range, 0, most);
+    return std::clamp<long long>(scale(at, length, range, false), 0, most);
 }
 
 Value progress(Context& c, const Nodes& a, bool second) {
@@ -207,10 +229,7 @@ const std::unordered_map<std::string, Function>& functions() {
         {"min", {1, many, F { return foldNumbers(c, a, [](long long x, long long y) { return std::min(x, y); }); }}},
         {"muldiv", {3, 3, F {
             const Value x = run(a[0], c), y = run(a[1], c), z = run(a[2], c);
-            const long long by = toInteger(z.text);
-            const __int128 product = __int128(toInteger(x.text)) * toInteger(y.text), half = by < 0 ? -__int128(by) / 2 : __int128(by) / 2;
-            const __int128 q = by ? (product + (product < 0 ? -half : half)) / by : 0; // to the nearest
-            return result((long long)std::clamp<__int128>(q, LLONG_MIN, LLONG_MAX), x.truth || y.truth || z.truth);
+            return result(scale(toInteger(x.text), toInteger(y.text), toInteger(z.text), true), x.truth || y.truth || z.truth);
         }}},
         {"rand", {0, 0, [](Context&, const Nodes&) -> Value { static thread_local std::mt19937 r{std::random_device{}()}; return result(r() >> 1, true); }}},
 
