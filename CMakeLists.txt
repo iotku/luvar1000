@@ -98,7 +98,8 @@ if(AUDIO)
     add_library(ui STATIC src/ui/controller.cpp src/ui/component_windows.cpp src/ui/component_view.cpp src/ui/component_visual.cpp src/ui/playlist_view.cpp src/ui/dialogs.cpp src/ui/album_list.cpp src/ui/facets.cpp src/ui/library_actions.cpp
                           src/ui/panels.cpp src/ui/covers.cpp src/ui/spectrum.cpp src/ui/visualisation.cpp src/ui/waveform.cpp src/ui/on_top.cpp src/ui/radio_window.cpp src/ui/fuzzy_box.cpp src/ui/equalizer_window.cpp src/ui/resampler_window.cpp src/ui/dsp_windows.cpp src/ui/native_dsp_window.cpp src/ui/component_pages.cpp
                           src/ui/file_dialogs.cpp src/ui/file_history.cpp src/ui/context_menu.cpp src/ui/menus.cpp src/ui/shortcuts.cpp src/ui/layout.cpp src/ui/main_window.cpp
-                          src/ui/places.cpp src/ui/mpris.cpp src/ui/tray.cpp src/ui/global_keys.cpp src/ui/look.cpp src/ui/notifications.cpp src/ui/awake.cpp src/ui/advanced.cpp src/ui/preference_pages.cpp src/ui/file_types.cpp src/ui/secrets.cpp)
+                          src/ui/places.cpp src/ui/mpris.cpp src/ui/tray.cpp src/ui/global_keys.cpp src/ui/look.cpp src/ui/notifications.cpp src/ui/awake.cpp src/ui/advanced.cpp src/ui/preference_pages.cpp src/ui/file_types.cpp src/ui/secrets.cpp
+                          src/ui/columns/fcl.cpp)
     set_target_properties(ui PROPERTIES AUTOMOC ON)
     qt_add_resources(ui pictures PREFIX / BASE packaging FILES packaging/icon.png) # made from icon.svg
     target_link_libraries(ui PUBLIC convert components Qt6::Widgets Qt6::DBus PRIVATE PkgConfig::DBUS)
@@ -172,6 +173,15 @@ if(AUDIO AND UI AND NOT SANITIZE_THREAD)
   add_test(NAME ui.memory COMMAND ui-test memory 2000) # scans again and again: nothing may hold on to an old library
   set_tests_properties(ui.memory PROPERTIES TIMEOUT 120 ENVIRONMENT
     "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")
+endif()
+if(AUDIO AND UI AND NOT SANITIZE_THREAD)
+  add_executable(columns-test tests/columns_test.cpp)
+  target_link_libraries(columns-test PRIVATE ui)
+  foreach(t reading refusing)
+    add_test(NAME columns.${t} COMMAND columns-test ${t})
+    set_tests_properties(columns.${t} PROPERTIES TIMEOUT 60 ENVIRONMENT
+      "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")
+  endforeach()
 endif()
 add_executable(core-test tests/core_test.cpp)
 target_link_libraries(core-test PRIVATE core)
