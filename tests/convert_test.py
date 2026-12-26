@@ -150,6 +150,48 @@ def cue_test(d):
     got.pop("encoder", None)
     check("with its tags", got == {"title": ["c"], "artist": ["P"], "album artist": ["P"], "album": ["Disc"], "tracknumber": ["02"]}, got)
 
+def join_test(d):
+    folder = d / "join"
+    folder.mkdir()
+    sound = pcm(d / "cd.flac")
+    names = ["one", "two", "three"]
+    cuts = [0, 588 * 20, 588 * 50, len(sound) // 8]  # frames; on sectors of a CD, as a sheet counts in them
+    for i, n in enumerate(names):
+        (folder / "raw").write_bytes(pcm(d / "cd.flac", "s16le")[cuts[i] * 4 : cuts[i + 1] * 4])
+        ffmpeg("-f", "s16le", "-ar", "44100", "-ac", "2", "-i", folder / "raw", folder / f"{n}.flac")
+        run(LIBRARY, "tag", f'title={n} "x"', f"artist=By {n}", "album artist=AA", "album=Al", f"tracknumber={i + 1}", "date=1999",
+            "replaygain_album_gain=-3.00 dB", f"replaygain_track_gain=-{i + 1}.00 dB", folder / f"{n}.flac")
+    files = [folder / f"{n}.flac" for n in names]
+    for form, ext in LOSSLESS.items():
+        run(CONVERT, "-f", form, "--join", "name", "-p", "%album artist% - %album%", "-o", folder / form, *files)
+        made = folder / form / f"AA - Al.{ext}"
+        check(f"joined as {form}, without gaps", pcm(made) == sound)
+        run(CONVERT, "-o", folder / form / "again", made)
+        parts = [folder / form / "again" / f"0{i + 1}. {n} 'x'.flac" for i, n in enumerate(names)]
+        check(f"{form}: the sheet divides it again", all(p.exists() and pcm(p) == pcm(f) for p, f in zip(parts, files)), list((folder / form / "again").iterdir()))
+        got = tags(parts[1])
+        want = {"title": ["two 'x'"], "artist": ["By two"], "album artist": ["AA"], "album": ["Al"], "tracknumber": ["02"], "date": ["1999"],
+                "replaygain_album_gain": ["-3.00 dB"], "replaygain_track_gain": ["-2.00 dB"]}
+        check(f"{form}: with the tags", all(got.get(k) == v for k, v in want.items()), got)
+    for form, ext in LOSSY.items():
+        run(CONVERT, "-f", form, "--join", "all", "-p", "%title%", "-o", folder / form, *files)
+        length = float(run("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", folder / form / f"Al.{ext}").stdout)
+        check(f"joined as {form}", abs(length - 1.3) < 0.08, length)
+    # Different rates and bits: as the first, with the bits of the best
+    run(CONVERT, "--join", "all", "-p", "mixed", "-o", folder, d / "mono24.wav", d / "int32.wav", d / "float.wav")
+    check("different rates", probe(folder / "mixed.flac", "sample_rate,bits_per_raw_sample") == "96000,24", probe(folder / "mixed.flac", "sample_rate,bits_per_raw_sample"))
+    check("their length", abs(len(floats(folder / "mixed.flac")) - 96000 * 1.7) < 5, len(floats(folder / "mixed.flac")))
+    run(CONVERT, "-f", "wav", "--join", "all", "-p", "best", "-o", folder, files[0], files[1], "--replaygain", "track")
+    want = [s * 10 ** (-1 / 20) for s in floats(files[0])] + [s * 10 ** (-2 / 20) for s in floats(files[1])]
+    check("each has its own gain", max(abs(a - b) for a, b in zip(floats(folder / "best.wav"), want, strict=True)) < 4 / 2**15)
+    r = run(CONVERT, "--join", "all", "-p", "no", "-o", folder, files[0], d / "mono24.wav", ok=False)
+    check("different channels are refused", r.returncode == 1 and "different channels" in r.stderr and not (folder / "no.flac").exists(), r)
+    r = run(CONVERT, "--join", "all", "-p", "no", "-o", folder, files[0], folder / "missing.flac", ok=False)
+    check("none is left out", r.returncode == 1 and not (folder / "no.flac").exists(), r)
+    r = run(CONVERT, "--overwrite", "--join", "all", "-p", "two", "-o", folder, *files, ok=False)
+    check("a joined file does not replace an original", r.returncode == 1 and "original" in r.stderr, r)
+    check("no rests of joining", not [p for p in folder.rglob(".*")])
+
 def move_test(d):
     music, db = d / "music", ["--database", d / "move.db"]
     (music / "in").mkdir(parents=True)
@@ -207,7 +249,7 @@ with tempfile.TemporaryDirectory() as t:
     make(d)
     with ThreadPoolExecutor(4) as pool:
         jobs = [pool.submit(lossless_test, d, f) for f in LOSSLESS] + [pool.submit(lossy_test, d, f) for f in LOSSY]
-        jobs += [pool.submit(f, d) for f in (options_test, cue_test, move_test, gain_test)]
+        jobs += [pool.submit(f, d) for f in (options_test, cue_test, join_test, move_test, gain_test)]
         for j in jobs:
             try:
                 j.result()

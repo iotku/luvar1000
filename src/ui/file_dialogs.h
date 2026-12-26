@@ -90,7 +90,8 @@ private:
     const Tracks tracks_;
     QComboBox *format_, *bits_, *replayGain_;
     QSpinBox* bitrate_;
-    QLineEdit *folder_, *pattern_;
+    QLineEdit *folder_, *pattern_, *joinedPattern_; // the last two in turns
+    QComboBox* join_;
     QCheckBox *portable_, *dsps_, *overwrite_;
     QLabel *example_, *bitsLabel_, *bitrateLabel_;
     void showExample();

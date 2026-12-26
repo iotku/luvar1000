@@ -22,4 +22,17 @@
 
 Encoding is done by FFmpeg, so no separate encoder programs are needed.
 
-Not done yet: joining tracks into one file, separate command-line encoders, and saved presets on the command line (the player has them).
+## Joining tracks
+
+*Files* in the converter window, or `--join`, makes one file from several tracks: from all of them (`all`), or from those
+that get the same name (`name`). With the name pattern `%album artist%/%album%`, the latter gives a file for each album.
+
+- The tracks follow each other without a gap, in the order given. The player still shows them one by one, as the file
+  has a cue sheet in its tags. It holds title, artist, composer, genre, date, comment and ReplayGain of each track.
+- The file's own tags are those that all tracks share, and its title is the album. The picture is the first one found.
+- A sheet counts in 1/75 seconds. If a track does not begin on such a step, the place where the file is divided is off by up
+  to 7 ms; no sound is lost. Tracks from CDs always do.
+- The file has the sample rate of the first track, and enough bits for all. Tracks with different channels cannot be joined.
+- If one track fails, no file is made.
+
+Not done yet: separate command-line encoders, and saved presets on the command line (the player has them).

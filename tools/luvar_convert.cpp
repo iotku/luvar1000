@@ -26,6 +26,8 @@ std::atomic<bool> g_stop{false};
                  "  -f, --format NAME     %s; default flac\n"
                  "  -o, --output FOLDER   default: beside each file\n"
                  "  -p, --pattern FORMAT  title formatting for the names; / makes folders\n"
+                 "      --join WHICH      all: one file from everything; name: one from the tracks that get the same name.\n"
+                 "                        Joined files have a cue sheet in their tags\n"
                  "      --portable        no characters in names that Windows does not allow\n"
                  "      --bits N          lossless formats: 16, 24 or 32; default: as the source\n"
                  "      --bitrate K       lossy formats, in kbit/s\n"
@@ -52,6 +54,7 @@ int main(int argc, char** argv) try {
     std::vector<std::string> files, decoders, dsps;
     size_t jobs = 0;
     bool portable = false;
+    auto join = convert::Join::None;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto value = [&]() -> std::string { if (++i >= argc) usage(2); return argv[i]; };
@@ -60,6 +63,11 @@ int main(int argc, char** argv) try {
         else if (a == "-o" || a == "--output") folder = value();
         else if (a == "-p" || a == "--pattern") pattern = value();
         else if (a == "--portable") portable = true;
+        else if (a == "--join") {
+            const std::string which = value();
+            if (which != "all" && which != "name") usage(2);
+            join = which == "all" ? convert::Join::All : convert::Join::SameName;
+        }
         else if (a == "--bits") settings.encoding.bits = uint32_t(std::atoi(value().c_str()));
         else if (a == "--bitrate") settings.encoding.bitrate = std::atoi(value().c_str());
         else if (a == "--quality") settings.encoding.quality = std::atof(value().c_str());
@@ -106,6 +114,7 @@ int main(int argc, char** argv) try {
 
     std::vector<convert::Job> work;
     std::set<std::string> taken;
+    std::vector<core::Track> together;
     int failed = 0;
     for (auto& f : files) {
         try {
@@ -117,7 +126,8 @@ int main(int argc, char** argv) try {
                 t.tags = source->info().tags;
                 tracks.push_back(std::move(t));
             } else tracks = library::readTracks(f);
-            for (auto& j : convert::plan(tracks, folder, pattern, settings.encoding.format, portable)) {
+            if (join != convert::Join::None) together.insert(together.end(), tracks.begin(), tracks.end());
+            else for (auto& j : convert::plan(tracks, folder, pattern, settings.encoding.format, portable)) {
                 if (!taken.insert(j.out).second) throw audio::Error("two tracks would be written to " + j.out);
                 work.push_back(std::move(j));
             }
@@ -126,9 +136,12 @@ int main(int argc, char** argv) try {
             failed = 1;
         }
     }
+    if (failed && join != convert::Join::None) return 1; // rather than leave one out
+    if (join != convert::Join::None) work = convert::plan(together, folder, pattern, settings.encoding.format, portable, join);
 
     for (int s : {SIGINT, SIGTERM}) std::signal(s, [](int) { g_stop = true; });
     const bool good = convert::run(work, settings, open, dsp.get(), jobs, [](const convert::Progress& p) {
+        if (!p.written) return;
         for (auto& w : p.warnings) std::fprintf(stderr, "warning: %s: %s\n", p.file.c_str(), w.c_str());
         if (p.error.empty()) std::printf("[%zu/%zu] %s\n", p.done, p.total, p.file.c_str());
         else std::fprintf(stderr, "error: %s\n", p.error.c_str());

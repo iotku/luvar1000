@@ -3285,6 +3285,10 @@ static void componentPages() {
         applyLook({"dark", {}, {}}); // which its window follows at once
         CHECK(until([&] { return noted("dark2105376 "); })); // 0x202020
         applyLook({"", {}, {}});
+        // Reset page is for the one shown, also if it is a component's
+        CHECK(!noted("reset"));
+        p.findChild<QPushButton*>("reset_page")->click();
+        CHECK(until([&] { return noted("reset "); }));
         // Another page is in the same worker, and all are applied at once
         tree->setCurrentItem(at("Tools/Fake/More"));
         CHECK(until([&] { return noted("show0 ") && !view->picture().isNull(); }));
@@ -3519,7 +3523,7 @@ static void convertedOnce() {
     f.close();
     const auto track = library::readTracks(path("noise.wav")).at(0);
     const auto samples = [](const std::string& file) { QFile in(qt(file)); CHECK(in.open(QIODevice::ReadOnly)); const QByteArray all = in.readAll(); return all.mid(all.indexOf("data") + 8); };
-    const auto to = [&](const std::string& name, uint32_t dspRate, uint32_t fileRate) {
+    const auto to = [&](const std::string& name, uint32_t dspRate, uint32_t fileRate, const std::vector<core::Track>& tracks) {
         components::Dsp d{components::builtIn().component, components::resampler().guid, components::resampler().name, true, {}};
         audio::ResamplerSettings r;
         r.rate = dspRate;
@@ -3528,18 +3532,26 @@ static void convertedOnce() {
         convert::Settings s;
         s.encoding.format = "wav";
         s.rate = fileRate;
-        convert::convert(track, path(name), s, [](const audio::Track& t) { return audio::openNative(t); }, &chain);
+        convert::convert(tracks, path(name), s, [](const audio::Track& t) { return audio::openNative(t); }, &chain);
         return samples(path(name));
     };
     const QByteArray source = samples(path("noise.wav"));
     CHECK(source.size() == qsizetype(frames * 2));
-    const QByteArray once = to("once.wav", 96000, 48000);
+    const QByteArray once = to("once.wav", 96000, 48000, {track});
     CHECK(once.size() == source.size());
     int most = 0; // dither, as it went through a DSP; a filter would take off the top of the noise
     for (qsizetype k = 0; k < source.size(); k += 2) { int16_t x, y; std::memcpy(&x, source.data() + k, 2); std::memcpy(&y, once.data() + k, 2); most = std::max(most, std::abs(x - y)); }
     CHECK(most <= 2);
-    const QByteArray twice = to("changed.wav", 96000, 0); // it does work where the file may have that rate
+    const QByteArray twice = to("changed.wav", 96000, 0, {track}); // it does work where the file may have that rate
     CHECK(twice.size() == source.size() * 2);
+    // Joined, with the DSP going on from one track to the next, and also where it has to begin anew
+    for (const uint32_t rate : {0u, 48000u}) {
+        const std::string name = "joined" + std::to_string(rate) + ".wav";
+        to(name, 96000, rate, {track, track, track});
+        const auto parts = library::readTracks(path(name));
+        CHECK(parts.size() == 3 && parts[0].length + parts[1].length + parts[2].length == 3);
+        for (int i = 0; i < 3; ++i) CHECK(std::abs(parts[size_t(i)].start - i) < 0.03);
+    }
 }
 
 // Changes of music files, taken back
@@ -4015,6 +4027,21 @@ static void files() {
     CHECK(finish(convertTracks(c.get(), tracks(), o, &w)).isEmpty());
     CHECK(*library::readTracks(path("converted/new/two.flac"))[0].information("codec") == "FLAC");
     CHECK(finish(convertTracks(c.get(), tracks(), o, &w)).count("exists") == 2); // nothing is replaced unasked
+    { // Joined into one file, which still has the tracks
+        auto *join = d.findChild<QComboBox*>("join"), *format = d.findChild<QComboBox*>("format");
+        auto *each = d.findChild<QLineEdit*>("pattern"), *one = d.findChild<QLineEdit*>("joined_pattern");
+        CHECK(!each->isHidden() && one->isHidden());
+        join->setCurrentIndex(2);
+        CHECK(each->isHidden() && !one->isHidden() && one->text().contains("%album%") && format->currentIndex() == 0);
+        one->setText("whole");
+        const QJsonObject whole = d.current();
+        if (const auto to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) { d.QDialog::show(); CHECK(d.grab().save(to + "/converter.png")); d.hide(); }
+        CHECK(whole["pattern"] == "new/%filename%" && finish(convertTracks(c.get(), tracks(), whole, &w)).isEmpty());
+        const auto parts = library::readTracks(path("converted/whole.flac"));
+        CHECK(parts.size() == 2 && std::abs(parts[1].start - 1) < 0.001 && std::abs(parts[1].length - 1) < 0.001);
+        join->setCurrentIndex(0);
+        CHECK(!each->isHidden() && d.current()["joined_pattern"] == "whole");
+    }
 
     c->settings().setValue("file_operations/move/others", false); // the test's own files
     // Moving: the preview says what happens, and playlists follow

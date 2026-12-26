@@ -35,7 +35,8 @@
 namespace lv::ui {
 
 namespace {
-constexpr char kPattern[] = "%album artist%/[%date% - ]%album%/[%discnumber%-]%tracknumber%. %title%", kName[] = "[%tracknumber%. ][%artist% - ]%title%";
+constexpr char kPattern[] = "%album artist%/[%date% - ]%album%/[%discnumber%-]%tracknumber%. %title%",
+    kJoinedPattern[] = "$if2(%album artist%,Various artists)/$if2(%album%,Joined tracks)", kName[] = "[%tracknumber%. ][%artist% - ]%title%";
 
 QString formatName(const std::string& f) {
     static const std::map<std::string, const char*> names{{"flac", "FLAC"}, {"alac", "Apple Lossless"}, {"wavpack", "WavPack"}, {"wav", "WAV"}, {"mp3", "MP3"}, {"opus", "Opus"}, {"vorbis", "Ogg Vorbis"}, {"aac", "AAC"}};
@@ -182,7 +183,7 @@ void PresetList::remove() {
 
 ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget* parent)
     : QDialog(parent), c_(controller), tracks_(std::move(tracks)), format_(new QComboBox), bits_(new QComboBox), replayGain_(new QComboBox),
-      bitrate_(new QSpinBox), folder_(new QLineEdit), pattern_(new QLineEdit), portable_(new QCheckBox("Only characters that Windows allows")),
+      bitrate_(new QSpinBox), folder_(new QLineEdit), pattern_(new QLineEdit), joinedPattern_(new QLineEdit), join_(new QComboBox), portable_(new QCheckBox("Only characters that Windows allows")),
       dsps_(new QCheckBox("Apply the active DSPs")), overwrite_(new QCheckBox("Replace existing files")), example_(new QLabel), bitsLabel_(new QLabel("Bits per sample")), bitrateLabel_(new QLabel("Bitrate")) {
     setAttribute(Qt::WA_DeleteOnClose);
     setObjectName("converter");
@@ -197,7 +198,12 @@ ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget*
     bitrate_->setSuffix(" kbit/s");
     folder_->setPlaceholderText("beside each file");
     folder_->setObjectName("folder");
-    pattern_->setPlaceholderText("name of the source");
+    pattern_->setObjectName("pattern");
+    joinedPattern_->setObjectName("joined_pattern");
+    for (auto* e : {pattern_, joinedPattern_}) e->setPlaceholderText("name of the source");
+    join_->setObjectName("join");
+    join_->addItems({"One for each track", "Join tracks that get the same name, such as albums", "Join all tracks into one"}); // as convert::Join
+    join_->setToolTip("Joined files have a cue sheet in their tags, so that the tracks are still there");
     replayGain_->addItems({"None", "Track gain", "Album gain"});
     example_->setTextFormat(Qt::PlainText);
     example_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -207,7 +213,9 @@ ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget*
     form->addRow(bitsLabel_, bits_);
     form->addRow(bitrateLabel_, bitrate_);
     form->addRow("Destination", folderRow(folder_, this));
+    form->addRow("Files", join_);
     form->addRow("Name pattern", pattern_);
+    form->addRow("Name pattern", joinedPattern_);
     form->addRow("", example_);
     form->addRow("", portable_);
     form->addRow("", overwrite_);
@@ -231,7 +239,12 @@ ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget*
         showExample();
     });
     connect(portable_, &QCheckBox::toggled, this, &ConverterDialog::showExample);
-    for (auto* e : {folder_, pattern_}) connect(e, &QLineEdit::textChanged, this, &ConverterDialog::showExample);
+    for (auto* e : {folder_, pattern_, joinedPattern_}) connect(e, &QLineEdit::textChanged, this, &ConverterDialog::showExample);
+    connect(join_, &QComboBox::currentIndexChanged, this, [this, form](int now) {
+        form->setRowVisible(pattern_, now == 0);
+        form->setRowVisible(joinedPattern_, now != 0);
+        showExample();
+    });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(buttons, &QDialogButtonBox::accepted, this, [this] {
         const QJsonObject o = current();
@@ -241,11 +254,12 @@ ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget*
     const QJsonObject last = readObject(c_, "converter/last");
     show(last.isEmpty() ? QJsonObject{{"format", "flac"}, {"pattern", kPattern}, {"folder", QDir::homePath() + "/Converted"}} : last);
     emit format_->currentIndexChanged(format_->currentIndex());
+    emit join_->currentIndexChanged(join_->currentIndex());
 }
 
 QJsonObject ConverterDialog::current() const {
     return {{"format", format_->currentData().toString()}, {"bits", bits_->currentData().toInt()}, {"bitrate", bitrate_->value()},
-            {"folder", folder_->text().trimmed()}, {"pattern", pattern_->text().trimmed()}, {"portable", portable_->isChecked()},
+            {"folder", folder_->text().trimmed()}, {"pattern", pattern_->text().trimmed()}, {"join", join_->currentIndex()}, {"joined_pattern", joinedPattern_->text().trimmed()}, {"portable", portable_->isChecked()},
             {"replaygain", replayGain_->currentIndex()}, {"dsps", dsps_->isChecked()}, {"overwrite", overwrite_->isChecked()}};
 }
 void ConverterDialog::show(const QJsonObject& o) {
@@ -254,6 +268,8 @@ void ConverterDialog::show(const QJsonObject& o) {
     bitrate_->setValue(o["bitrate"].toInt());
     folder_->setText(o["folder"].toString());
     pattern_->setText(o["pattern"].toString());
+    join_->setCurrentIndex(std::clamp(o["join"].toInt(), 0, 2));
+    joinedPattern_->setText(o["joined_pattern"].toString(kJoinedPattern));
     portable_->setChecked(o["portable"].toBool());
     replayGain_->setCurrentIndex(std::clamp(o["replaygain"].toInt(), 0, 2));
     dsps_->setChecked(o["dsps"].toBool());
@@ -262,7 +278,10 @@ void ConverterDialog::show(const QJsonObject& o) {
 void ConverterDialog::showExample() {
     if (tracks_.empty()) return;
     try {
-        example_->setText(qt(convert::plan({*tracks_[0]}, std8(folder_->text().trimmed()), std8(pattern_->text().trimmed()), std8(format_->currentData().toString()), portable_->isChecked())[0].out));
+        const auto join = convert::Join(join_->currentIndex());
+        const Tracks some(tracks_.begin(), tracks_.begin() + long(join == convert::Join::All ? std::min<size_t>(tracks_.size(), 1000) : 1)); // as this is done at each key
+        example_->setText(qt(convert::plan(copies(some), std8(folder_->text().trimmed()), std8((join == convert::Join::None ? pattern_ : joinedPattern_)->text().trimmed()),
+                                           std8(format_->currentData().toString()), portable_->isChecked(), join)[0].out));
     } catch (const std::exception& e) { example_->setText(qt(e.what())); }
     example_->setToolTip(example_->text());
 }
@@ -273,7 +292,9 @@ ProgressDialog* convertTracks(Controller* c, const Tracks& tracks, const QJsonOb
     try {
         if (convert::formatInfo(s.encoding.format).lossless) s.encoding.bits = uint32_t(std::max(0, o["bits"].toInt()));
         else s.encoding.bitrate = o["bitrate"].toInt();
-        jobs = convert::plan(copies(tracks), std8(o["folder"].toString()), std8(o["pattern"].toString()), s.encoding.format, o["portable"].toBool());
+        const auto join = convert::Join(std::clamp(o["join"].toInt(), 0, 2));
+        jobs = convert::plan(copies(tracks), std8(o["folder"].toString()), std8(join == convert::Join::None ? o["pattern"].toString() : o["joined_pattern"].toString(kJoinedPattern)),
+                             s.encoding.format, o["portable"].toBool(), join);
     } catch (const std::exception& e) {
         QMessageBox::warning(parent, "Converter", qt(e.what()));
         return nullptr;
@@ -289,7 +310,7 @@ ProgressDialog* convertTracks(Controller* c, const Tracks& tracks, const QJsonOb
     for (auto& d : dsps)
         if (d.component.path.empty()) { QMessageBox::warning(parent, "Converter", "The DSP " + qt(d.name) + " is not installed."); return nullptr; }
 
-    auto* p = new ProgressDialog(QString("Converting %1 tracks to %2").arg(jobs.size()).arg(formatName(s.encoding.format)), parent);
+    auto* p = new ProgressDialog(QString("Converting %1 tracks to %2").arg(tracks.size()).arg(formatName(s.encoding.format)), parent);
     p->run([p, jobs, s, dsps, open = c->opener()] {
         std::unique_ptr<components::Chain> chain;
         if (!dsps.empty()) chain = std::make_unique<components::Chain>(dsps, true); // of its own, as playback goes on
@@ -305,7 +326,7 @@ ProgressDialog* convertTracks(Controller* c, const Tracks& tracks, const QJsonOb
 
 void addConvertActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent) {
     if (const QJsonObject last = readObject(c, "converter/last"); !last.isEmpty())
-        menu->addAction("Quick convert (" + formatName(std8(last["format"].toString())) + ")", c, [=] { convertTracks(c, tracks, last, parent); });
+        menu->addAction("Quick convert (" + formatName(std8(last["format"].toString())) + (last["join"].toInt() ? ", joined)" : ")"), c, [=] { convertTracks(c, tracks, last, parent); });
     const QJsonObject presets = readObject(c, "converter/presets");
     for (auto& name : presets.keys()) menu->addAction(QString(name).replace("&", "&&"), c, [=, o = presets[name].toObject()] { convertTracks(c, tracks, o, parent); });
     if (!menu->isEmpty()) menu->addSeparator();

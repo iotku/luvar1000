@@ -273,7 +273,7 @@ copied in a file manager. *Sort...* sorts only what is selected.
 A right-click on tracks offers both; the album list and Facets only converting and ReplayGain.
 
 - *Convert > Choose format and folder...* chooses format, destination, names, ReplayGain and whether the active DSPs apply,
-  and can save that under a name. Saved ones, and the last used, are then in the menu.
+  and can save that under a name. It can also join tracks into one file, such as albums, see [converter.md](converter.md). Saved ones, and the last used, are then in the menu.
 - *File Operations* copies, moves or renames by tags. For copying and moving, *Only the files* puts them
   straight into the folder under their own names. Settings can be saved under a name here, too. Those are in the menu
   then, and open the window with them. The preview shows every file first. Nothing is
