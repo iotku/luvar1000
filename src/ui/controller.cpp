@@ -1,4 +1,6 @@
 #include "controller.h"
+#include "audio/file_formats.h"
+#include "registry.h"
 #include "advanced.h"
 #include "covers.h"
 #include "core/moved_files.h"
@@ -673,26 +675,87 @@ void Controller::examineComponents() {
     });
 }
 
-std::shared_ptr<components::Decoders> Controller::makeDecoders(const components::Decoders* before) {
-    return std::make_shared<components::Decoders>(offers_, [this](const components::Component& c) { return makeHost(c); }, before);
+std::vector<Controller::Decoder> Controller::decoding(const QStringList& order, const QStringList& off) const {
+    std::vector<Decoder> all;
+    for (auto& o : offers_) {
+        if (o.decoders.empty()) continue;
+        QStringList names;
+        for (auto& d : o.decoders) names.append(qt(d).simplified());
+        const QString name = qt(o.component.name);
+        all.push_back({"component:" + name, names.join(", ") + " (" + name + ")", name, o.extensions, !o.settings.empty()});
+    }
+    for (auto& d : native::decoders()) all.push_back({"native:" + qt(d.id), qt(d.name) + " (Native)", "", d.extensions});
+    const size_t fresh = all.size(); // these go first when they are new
+    for (auto& f : audio::ffmpegFormats()) all.push_back({QString("ffmpeg:") + f.id, QString(f.name) + " (FFmpeg)", "", {f.extensions.begin(), f.extensions.end()}});
+    std::vector<std::pair<qsizetype, Decoder>> placed;
+    for (size_t i = 0; i < all.size(); ++i) {
+        all[i].on = !off.contains(all[i].id);
+        const auto at = order.indexOf(all[i].id);
+        placed.emplace_back(at >= 0 ? at : i < fresh ? -1 : order.size(), std::move(all[i]));
+    }
+    std::stable_sort(placed.begin(), placed.end(), [](auto& a, auto& b) { return a.first < b.first; });
+    all.clear();
+    for (auto& p : placed) all.push_back(std::move(p.second));
+    return all;
 }
-void Controller::renewDecoders() {
-    auto fresh = makeDecoders(nullptr);
-    { std::lock_guard lock(decodersMutex_); std::swap(decoders_, fresh); }
+static QString playerOf(const std::vector<Controller::Decoder>& all, const std::string& extension) {
+    for (auto& d : all) if (d.on && std::find(d.extensions.begin(), d.extensions.end(), extension) != d.extensions.end()) return d.id;
+    return {};
+}
+void Controller::setDecoding(const QStringList& order, const QStringList& off) {
+    const auto before = decoding(), now = decoding(order, off);
+    if (std::equal(before.begin(), before.end(), now.begin(), now.end(), [](auto& a, auto& b) { return a.id == b.id && a.on == b.on; })) return;
+    if (order.isEmpty()) settings_->remove("decoding/order"); else settings_->setValue("decoding/order", order);
+    if (off.isEmpty()) settings_->remove("decoding/off"); else settings_->setValue("decoding/off", off);
+    refused_.clear();
+    useDecoders(decoders().get());
+    log("Decoders are used in another order, or others are");
+    tick(); // what is heard may have changed since
+    if (!track_ || audio::isAddress(track_->path)) return;
+    const std::string kind = std8(QFileInfo(qt(track_->path)).suffix().toLower());
+    if (const QString by = playerOf(now, kind); !by.isEmpty() && by != playerOf(before, kind)) reloadTrack();
+}
+
+void Controller::useDecoders(const components::Decoders* before) {
+    std::vector<components::Offer> offers; // in this order, and those that are off without what they decode
+    auto own = std::make_shared<Own>();
+    std::set<std::string> known, ours, byComponent, byPlugin;
+    std::string names;
+    for (auto& d : decoding()) {
+        const bool native = d.component.isEmpty(), ffmpeg = d.id.startsWith("ffmpeg:");
+        for (auto& e : d.extensions) {
+            known.insert(e);
+            if (!d.on) continue;
+            if (native && !byComponent.count(e)) own->first.insert(e);
+            if (ffmpeg && !byPlugin.count(e)) own->ffmpeg.insert(e);
+            (!native ? byComponent : ours).insert(e);
+            if (native && !ffmpeg) byPlugin.insert(e);
+        }
+        if (!native) for (auto& o : offers_) if (qt(o.component.name) == d.component) {
+            offers.push_back(o);
+            if (!d.on) { offers.back().decoders.clear(); offers.back().extensions.clear(); }
+            names += o.component.path + " " + std::to_string(stamp(o.component)) + (d.on ? "\n" : " off\n");
+        }
+    }
+    for (auto& e : known) if (!ours.count(e)) own->off.insert(e);
+    for (auto& o : offers_) if (o.decoders.empty()) { offers.push_back(o); names += o.component.path + " " + std::to_string(stamp(o.component)) + "\n"; } // they may listen
+    auto fresh = std::make_shared<components::Decoders>(offers, [this](const components::Component& c) { return makeHost(c); }, before);
+    { std::lock_guard lock(decodersMutex_); std::swap(decoders_, fresh); decoderNames_ = names; own_ = std::move(own); }
     if (fresh) componentPool_.start([old = std::move(fresh)]() mutable { old.reset(); }); // may take a while
 }
+void Controller::renewDecoders() { useDecoders(nullptr); }
 
 void Controller::useOffers(std::vector<components::Offer> offers) {
     std::vector<std::string> had;
     for (auto& o : std::exchange(offers_, std::move(offers))) had.push_back(o.component.path);
-    auto fresh = makeDecoders(decoders().get());
-    const auto before = decoders() ? decoders()->extensions() : std::vector<std::string>{};
-    const auto now = fresh->extensions();
     const bool first = !decoders();
-    std::string names;
-    for (auto& o : offers_) names += o.component.path + " " + std::to_string(stamp(o.component)) + "\n";
-    { std::lock_guard lock(decodersMutex_); std::swap(decoders_, fresh); decoderNames_ = names; }
-    if (fresh) componentPool_.start([old = std::move(fresh)]() mutable { old.reset(); }); // may take a while
+    const auto before = std::exchange(componentTypes_, {});
+    useDecoders(decoders().get());
+    componentTypes_ = decoders()->extensions();
+    for (auto& d : decoding()) if (!d.on && !d.component.isEmpty()) componentTypes_.insert(componentTypes_.end(), d.extensions.begin(), d.extensions.end()); // the library keeps its files
+    std::sort(componentTypes_.begin(), componentTypes_.end());
+    componentTypes_.erase(std::unique(componentTypes_.begin(), componentTypes_.end()), componentTypes_.end());
+    const auto& now = componentTypes_;
     library::setMoreAudioFiles(now);
     dsps_ = readDsps(writeDsps(dsps_)); // finds the components again
     if (const std::string changed = std::exchange(reload_, {}); !changed.empty())
@@ -740,24 +803,36 @@ void Controller::removeComponent(const QString& name) {
     useOffers(std::move(left));
 }
 
-std::unique_ptr<audio::Source> Controller::openTrack(const audio::Track& t) {
-    const auto d = decoders();
-    if (audio::isStream(t.path) || !d->handles(t.path)) return audio::openNative(t);
-    try { return d->open(t, dop_); }
+std::unique_ptr<audio::Source> Controller::open(const audio::Track& t, bool dsd, components::Decoders& components, const Own& own, const std::function<void(const std::string&)>& failed) {
+    if (audio::isStream(t.path)) return audio::openNative(t);
+    const std::string kind = std8(QFileInfo(qt(t.path)).suffix().toLower());
+    const bool theirs = components.handles(t.path), address = audio::isAddress(t.path);
+    const auto native = [&] { return own.ffmpeg.count(kind) ? audio::openFfmpeg(t) : audio::openNative(t); };
+    if (!theirs) {
+        if (!address && own.off.count(kind)) throw audio::Error("no decoder for ." + kind + " files is on, see Preferences > Playback > Decoding: " + t.path);
+        return native();
+    }
+    const bool both = !address && library::isNativeAudioFile(t.path) && !own.off.count(kind), first = both && own.first.count(kind);
+    if (first) try { return native(); } catch (const std::exception&) {}
+    try { return components.open(t, dsd); }
     catch (const std::exception& e) {
-        const QString why = qt(e.what());
-        std::unique_ptr<audio::Source> native;
-        if (!audio::isAddress(t.path) && library::isNativeAudioFile(t.path)) try { native = audio::openNative(t); } catch (const std::exception&) {}
-        if (!native) throw;
+        std::unique_ptr<audio::Source> source;
+        if (both && !first) try { source = native(); } catch (const std::exception&) {}
+        if (!source) throw;
+        failed(e.what());
+        return source;
+    }
+}
+std::unique_ptr<audio::Source> Controller::openTrack(const audio::Track& t) {
+    return open(t, dop_, *decoders(), *own(), [&](const std::string& why) {
         // Once for each kind: some components claim .wv, but only play a few of those
-        QMetaObject::invokeMethod(this, [this, why, name = qt(t.path)] {
+        QMetaObject::invokeMethod(this, [this, why = qt(why), name = qt(t.path)] {
             const QString kind = QFileInfo(name).suffix().toLower();
             if (refused_.contains(kind)) return;
             refused_.append(kind);
             report("Played without its component, which failed (" + why + "): " + name);
         });
-        return native;
-    }
+    });
 }
 std::vector<Track> Controller::readTracks(const std::string& path) const {
     if (audio::isStream(path)) return library::readAddress(path, [this] { return bool(quit_); });
@@ -765,7 +840,7 @@ std::vector<Track> Controller::readTracks(const std::string& path) const {
     return !audio::isAddress(path) && (library::isNativeAudioFile(path) || !d->handles(path)) ? library::readTracks(path) : d->read(path);
 }
 std::function<std::unique_ptr<audio::Source>(const audio::Track&)> Controller::opener() const {
-    return [d = decoders()](const audio::Track& t) { return d->handles(t.path) ? d->open(t, false) : audio::openNative(t); };
+    return [d = decoders(), own = own()](const audio::Track& t) { return open(t, false, *d, *own, [](auto&) {}); };
 }
 void Controller::applyDop() {
     const bool now = settings_->value("dop", false).toBool();

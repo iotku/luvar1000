@@ -386,6 +386,13 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
     });
     add("Networking", networkPage());
     auto* playback = add("Playback", playbackPage());
+    auto* decoding = new DecodingPage(c_); // the pages of decoders go below it
+    add("Decoding", decoding, playback);
+    apply_.push_back([decoding] { decoding->apply(); });
+    connect(decoding, &DecodingPage::settingsWanted, this, [this](const QString& component) {
+        for (QTreeWidgetItemIterator i(pages_); *i; ++i) if ((*i)->data(0, kComponent).toString() == component) return pages_->setCurrentItem(*i);
+        c_->openComponentSettings(component);
+    });
     auto* dsp = new DspPage(c_);
     add("DSP Manager", dsp, playback);
     apply_.push_back([dsp] { dsp->keep(); });
@@ -995,6 +1002,23 @@ QWidget* PreferencesDialog::outputPage() {
     try { found = audio::listDevices(); } catch (const std::exception&) {}
     auto* device = new DevicePicker(found, c_->settings().value("device").toString());
     layout->addWidget(device);
+    auto* buffer = new QComboBox;
+    buffer->setObjectName("pipewire_buffer");
+    buffer->addItem("Automatic", 0);
+    buffer->addItem("As PipeWire decides", -1);
+    for (int n = 64; n <= 8192; n *= 2) buffer->addItem(QString("%1 samples (%2 ms at 48 kHz)").arg(n).arg(n / 48.0, 0, 'f', n < 480 ? 1 : 0), n);
+    buffer->setCurrentIndex(std::max(0, buffer->findData(c_->settings().value("pipewire_buffer", 0).toInt())));
+    buffer->setToolTip("Larger is safer against dropouts. Automatic asks for 1024 samples, but keeps to what the server and other programs allow.\nA chosen size is forced on the whole server while something plays: other programs may fall silent if it is larger than they are used to.");
+    auto* bufferRow = new QWidget;
+    auto* sizes = new QHBoxLayout(bufferRow);
+    sizes->setContentsMargins(0, 0, 0, 0);
+    sizes->addWidget(new QLabel("PipeWire buffer size"));
+    sizes->addWidget(buffer);
+    sizes->addStretch();
+    layout->addWidget(bufferRow);
+    const auto usesPipewire = [device, bufferRow] { bufferRow->setVisible(device->pipewire()); };
+    connect(device, &DevicePicker::changed, bufferRow, usesPipewire);
+    usesPipewire();
     auto* dop = new QCheckBox("Send DSD as DoP. Only for devices that support it, others play noise");
     dop->setChecked(c_->settings().value("dop", false).toBool());
     layout->addWidget(dop);
@@ -1034,21 +1058,6 @@ QWidget* PreferencesDialog::outputPage() {
     connect(exact, &QCheckBox::toggled, state, showState);
     connect(device, &DevicePicker::changed, state, showState);
     showState();
-    auto* buffer = new QComboBox;
-    buffer->setObjectName("pipewire_buffer");
-    buffer->addItem("Automatic", 0);
-    buffer->addItem("As PipeWire decides", -1);
-    for (int n = 64; n <= 8192; n *= 2) buffer->addItem(QString("%1 samples (%2 ms at 48 kHz)").arg(n).arg(n / 48.0, 0, 'f', n < 480 ? 1 : 0), n);
-    buffer->setCurrentIndex(std::max(0, buffer->findData(c_->settings().value("pipewire_buffer", 0).toInt())));
-    buffer->setToolTip("Larger is safer against dropouts. Automatic asks for 1024 samples, but keeps to what the server and other programs allow.\nA chosen size is forced on the whole server while something plays: other programs may fall silent if it is larger than they are used to.");
-    auto* sizes = new QHBoxLayout;
-    sizes->addWidget(new QLabel("PipeWire buffer size"));
-    sizes->addWidget(buffer);
-    sizes->addStretch();
-    layout->addLayout(sizes);
-    const auto usesPipewire = [device, buffer] { buffer->setEnabled(device->pipewire()); };
-    connect(device, &DevicePicker::changed, buffer, usesPipewire);
-    usesPipewire();
     auto* fading = new QGroupBox("Fading");
     auto* in = new QVBoxLayout(fading);
     auto* enabled = new QCheckBox("Fade when pausing, stopping, seeking and changing tracks");

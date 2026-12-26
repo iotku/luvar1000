@@ -11,7 +11,7 @@ active playlist. `cmake -DUI=OFF` builds without it, and then without Qt.
 | Facets | The library as columns of values, such as genre, album artist and album. Each column shows what is left by those before it; Ctrl and Shift choose several values. What is chosen appears in the playlist "Library selection", which is replaced each time; other playlists stay as they are. Double-click or Enter plays it. Right-click a column's header to change, add or remove columns, also with a pattern of your own, or to do without that playlist: a double-click then adds to the active one. A file with several genres or artists counts for each. In the *Library* menu, in *Quick setup*, or as a panel. |
 | Tabs | One per playlist. Drag to reorder, double-click to rename, right-click for the rest. |
 | Playlist | Double-click plays. Drag to reorder, or drop files on it. Clicking a column's header sorts the playlist, which Undo reverts. Right-click the headers for album headers and covers. |
-| Status bar | The track, its decoder, and the output: sound server, device, "exclusive" or "direct" if no other program shares it, and "bit-perfect" whenever it is. The tooltip has what the device is given, the buffer size PipeWire uses, and why it is not bit-perfect. Clicking the decoder opens its settings, or the list of components for the built-in one. Clicking the output opens its preferences. |
+| Status bar | The track, its decoder, and the output: sound server, device, "exclusive" or "direct" if no other program shares it, and "bit-perfect" whenever it is. The tooltip has what the device is given, the buffer size PipeWire uses, and why it is not bit-perfect. Clicking the decoder opens its settings, or the list of decoders for the built-in one. Clicking the output opens its preferences. |
 
 *File > Open...* puts the files in place of what is in the active playlist and plays them at once; Undo brings the
 others back. *Add files...*, *Add folder...* and *Add location...* add to its end and play nothing.
@@ -171,8 +171,12 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
   a track that the component decodes is opened again where it is. A stream is not, as connecting takes a while; there it holds the next time. They are kept in
   `~/.local/share/luvar1000/component-settings/`.
 - Files that decoders play are added to the library and can be opened like any other. A component is
-  preferred over the built-in decoder for the same kind of file. If it fails there, the built-in one
-  plays the file, and the console says so once for each kind of file.
+  preferred over the built-in decoder for the same kind of file, unless *Preferences > Playback > Decoding* has another
+  order. If it fails there, the built-in one plays the file, and the console says so once for each kind of file.
+- *Preferences > Playback > Decoding* lists all decoders: those of components, and the built-in ones for each kind of
+  file. The first one that is on and knows a file plays it; dragging a row changes the order. A component with several
+  decoders is one row. Files whose decoders are all off stay in the library, but do not play. Tags are read
+  regardless, and internet radio always uses the built-in decoder.
 - *Preferences > Media Library > Library viewers* lists the libraries that components show, such as a browser for
   a music server, and *Activate* opens one. They are in the *Library* menu, too. Each opens in a
   window of its own, in the colours of the player. What is chosen there goes into ordinary playlists. The

@@ -83,6 +83,15 @@ public:
     void examineComponents();
     void installComponents(const QStringList& files);
     void removeComponent(const QString& name);
+    // What plays files, the first one that knows a kind and is on. Those that are not in order go where they are put when new
+    struct Decoder {
+        QString id, name, component; // component: its name; empty for ours
+        std::vector<std::string> extensions;
+        bool settings = false, on = true;
+    };
+    std::vector<Decoder> decoding(const QStringList& order, const QStringList& off) const;
+    std::vector<Decoder> decoding() const { return decoding(settings_->value("decoding/order").toStringList(), settings_->value("decoding/off").toStringList()); }
+    void setDecoding(const QStringList& order, const QStringList& off); // by id. The track that plays is opened again if that changes what plays it
     std::shared_ptr<components::Decoders> decoders() const { std::lock_guard lock(decodersMutex_); return decoders_; } // null until componentsChanged()
     std::function<std::unique_ptr<audio::Source>(const audio::Track&)> opener() const; // for converting; usable from any thread
 
@@ -248,8 +257,12 @@ private:
     // Folders of the library that only components know. In the thread of a scan
     std::vector<core::Track> listFolder(const std::vector<components::Offer>& offers, const std::string& address, const std::function<void(size_t)>& looking);
     void rescanAddresses();
+    // For kinds of files: where ours, or FFmpeg before a decoder in native/, goes first, and what ours may not play
+    struct Own { std::set<std::string> first, ffmpeg, off; };
+    static std::unique_ptr<audio::Source> open(const audio::Track& track, bool dsd, components::Decoders& components, const Own& own, const std::function<void(const std::string&)>& failed);
+    std::shared_ptr<const Own> own() const { std::lock_guard lock(decodersMutex_); return own_; }
+    void useDecoders(const components::Decoders* before); // as they are set; before: whose workers go on
     void renewDecoders();
-    std::shared_ptr<components::Decoders> makeDecoders(const components::Decoders* before);
     void tellFollowers();
     std::string readers(const std::string& path) const; // for the library
     void loadLibrary();
@@ -273,10 +286,12 @@ private:
     FileHistory history_;
     std::vector<components::Offer> offers_;
     std::string reload_; // the component whose settings changed, until its workers know them
+    std::vector<std::string> componentTypes_; // files that components play, also those that are off
     QStringList refused_; // kinds of files that a component failed to play
     int examining_ = 0;
     mutable std::mutex decodersMutex_;
     std::shared_ptr<components::Decoders> decoders_;
+    std::shared_ptr<const Own> own_ = std::make_shared<Own>();
     std::string decoderNames_; // changes when they do
     std::atomic<bool> dop_{false};
     std::vector<components::Dsp> dsps_;

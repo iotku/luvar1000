@@ -122,7 +122,7 @@ private:
     std::vector<Place> where_; // of each DSP
 };
 
-// Plays files through the decoders in offers. Thread-safe.
+// Plays files through the decoders in offers, of which the first goes first. Thread-safe.
 // Components can take a lot of memory, such as for a list of all the songs on a server. So one that also
 // listens has a single worker for everything but preferences: that of host(). The others share one.
 class Decoders {

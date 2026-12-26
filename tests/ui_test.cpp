@@ -1552,12 +1552,12 @@ static void playback() {
             CHECK(device->name() == "jack" && device->findChild<QComboBox*>("devices")->currentText() == "JACK server");
             CHECK(red("Direct access to the device") && why("Direct access to the device").startsWith("JACK"));
             press("PipeWire");
-            CHECK(device->name() == "" && p.findChild<QComboBox*>("pipewire_buffer")->isEnabled());
+            CHECK(device->name() == "" && !p.findChild<QComboBox*>("pipewire_buffer")->parentWidget()->isHidden());
             CHECK(need("?  Exclusive access"));
             box->setChecked(false);
             CHECK(red("Exclusive access (needs the option above)"));
             press("ALSA"); // which still has what was chosen there
-            CHECK(device->name() == before && !p.findChild<QComboBox*>("pipewire_buffer")->isEnabled());
+            CHECK(device->name() == before && p.findChild<QComboBox*>("pipewire_buffer")->parentWidget()->isHidden());
             CHECK(says("Not bit-perfect: "));
             c->stop();
             CHECK(says("Nothing plays now") && need("?  Lossless file"));
@@ -1720,6 +1720,89 @@ static void quietDecoder() {
     CHECK(c->state() == State::Playing && !QFile::exists(qt(path("heard"))));
     c->playItem(c->active(), 1);
     CHECK(until([&] { return QFile::exists(qt(path("heard"))); }));
+}
+
+// Which decoder plays a file: on or off, and in which order
+static void decoding() {
+    setenv("LUVAR_FAKE_MASKS", "*.FAKE;*.WAV", 1);
+    writeDll("foo_fake.dll");
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    c->installComponents({qt(path("foo_fake.dll"))});
+    CHECK(until([&] { return !c->examining() && c->offers().size() == 1; }));
+    c->addFiles({wav("long.fake.wav", 60)}, c->active(), 0);
+    CHECK(until([&] { return count(*c) >= 1 && !c->unread(); }));
+    c->playItem(c->active(), 0);
+    const auto plays = [&](float level) { return until([&] { uint32_t rate; const auto v = c->heard(50, rate); return v[0] == v[49] && std::abs(v[0] - level) < 1e-6f; }); };
+    const float component = 0.25f, ours = 257 / 32768.0f; // what wav() writes
+    CHECK(plays(component));
+
+    PreferencesDialog p(c.get(), &w);
+    p.setAttribute(Qt::WA_DeleteOnClose, false);
+    p.showPage("Decoding");
+    p.show();
+    auto* list = p.findChild<QTreeWidget*>("decoders");
+    CHECK(list && list->isVisible());
+    QTreeWidget* tree = nullptr;
+    for (auto* t : p.findChildren<QTreeWidget*>()) if (!t->findItems("Keyboard Shortcuts", Qt::MatchExactly).isEmpty()) tree = t;
+    CHECK(tree && tree->currentItem()->text(0) == "Decoding");
+    auto* playback = tree->currentItem()->parent();
+    CHECK(playback->text(0) == "Playback" && playback->child(0)->text(0) == "Decoding" && playback->child(1)->text(0) == "DSP Manager" && playback->child(2)->text(0) == "Output");
+    if (const QString shot = qEnvironmentVariable("LV_SHOT"); !shot.isEmpty()) p.grab().save(shot + "-decoding.png");
+    const auto row = [&](const char* text) { for (int i = 0; i < list->topLevelItemCount(); ++i) if (list->topLevelItem(i)->text(0).contains(text)) return i; CHECK(!"there"); return -1; };
+    const auto apply = [&] { p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click(); };
+    CHECK(row("foo_fake") == 0 && row("WAV (FFmpeg)") > 0 && list->topLevelItem(0)->text(1) == "configure" && list->topLevelItem(1)->text(1).isEmpty());
+
+    list->topLevelItem(0)->setCheckState(0, Qt::Unchecked);
+    CHECK(plays(component)); // not before Apply
+    apply();
+    CHECK(plays(ours) && c->state() == State::Playing);
+    list->topLevelItem(0)->setCheckState(0, Qt::Checked);
+    apply();
+    CHECK(plays(component));
+
+    // Dragged to the end, after the built-in one
+    const auto mouse = [&](QEvent::Type type, int y) {
+        const QPointF at(60, y);
+        QMouseEvent e(type, at, list->viewport()->mapToGlobal(at), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, {});
+        QApplication::sendEvent(list->viewport(), &e);
+    };
+    const int first = list->visualItemRect(list->topLevelItem(0)).center().y();
+    mouse(QEvent::MouseButtonPress, first);
+    mouse(QEvent::MouseMove, first + 40);
+    mouse(QEvent::MouseMove, list->visualItemRect(list->topLevelItem(list->topLevelItemCount() - 1)).center().y());
+    mouse(QEvent::MouseButtonRelease, list->visualItemRect(list->topLevelItem(list->topLevelItemCount() - 1)).center().y());
+    CHECK(row("foo_fake") > row("WAV (FFmpeg)") && list->topLevelItem(row("foo_fake"))->checkState(0) == Qt::Checked);
+    apply();
+    CHECK(plays(ours) && !c->decoder());
+    list->topLevelItem(row("WAV (FFmpeg)"))->setCheckState(0, Qt::Unchecked);
+    apply();
+    CHECK(plays(component) && c->decoder());
+
+    // None at all: the file stays, and why it does not play is said
+    list->topLevelItem(row("foo_fake"))->setCheckState(0, Qt::Unchecked);
+    apply();
+    CHECK(plays(component)); // what is heard goes on
+    c->stop();
+    c->playItem(c->active(), 0);
+    CHECK(until([&] { return c->messages().join("").contains("no decoder for .wav files is on"); }) && count(*c) >= 1);
+    c->stop();
+    for (auto* b : list->parentWidget()->findChildren<QPushButton*>()) if (b->text() == "Reset page") b->click();
+    CHECK(row("foo_fake") == 0 && list->topLevelItem(0)->checkState(0) == Qt::Checked);
+    apply();
+    CHECK(!c->settings().contains("decoding/order") && !c->settings().contains("decoding/off"));
+    c->playItem(c->active(), 0);
+    CHECK(plays(component));
+    c->stop();
+
+    // "configure" leads to the page of the component
+    const QRect at = list->visualRect(list->model()->index(0, 1));
+    for (const auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+        QMouseEvent e(type, QPointF(at.center()), list->viewport()->mapToGlobal(QPointF(at.center())), Qt::LeftButton, type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, {});
+        QApplication::sendEvent(list->viewport(), &e);
+    }
+    CHECK(tree->currentItem()->text(0) != "Decoding" && !list->isVisible());
 }
 
 struct Heard : QObject { // from the player
@@ -4170,7 +4253,7 @@ int main(int argc, char** argv) {
     QTemporaryDir dir;
     g_dir = &dir;
     const std::string t = argv[1];
-    if (argc == 4 && (t == "components" || t == "quiet_decoder")) { // the stand-in for Wine and its worker
+    if (argc == 4 && (t == "components" || t == "quiet_decoder" || t == "decoding")) { // the stand-in for Wine and its worker
         qputenv("LUVAR_WORKER", QByteArray(argv[3]) + " gain");
         qputenv("LUVAR_WINEPREFIX", QByteArray::fromStdString(path("wine")));
     }
@@ -4239,6 +4322,7 @@ int main(int argc, char** argv) {
     else if (t == "layout") layout();
     else if (t == "panels") panels();
     else if (t == "quiet_decoder") quietDecoder();
+    else if (t == "decoding") decoding();
     else if (t == "mpris") return mpris();
     else if (t == "tray") return trayIcon(false);
     else if (t == "notifications") return notifications();

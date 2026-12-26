@@ -148,6 +148,26 @@ private:
     QLabel* note_;
 };
 
+class MovingList;
+
+// Which decoders are used, and which goes first
+class DecodingPage : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit DecodingPage(Controller* controller, QWidget* parent = nullptr);
+    void apply();
+
+signals:
+    void settingsWanted(const QString& component);
+
+private:
+    void show();
+    Controller* c_;
+    MovingList* list_;
+    QStringList order_, off_; // by id; none in order_: as usual
+};
+
 class DspPage : public QWidget {
     Q_OBJECT
 
@@ -157,12 +177,11 @@ public:
     void keep(); // from here on, revert() comes back to this
 
 private:
-    class ActiveList;
     void reload();
     void change(std::vector<components::Dsp> dsps);
     void savePreset();
     Controller* c_;
-    ActiveList* active_;
+    MovingList* active_;
     QTreeWidget* available_;
     QComboBox* presets_;
     QLabel* note_;

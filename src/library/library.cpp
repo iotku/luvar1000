@@ -1,4 +1,5 @@
 #include "library.h"
+#include "audio/file_formats.h"
 #include "core/text.h"
 #include "database.h"
 #include "registry.h"
@@ -144,8 +145,9 @@ void setMoreAudioFiles(std::vector<std::string> extensions) {
     g_more = {extensions.begin(), extensions.end()};
 }
 static const std::set<std::string>& nativeExtensions() {
-    static const std::set<std::string> known = [] { std::set<std::string> all{"flac", "mp3", "ogg", "oga", "opus", "m4a", "mp4", "m4b", "aac", "wav", "w64", "rf64", "aif", "aiff", "aifc", "caf", "wv",
-                                                "ape", "tta", "tak", "mpc", "mp+", "mpp", "wma", "asf", "dsf", "dff", "ac3", "dts", "mka", "cue", "au", "snd", "spx", "shn", "mp2"};
+    static const std::set<std::string> known = [] {
+        std::set<std::string> all{"cue"};
+        for (auto& f : audio::ffmpegFormats()) all.insert(f.extensions.begin(), f.extensions.end());
         for (auto& e : native::decoderExtensions()) all.insert(e);
         return all;
     }();

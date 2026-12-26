@@ -373,6 +373,7 @@ std::unique_ptr<Source> openNative(const Track& track) {
     if (auto own = native::openDecoder(track)) return own;
     return std::make_unique<NativeSource>(track, Stop());
 }
+std::unique_ptr<Source> openFfmpeg(const Track& track) { return isStream(track.path) ? openStream(track) : std::make_unique<NativeSource>(track, Stop()); }
 std::unique_ptr<Connection> connectTo(const Track& track, Stop stop) { return std::make_unique<NativeSource>(track, std::move(stop)); }
 
 struct CloseText { void operator()(AVIOContext* c) const { avio_closep(&c); } };

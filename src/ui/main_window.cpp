@@ -167,7 +167,7 @@ MainWindow::MainWindow(Controller* controller)
     connect(output_, &QToolButton::clicked, this, [this] { showPreferences("Output"); });
     connect(decoder_, &QToolButton::clicked, this, [this] {
         if (const auto* o = c_->decoder(); o && !o->settings.empty()) c_->openComponentSettings(qt(o->component.name));
-        else showPreferences("Components"); // which decoders there are
+        else showPreferences("Decoding"); // which decoders there are
     });
     status_->setTextFormat(Qt::PlainText);
     status_->setObjectName("status");
@@ -577,7 +577,7 @@ void MainWindow::showPosition() {
     const bool open = playing && !s.output.empty();
     const auto* component = c_->decoder();
     show(decoder_, !open ? "" : component ? qt(component->decoders.empty() ? component->component.name : component->decoders[0]) : "FFmpeg",
-         !component ? "Built-in decoder. Click for the installed components" : "Decoded by " + qt(component->component.name) + (component->settings.empty() ? ", which has no settings" : ". Click for its settings"));
+         !component ? "Built-in decoder. Click for all decoders" : "Decoded by " + qt(component->component.name) + (component->settings.empty() ? ", which has no settings" : ". Click for its settings"));
     show(output_, open ? output_->fontMetrics().elidedText(qt(s.device), Qt::ElideMiddle, 340) + (s.bitPerfect ? " | bit-perfect" : "") : "",
          qt(s.output) + (s.bitPerfect ? "\nBit-perfect" : "\nNot bit-perfect: " + qt(s.why)) + "\nClick for the output settings");
 }

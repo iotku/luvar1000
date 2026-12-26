@@ -70,6 +70,7 @@ inline uint32_t defaultMask(uint32_t channels) { // the usual speakers for that 
 }
 
 std::unique_ptr<Source> openNative(const Track& track); // a decoder in native/ if one is for such files, else FFmpeg
+std::unique_ptr<Source> openFfmpeg(const Track& track); // always that
 
 // How to reach servers, from the next connection on. Not for what components do themselves.
 struct Network {

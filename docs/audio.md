@@ -62,7 +62,7 @@ Source (FFmpeg or component) -> decoded sound -> ReplayGain, DSP chain -> proces
 - PipeWire is asked for 1024 samples per cycle, more above 48 kHz, but the server's limit and programs that
   want less win. One case is forced (`node.force-quantum`): a server limited to 128 at 48 kHz would go down
   to 64 at 44.1 kHz, as it scales the limit and rounds down to a power of two, so it is told to stay at 128.
-  Forcing more than the limit can silence other programs. *Preferences > Output* or `--buffer` still can:
+  Forcing more than the limit can silence other programs. *Preferences > Playback > Output* or `--buffer` still can:
   a size chosen there holds for the whole server while something plays. -1 leaves all of it to PipeWire.
 - An output that does not work (no JACK server, a device in use or unplugged) pauses playback at the
   track and tells why, as no other track would fare better. Playing on tries again. A track the output

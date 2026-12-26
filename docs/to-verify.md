@@ -114,6 +114,9 @@ bypasses the desktop volume.
 - [ ] Right-click on tracks: the order is that of the original. Cut, copy and paste work between playlists (also Ctrl+X, C, V),
       and pasting files copied in the file manager adds them. Preferences > Display > Context Menu chooses what is there
 - [ ] Notification area > Now Playing: the arrow no longer covers the end of a long title
+- [ ] Preferences > Playback: Decoding is the first page, with the pages of components below it. Turning a decoder off or
+      dragging it changes what plays the current file, which the status bar names
+- [ ] Preferences > Playback > Output: the buffer size is below the device, and only there for PipeWire
 - [ ] New panels (View > Layout > Enable layout editing mode, then right-click): console, equalizer, library search and peak
       meter. The peak meter moves with the music, and the equalizer's sliders are heard within a second
 - [ ] Library > Facets, or "Facets" in Quick setup, with your whole library: choosing genres, artists and albums is quick, the

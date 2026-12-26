@@ -160,7 +160,7 @@ int main(int argc, char** argv) {
                 send(Msg::PresetChanged, 0, w.data);
                 break;
             case Msg::ListInputs:
-                w.u32(1); w.raw(preset.data(), kGuidSize); w.str("Fake " + r.str()); w.u32(1); w.str("*.FAKE");
+                w.u32(1); w.raw(preset.data(), kGuidSize); w.str("Fake " + r.str()); w.u32(1); w.str(std::getenv("LUVAR_FAKE_MASKS") ? std::getenv("LUVAR_FAKE_MASKS") : "*.FAKE");
                 send(Msg::InputList, h.id, w.data);
                 break;
             case Msg::ListSettings: // one below another, which comes later

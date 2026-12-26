@@ -334,6 +334,7 @@ std::shared_ptr<Host> Decoders::Own::get(const Component& component, const Start
 
 Decoders::Decoders(const std::vector<Offer>& offers, Start start, const Decoders* before) : start_(std::move(start)) {
     const auto add = [&](std::unique_ptr<audio::ComponentDecoders> decoders, const std::string& folder) { all_.emplace_back(folder, std::move(decoders)); return all_.back().second.get(); };
+    std::map<const Offer*, audio::ComponentDecoders*> users;
     for (const bool wide : {true, false}) {
         const auto alone = [&](const Offer& o) { return start_ && o.listens; };
         std::vector<std::string> together;
@@ -353,9 +354,10 @@ Decoders::Decoders(const std::vector<Offer>& offers, Start start, const Decoders
                     return std::shared_ptr<bridge::WorkerClient>(host, &host->worker_);
                 }, std::vector{o.component.path}), o.folder);
             }
-            if (to && !o.decoders.empty()) for (auto& e : o.extensions) by_.emplace(e, to);
+            if (to && !o.decoders.empty()) users[&o] = to;
         }
     }
+    for (auto& o : offers) if (const auto u = users.find(&o); u != users.end()) for (auto& e : o.extensions) by_.emplace(e, u->second); // the first one gets them
 }
 std::shared_ptr<Host> Decoders::host(const Component& component) const {
     const auto own = own_.find(component.path);
