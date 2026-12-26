@@ -1,5 +1,6 @@
 // A real component with small, predictable DSPs, one per behaviour the bridge must handle,
 // a decoder for a trivial file format, and a library of tracks that are elsewhere.
+#include <cmath>
 #include <SDK/foobar2000.h>
 #include <SDK/album_art.h>
 #include <SDK/album_art_helpers.h>
@@ -16,6 +17,7 @@
 #include <SDK/http_client.h>
 #include <SDK/initquit.h>
 #include <SDK/metadb.h>
+#include <SDK/metadb_index.h>
 #include <SDK/play_callback.h>
 #include <SDK/playback_control.h>
 #include <SDK/playlist.h>
@@ -259,6 +261,15 @@ public:
     static void checkPlayer(file_info& info) {
         auto& a = fb2k::noAbort;
         info.info_set("md5", hasher_md5::get()->process_single("abc", 3).asString());
+        // The fixture imports it from the C++ runtime, as real components do. volatile: not worked out by the compiler
+        const metadb_index_hash note = 7;
+        const GUID notes = {0x5a7c1e02, 0x31d4, 0x4c55, {0x8f, 0x10, 0x2b, 0x6e, 0x90, 0x44, 0xa1, 0x3c}};
+        metadb_index_manager::get()->set_user_data(notes, note, "kept", 4);
+        char back[8] = {};
+        info.info_set("track_note", metadb_index_manager::get()->get_user_data_here(notes, note, back, sizeof back) == 4 && metadb_index_manager::get()->get_user_data_here(notes, 8, back + 4, 4) == 0 ? back : "wrong");
+        volatile double x = 9;
+        info.info_set("bessel", pfc::format_float(std::cyl_bessel_i(0.0, x), 0, 9));
+        info.info_set("bessel_2.5", pfc::format_float(std::cyl_bessel_i(2.5, x / 3), 0, 9));
         info.info_set_int("output_bits", output_manager_v2::get()->getCoreConfig().m_bitDepth);
         auto track = [](t_uint32 n) { return metadb::get()->handle_create("file://C:\\x.lvt", n); };
         metadb_info_container::ptr none;

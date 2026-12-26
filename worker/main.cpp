@@ -263,6 +263,7 @@ const Component& component(const std::string& path) {
         throw RequestError(e == ERROR_BAD_EXE_FORMAT ? "component is for a different architecture"
                                                      : "cannot load component (Windows error " + std::to_string(e) + ")");
     }
+    fillRuntime(dll);
     using GetInterface = foobar2000_client*(__cdecl*)(foobar2000_api*, HINSTANCE);
     auto getInterface = (GetInterface)GetProcAddress(dll, "foobar2000_get_interface");
     if (!getInterface) { FreeLibrary(dll); throw RequestError("not an audio component"); }

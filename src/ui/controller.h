@@ -95,7 +95,7 @@ public:
     void setFileTypes(const QString& restrict, const QString& exclude); // of the library, as Library::setTypes() takes them
     void showFolders(); // after folders were added or removed: what was in them goes at once
     size_t openWindows() const { return windows_.size(); } // of components: preferences and libraries
-    void openComponentSettings(const QString& name, uint32_t page = bridge::kEnd); // the component's; what changes holds from the next track on
+    void openComponentSettings(const QString& name, uint32_t page = bridge::kEnd); // the component's; what changes is heard at once, from streams the next time
     // The same pages for a window of ours. A worker shows them; ready(host, problem) and the callbacks come in this thread.
     using HostRef = std::shared_ptr<components::Host>;
     bool settingsOpen(const QString& component) const; // in their own window
@@ -126,6 +126,7 @@ public:
     bool setBitPerfect(bool on); // whether that changed it, and opened the output anew
     void applyFades();    // after their settings changed
     void restartOutput(); // after the device changed
+    void reloadTrack();   // opens it again where it is, with what its decoder is set to now
     void applyReplayGain();
     void applyDop();
     void applyNetwork();
@@ -152,6 +153,7 @@ public slots:
     void resume(); // once, at the start: goes on where the program was closed, if that is wanted
     void setPlaybackFollowsCursor(bool on);
     void save();
+    void leave(); // before the program ends: notes the place for resume(), stops and saves
 
 signals:
     void listsChanged();     // contents, names or which there are
@@ -182,7 +184,8 @@ private:
     void showColours(); // to components
     void chooseNext();
     void start(const core::TrackRef& track, double position = 0, bool paused = false);
-    void keepPlace(); // for resume()
+    void keepPlace(); // for resume(), once
+    bool placeKept_ = false;
     void ended(bool fade = false); // fade: out, if that is wanted, while everything else is done with it
     void report(const QString& text);
     audio::Player* player();
@@ -258,6 +261,7 @@ private:
 
     components::Store componentStore_;
     std::vector<components::Offer> offers_;
+    std::string reload_; // the component whose settings changed, until its workers know them
     QStringList refused_; // kinds of files that a component failed to play
     int examining_ = 0;
     mutable std::mutex decodersMutex_;

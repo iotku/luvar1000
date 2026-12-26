@@ -65,6 +65,12 @@ Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above 
   and message boxes. A missing one ends the worker, so `worker/host_player.cpp` provides them.
   The database is empty, and messages go to stderr.
 
+- Wine's `msvcp140_2.dll` has `std::cyl_bessel_i` only as a stub that ends the process. foo_input_dsd 3.0.6 needs it
+  for every rate that is no multiple of 44.1 kHz. `worker/runtime.cpp` puts a function of ours in its place when a component is
+  loaded. With it, 44.1 to 192 kHz work in both workers.
+- foo_midi 3.3.0 keeps notes on tracks (`metadb_index_manager`), and did not open files without that. The worker keeps
+  them in memory only. Tried with its built-in synthesizer (LibADLMIDI), not with SoundFonts, VSTi or CLAP plug-ins. Its menu
+  commands for single tracks are not available.
 - A component opens files through the player, so the worker provides a read-only `file://` file
   system. Opening for writing is refused: the player will edit tags itself.
 - 60 s of 48 kHz stereo decoded in 0.22 s on the VM with a trivial decoder. That is the cost of

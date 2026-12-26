@@ -1114,7 +1114,7 @@ static void fading() {
         p.setFades({});
         p.play({one});
         eventually([&] { return now() == 0.5f; });
-        from = ear.heard().size();
+        from = ear.heard().size() - 1; // with the last of the tone, even if no more of it is heard
         p.stop();
         std::this_thread::sleep_for(60ms);
         CHECK(step(since(from)) == 0.5f && now() == 0);

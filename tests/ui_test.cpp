@@ -1700,6 +1700,33 @@ static void resuming() {
         CHECK(!c->stopAfter() && !c->settings().value("stop_after_current").toBool() && !p.findChild<QCheckBox*>("stop_after_current")->isChecked());
         c->playItem(c->active(), 0);
     }
+    { // Closing the window stops playback, but the place is kept, and is in the file by then
+        auto c = open();
+        MainWindow w(c.get());
+        bool finished = false;
+        QObject::connect(&w, &MainWindow::finished, &w, [&] { finished = true; });
+        w.show();
+        c->setStopAfter(true);
+        c->playItem(c->active(), 1);
+        c->seek(12);
+        CHECK(until([&] { return c->status().position > 12.1; }));
+        w.quit();
+        CHECK(finished && c->state() == State::Stopped);
+        QFile f(c->settings().fileName());
+        CHECK(f.open(QIODevice::ReadOnly) && f.readAll().contains("resume="));
+    }
+    {
+        auto c = open();
+        CHECK(c->stopAfter());
+        c->resume();
+        CHECK(c->state() == State::Playing && c->lists().playing().index == 1 && c->status().position >= 12 && c->status().position < 14);
+        c->setStopAfter(false);
+        MainWindow w(c.get());
+        c->stop(); // by hand: nothing to go on with
+        w.quit();
+        CHECK(!c->settings().contains("resume"));
+        c->playItem(c->active(), 0);
+    }
     auto c = open(); // the entry is gone
     c->lists().erase(c->active(), {0, 1, 2, 3});
     c->resume();
@@ -2374,6 +2401,40 @@ static void componentPages() {
         decoder->click();
         CHECK(until([&] { return opened >= 2 && !c->examining(); })); // its window closed with a change
         QObject::disconnect(examined);
+        { // The track goes on with what its decoder is set to now
+            setenv("LUVAR_FAKE_LOUD", path("loud").c_str(), 1);
+            const auto again = [&] { return c->console().filter("Opening the track again").size(); };
+            const auto change = [&](bool loud) {
+                if (loud) { QFile f(qt(path("loud"))); CHECK(f.open(QIODevice::WriteOnly)); } else QFile::remove(qt(path("loud")));
+                opened = 0;
+                const auto looked = QObject::connect(c.get(), &Controller::componentsChanged, [&] { ++opened; });
+                c->openComponentSettings("foo_fake");
+                CHECK(until([&] { return opened >= 2 && !c->examining(); }));
+                QObject::disconnect(looked);
+            };
+            CHECK(again() == 1); // the window above, just now
+            CHECK(until([&] { return level(*c) == 0.25 * 32768 && c->status().position > 0.3; }));
+            const double at = c->status().position;
+            change(true);
+            CHECK(again() == 2 && c->state() == State::Playing && c->track()->subsong == 1 && c->status().position >= at);
+            CHECK(until([&] { return level(*c) == 0.5 * 32768; }));
+            c->playOrPause();
+            const double paused = c->status().position;
+            change(false);
+            CHECK(again() == 3 && c->state() == State::Paused && c->track()->subsong == 1 && std::abs(c->status().position - paused) < 0.2);
+            until([] { return false; }, 200);
+            CHECK(c->state() == State::Paused);
+            c->playOrPause();
+            CHECK(until([&] { return level(*c) == 0.25 * 32768; }));
+            c->playItem(c->active(), 3); // one of the player's own
+            CHECK(until([&] { return c->status().position > 0; }));
+            change(true);
+            CHECK(again() == 3 && c->state() == State::Playing);
+            change(false);
+            unsetenv("LUVAR_FAKE_LOUD");
+            c->playItem(c->active(), 1);
+            CHECK(until([&] { return level(*c) == 0.25 * 32768; }));
+        }
         output->click();
         auto* shown = w.findChildren<PreferencesDialog*>().back();
         const auto page = [&] { return shown->findChild<QTreeWidget*>()->currentItem()->text(0); };

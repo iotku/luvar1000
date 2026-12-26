@@ -201,7 +201,11 @@ bypasses the desktop volume.
 
 - [ ] Preferences > Components: install your own `.fb2k-component` files. Is each listed with what it offers?
 - [ ] After `tools/build-worker.sh`: select a decoder there and press Settings... Its pages open, a
-      change is heard from the next track on, and is still there after a restart
+      change is heard at once in the track that plays, and is still there after a restart
+- [ ] After `tools/build-worker.sh`: a DSD component set to 48, 96 or 192 kHz plays (it used to stop there). Changing the
+      rate while a track plays or is paused opens it again at the same place
+- [ ] After `tools/build-worker.sh`: with foo_midi, `.mid` files play and its five pages are below Playback > Decoding.
+      A SoundFont set under Paths, with BASS MIDI or FluidSynth as the player, has not been tried
 - [ ] While a file of that decoder plays, click its name at the bottom right: the same window opens.
       Click the output next to it: the output preferences open. With PipeWire, does the buffer size
       agree with `pw-top` (QUANT)?
@@ -210,7 +214,7 @@ bypasses the desktop volume.
 - [ ] After `tools/build-worker.sh`: the pages below Preferences > Playback > Decoding are shown in place, under
       Wayland. Tried so far in a bare Wayland session with one real decoder, not with your desktop:
   - [ ] Clicking, typing, drop-down lists, Tab and the wheel work, and nothing else appears on the screen
-  - [ ] OK and Apply keep the changes, Cancel does not; they are heard from the next track on
+  - [ ] OK and Apply keep the changes, Cancel does not; they are heard at once
   - [ ] Copying and pasting in text fields
   - [ ] With a display scale other than 100 % they are readable, if less sharp than the rest
   - [ ] They have the colours of the player, with a dark theme of the desktop and with Quick setup's Light and Dark,

@@ -206,8 +206,7 @@ void MainWindow::save() {
     s.setValue("layout", writeLayout(layout_->layout()));
 }
 void MainWindow::finish() {
-    c_->stop();
-    c_->save();
+    c_->leave();
     emit finished();
 }
 void MainWindow::closeEvent(QCloseEvent* e) {

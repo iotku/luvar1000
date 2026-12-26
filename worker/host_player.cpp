@@ -11,6 +11,7 @@
 #include <SDK/coreversion.h>
 #include <SDK/hasher_md5.h>
 #include <SDK/metadb.h>
+#include <SDK/metadb_index.h>
 #include <SDK/metadb_handle.h>
 #include <SDK/output.h>
 #include <SDK/playable_location.h>
@@ -285,6 +286,54 @@ public:
     }
 };
 
+// Notes that components attach to tracks, such as which synthesizer is to play one. They last as long as the process,
+// as the menus where users make such notes are not offered anyway.
+class TrackNotes : public metadb_index_manager_v2 {
+    struct Less { bool operator()(const GUID& a, const GUID& b) const { return memcmp(&a, &b, sizeof a) < 0; } };
+    using Notes = std::map<metadb_index_hash, std::vector<uint8_t>>;
+    std::mutex mutex_;
+    std::map<GUID, Notes, Less> all_;
+
+    class Transaction : public metadb_index_transaction { // each change holds at once
+        service_ptr_t<TrackNotes> notes_;
+
+    public:
+        explicit Transaction(TrackNotes* notes) : notes_(notes) {}
+        void set_user_data(const GUID& index, const metadb_index_hash& track, const void* data, t_size size) override { notes_->set_user_data(index, track, data, size); }
+        void commit() override {}
+    };
+
+public:
+    void add(metadb_index_client::ptr, const GUID&, t_filetimestamp) override {}
+    void remove(const GUID& index) override { erase_orphaned_data(index); }
+    void set_user_data(const GUID& index, const metadb_index_hash& track, const void* data, t_size size) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto bytes = static_cast<const uint8_t*>(data);
+        if (size) all_[index][track].assign(bytes, bytes + size);
+        else all_[index].erase(track);
+    }
+    void get_user_data(const GUID& index, const metadb_index_hash& track, mem_block_container& out) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const Notes& notes = all_[index];
+        const auto at = notes.find(track);
+        if (at == notes.end()) out.set_size(0);
+        else out.set(at->second.data(), at->second.size());
+    }
+    void dispatch_refresh(const GUID&, const pfc::list_base_const_t<metadb_index_hash>&) override {}
+    void dispatch_global_refresh() override {}
+    void get_ML_handles(const GUID&, const metadb_index_hash&, metadb_handle_list_ref out) override { out.remove_all(); }
+    void get_all_hashes(const GUID& index, pfc::list_base_t<metadb_index_hash>& out) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        out.remove_all();
+        for (auto& [track, data] : all_[index]) out.add_item(track);
+    }
+    bool have_orphaned_data(const GUID&) override { return false; }
+    void erase_orphaned_data(const GUID& index) override { std::lock_guard<std::mutex> lock(mutex_); all_.erase(index); }
+    void save_index_data(const GUID&) override {}
+    metadb_index_transaction::ptr begin_transaction() override { return new service_impl_t<Transaction>(this); }
+};
+
+service_factory_single_t<TrackNotes> g_trackNotes;
 service_factory_single_t<OutputManager> g_output;
 service_factory_single_t<Database> g_database;
 service_factory_single_t<DatabaseAccess> g_databaseAccess;

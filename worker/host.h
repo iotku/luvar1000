@@ -28,6 +28,9 @@ std::optional<Elsewhere> takeElsewhere(); // what this thread opened last, since
 // Null if a component is to open it here. decodable: whether one can
 service_ptr leaveToPlayer(file::ptr hint, const char* path, bool decodable, abort_callback& abort);
 
+// runtime.cpp
+void fillRuntime(HMODULE component); // once it is loaded, and before anything in it is called
+
 // host_player.cpp
 metadb_handle_ptr trackAt(const char* path, uint32_t subsong); // path: as components or as Windows write it
 void learn(const metadb_handle_ptr& track, const file_info& info); // what get_info() says from then on

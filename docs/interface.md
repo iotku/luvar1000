@@ -160,7 +160,8 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
   Wayland: the component draws them out of sight, and the player shows the picture and passes on clicks and keys. *OK* and
   *Apply* hold for them, too. *Open in a window...* is for what does not work that way, such as controls that
   look for the mouse pointer themselves; menus of a page appear at the edge of the screen. Pages and windows of components
-  have the colours of the player, and change with them; what a component paints in colours of its own stays. *Settings...* on *Components*, or a double-click, opens the same window. They hold from the next track on, and are kept in
+  have the colours of the player, and change with them; what a component paints in colours of its own stays. *Settings...* on *Components*, or a double-click, opens the same window. What changes is heard at once:
+  a track that the component decodes is opened again where it is. A stream is not, as connecting takes a while; there it holds the next time. They are kept in
   `~/.local/share/luvar1000/component-settings/`.
 - Files that decoders play are added to the library and can be opened like any other. A component is
   preferred over the built-in decoder for the same kind of file. If it fails there, the built-in one

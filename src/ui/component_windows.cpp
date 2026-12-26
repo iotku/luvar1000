@@ -95,6 +95,7 @@ void Controller::settingsApplied(const std::string& path, bool changed, const QS
         w.again = true;
         componentPool_.start([host] { try { host->close(); } catch (const std::exception&) {} });
     }
+    reload_ = path;
     examineComponents(); // it may play other files now. This also replaces the workers for that
     if (automatic()) rescanAddresses();
 }

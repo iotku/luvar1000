@@ -65,6 +65,8 @@ static void decoding(WorkerClient& c, const std::string& dll) {
     CHECK(has(b.tech, "samplerate", "48000") && has(b.tags, "title", "\u00dcbung 2"));
     // Services the player provides to decoders, exercised by the fixture.
     CHECK(has(b.tech, "md5", "900150983CD24FB0D6963F7D28E17F72") || has(b.tech, "md5", "900150983cd24fb0d6963f7d28e17f72"));
+    CHECK(has(b.tech, "track_note", "kept"));
+    CHECK(has(b.tech, "bessel", "1093.588354511") && has(b.tech, "bessel_2.5", "1.515339447"));
     CHECK(has(b.tech, "output_bits", "32") && has(b.tech, "track_handles", "ok"));
     CHECK(has(b.tech, "id3_title", "Test") && has(b.tech, "trailing", "none"));
     CHECK(has(b.tags, "artist", "First") && has(b.tags, "artist", "Second"));

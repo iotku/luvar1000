@@ -687,6 +687,18 @@ void Controller::useOffers(std::vector<components::Offer> offers) {
     if (fresh) componentPool_.start([old = std::move(fresh)]() mutable { old.reset(); }); // may take a while
     library::setMoreAudioFiles(now);
     dsps_ = readDsps(writeDsps(dsps_)); // finds the components again
+    if (const std::string changed = std::exchange(reload_, {}); !changed.empty())
+        for (auto& o : offers_) {
+            if (o.component.path != changed || o.decoders.empty()) continue;
+            for (auto& e : o.extensions) refused_.removeAll(qt(e)); // it may play them now
+            tick(); // what is heard may have changed since
+            if (!track_ || audio::isStream(track_->path)) break; // connecting anew takes a while, and some stations greet each time
+            const QString path = qt(track_->path);
+            const bool its = audio::isAddress(track_->path) ? !o.folder.empty() && path.startsWith(qt(o.folder), Qt::CaseInsensitive)
+                                                            : std::find(o.extensions.begin(), o.extensions.end(), std8(QFileInfo(path).suffix().toLower())) != o.extensions.end();
+            if (its) reloadTrack();
+            break;
+        }
     startChain();
     listenAll();
     emit componentsChanged();
@@ -947,6 +959,7 @@ void Controller::applyReplayGain() {
 }
 
 void Controller::keepPlace() {
+    if (std::exchange(placeKept_, true)) return;
     settings_->remove("resume");
     if (!settings_->value("save_playback_state", false).toBool()) {
         if (playing_ && stopAfter_ && settings_->value("reset_stop_after", true).toBool()) settings_->setValue("stop_after_current", false); // this stops it, too
@@ -959,6 +972,14 @@ void Controller::keepPlace() {
     const QJsonObject o{{"list", QString::number(at.list)}, {"index", double(at.index == SIZE_MAX ? 0 : at.index)}, {"path", QString(QByteArray::fromStdString(track->path.str()).toBase64())}, {"subsong", double(track->subsong)}, {"start", track->start},
                         {"position", pending_ ? pending_->position : status_.position}, {"paused", pending_ ? pending_->paused : status_.state == State::Paused}};
     settings_->setValue("resume", QJsonDocument(o).toJson(QJsonDocument::Compact));
+}
+void Controller::leave() {
+    keepPlace(); // while there is one
+    const QVariant stopAfter = settings_->value("stop_after_current");
+    stop();
+    if (settings_->contains("resume")) settings_->setValue("stop_after_current", stopAfter); // the track goes on, so it still holds
+    save();
+    settings_->sync(); // the program may be started again before this one is quite gone
 }
 void Controller::resume() {
     const QJsonObject o = QJsonDocument::fromJson(settings_->value("resume").toByteArray()).object();
@@ -986,6 +1007,17 @@ void Controller::restartOutput() {
     if (was && track) start(track, position, paused);
 }
 
+static audio::Track forPlayer(const Track& t) { return {t.path, t.subsong, t.start, t.end, t.tags}; }
+
+void Controller::reloadTrack() {
+    if (!playing_ || !track_ || !player_) return;
+    log("Opening the track again, with the decoder's new settings");
+    const auto next = choice_;
+    start(track_, std::max(status_.position, 1e-6), status_.state == State::Paused); // from zero it would count as played once more
+    // The same track follows, even in random order
+    if (!stopAfter_ && next.track && player_->setNext(forPlayer(*next.track))) choice_ = next;
+}
+
 bool Controller::setBitPerfect(bool on) {
     if (on == bitPerfect()) return false;
     settings_->setValue("bit_perfect", on);
@@ -995,7 +1027,6 @@ bool Controller::setBitPerfect(bool on) {
     return true;
 }
 
-static audio::Track forPlayer(const Track& t) { return {t.path, t.subsong, t.start, t.end, t.tags}; }
 
 void Controller::start(const TrackRef& track, double position, bool paused) {
     if (!track) return ended();

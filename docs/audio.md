@@ -105,6 +105,7 @@ and not after the queue. At a jump (seeking, skipping, stopping) the output thre
 until the fade is over, and only then drops the rest. After a pause the audio goes on right after what was heard of the fade.
 Stopping hands the device back once the fade was heard. Fades between tracks that follow by themselves are put into the samples.
 `luvar-play --fade 100` has the first kind.
+On the Ubuntu VM's loopback card no step is heard when pausing, seeking, skipping or quitting (`tests/loopback_test.py`).
 
 ## PipeWire on its own
 

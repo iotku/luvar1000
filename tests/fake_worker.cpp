@@ -95,6 +95,8 @@ int main(int argc, char** argv) {
     uint32_t shownPage = 0, pageWidth = 0, pageHeight = 0;
     uint32_t renamed = 0;
     int processed = 0, readsLeft = 0;
+    bool lengthy = false;
+    double loudness = 0.25;
     Header h;
     while (fread(&h, sizeof h, 1, stdin) == 1) {
         checkHeader(h);
@@ -298,6 +300,8 @@ int main(int argc, char** argv) {
                 for (double v : {-6.5, double(NAN), 0.5, double(NAN)}) w.f64(v);
                 w.u32(1); w.str("codec"); w.str("Fake");
                 w.u32(2); w.str("artist"); w.str("A"); w.str("artist"); w.str("B" + std::to_string(subsong));
+                lengthy = file.find("long.fake") != file.npos;
+                { const char* loud = std::getenv("LUVAR_FAKE_LOUD"); loudness = loud && access(loud, F_OK) == 0 ? 0.5 : 0.25; } // a setting, as of when it was opened
                 readsLeft = file.find("long.fake") != file.npos || (afar && !elsewhere) ? 200 : 2; // long enough to look at while it plays
                 w.str(elsewhere ? file.substr(16) : ""); w.str(file.find("http://") != file.npos ? "X-Key: abc\r\n" : "");
                 send(Msg::InputOpened, h.id, w.data);
@@ -306,10 +310,10 @@ int main(int argc, char** argv) {
             case Msg::ReadInput:
                 if (r.u32() != 7) { sendError(h.id, "no such open file"); break; }
                 w.f64(0);
-                w.chunks(readsLeft-- > 0 ? std::vector<Chunk>{{44100, 1, 4, std::vector<double>(r.u32(), 0.25)}} : std::vector<Chunk>{});
+                w.chunks(readsLeft-- > 0 ? std::vector<Chunk>{{44100, 1, 4, std::vector<double>(r.u32(), loudness)}} : std::vector<Chunk>{});
                 send(Msg::Audio, h.id, w.data);
                 break;
-            case Msg::SeekInput: r.u32(); readsLeft = r.f64() < 1 ? 2 : 1; send(Msg::Ok, h.id, {}); break;
+            case Msg::SeekInput: r.u32(); readsLeft = lengthy ? 200 : r.f64() < 1 ? 2 : 1; send(Msg::Ok, h.id, {}); break;
             case Msg::CloseInput: send(Msg::Ok, h.id, {}); break;
             case Msg::Quit: return 0;
             default: sendError(h.id, "unknown message");
