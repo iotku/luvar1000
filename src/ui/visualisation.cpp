@@ -2,9 +2,12 @@
 
 #include "spectrum.h"
 
+#include <QActionGroup>
+#include <QContextMenuEvent>
 #include <QCursor>
 #include <QElapsedTimer>
 #include <QKeyEvent>
+#include <QMenu>
 #include <QPainter>
 #include <QScreen>
 
@@ -38,6 +41,8 @@ void Visualisation::restart() { if (isVisible() && !covered_) timer_.start(); }
 Visualisation* Visualisation::showFullScreen() {
     Visualisation* v = make(objectName(), c_, window()); // on top of that window, and closed with it
     v->full_ = true;
+    v->setOptions(options_);
+    connect(v, &Visualisation::optionsChanged, this, [this, v] { setOptions(v->options()); emit optionsChanged(); });
     v->setWindowFlag(Qt::Window);
     v->setAttribute(Qt::WA_DeleteOnClose);
     v->setWindowTitle(QString(APP_NAME));
@@ -76,6 +81,42 @@ void Visualisation::mouseDoubleClickEvent(QMouseEvent* e) {
 void Visualisation::keyPressEvent(QKeyEvent* e) {
     if (full_ && e->key() == Qt::Key_Escape) close();
     else QWidget::keyPressEvent(e);
+}
+
+int Visualisation::option(const char* key) const {
+    for (auto& c : choices()) if (c.key == std::string_view(key)) return options_[key].toInt(c.usual);
+    return 0;
+}
+void Visualisation::setOptions(const QJsonObject& options) {
+    options_ = {};
+    for (auto& c : choices()) // only what there is
+        for (auto& [name, value] : c.values) if (value != c.usual && options[c.key].toInt(c.usual) == value) options_[c.key] = value;
+    restart();
+    update();
+}
+void Visualisation::fillMenu(QMenu* menu) {
+    for (auto& c : choices()) {
+        auto* sub = menu->addMenu(c.name);
+        auto* group = new QActionGroup(sub);
+        for (auto& [name, value] : c.values) {
+            auto* a = group->addAction(sub->addAction(name, this, [this, key = QString(c.key), value] {
+                QJsonObject o = options_;
+                o[key] = value;
+                setOptions(o);
+                emit optionsChanged();
+            }));
+            a->setCheckable(true);
+            a->setChecked(option(c.key) == value);
+        }
+    }
+    if (!menu->isEmpty()) menu->addSeparator();
+    menu->addAction(full_ ? "Leave full screen" : "Full screen", this, [this] { if (full_) close(); else showFullScreen(); });
+}
+void Visualisation::contextMenuEvent(QContextMenuEvent* e) {
+    if (choices().empty() && !full_) return QWidget::contextMenuEvent(e); // the toolbar has a menu of its own
+    QMenu menu;
+    fillMenu(&menu);
+    menu.exec(e->globalPos());
 }
 
 void Visualisation::pace(double ms) {
@@ -181,7 +222,7 @@ bool Oscilloscope::step() {
     lines_.clear();
     if (!playing()) return false;
     const uint32_t rate = c_->sound(0).rate;
-    const size_t count = rate / 40; // 25 ms
+    const size_t count = rate * uint32_t(option("ms")) / 1000;
     const auto sound = c_->sound(count * 2);
     if (!sound.channels || sound.rate != rate) return true;
     const size_t from = steadyStart(sound, count);

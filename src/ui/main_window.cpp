@@ -25,6 +25,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QInputDialog>
+#include <QJsonDocument>
 #include <QFrame>
 #include <QLabel>
 #include <QMenuBar>
@@ -403,7 +404,11 @@ void MainWindow::makeMenus() {
             d->resize(560, 320);
             auto* l = new QVBoxLayout(d);
             l->setContentsMargins(0, 0, 0, 0);
-            l->addWidget(Visualisation::make(kind.id, c_));
+            auto* v = Visualisation::make(kind.id, c_);
+            const QString key = QString("visual_options/") + kind.id; // of windows; panels have theirs in the layout
+            v->setOptions(QJsonDocument::fromJson(c_->settings().value(key).toByteArray()).object());
+            connect(v, &Visualisation::optionsChanged, this, [this, v, key] { c_->settings().setValue(key, QJsonDocument(v->options()).toJson(QJsonDocument::Compact)); });
+            l->addWidget(v);
             d->show();
         });
     const auto showVisuals = [this, visualisations] { // those of components

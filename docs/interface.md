@@ -200,6 +200,9 @@ splitters and tabs do. *Done* in the bar or Escape ends it.
 | Console | As *View > Console*. Right-click to copy or clear what is shown. |
 | Those of components | Visualisations of installed components, by their names, after ours. |
 
+A right-click on the spectrum chooses the number of bars, the range and whether peaks are shown; on the oscilloscope how long a piece it shows, and on
+the spectrogram its speed. Each panel remembers its own.
+
 A double-click shows a visualisation on the whole screen, until another double-click or Escape. The cursor hides there after three seconds without a move. That
 also works in the toolbar and in the windows from *View > Visualisations*. All show the sound
 before the volume slider, and nothing for DSD sent as DoP.

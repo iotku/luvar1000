@@ -8,6 +8,7 @@
 #include "ui/preference_pages.h"
 #include "ui/file_history.h"
 #include "ui/look.h"
+#include "ui/spectrum.h"
 #include "ui/theme.h"
 
 #include <QAbstractButton>
@@ -500,6 +501,35 @@ static void themes() {
     CHECK(c->active() == second && w.playlist()->currentIndex().row() == 0);
 }
 
+static void visuals() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.resize(900, 600);
+    w.show();
+    LayoutView* l = w.layout();
+    l->setLayout(readLayout(R"({"version":1,"layout":{"type":"vertical","children":[{"type":"spectrum"},{"type":"spectrum","options":{"bars":20,"range":100,"nonsense":3,"peaks":7}},{"type":"oscilloscope"},{"type":"spectrogram"}]}})"));
+    std::vector<Visualisation*> all;
+    for (int i = 0; i < 4; ++i) all.push_back(qobject_cast<Visualisation*>(l->findChild<QSplitter*>()->widget(i)));
+    CHECK(all[0]->options().isEmpty() && all[1]->options() == (QJsonObject{{"bars", 20}, {"range", 100}}));
+    auto* second = qobject_cast<Spectrum*>(all[1]);
+    CHECK(until([&] { return second->levels().size() == 20; }));
+    CHECK(std::abs(second->bar(0, -100).height()) < 0.01 && std::abs(second->bar(0, -50).height() - second->area().height() / 2) < 0.01);
+    picture(w, "visuals");
+    const auto press = [&](int i, const QStringList& way) { QMenu m; all[i]->fillMenu(&m); entry(m, way)->trigger(); };
+    press(2, {"Duration", "100 ms"});
+    press(3, {"Speed", "Fast"});
+    press(1, {"Bars", "Automatic"});
+    press(1, {"Peaks", "Hidden"});
+    const auto kept = [&](int i) { return l->element({i})["options"].toObject(); };
+    CHECK(kept(2) == (QJsonObject{{"ms", 100}}) && kept(3) == (QJsonObject{{"speed", 100}}) && kept(1) == (QJsonObject{{"range", 100}, {"peaks", 0}}) && !l->element({0}).contains("options"));
+    { QMenu m; all[1]->fillMenu(&m); CHECK(entry(m, {"Range", "100 dB"})->isChecked() && entry(m, {"Peaks", "Hidden"})->isChecked()); }
+    // The one on the whole screen is the same
+    auto* full = all[2]->showFullScreen();
+    CHECK(full->options() == all[2]->options());
+    { QMenu m; full->fillMenu(&m); entry(m, {"Duration", "10 ms"})->trigger(); CHECK(kept(2) == (QJsonObject{{"ms", 10}})); entry(m, {"Leave full screen"})->trigger(); }
+    CHECK(until([&] { return l->findChildren<Visualisation*>().size() == 4; }));
+}
+
 int main(int argc, char** argv) {
     CHECK(argc >= 2);
     for (auto* name : {"XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "KDE_FULL_SESSION", "KDE_SESSION_VERSION", "GNOME_DESKTOP_SESSION_ID", "QT_QPA_PLATFORMTHEME", "QT_STYLE_OVERRIDE"}) qunsetenv(name);
@@ -513,5 +543,6 @@ int main(int argc, char** argv) {
     else if (t == "properties") properties();
     else if (t == "elements") elements();
     else if (t == "themes") themes();
+    else if (t == "visuals") visuals();
     else return 2;
 }

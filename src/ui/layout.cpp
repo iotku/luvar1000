@@ -323,7 +323,7 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
     else if (type == "console") w = new ConsoleView(c_);
     else if (type == "waveform") w = new WaveformSeekbar(c_);
     else if (type == "properties") w = new PropertiesPanel(c_);
-    else if (auto* v = Visualisation::make(type, c_)) w = v;
+    else if (auto* v = Visualisation::make(type, c_)) { v->setOptions(node["options"].toObject()); w = v; }
     else w = new Placeholder(this, type == "empty" ? "" : nameOf(node));
     widgets_[path] = w;
     return w;
@@ -348,6 +348,8 @@ QJsonObject LayoutView::capture(const QJsonObject& node, const Path& path) const
     } else if (auto* t = qobject_cast<QTabWidget*>(w)) out["current"] = t->currentIndex();
     else if (auto* a = qobject_cast<ArtworkPanel*>(w)) {
         if (const QString kind = a->kind(); kind.isEmpty()) out.remove("shows"); else out["shows"] = kind;
+    } else if (auto* v = qobject_cast<Visualisation*>(w)) {
+        if (v->options().isEmpty()) out.remove("options"); else out["options"] = v->options();
     } else if (auto* v = qobject_cast<ComponentVisual*>(w); v && !v->settings().empty())
         out["settings"] = QString(QByteArray(reinterpret_cast<const char*>(v->settings().data()), qsizetype(v->settings().size())).toBase64());
     if (holds(node)) {

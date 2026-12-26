@@ -21,3 +21,4 @@ State: *done*, *partly*, or *missing* with the reason.
 | Themes: import and export, choosing parts | done | A format of our own. Reading `.fth` is missing: it is binary, undocumented, and names Windows components |
 | Status bar: double-click, length of the selection, volume | done | The last two are off at first |
 | Preferences page with Quick setup, themes and layout editing | done | |
+| Spectrum, oscilloscope, spectrogram: options | done | The most used: bars, range, peaks, duration, speed. The original has more, such as the kind of transform |

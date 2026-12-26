@@ -3,7 +3,10 @@
 #include "controller.h"
 
 #include <QImage>
+#include <QJsonObject>
 #include <QWidget>
+
+class QMenu;
 
 namespace lv::ui {
 
@@ -19,9 +22,20 @@ public:
 
     Visualisation* showFullScreen(); // a second one like this, until a double-click or Escape
     bool isFull() const { return full_; }
+    // What a right-click offers. Those that are as usual are not in options()
+    struct Choice { const char *key, *name; int usual; std::vector<std::pair<const char*, int>> values; };
+    virtual std::vector<Choice> choices() const { return {}; }
+    const QJsonObject& options() const { return options_; }
+    void setOptions(const QJsonObject& options);
+    void fillMenu(QMenu* menu);
     static constexpr int kCursorMs = 3000; // on a full screen it hides when the mouse rests that long
 
+signals:
+    void optionsChanged(); // by the user
+
 protected:
+    int option(const char* key) const;
+    void contextMenuEvent(QContextMenuEvent* e) override;
     Visualisation(const char* id, Controller* controller, QWidget* parent);
     virtual bool step() = 0;   // to the next picture; false once nothing moves any more
     QFont small() const;       // for scales: grows with a full screen
@@ -38,6 +52,7 @@ protected:
 
 private:
     void restart();
+    QJsonObject options_;
     QTimer timer_, resting_;
     bool covered_ = false; // by the one on the whole screen
     QPointF mouse_; // where it was last, on the screen
@@ -49,6 +64,7 @@ class Oscilloscope : public Visualisation {
     Q_OBJECT
 
 public:
+    std::vector<Choice> choices() const override { return {{"ms", "Duration", 25, {{"10 ms", 10}, {"25 ms", 25}, {"50 ms", 50}, {"100 ms", 100}}}}; }
     explicit Oscilloscope(Controller* controller, QWidget* parent = nullptr);
 
 protected:
