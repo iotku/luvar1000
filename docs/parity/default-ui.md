@@ -14,3 +14,4 @@ State: *done*, *partly*, or *missing* with the reason.
 | Playlist: columns as wide as the window | done | Off at first |
 | Dropping tracks on playlist tabs and the playlist manager | done | Beside them: a new playlist |
 | Playlist manager: keys, and which one plays | done | F2, Enter, Delete |
+| Properties: Apply, Tools | done | Values of each track, auto track number, filling from file names, copy, paste and remove fields |

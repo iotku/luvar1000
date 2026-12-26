@@ -130,6 +130,7 @@ PlaylistViewPage::PlaylistViewPage(Controller* controller, QWidget* parent)
     form->addRow("Pattern", group_);
     auto* own = new QGroupBox("Your own groupings");
     auto* below = new QVBoxLayout(own);
+    schemes_->setMaximumHeight(150);
     below->addWidget(schemes_);
     below->addWidget(note("They can be chosen above, and with a right-click on the headers of a playlist."));
     auto* layout = new QVBoxLayout(this);

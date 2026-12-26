@@ -119,6 +119,18 @@ these characters in quotes, `'<'`, to show them. In tags they are only text.
 Headers and covers only show the playlist's order and never change it, so an album whose tracks are apart appears
 more than once.
 
+## Properties
+
+Alt+Enter shows the tags of the selected tracks. A value that is typed is for all of them; *Apply* writes the changes, which are
+bold until then, and *Library > Undo file changes...* takes them back. *Tools*, or a right-click on a field, has more:
+
+- *Edit...*, or a double-click on a field's name, opens its value in a window: one for all tracks, or one for each.
+- *Copy fields* and *Paste fields* go through the clipboard, a line such as `album: Letters` for each. Other text is pasted into the selected fields.
+- *Auto track number* numbers the tracks in the order in which they were selected, anew in each folder, and says how many there are.
+- *Automatically fill values...* reads fields out of the names of the files, or of anything else that title formatting gives,
+  by a pattern such as `%tracknumber% - %title%`.
+- *Discard changes* goes back to what was last read or written.
+
 ## Album list and Facets
 
 *Preferences > Media Library > Album List* and *Facets* change what these show and do:

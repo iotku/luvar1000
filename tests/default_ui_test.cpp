@@ -6,10 +6,17 @@
 #include "ui/panels.h"
 #include "ui/playlist_columns.h"
 #include "ui/preference_pages.h"
+#include "ui/file_history.h"
 
 #include <QAbstractButton>
 #include <QApplication>
+#include <QClipboard>
+#include <QDialogButtonBox>
 #include <QDragEnterEvent>
+#include <QFile>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QTabWidget>
 #include <QMimeData>
 #include <QComboBox>
 #include <QElapsedTimer>
@@ -37,6 +44,18 @@ template <class F> static bool until(F done, int milliseconds = 10000) {
         if (done()) return true;
     }
     return false;
+}
+static std::string wav(const std::string& name) { // half a second of silence
+    const uint32_t rate = 8000, bytes = rate;
+    QByteArray b;
+    const auto number = [&](uint32_t v, int n) { for (int i = 0; i < n; ++i) b.append(char(v >> (8 * i))); };
+    b.append("RIFF"); number(36 + bytes, 4); b.append("WAVEfmt "); number(16, 4); number(1, 2); number(1, 2);
+    number(rate, 4); number(rate * 2, 4); number(2, 2); number(16, 2); b.append("data"); number(bytes, 4);
+    b.append(QByteArray(bytes, 0));
+    CHECK(QDir().mkpath(QFileInfo(qt(path(name))).path()));
+    QFile f(qt(path(name)));
+    CHECK(f.open(QIODevice::WriteOnly) && f.write(b) == b.size());
+    return path(name);
 }
 static std::unique_ptr<Controller> open() {
     auto* s = new QSettings(qt(path("settings.ini")), QSettings::IniFormat);
@@ -222,6 +241,89 @@ static void dropping() {
     CHECK(c->lists().playing().list == first);
 }
 
+static void properties() {
+    // Reading fields out of names
+    const auto read = [](const char* pattern, const char* text) { QStringList out; if (const auto f = readFields(pattern, text)) for (auto& [name, value] : *f) out.append(name + "=" + value); return out.join("|"); };
+    CHECK(read("%tracknumber% - %title%", "03 - One - Two") == "title=One - Two|tracknumber=03");
+    CHECK(read("%Artist% - %title%", "A (b) - C") == "artist=A (b)|title=C" && read("%artist% - %title%", "nothing") == "" && read("%%. %title%", "x. y") == "title=y");
+    CHECK(read("%tracknumber% %title%", "Not a number") == "" && read("%artist%/[%date%] %title%", "A/[1999] B") == "artist=A|date=1999|title=B");
+
+    std::vector<core::TrackRef> tracks;
+    for (auto* name : {"p/one/01 - Alpha.wav", "p/one/02 - Beta.wav", "p/two/01 - Gamma.wav"}) tracks.push_back(std::make_shared<core::Track>(library::readTracks(wav(name)).at(0)));
+    CHECK(numbered(tracks) == (std::vector<std::pair<int, int>>{{1, 2}, {2, 2}, {1, 1}}));
+    auto c = open();
+    MainWindow w(c.get());
+    c->lists().insert(c->active(), 0, tracks);
+    c->edited();
+    auto* d = new PropertiesDialog(c.get(), tracks, &w);
+    d->show();
+    auto* table = d->findChild<QTableWidget*>("tags");
+    const auto row = [&](const QString& name) { for (int r = 0; r < table->rowCount(); ++r) if (table->item(r, 0)->text() == name) return r; return -1; };
+    const auto value = [&](const QString& name) { const int r = row(name); return r < 0 ? QString("none") : table->item(r, 1)->text(); };
+    const auto tool = [&](const char* name) { QMenu m; d->fillTools(&m); return entry(m, {name})->isEnabled(); };
+    const auto press = [&](const char* name) { QMenu m; d->fillTools(&m); entry(m, {name})->trigger(); };
+    const auto file = [&](int i, const char* tag) { const auto v = library::readTracks(tracks[size_t(i)]->path).at(0).values(tag); return v.empty() ? std::string() : v[0]; };
+    CHECK(!tool("Discard changes") && !tool("Copy fields"));
+
+    press("Auto track number");
+    CHECK(value("tracknumber") == "«multiple values»" && table->item(row("tracknumber"), 1)->font().bold() && tool("Discard changes"));
+    press("Automatically fill values...");
+    auto* fill = d->findChild<FillDialog*>();
+    CHECK(fill);
+    fill->findChild<QComboBox*>("pattern")->setCurrentText("%% - %title%");
+    fill->findChild<QComboBox*>("source")->setCurrentText("%filename%");
+    CHECK(fill->findChild<QTableWidget*>("found")->item(1, 1)->text() == "Beta");
+    picture(*fill, "properties-fill");
+    fill->accept();
+    CHECK(value("title") == "«multiple values»");
+    table->item(row("album"), 1)->setText("Letters"); // for all
+    // One by one
+    emit table->cellDoubleClicked(row("genre"), 0);
+    auto* edit = d->findChild<QDialog*>("edit_values");
+    CHECK(edit && edit->findChild<QTabWidget*>()->currentIndex() == 0);
+    edit->findChild<QTabWidget*>()->setCurrentIndex(1);
+    edit->findChild<QTableWidget*>("individual")->item(2, 1)->setText("Jazz; Blues");
+    picture(*edit, "properties-edit");
+    edit->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    CHECK(value("genre") == "«multiple values»");
+    picture(*d, "properties-dialog");
+
+    // Copying and pasting fields
+    table->selectRow(row("album"));
+    press("Copy fields");
+    CHECK(QApplication::clipboard()->text() == "album: Letters");
+    QApplication::clipboard()->setText("Date: 2001\nmood: calm");
+    press("Paste fields");
+    CHECK(value("date") == "2001" && value("mood") == "calm");
+    table->selectRow(row("date"));
+    QApplication::clipboard()->setText("2002");
+    press("Paste fields");
+    CHECK(value("date") == "2002");
+    table->selectRow(row("mood"));
+    press("Remove fields");
+    CHECK(value("mood").isEmpty());
+
+    // Apply writes, and leaves the window open
+    d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+    CHECK(d->isVisible() && !table->item(row("album"), 1)->font().bold() && !tool("Discard changes"));
+    CHECK(until([&] { const auto& i = c->lists().find(c->active())->items; return !i[2].track->values("genre").empty() && !i[0].track->values("title").empty(); }));
+    CHECK(file(0, "title") == "Alpha" && file(1, "title") == "Beta" && file(2, "title") == "Gamma" && file(1, "tracknumber") == "2" && file(2, "tracknumber") == "1" && file(0, "totaltracks") == "2");
+    CHECK(file(0, "genre").empty() && library::readTracks(tracks[2]->path)[0].values("genre") == (std::vector<std::string>{"Jazz", "Blues"}) && file(1, "album") == "Letters" && file(0, "date") == "2002");
+    // As one step that can be undone
+    const auto step = c->fileHistory().next(true);
+    CHECK(step && step->files == 3);
+    table->item(row("album"), 1)->setText("Other");
+    press("Discard changes");
+    CHECK(value("album") == "Letters");
+    d->close();
+
+    // Tracks that share a file have its tags in common
+    PropertiesDialog shared(c.get(), {tracks[0], tracks[0]}, nullptr);
+    QMenu m;
+    shared.fillTools(&m);
+    CHECK(!entry(m, {"Auto track number"})->isEnabled() && entry(m, {"Add field"})->isEnabled());
+}
+
 int main(int argc, char** argv) {
     CHECK(argc >= 2);
     for (auto* name : {"XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "KDE_FULL_SESSION", "KDE_SESSION_VERSION", "GNOME_DESKTOP_SESSION_ID", "QT_QPA_PLATFORMTHEME", "QT_STYLE_OVERRIDE"}) qunsetenv(name);
@@ -232,5 +334,6 @@ int main(int argc, char** argv) {
     const std::string t = argv[1];
     if (t == "columns") columns();
     else if (t == "dropping") dropping();
+    else if (t == "properties") properties();
     else return 2;
 }

@@ -74,6 +74,7 @@ public:
     void watchFolders(); // after they or the setting changed; begins with the next scan
     using TagChanges = std::map<std::string, std::vector<std::string>>;
     void writeTags(const std::vector<core::Track>& tracks, const TagChanges& changes);
+    void writeEach(std::vector<std::pair<core::Track, TagChanges>> work); // different ones for each, as one step to undo
     // The same step by step, for work with a progress window: the first from any thread, giving the file's tracks as they are now
     // Changes the file of a track, and reads it again. Throws
     std::vector<core::Track> changeNow(const core::Track& track, const std::function<void(const std::string& path)>& change) const;
