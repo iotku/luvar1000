@@ -39,7 +39,10 @@ bool localeIsUtf8() {
     return false;
 }
 
+std::mutex g_environment;
+
 std::vector<std::string> childEnvironment(const std::string& prefix) {
+    std::lock_guard lock(g_environment);
     std::vector<std::string> env;
     const bool utf8 = localeIsUtf8();
     for (char** e = environ; *e; ++e) {
@@ -64,6 +67,12 @@ std::vector<char*> pointers(std::vector<std::string>& v) {
 }
 
 } // namespace
+
+void setEnvironment(const char* name, const char* value) {
+    std::lock_guard lock(g_environment);
+    if (value) ::setenv(name, value, 1);
+    else ::unsetenv(name);
+}
 
 std::string defaultWinePrefix() {
     auto env = [](const char* name) { const char* v = std::getenv(name); return std::string(v ? v : ""); };

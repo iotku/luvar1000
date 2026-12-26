@@ -146,7 +146,7 @@ static void chain() {
     Chain some({dsp(0), off, {builtIn().component, mono.guid, mono.name, false, {}, true}});
     CHECK(some.process(in).chunks[0].samples == std::vector<double>(200, 0.4));
     CHECK(Chain({off}, true).process(in).chunks[0].samples == in[0].samples);
-    setenv("LUVAR_FAKE_SWITCH", "1", 1);
+    bridge::setEnvironment("LUVAR_FAKE_SWITCH", "1");
     std::atomic<int> switched{-1};
     Chain tells({dsp(0), dsp(1)}, false, [&](size_t n, bool now) { switched = int(n) * 10 + now; });
     std::thread its([&] { tells.configure(1); });
@@ -155,7 +155,7 @@ static void chain() {
     tells.process(in);
     CHECK(tells.process(in).chunks[0].samples[0] == 0.4);
     its.join();
-    unsetenv("LUVAR_FAKE_SWITCH");
+    bridge::setEnvironment("LUVAR_FAKE_SWITCH", nullptr);
 
     // The window of the last one, while audio plays; the fake one closes after two blocks
     bridge::Bytes preset;
@@ -173,19 +173,19 @@ static void chain() {
 
     Chain strict({dsp(0)}, true);
     CHECK(strict.process(in).chunks[0].samples[0] == 0.4);
-    setenv("LUVAR_WORKER", (std::string(getenv("FAKE")) + " crash").c_str(), 1);
+    bridge::setEnvironment("LUVAR_WORKER", (std::string(getenv("FAKE")) + " crash").c_str());
     Chain fails({dsp(0)}, true);
     fails.process(in);
     fails.process(in);
     CHECK_THROWS(fails.process(in), bridge::WorkerGone);
-    setenv("LUVAR_WORKER", (std::string(getenv("FAKE")) + " exit").c_str(), 1);
+    bridge::setEnvironment("LUVAR_WORKER", (std::string(getenv("FAKE")) + " exit").c_str());
     const auto broken = examine({wide, narrow});
     CHECK(broken.size() == 2 && !broken[0].problem.empty() && !broken[1].problem.empty());
 }
 
 static void decoders() {
     const auto offers = examine({{"foo_input", "/c/foo_input.dll", true}});
-    setenv("LUVAR_FAKE_COVER", file("cover", "a picture").c_str(), 1);
+    bridge::setEnvironment("LUVAR_FAKE_COVER", file("cover", "a picture").c_str());
     Decoders d(offers);
     CHECK(d.handles("/music/a.FAKE") && !d.handles("/music/a.flac") && !d.handles("/music.fake/a") && d.extensions() == std::vector<std::string>{"fake"});
     const auto tracks = d.read(file("song.fake", "12345"));
@@ -245,12 +245,12 @@ static void decoders() {
 
 int main(int argc, char** argv) {
     CHECK(argc == 3);
-    setenv("FAKE", argv[2], 1);
-    setenv("LUVAR_WORKER", (std::string(argv[2]) + " gain").c_str(), 1);
+    bridge::setEnvironment("FAKE", argv[2]);
+    bridge::setEnvironment("LUVAR_WORKER", (std::string(argv[2]) + " gain").c_str());
     char dir[] = "/tmp/luvar-components-XXXXXX";
     CHECK(mkdtemp(dir));
     g_dir = dir;
-    setenv("LUVAR_WINEPREFIX", (g_dir / "wine").c_str(), 1);
+    bridge::setEnvironment("LUVAR_WINEPREFIX", (g_dir / "wine").c_str());
     const std::string t = argv[1];
     if (t == "archive") archive();
     else if (t == "store") store();

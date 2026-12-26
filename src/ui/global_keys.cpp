@@ -1,4 +1,5 @@
 #include "global_keys.h"
+#include "bridge/worker_client.h"
 #include "shortcuts.h"
 
 #include <QAction>
@@ -176,7 +177,7 @@ void GlobalKeys::activated(const QDBusObjectPath& session, const QString& id, qu
     if (session.path() != session_) return;
     for (auto& i : commands(window_)) {
         if (!asked_.count(i.name) || idOf(i.name) != id) continue;
-        if (const QString token = options["activation_token"].toString(); !token.isEmpty()) qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8()); // lets a window come to the front
+        if (const QString token = options["activation_token"].toString(); !token.isEmpty()) bridge::setEnvironment("XDG_ACTIVATION_TOKEN", token.toUtf8().constData()); // lets a window come to the front
         // A dialog waits for an answer: then only what opens none
         if (!QApplication::activeModalWidget() || i.name.startsWith("Playback / ")) i.action->trigger();
         return;

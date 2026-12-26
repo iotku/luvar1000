@@ -1279,7 +1279,7 @@ static void waveform() {
     CHECK(!store.find(file));
 
     // Ten seconds of silence, twenty of a tone, thirty of a quiet one
-    qputenv("XDG_CACHE_HOME", QByteArray::fromStdString(path("cache")));
+    bridge::setEnvironment("XDG_CACHE_HOME", QByteArray::fromStdString(path("cache")));
     const auto shaped = [](const std::string& name) {
         const QString file = wav(name, 60);
         QFile f(file);
@@ -1359,7 +1359,7 @@ static void waveform() {
     c->stop();
 
     // By a component, from the same worker as what is heard, which goes on meanwhile
-    setenv("LUVAR_FAKE_MASKS", "*.FAKE;*.WAV", 1);
+    bridge::setEnvironment("LUVAR_FAKE_MASKS", "*.FAKE;*.WAV");
     writeDll("foo_fake.dll");
     c->installComponents({qt(path("foo_fake.dll"))});
     CHECK(until([&] { return !c->examining() && c->offers().size() == 1; }));
@@ -1963,7 +1963,7 @@ static void writeDll(const char* name) { // as much of a 64-bit library as is lo
 static void quietDecoder() {
     writeDll("foo_fake_plain.dll");
     { std::ofstream(path("song.fake")) << "12345"; }
-    setenv("LUVAR_FAKE_LOG", path("heard").c_str(), 1);
+    bridge::setEnvironment("LUVAR_FAKE_LOG", path("heard").c_str());
     auto c = open();
     c->installComponents({qt(path("foo_fake_plain.dll"))});
     CHECK(until([&] { return !c->examining() && c->offers().size() == 1; }) && c->offers()[0].listens && c->offers()[0].viewers.empty());
@@ -2125,7 +2125,7 @@ static void cardSwitch() {
 
 // Which decoder plays a file: on or off, and in which order
 static void decoding() {
-    setenv("LUVAR_FAKE_MASKS", "*.FAKE;*.WAV", 1);
+    bridge::setEnvironment("LUVAR_FAKE_MASKS", "*.FAKE;*.WAV");
     writeDll("foo_fake.dll");
     auto c = open();
     MainWindow w(c.get());
@@ -2224,7 +2224,7 @@ static QString startBus(QProcess& daemon) { // empty if there is none here
     if (!daemon.waitForStarted()) return {};
     if (!daemon.waitForReadyRead()) std::fputs(daemon.readAllStandardError().constData(), stderr);
     const QString address = QString::fromUtf8(daemon.readLine()).trimmed();
-    qputenv("DBUS_SESSION_BUS_ADDRESS", address.toUtf8());
+    bridge::setEnvironment("DBUS_SESSION_BUS_ADDRESS", address.toUtf8());
     return address;
 }
 static int mpris() {
@@ -2855,7 +2855,7 @@ static int trayIcon(bool shown) { // shown: on a platform where Qt can show it, 
         CHECK(until([&] { return w->isVisible() && c->track() && c->track()->path == path("c.wav") && count(*c) == 1; })); // in a playlist of its own
         second.join();
         CHECK(taken && qgetenv("XDG_ACTIVATION_TOKEN") == "token");
-        qunsetenv("XDG_ACTIVATION_TOKEN");
+        bridge::setEnvironment("XDG_ACTIVATION_TOKEN", nullptr);
         delete mpris;
 
         w->close();
@@ -3245,12 +3245,12 @@ static void visualisation() {
 }
 
 static void componentPages() {
-    setenv("LUVAR_FAKE_LOG", path("heard").c_str(), 1);
-    setenv("LUVAR_FAKE_FILE", path("tone.wav").c_str(), 1);
+    bridge::setEnvironment("LUVAR_FAKE_LOG", path("heard").c_str());
+    bridge::setEnvironment("LUVAR_FAKE_FILE", path("tone.wav").c_str());
     QImage green(700, 600, QImage::Format_RGB32);
     green.fill(Qt::green);
     CHECK(green.save(qt(path("afar.png"))));
-    setenv("LUVAR_FAKE_COVER", path("afar.png").c_str(), 1);
+    bridge::setEnvironment("LUVAR_FAKE_COVER", path("afar.png").c_str());
     writeDll("foo_fake.dll");
     QFile f(qt(path("foo_fake.dll")));
     const auto level = [](Controller& c) { uint32_t rate; const auto v = c.heard(50, rate); return v[0] == v[49] ? double(std::lround(double(v[0]) * 32768 * 100)) / 100 : -1; };
@@ -3332,7 +3332,7 @@ static void componentPages() {
         CHECK(until([&] { return opened >= 2 && !c->examining(); })); // its window closed with a change
         QObject::disconnect(examined);
         { // The track goes on with what its decoder is set to now
-            setenv("LUVAR_FAKE_LOUD", path("loud").c_str(), 1);
+            bridge::setEnvironment("LUVAR_FAKE_LOUD", path("loud").c_str());
             const auto again = [&] { return c->console().filter("Opening the track again").size(); };
             const auto change = [&](bool loud) {
                 if (loud) { QFile f(qt(path("loud"))); CHECK(f.open(QIODevice::WriteOnly)); } else QFile::remove(qt(path("loud")));
@@ -3361,7 +3361,7 @@ static void componentPages() {
             change(true);
             CHECK(again() == 3 && c->state() == State::Playing);
             change(false);
-            unsetenv("LUVAR_FAKE_LOUD");
+            bridge::setEnvironment("LUVAR_FAKE_LOUD", nullptr);
             c->playItem(c->active(), 1);
             CHECK(until([&] { return level(*c) == 0.25 * 32768; }));
         }
@@ -3393,7 +3393,7 @@ static void componentPages() {
         CHECK(until([&] { return swapped >= 2 && !c->examining(); }) && settings->isEnabled() && c->messages().size() == 1);
         QObject::disconnect(counting);
         // While its window is open, the button brings it to the front, on which this one closes
-        setenv("LUVAR_FAKE_HOLD", "1", 1);
+        bridge::setEnvironment("LUVAR_FAKE_HOLD", "1");
         settings->click();
         QElapsedTimer waited;
         waited.start();
@@ -3415,7 +3415,7 @@ static void componentPages() {
         CHECK(at("Tools/Fake/More") && at("Media Library/Fake") && at("Media Library/Library viewers") && at("Playback/Output"));
         CHECK(at("Advanced/Tools/Fake") && tree->indexOfTopLevelItem(at("Advanced")) == tree->topLevelItemCount() - 1);
         CHECK(at("Tools")->isExpanded() && !at("Tools/Fake")->isExpanded());
-        setenv("LUVAR_FAKE_PAGE", path("pages").c_str(), 1);
+        bridge::setEnvironment("LUVAR_FAKE_PAGE", path("pages").c_str());
         tree->setCurrentItem(at("Tools"));
         CHECK(!p.findChild<QPushButton*>("open_page")->isVisible());
         // Such a page is inside our window, as pictures from a worker, which is told what is done there
@@ -3481,11 +3481,11 @@ static void componentPages() {
         until([] { return false; }, 100); // so that we know its worker, too
         c->openComponentSettings("foo_fake", 3); // the open window turns to it, on which the fake one closes
         CHECK(until([&] { return !c->openWindows() && view->isVisible(); }) && inWindow() == "0 3 " && c->messages().size() == 1);
-        unsetenv("LUVAR_FAKE_PAGE");
+        bridge::setEnvironment("LUVAR_FAKE_PAGE", nullptr);
         // One that fails says so, and can be tried again
         {
             const QByteArray worker = qgetenv("LUVAR_WORKER");
-            qputenv("LUVAR_WORKER", QByteArray(worker).replace(" gain", " exit"));
+            bridge::setEnvironment("LUVAR_WORKER", QByteArray(worker).replace(" gain", " exit"));
             PreferencesDialog other(c.get(), &w);
             other.setAttribute(Qt::WA_DeleteOnClose, false);
             other.show();
@@ -3493,7 +3493,7 @@ static void componentPages() {
             for (auto* i : pages->findItems("More", Qt::MatchExactly | Qt::MatchRecursive)) pages->setCurrentItem(i);
             auto *again = other.findChild<QPushButton*>("page_again"), *open = other.findChild<QPushButton*>("open_page");
             CHECK(until([&] { return again->isVisible(); }) && open->isVisible() && !other.findChild<PageView*>()->isVisible() && other.findChild<QLabel*>("page_text")->text().contains("cannot be shown here"));
-            qputenv("LUVAR_WORKER", worker);
+            bridge::setEnvironment("LUVAR_WORKER", worker);
             again->click();
             CHECK(until([&] { return other.findChild<PageView*>()->isVisible(); }) && !again->isVisible());
             other.reject();
@@ -3531,7 +3531,7 @@ static void componentPages() {
         list->setCurrentItem(list->topLevelItem(0));
         settings->click();
         CHECK(until([&] { return !c->openWindows(); }) && c->messages().size() == 1);
-        unsetenv("LUVAR_FAKE_HOLD");
+        bridge::setEnvironment("LUVAR_FAKE_HOLD", nullptr);
         c->removeComponent("foo_other");
         CHECK(until([&] { return !c->examining() && c->offers().size() == 1; }));
         CHECK(c->state() == State::Playing && c->track()->subsong == 1);
@@ -3611,7 +3611,7 @@ static void componentPages() {
         CHECK(until([&] { return !c->examining() && !c->openWindows(); }) && c->messages().size() == 2);
 
         // A folder that only the component knows is in the library like any other, and plays
-        setenv("LUVAR_FAKE_DOWN", path("down").c_str(), 1);
+        bridge::setEnvironment("LUVAR_FAKE_DOWN", path("down").c_str());
         const auto libraryFiles = [&] { return library::countFiles(*c->library().tracks()); };
         const auto filesBefore = libraryFiles();
         CHECK(p.findChild<QPushButton*>("network"));
@@ -3941,7 +3941,7 @@ static void componentVisuals() {
     constexpr char kPanel[] = "0123456789abcdef0123456789abcdef";
     writeDll("foo_fake.dll");
     const QString dll = qt(path("foo_fake.dll"));
-    setenv("LUVAR_FAKE_PAGE", path("notes").c_str(), 1);
+    bridge::setEnvironment("LUVAR_FAKE_PAGE", path("notes").c_str());
     const auto notes = [] { QFile f(qt(path("notes"))); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
     const auto noted = [&](const char* what) { return notes().contains(what); };
     const auto pause = [](int ms) { until([] { return false; }, ms); };
@@ -4086,10 +4086,10 @@ static void componentVisuals() {
         const QByteArray worker = qgetenv("LUVAR_WORKER");
         kill(*workers().rbegin(), SIGKILL);
         CHECK(until([&] { return again->isVisible(); }));
-        qputenv("LUVAR_WORKER", QByteArray(worker).replace(" gain", " exit"));
+        bridge::setEnvironment("LUVAR_WORKER", QByteArray(worker).replace(" gain", " exit"));
         again->click();
         CHECK(until([&] { return !again->isVisible(); }) && until([&] { return again->isVisible(); }));
-        qputenv("LUVAR_WORKER", worker);
+        bridge::setEnvironment("LUVAR_WORKER", worker);
         again->click();
         CHECK(until([&] { return shown(first); }));
 
@@ -4149,7 +4149,7 @@ static void componentVisuals() {
         w.close(); // with all of them open
     }
     CHECK(until([&] { return workers().empty(); }));
-    unsetenv("LUVAR_FAKE_PAGE");
+    bridge::setEnvironment("LUVAR_FAKE_PAGE", nullptr);
 }
 
 // DSPs that are in the chain but off, as set in the list or in their own window
@@ -4176,7 +4176,7 @@ static void dspSwitches() {
         const auto active = [&] { for (auto& n : c->bitPerfectNeeds("null", false)) if (n.what == "No active DSPs") return !*n.met; return false; };
 
         // In the list
-        setenv("LUVAR_FAKE_SWITCH", "1", 1);
+        bridge::setEnvironment("LUVAR_FAKE_SWITCH", "1");
         c->setDsps({fake});
         CHECK(until([&] { return level(*c) == 128.5; }));
         CHECK(row(0)->checkState(0) == Qt::Checked && until(active));
@@ -4203,7 +4203,7 @@ static void dspSwitches() {
         CHECK(until([&] { return level(*c) == 128.5 && c->console().filter("The DSPs are ready").size() == starts(); }));
         c->configureDsp(0);
         CHECK(until([&] { return c->dsps()[0].off && level(*c) == 257 && c->status().why != "DSPs are active"; }));
-        unsetenv("LUVAR_FAKE_SWITCH");
+        bridge::setEnvironment("LUVAR_FAKE_SWITCH", nullptr);
 
         // Those of ours, and cancelling
         const auto& e = components::equalizer();
@@ -4335,9 +4335,9 @@ static void statisticsKept() { // a program of its own would be the same
 static void preferences() {
     const auto write = [](const QString& file, const QByteArray& text) { CHECK(QDir().mkpath(QFileInfo(file).path())); QFile f(file); CHECK(f.open(QIODevice::WriteOnly) && f.write(text) == text.size()); };
     const auto read = [](const QString& file) { QFile f(file); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
-    for (auto& [name, folder] : {std::pair{"XDG_CONFIG_HOME", "config"}, {"XDG_DATA_HOME", "data"}, {"XDG_CONFIG_DIRS", "etc"}, {"XDG_DATA_DIRS", "share"}}) qputenv(name, QByteArray::fromStdString(path(folder)));
-    qputenv("XDG_DATA_DIRS", qgetenv("XDG_DATA_DIRS") + ":/usr/local/share:/usr/share"); // what Qt knows of file types may be there
-    qputenv("XDG_CURRENT_DESKTOP", "KDE");
+    for (auto& [name, folder] : {std::pair{"XDG_CONFIG_HOME", "config"}, {"XDG_DATA_HOME", "data"}, {"XDG_CONFIG_DIRS", "etc"}, {"XDG_DATA_DIRS", "share"}}) bridge::setEnvironment(name, QByteArray::fromStdString(path(folder)));
+    bridge::setEnvironment("XDG_DATA_DIRS", qgetenv("XDG_DATA_DIRS") + ":/usr/local/share:/usr/share"); // what Qt knows of file types may be there
+    bridge::setEnvironment("XDG_CURRENT_DESKTOP", "KDE");
     QGuiApplication::setDesktopFileName("org.example.player");
     const QString lists = qt(path("config/mimeapps.list"));
 
@@ -4725,7 +4725,7 @@ static void files() {
 }
 
 static void places() {
-    qputenv("XDG_DATA_HOME", QByteArray::fromStdString(path("data")));
+    bridge::setEnvironment("XDG_DATA_HOME", QByteArray::fromStdString(path("data")));
     CHECK(QDir(g_dir->path()).mkpath("gvfs/smb-share:server=nas,share=my%20music,user=me/Al bum") && QDir(g_dir->path()).mkpath("gvfs/sftp:host=box,user=me"));
     const QString gvfs = qt(path("gvfs"));
     const QByteArray mounts = "/dev/sda1 / ext4 rw 0 0\n//Server/Data /mnt/my\\040data cifs rw 0 0\n//server/deep/in/side /mnt/deep smb3 rw 0 0\n";
@@ -4740,8 +4740,8 @@ static void places() {
     // Dropped from a file manager, which gives addresses
     CHECK(QDir(g_dir->path()).mkpath("run/gvfs/smb-share:server=nas,share=music"));
     CHECK(QFile::copy(wav("net.wav", 1), qt(path("run/gvfs/smb-share:server=nas,share=music/net 1.wav"))));
-    qputenv("XDG_RUNTIME_DIR", QByteArray::fromStdString(path("run")));
-    qputenv("DBUS_SESSION_BUS_ADDRESS", "disabled:"); // nobody is asked in tests, nor is a bus started
+    bridge::setEnvironment("XDG_RUNTIME_DIR", QByteArray::fromStdString(path("run")));
+    bridge::setEnvironment("DBUS_SESSION_BUS_ADDRESS", "disabled:"); // nobody is asked in tests, nor is a bus started
     auto c = open();
     TrackModel m(c.get(), nullptr);
     m.setItems({}, c->active());
@@ -5763,16 +5763,16 @@ int main(int argc, char** argv) {
     CHECK(argc >= 3);
     // The same on every desktop: its plugins would bring its looks, and connect to its bus before a test has one of its own
     if (!QByteArray(argv[1]).contains("picture")) {
-        for (auto* name : {"XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "KDE_FULL_SESSION", "KDE_SESSION_VERSION", "GNOME_DESKTOP_SESSION_ID", "QT_QPA_PLATFORMTHEME", "QT_STYLE_OVERRIDE"}) qunsetenv(name);
-        if (QByteArray(argv[1]) != "tray_watcher" && QByteArray(argv[1]) != "card_switch" && QByteArray(argv[1]) != "shares" && QByteArray(argv[1]) != "on_top_client") qputenv("DBUS_SESSION_BUS_ADDRESS", "disabled:");
+        for (auto* name : {"XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "KDE_FULL_SESSION", "KDE_SESSION_VERSION", "GNOME_DESKTOP_SESSION_ID", "QT_QPA_PLATFORMTHEME", "QT_STYLE_OVERRIDE"}) bridge::setEnvironment(name, nullptr);
+        if (QByteArray(argv[1]) != "tray_watcher" && QByteArray(argv[1]) != "card_switch" && QByteArray(argv[1]) != "shares" && QByteArray(argv[1]) != "on_top_client") bridge::setEnvironment("DBUS_SESSION_BUS_ADDRESS", "disabled:");
     }
     QApplication app(argc, argv);
     QTemporaryDir dir;
     g_dir = &dir;
     const std::string t = argv[1];
     if (argc == 4 && (t == "components" || t == "quiet_decoder" || t == "decoding" || t == "waveform" || t == "component_visuals" || t == "dsp_switches")) { // the stand-in for Wine and its worker
-        qputenv("LUVAR_WORKER", QByteArray(argv[3]) + " gain");
-        qputenv("LUVAR_WINEPREFIX", QByteArray::fromStdString(path("wine")));
+        bridge::setEnvironment("LUVAR_WORKER", QByteArray(argv[3]) + " gain");
+        bridge::setEnvironment("LUVAR_WINEPREFIX", QByteArray::fromStdString(path("wine")));
     }
     if (t == "unread") { unread(); unreadable(); }
     else if (t == "network") network();

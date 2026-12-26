@@ -1,4 +1,5 @@
 #include "mpris.h"
+#include "bridge/worker_client.h"
 #include "covers.h"
 #include "main_window.h"
 
@@ -23,7 +24,7 @@ void MprisRoot::Quit() { QMetaObject::invokeMethod(window_, &MainWindow::quit, Q
 
 void RemoteStart::Start(const QStringList& files, const QString& token) {
     if (files.isEmpty() || c_->settings().value("shell/front", true).toBool()) {
-        if (!token.isEmpty()) qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8()); // where Qt looks for it
+        if (!token.isEmpty()) bridge::setEnvironment("XDG_ACTIVATION_TOKEN", token.toUtf8().constData()); // where Qt looks for it
         window_->present();
     }
     c_->openFromOutside(files);
