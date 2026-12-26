@@ -7,6 +7,8 @@
 #include "library/tag_file.h"
 #include "ui/main_window.h"
 #include "ui/panels.h"
+#include "ui/album_list.h"
+#include "ui/playlist_view.h"
 #include "ui/playlist_columns.h"
 #include "ui/preference_pages.h"
 #include "ui/file_history.h"
@@ -18,6 +20,12 @@
 
 #include <QAbstractButton>
 #include <QApplication>
+#include <QAbstractItemView>
+#include <QMouseEvent>
+#include <QPaintEvent>
+#include <QProxyStyle>
+#include <QStyle>
+#include <QWindow>
 #include <QMessageBox>
 #include <QTreeWidget>
 #include <QBuffer>
@@ -752,6 +760,72 @@ static void filePictures() {
     CHECK(stored() == 0);
 }
 
+// The mouse going from one list to another: only the rows it was on and is on now are painted, whatever the style wants
+struct HoverStyle : QProxyStyle { // as Breeze does it
+    void polish(QWidget* w) override {
+        QProxyStyle::polish(w);
+        if (qobject_cast<QAbstractItemView*>(w)) { w->setAttribute(Qt::WA_Hover); static_cast<QAbstractItemView*>(w)->viewport()->setAttribute(Qt::WA_Hover); }
+    }
+    using QProxyStyle::polish;
+};
+struct Paints : QObject {
+    std::map<QObject*, std::pair<int, qint64>> seen; // how often, and pixels
+    bool eventFilter(QObject* o, QEvent* e) override {
+        if (e->type() != QEvent::Paint || !o->isWidgetType()) return false;
+        auto& [times, area] = seen[o];
+        ++times;
+        for (auto& r : static_cast<QPaintEvent*>(e)->region()) area += qint64(r.width()) * r.height();
+        return false;
+    }
+};
+static void crossing() {
+    if (const auto name = qEnvironmentVariable("LUVAR_STYLE"); name.isEmpty()) QApplication::setStyle(new HoverStyle); // that of Plasma, if one has it: breeze
+    else CHECK(QApplication::setStyle(name));
+    auto c = open();
+    MainWindow w(c.get());
+    w.resize(1600, 900);
+    auto* l = w.findChild<LayoutView*>();
+    const auto part = [](const char* type) { return QJsonObject{{"type", type}}; };
+    const auto parts = [](const char* type, QJsonArray all) { return QJsonObject{{"type", type}, {"children", all}}; };
+    l->setLayout(parts("horizontal", {parts("vertical", {part("album_list"), part("playlist_manager"), part("properties"), part("facets")}), parts("playlist_tabs", {part("playlist")})}));
+    c->lists().insert(c->active(), 0, someTracks(400));
+    c->edited();
+    w.show();
+    until([] { return false; }, 300);
+    const auto move = [&](QPoint at) {
+        QMouseEvent e(QEvent::MouseMove, QPointF(at), QPointF(w.windowHandle()->mapToGlobal(at)), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(w.windowHandle(), &e);
+        QApplication::processEvents();
+    };
+    const auto lists = l->findChildren<QAbstractItemView*>();
+    auto* playlist = l->findChild<TrackView*>();
+    CHECK(playlist && lists.size() >= 5);
+    const auto middle = [&](QAbstractItemView* v) { return v->viewport()->mapTo(&w, v->viewport()->rect().center()); };
+    for (auto* other : lists) {
+        if (other == playlist || !other->isVisible() || qobject_cast<QHeaderView*>(other)) continue;
+        move(middle(playlist));
+        const QImage marked = playlist->grab().toImage();
+        move(middle(other));
+        until([] { return false; }, 50);
+        const QImage left = playlist->grab().toImage(); // this paints it anew
+        move(middle(playlist));
+        CHECK(playlist->grab().toImage() == marked && left.size() == marked.size());
+        Paints p;
+        qApp->installEventFilter(&p);
+        QElapsedTimer t;
+        t.start();
+        constexpr int kTimes = 40;
+        for (int i = 0; i < kTimes; ++i) { move(middle(other)); move(middle(playlist)); }
+        const double each = double(t.nsecsElapsed()) / 1e6 / (2 * kTimes);
+        qApp->removeEventFilter(&p);
+        for (auto* v : {static_cast<QAbstractItemView*>(playlist), other}) {
+            const double share = double(p.seen[v->viewport()].second) / kTimes / (double(v->viewport()->width()) * v->viewport()->height());
+            if (qEnvironmentVariableIsSet("LUVAR_STYLE")) std::fprintf(stderr, "%s: %.0f%% painted, there and back; %.2f ms each way\n", v->metaObject()->className(), share * 100, each);
+            else CHECK(share < 1); // a whole one each time is 2
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     CHECK(argc >= 2);
     for (auto* name : {"XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "KDE_FULL_SESSION", "KDE_SESSION_VERSION", "GNOME_DESKTOP_SESSION_ID", "QT_QPA_PLATFORMTHEME", "QT_STYLE_OVERRIDE"}) qunsetenv(name);
@@ -768,6 +842,7 @@ int main(int argc, char** argv) {
     else if (t == "visuals") visuals();
     else if (t == "autoplaylists") autoplaylists();
     else if (t == "gains") gains();
+    else if (t == "crossing") crossing();
     else if (t == "file_pictures") filePictures();
     else return 2;
 }

@@ -213,7 +213,7 @@ void PlaylistTabs::contextMenuEvent(QContextMenuEvent* e) {
     menu.exec(e->globalPos());
 }
 
-PlaylistManager::PlaylistManager(Controller* controller, QWidget* parent) : QListWidget(parent), c_(controller) {
+PlaylistManager::PlaylistManager(Controller* controller, QWidget* parent) : Calm(parent), c_(controller) {
     setObjectName("playlist_manager");
     setDragDropMode(InternalMove);
     connect(this, &QListWidget::currentRowChanged, this, [this](int i) { if (i >= 0) c_->setActive(item(i)->data(Qt::UserRole).toULongLong()); });
@@ -359,7 +359,7 @@ void ArtworkPanel::contextMenuEvent(QContextMenuEvent* e) {
 
 // Properties
 
-PropertiesPanel::PropertiesPanel(Controller* controller, QWidget* parent) : QTableWidget(0, 2, parent), c_(controller) {
+PropertiesPanel::PropertiesPanel(Controller* controller, QWidget* parent) : Calm(0, 2, parent), c_(controller) {
     setObjectName("properties_panel");
     setHorizontalHeaderLabels({"Name", "Value"});
     horizontalHeader()->setStretchLastSection(true);

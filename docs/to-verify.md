@@ -379,6 +379,7 @@ bypasses the desktop volume.
 - [ ] On copies: change and remove values in the ReplayGain tab of Properties, then undo it
 - [ ] On copies: Tagging > Attach picture for an album, and the Artwork tab of Properties. The panels show the new picture at once,
       other programs show it too, and Library > Undo file changes... brings the old one back
+- [ ] With music playing, moving the mouse quickly between the playlist and the panels beside it no longer slows down visualisations
 - [ ] The artwork panel with another picture chosen, for files that have a back cover
 - [ ] With music playing: the options in the right-click menus of the spectrum, oscilloscope and spectrogram look right
 

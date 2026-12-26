@@ -3,6 +3,7 @@
 #include "library_actions.h"
 #include "look.h"
 #include "core/text.h"
+#include "steady.h"
 
 #include <QAbstractListModel>
 #include <QContextMenuEvent>
@@ -79,7 +80,7 @@ private:
     QString all_, title_;
 };
 
-class Facets::View : public QTreeView {
+class Facets::View : public Calm<QTreeView> {
 public:
     View(Facets* owner, size_t column) : model(new Model(this)), owner_(owner), column_(column) {
         model->setTitle(owner->fields_[column].title);

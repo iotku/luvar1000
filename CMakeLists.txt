@@ -162,7 +162,7 @@ if(AUDIO AND UI AND NOT SANITIZE_THREAD)
   set_target_properties(ui-test PROPERTIES AUTOMOC ON)
   add_executable(default-ui-test tests/default_ui_test.cpp) # columns, playlists, properties and the elements of layouts
   target_link_libraries(default-ui-test PRIVATE ui)
-  foreach(t columns dropping properties elements themes visuals autoplaylists file_pictures gains)
+  foreach(t columns dropping properties elements themes visuals autoplaylists file_pictures gains crossing)
     add_test(NAME ui.default_${t} COMMAND default-ui-test ${t})
     set_tests_properties(ui.default_${t} PROPERTIES TIMEOUT 60 ENVIRONMENT
       "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")

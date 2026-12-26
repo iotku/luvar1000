@@ -2,6 +2,7 @@
 #pragma once
 #include "controller.h"
 #include "covers.h"
+#include "steady.h"
 
 #include <QDialog>
 #include <QImage>
@@ -78,7 +79,7 @@ private:
     bool seen_ = false;
 };
 
-class PlaylistManager : public QListWidget {
+class PlaylistManager : public Calm<QListWidget> {
     Q_OBJECT
 
 public:
@@ -126,7 +127,7 @@ private:
     QThreadPool pool_;   // last, so that it finishes before the rest goes
 };
 
-class PropertiesPanel : public QTableWidget {
+class PropertiesPanel : public Calm<QTableWidget> {
     Q_OBJECT
 
 public:

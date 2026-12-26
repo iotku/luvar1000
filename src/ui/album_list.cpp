@@ -3,6 +3,7 @@
 #include "dialogs.h"
 #include "library_actions.h"
 #include "core/text.h"
+#include "steady.h"
 
 #include <QComboBox>
 #include <QContextMenuEvent>
@@ -46,9 +47,9 @@ void AlbumList::storeViews(QSettings& s, const std::vector<Pattern>& now) {
     storePatterns(s, kStored, now, kViews);
 }
 
-class AlbumList::Tree : public QTreeWidget {
+class AlbumList::Tree : public Calm<QTreeWidget> {
 public:
-    explicit Tree(AlbumList* owner) : QTreeWidget(owner), owner_(owner) {}
+    explicit Tree(AlbumList* owner) : Calm(owner), owner_(owner) {}
 
 protected:
     QStringList mimeTypes() const override { return {"text/uri-list"}; }
