@@ -111,6 +111,9 @@ bypasses the desktop volume.
       their full names. Changing between PipeWire and ALSA while something plays goes on playing
 - [ ] The output in the status bar is short: the sound server, the device's name, "exclusive" or "direct", and "bit-perfect" when it is
 - [ ] View > Playlist manager opens the list of playlists in a window: a click shows one, a double-click renames it, dragging reorders them
+- [ ] Right-click on tracks: the order is that of the original. Cut, copy and paste work between playlists (also Ctrl+X, C, V),
+      and pasting files copied in the file manager adds them. Preferences > Display > Context Menu chooses what is there
+- [ ] Notification area > Now Playing: the arrow no longer covers the end of a long title
 - [ ] New panels (View > Layout > Enable layout editing mode, then right-click): console, equalizer, library search and peak
       meter. The peak meter moves with the music, and the equalizer's sliders are heard within a second
 - [ ] Library > Facets, or "Facets" in Quick setup, with your whole library: choosing genres, artists and albums is quick, the
@@ -157,7 +160,7 @@ bypasses the desktop volume.
       when logging out with the player open
 - [ ] "Prevent screensaver and monitor standby": the screen stays on while playing, not while paused. In the Flatpak, too
 - [ ] Playback > Playback follows cursor: a click on another track makes it the next one, once
-- [ ] File operations: a saved preset is in the menu of a track, and opens the window with its settings and the right preview
+- [ ] File Operations: a saved preset is in the menu of a track, and opens the window with its settings and the right preview
 - [ ] Tagging > MP3 tag types, in the menu of a track: on a copy of a real album, other programs or devices still show all tags
       and the cover after changing the kind, and after editing a title
 - [ ] Library > Navidrome opens in dark colours with a dark theme, and changes with the theme while it is open
@@ -280,7 +283,7 @@ bypasses the desktop volume.
 ## Converting, moving and keys in the interface (on copies first)
 
 - [ ] Right-click > Convert on an album; then again with "Apply the active DSPs"
-- [ ] Right-click > File operations > Rename and Move: the preview is what you expect, and the files
+- [ ] Right-click > File Operations > Rename and Move: the preview is what you expect, and the files
       still play from their playlists afterwards
 - [ ] Copying with "Only the files" on
 - [ ] Right-click > ReplayGain > "Scan selection as albums (by tags)" on a copied album: the values look right, "Update

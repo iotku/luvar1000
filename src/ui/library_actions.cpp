@@ -1,4 +1,5 @@
 #include "library_actions.h"
+#include "context_menu.h"
 #include "file_dialogs.h"
 #include "playlist_view.h"
 
@@ -30,12 +31,7 @@ void fillLibraryMenu(QMenu* menu, Controller* c, const Tracks& tracks, const QSt
     menu->addAction("Add to current playlist", c, [=] { addToCurrent(c, tracks, name); });
     menu->addAction("Send to new playlist", c, [=] { sendToNew(c, tracks, name); });
     menu->addSeparator();
-    QMenu *gain = menu->addMenu("ReplayGain"), *tagging = menu->addMenu("Tagging"), *convert = menu->addMenu("Convert");
-    const bool files = std::none_of(tracks.begin(), tracks.end(), [](auto& t) { return audio::isAddress(t->path); });
-    for (auto* m : {gain, tagging, convert}) m->setEnabled(files);
-    addGainActions(gain, c, tracks, window);
-    addTaggingActions(tagging, c, tracks, window);
-    addConvertActions(convert, c, tracks, window);
+    for (auto* part : {"tagging", "convert", "replaygain"}) addContextPart(menu, c, tracks, part, window);
 }
 
 QMimeData* dragged(const Tracks& tracks) {

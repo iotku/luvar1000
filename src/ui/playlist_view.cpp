@@ -1,4 +1,5 @@
 #include "playlist_view.h"
+#include "context_menu.h"
 #include "look.h"
 #include "file_dialogs.h"
 #include "dialogs.h"
@@ -7,8 +8,10 @@
 #include <QClipboard>
 #include <QContextMenuEvent>
 #include <QDataStream>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QMenu>
 #include <QMimeData>
 #include <QPainter>
@@ -18,6 +21,7 @@
 #include <algorithm>
 #include <climits>
 #include <set>
+#include <tuple>
 
 namespace lv::ui {
 
@@ -539,51 +543,127 @@ void openFolderOf(const core::Track& track) {
     QDesktopServices::openUrl(QUrl::fromLocalFile(qt(path.substr(0, path.rfind('/')))));
 }
 
-void TrackView::addTrackActions(QMenu* menu) {
-    const bool any = !selection().empty();
-    const auto add = [&](const QString& name, auto slot, const QKeySequence& key = {}) {
+// The clipboard holds tracks of its own: ours would keep the whole library as it was in memory
+static const QString kClipboard = "application/x-" APP_NAME "-tracks";
+static struct { QByteArray mark; std::vector<core::TrackRef> tracks; } copied;
+
+void TrackView::copySelected() {
+    const auto tracks = selectedTracks();
+    if (tracks.empty()) return;
+    copied.tracks.clear();
+    for (auto& t : tracks) copied.tracks.push_back(std::make_shared<const core::Track>(*t));
+    copied.mark = QByteArray::number(QDateTime::currentMSecsSinceEpoch());
+    auto* m = new QMimeData;
+    m->setData(kClipboard, copied.mark);
+    QList<QUrl> urls; // for other programs
+    for (auto& t : tracks) if (const QUrl u = audio::isAddress(t->path) ? QUrl(qt(t->path)) : QUrl::fromLocalFile(qt(t->path)); urls.isEmpty() || urls.back() != u) urls.append(u);
+    m->setUrls(urls);
+    QApplication::clipboard()->setMimeData(m);
+}
+void TrackView::cutSelected() {
+    if (const auto* p = c_->lists().find(model_->list()); !playlist_ || !p || p->automatic()) return;
+    copySelected();
+    removeSelected();
+}
+bool TrackView::canPaste() const {
+    const auto* m = QApplication::clipboard()->mimeData();
+    const auto* p = c_->lists().find(model_->list());
+    return playlist_ && p && !p->automatic() && m && (m->hasUrls() || (m->hasFormat(kClipboard) && m->data(kClipboard) == copied.mark));
+}
+void TrackView::paste() { // after what is selected
+    if (!canPaste()) return;
+    const auto rows = selection();
+    const size_t at = rows.empty() ? model_->items().size() : rows.back() + 1;
+    const auto* m = QApplication::clipboard()->mimeData();
+    if (m->hasFormat(kClipboard) && m->data(kClipboard) == copied.mark) {
+        if (c_->lists().insert(model_->list(), at, copied.tracks)) c_->edited();
+        return;
+    }
+    QStringList paths;
+    for (auto& u : m->urls()) paths.append(u.isLocalFile() ? u.toLocalFile() : u.toString(QUrl::FullyEncoded));
+    c_->addFiles(paths, model_->list(), at);
+}
+void TrackView::sortSelected() {
+    const auto rows = selection();
+    const uint64_t list = model_->list();
+    const QString format = QInputDialog::getText(this, "Sort", "Pattern", QLineEdit::Normal, "%album artist%|%date%|%album%|%discnumber%|%tracknumber%");
+    if (!format.isEmpty() && rows == selection() && c_->lists().sort(list, core::TitleFormat(std8(format)), false, rows)) c_->edited();
+}
+
+// Entries of the queue that are these tracks
+std::vector<size_t> TrackView::queued() const {
+    std::set<uint64_t> ids;
+    std::set<std::tuple<std::string, uint32_t, double>> tracks;
+    if (c_->lists().queue().empty()) return {};
+    for (const size_t r : selection()) {
+        const auto& i = model_->items()[r];
+        if (playlist_) ids.insert(i.id);
+        else tracks.insert({i.track->path, i.track->subsong, i.track->start});
+    }
+    std::vector<size_t> out;
+    size_t at = 0;
+    for (auto& q : c_->lists().queue()) {
+        if (playlist_ ? q.list == model_->list() && ids.count(q.item) : tracks.count({q.track->path, q.track->subsong, q.track->start})) out.push_back(at);
+        ++at;
+    }
+    return out;
+}
+
+void TrackView::addTrackActions(QMenu* menu, bool all) {
+    const auto rows = selection();
+    const auto add = [&](const QString& name, auto slot, QKeySequence key, bool on) {
         QAction* a = menu->addAction(name, this, slot);
-        a->setEnabled(any);
+        a->setEnabled(on);
         if (!key.isEmpty()) { a->setShortcut(key); a->setShortcutContext(Qt::WidgetShortcut); }
     };
+    const bool any = !rows.empty();
     if (playlist_) {
-        add("Remove", &TrackView::removeSelected, Qt::Key_Delete);
-        add("Crop", &TrackView::cropToSelected);
+        const auto* p = c_->lists().find(model_->list());
+        const bool ours = any && p && !p->automatic();
+        add("Remove", &TrackView::removeSelected, Qt::Key_Delete, ours);
+        add("Crop", &TrackView::cropToSelected, {}, ours);
+        add("Sort...", &TrackView::sortSelected, {}, ours && rows.size() > 1);
+        menu->addSeparator();
+        add("Cut", &TrackView::cutSelected, QKeySequence::Cut, ours);
     }
-    add("Add to playback queue", &TrackView::enqueueSelected, QKeySequence("Q"));
-    if (!c_->lists().queue().empty()) menu->addAction("Clear playback queue", c_, [this] { c_->lists().clearQueue(); c_->edited(); });
-    if (!playlist_) add("Add to current playlist", [this] { if (c_->lists().insert(c_->active(), SIZE_MAX, selectedTracks())) c_->edited(); });
-    add("Send to new playlist", &TrackView::copyToNewPlaylist);
+    add("Copy", &TrackView::copySelected, QKeySequence::Copy, any);
+    if (canPaste()) add("Paste", &TrackView::paste, QKeySequence::Paste, true);
     menu->addSeparator();
-    const auto chosen = selectedTracks();
-    const bool local = any && std::none_of(chosen.begin(), chosen.end(), [](auto& t) { return audio::isAddress(t->path); });
-    add("Open containing folder", [this] { openFolderOf(*selectedTracks().at(0)); });
-    menu->actions().back()->setEnabled(local);
-    add("Copy names", [this] {
-        static const core::TitleFormat name("[%artist% - ]%title%");
-        QStringList lines;
-        for (auto& t : selectedTracks()) lines.append(qt(name(*t)));
-        QApplication::clipboard()->setText(lines.join('\n'));
-    });
-    menu->addSeparator();
-    QMenu *gain = menu->addMenu("ReplayGain"), *tagging = menu->addMenu("Tagging"), *convert = menu->addMenu("Convert"), *files = menu->addMenu("File operations");
-    for (auto* m : {gain, tagging, convert, files}) m->setEnabled(local);
-    addGainActions(gain, c_, chosen, window());
-    addTaggingActions(tagging, c_, chosen, window());
-    addConvertActions(convert, c_, chosen, window());
-    addFileActions(files, c_, chosen, window());
-    menu->addSeparator();
-    add("Properties", &TrackView::showProperties, QKeySequence("Alt+Return"));
+    if (!playlist_) {
+        add("Add to current playlist", [this] { if (c_->lists().insert(c_->active(), SIZE_MAX, selectedTracks())) c_->edited(); }, {}, any);
+        add("Send to new playlist", &TrackView::copyToNewPlaylist, {}, any);
+        menu->addSeparator();
+    }
+    ContextActions actions;
+    actions.keys = true;
+    actions.enqueue = [this] { enqueueSelected(); };
+    if (!queued().empty()) actions.unqueue = [this] {
+        const auto which = queued();
+        for (size_t i = which.size(); i-- > 0;) c_->lists().unqueue(which[i]);
+        c_->edited();
+    };
+    if (playlist_) actions.send = [this] { copyToNewPlaylist(); };
+    actions.properties = [this] { showProperties(); };
+    fillContextMenu(menu, c_, selectedTracks(), actions, window(), all);
+}
+void TrackView::fillMenu(QMenu* menu, bool all) {
+    if (!selection().empty() && (all || contextShown(c_->settings(), "play"))) {
+        menu->setDefaultAction(menu->addAction("Play", this, [this] { activate(model_->index(model_->row(selection().front()), 0)); }));
+        menu->addSeparator();
+    }
+    addTrackActions(menu, all);
 }
 void TrackView::contextMenuEvent(QContextMenuEvent* e) {
     QMenu menu(this);
-    if (!selection().empty()) menu.addAction("Play", this, [this] { activate(model_->index(model_->row(selection().front()), 0)); });
-    addTrackActions(&menu);
+    fillMenu(&menu, e->reason() == QContextMenuEvent::Mouse && (e->modifiers() & Qt::ShiftModifier));
     menu.exec(e->globalPos());
 }
 void TrackView::keyPressEvent(QKeyEvent* e) {
     const auto plain = e->modifiers() & ~Qt::KeypadModifier;
     if (e->key() == Qt::Key_Delete && plain == Qt::NoModifier) removeSelected();
+    else if (e->matches(QKeySequence::Copy)) copySelected();
+    else if (e->matches(QKeySequence::Cut)) cutSelected();
+    else if (e->matches(QKeySequence::Paste)) paste();
     else if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && plain == Qt::NoModifier) activate(currentIndex());
     else if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && plain == Qt::AltModifier) showProperties();
     else if (e->key() == Qt::Key_Q && plain == Qt::NoModifier) enqueueSelected();

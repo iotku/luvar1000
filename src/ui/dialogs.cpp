@@ -1,6 +1,7 @@
 #include "dialogs.h"
 #include "advanced.h"
 #include "component_pages.h"
+#include "context_menu.h"
 #include "layout.h"
 #include "notifications.h"
 #include "look.h"
@@ -359,6 +360,9 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
     };
     add("Components", new ComponentsPage(c_));
     auto* display = add("Display", displayPage());
+    auto* context = new ContextMenuPage(c_);
+    add("Context Menu", context, display);
+    apply_.push_back([context] { context->apply(); });
     auto* about = new QLabel("What the window is made of is chosen under View > Layout. The pages below this one have the rest.");
     about->setWordWrap(true);
     about->setAlignment(Qt::AlignTop | Qt::AlignLeft);

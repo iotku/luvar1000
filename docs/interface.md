@@ -223,13 +223,23 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
   Some of it is known only while something plays (?), such as whether PipeWire gives exclusive access. MP3 and other
   lossy formats never are, since they hold no exact samples.
 
+## The menu of tracks
+
+A right-click on tracks has the original's order: *Play*, what changes the playlist, the clipboard, and what can be done with the tracks.
+*Preferences > Display > Context Menu* chooses among the latter, for lists and for *Now Playing* in the notification area.
+Holding Shift while right-clicking shows all of it, as *Edit > Selection* always does. *Copy names* and *Send to new playlist* are
+hidden at first.
+
+*Cut*, *Copy* and *Paste* (Ctrl+X, C, V) move tracks within and between playlists. Pasting goes after what is selected, and also takes files
+copied in a file manager. *Sort...* sorts only what is selected.
+
 ## Converting and moving files
 
 A right-click on tracks offers both; the album list and Facets only converting and ReplayGain.
 
 - *Convert > Choose format and folder...* chooses format, destination, names, ReplayGain and whether the active DSPs apply,
   and can save that under a name. Saved ones, and the last used, are then in the menu.
-- *File operations* copies, moves or renames by tags. For copying and moving, *Only the files* puts them
+- *File Operations* copies, moves or renames by tags. For copying and moving, *Only the files* puts them
   straight into the folder under their own names. Settings can be saved under a name here, too. Those are in the menu
   then, and open the window with them. The preview shows every file first. Nothing is
   overwritten. Playlists and the library follow files that move.

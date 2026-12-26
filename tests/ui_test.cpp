@@ -32,6 +32,7 @@
 #include "ui/spectrum.h"
 #include "ui/visualisation.h"
 
+#include <QInputDialog>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -621,8 +622,8 @@ static void radio() {
     QMenu menu;
     auto* view = w.findChild<TrackView*>();
     view->selectAll();
-    view->addTrackActions(&menu);
-    for (auto* a : menu.actions()) if (QStringList{"Convert", "File operations", "Open containing folder"}.contains(a->text())) CHECK(!a->isEnabled());
+    view->addTrackActions(&menu, true);
+    for (auto* a : menu.actions()) if (QStringList{"Convert", "File Operations", "Open containing folder"}.contains(a->text())) CHECK(!a->isEnabled());
     action(w, "Edit", "Remove dead items")->trigger();
     CHECK(count(*c) == 2);
     c->stop();
@@ -2265,10 +2266,10 @@ static int trayIcon(bool shown) { // shown: on a platform where Qt can show it, 
         CHECK(!item("Play"));
         { // What can be done with it
             const auto entry = [&](const QString& name) -> QAction* { for (auto* a : now->menu()->actions()) if (a->text() == name) return a; return nullptr; };
-            CHECK(now->isVisible() && now->text() == "Now Playing: b");
+            CHECK(now->isVisible() && now->text().startsWith("Now Playing: b") && now->text().endsWith(QString(4, QChar(0x00A0))));
             QStringList entries;
             for (auto* a : now->menu()->actions()) entries.append(a->isSeparator() ? "-" : a->text());
-            CHECK(entries == QStringList({"Add to playback queue", "Play", "Open containing folder", "Tagging", "File operations", "Convert", "ReplayGain", "-", "Properties"}));
+            CHECK(entries == QStringList({"Add to playback queue", "Play", "Open containing folder", "Tagging", "File Operations", "Convert", "ReplayGain", "-", "Properties"}));
             for (auto* a : now->menu()->actions()) CHECK(a->isEnabled());
             entry("Add to playback queue")->trigger();
             CHECK(c->lists().queue().size() == 1 && c->lists().queue()[0].track->path == path("b.wav") && c->lists().queue()[0].list == c->active());
@@ -3261,6 +3262,110 @@ static void undoFilesTest() {
     }
 }
 
+// What a right-click on tracks offers, and the page that chooses it
+static void contextMenu() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    c->addFiles({wav("b.wav", 1), wav("a.wav", 1), wav("c.wav", 1)}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 3 && !c->unread(); }));
+    auto* view = w.playlist();
+    const auto select = [&](std::vector<int> rows) { view->clearSelection(); for (int r : rows) view->selectionModel()->select(view->model()->index(r, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows); };
+    const auto names = [&](QMenu& m) { QStringList out; for (auto* a : m.actions()) if (a->isVisible()) out.append((a->isSeparator() ? "-" : a->text()) + (a->isEnabled() || a->isSeparator() ? "" : " (off)")); return out; };
+    const auto entries = [&](bool all = false) { QMenu m; view->fillMenu(&m, all); return names(m); };
+    const auto run = [&](const QString& name) { QMenu m; view->fillMenu(&m, true); for (auto* a : m.actions()) if (a->text() == name) { CHECK(a->isEnabled()); a->trigger(); return; } CHECK(!"there"); };
+    const auto titles = [&] { QString out; for (auto& i : c->lists().find(c->active())->items) out += QFileInfo(qt(i.track->path)).baseName(); return out; };
+    const auto press = [&](int key) { QKeyEvent e(QEvent::KeyPress, key, Qt::ControlModifier); QApplication::sendEvent(view, &e); };
+    QApplication::clipboard()->clear();
+
+    select({0});
+    CHECK(entries() == QStringList({"Play", "-", "Remove", "Crop", "Sort... (off)", "-", "Cut", "Copy", "-", "Add to playback queue", "Open containing folder", "Tagging (off)", "File Operations", "Convert", "ReplayGain", "-", "Properties"}) ||
+          entries() == QStringList({"Play", "-", "Remove", "Crop", "Sort... (off)", "-", "Cut", "Copy", "-", "Add to playback queue", "Open containing folder", "Tagging", "File Operations", "Convert", "ReplayGain", "-", "Properties"}));
+    CHECK(entries(true).contains("Copy names") && entries(true).contains("Send to new playlist"));
+    {
+        QMenu m;
+        view->fillMenu(&m, false);
+        CHECK(m.defaultAction() && m.defaultAction()->text() == "Play");
+        if (const QString shot = qEnvironmentVariable("LV_SHOT"); !shot.isEmpty()) { m.ensurePolished(); m.adjustSize(); m.grab().save(shot + "-menu.png"); }
+    }
+
+    // The queue
+    select({0, 2});
+    run("Add to playback queue");
+    CHECK(c->lists().queue().size() == 2);
+    select({1});
+    CHECK(!entries().contains("Remove from playback queue") && entries().contains("Clear playback queue"));
+    select({2});
+    run("Remove from playback queue");
+    CHECK(c->lists().queue().size() == 1 && c->lists().queue()[0].track->path == path("b.wav"));
+    run("Clear playback queue");
+    CHECK(c->lists().queue().empty());
+
+    // Cut, copy and paste, by key and in another playlist
+    const uint64_t first = c->active(), other = c->lists().create("Other");
+    c->edited();
+    select({0, 1});
+    press(Qt::Key_C);
+    CHECK(QApplication::clipboard()->mimeData()->urls().size() == 2 && entries().contains("Paste"));
+    select({2});
+    press(Qt::Key_V);
+    CHECK(titles() == "bacba");
+    select({0});
+    press(Qt::Key_X);
+    CHECK(titles() == "acba");
+    c->setActive(other);
+    press(Qt::Key_V);
+    press(Qt::Key_V);
+    CHECK(titles() == "bb");
+    auto* files = new QMimeData; // from a file manager
+    files->setUrls({QUrl::fromLocalFile(qt(path("c.wav")))});
+    QApplication::clipboard()->setMimeData(files);
+    run("Paste");
+    CHECK(until([&] { return titles() == "bbc"; }));
+    QApplication::clipboard()->setText("words");
+    CHECK(!view->canPaste());
+    c->setActive(first);
+
+    // Sorting only what is selected
+    select({0, 1, 2});
+    QTimer::singleShot(100, [&] { auto* d = w.findChild<QInputDialog*>(); CHECK(d); d->setTextValue("%filename%"); d->accept(); });
+    run("Sort...");
+    CHECK(titles() == "abca");
+
+    // The page
+    {
+        PreferencesDialog p(c.get(), &w);
+        p.showPage("Context Menu");
+        p.show();
+        auto* tree = p.findChild<QTreeWidget*>("context_menu");
+        const auto item = [&](const char* name) { const auto found = tree->findItems(name, Qt::MatchExactly | Qt::MatchRecursive); CHECK(found.size() == 1); return found[0]; };
+        const auto apply = [&] { p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click(); };
+        CHECK(tree->isVisible() && item("Play")->checkState(0) == Qt::Checked && item("Copy names")->checkState(0) == Qt::Unchecked && item("ReplayGain")->checkState(0) == Qt::Checked);
+        item("Play")->setCheckState(0, Qt::Unchecked);
+        item("Copy names")->setCheckState(0, Qt::Checked);
+        item("ReplayGain")->setCheckState(0, Qt::Unchecked); // with all its parts
+        item("Move to...")->setCheckState(0, Qt::Unchecked);
+        CHECK(item("File Operations")->checkState(0) == Qt::PartiallyChecked && entries().contains("Play"));
+        if (const QString shot = qEnvironmentVariable("LV_SHOT"); !shot.isEmpty()) { tree->expandAll(); p.grab().save(shot + "-page.png"); }
+        apply();
+        CHECK(!entries().contains("Play") && entries().contains("Copy names") && !entries().contains("ReplayGain") && entries(true).contains("Play") && entries(true).contains("ReplayGain"));
+        QMenu m;
+        view->fillMenu(&m, false);
+        for (auto* a : m.actions()) if (a->text() == "File Operations") CHECK(names(*a->menu()).contains("Copy to...") && !names(*a->menu()).contains("Move to..."));
+        // The playing track in the notification area
+        c->playItem(c->active(), 0);
+        CHECK(until([&] { return c->state() == State::Playing && w.tray()->menu()->actions().at(2)->isVisible(); }));
+        emit w.tray()->menu()->aboutToShow();
+        const auto now = names(*w.tray()->menu()->actions().at(2)->menu());
+        CHECK(!now.contains("Play") && now.contains("Copy names") && !now.contains("ReplayGain") && now.contains("Properties"));
+        c->stop();
+        for (auto* b : p.findChildren<QPushButton*>()) if (b->text() == "Reset page" && b->isVisible()) b->click();
+        CHECK(item("Play")->checkState(0) == Qt::Checked && item("ReplayGain")->checkState(0) == Qt::Checked && item("Copy names")->checkState(0) == Qt::Unchecked);
+        apply();
+        CHECK(!c->settings().contains("context_menu") && entries().contains("ReplayGain"));
+    }
+}
+
 static void files() {
     convertedOnce();
     auto c = open();
@@ -4143,6 +4248,7 @@ int main(int argc, char** argv) {
     else if (t == "components") componentPages();
     else if (t == "files") { files(); quitWhileMoving(); }
     else if (t == "undo_files") undoFilesTest();
+    else if (t == "context_menu") contextMenu();
     else if (t == "gain") gain();
     else if (t == "shortcuts") shortcuts();
     else if (t == "places") places();

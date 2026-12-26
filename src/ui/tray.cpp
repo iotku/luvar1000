@@ -1,7 +1,8 @@
 #include "tray.h"
-#include "audio/source.h"
+#include "context_menu.h"
 #include "dialogs.h"
 #include "file_dialogs.h"
+#include "library_actions.h"
 #include "main_window.h"
 #include "playlist_view.h"
 
@@ -60,7 +61,10 @@ void Tray::showTrack() {
     const bool any = c_->track() && c_->state() != Controller::State::Stopped;
     if (any) { // short, as the longest line makes the whole menu as wide
         const QFontMetrics m(menu_.font());
-        now_->setTitle(m.elidedText("Now Playing: " + qt(name(*c_->track(), c_->extra())), Qt::ElideRight, m.averageCharWidth() * 45).replace("&", "&&"));
+        // Plasma draws this menu itself, and puts the arrow over the end of the longest line (see menus.h)
+        const QChar space(0x00A0);
+        const QString room(1 + 24 / std::max(1, m.horizontalAdvance(space)), space);
+        now_->setTitle(m.elidedText("Now Playing: " + qt(name(*c_->track(), c_->extra())), Qt::ElideRight, m.averageCharWidth() * 45).replace("&", "&&") + room);
     }
     now_->menuAction()->setVisible(any);
     line_->setVisible(any);
@@ -70,7 +74,12 @@ void Tray::showTrack() {
 void Tray::fillNow() {
     const core::TrackRef t = c_->state() == Controller::State::Stopped ? nullptr : c_->track();
     QVariantList presets;
-    for (const char* key : {"converter/last", "converter/presets", "file_operations/copy_presets", "file_operations/move_presets", "file_operations/rename_presets"}) presets.append(c_->settings().value(key));
+    for (const char* key : {"converter/last", "converter/presets", "file_operations/copy_presets", "file_operations/move_presets", "file_operations/rename_presets", "context_menu"}) presets.append(c_->settings().value(key));
+    const auto isIt = [at = c_->lists().playing(), t](const core::Playlists::Queued& q) { return q.item ? q.list == at.list && q.item == at.item : q.track == t; };
+    const auto& queue = c_->lists().queue();
+    const bool queued = t && std::any_of(queue.begin(), queue.end(), isIt);
+    presets.append(queued);
+    presets.append(!queue.empty());
     if (t == filledFor_ && presets == presets_) return;
     filledFor_ = t;
     presets_ = presets;
@@ -80,29 +89,24 @@ void Tray::fillNow() {
     if (!t) return;
 
     const Tracks tracks{t};
-    const bool local = !audio::isAddress(t->path);
-    now_->addAction("Add to playback queue", c_, [this, t] {
+    ContextActions actions;
+    actions.enqueue = [this, t] {
         const auto p = c_->lists().playing();
         if (c_->track() != t || !c_->lists().enqueue(p.list, p.index)) c_->lists().enqueue(t);
         c_->edited();
-    });
-    now_->addAction("Play", c_, [this] { // from its beginning
+    };
+    if (queued) actions.unqueue = [this, isIt] {
+        for (size_t i = c_->lists().queue().size(); i-- > 0;) if (isIt(c_->lists().queue()[i])) c_->lists().unqueue(i);
+        c_->edited();
+    };
+    actions.play = [this] { // from its beginning
         const auto p = c_->lists().playing();
         if (const auto* list = c_->lists().find(p.list); list && p.index < list->items.size()) c_->playItem(p.list, p.index);
         else c_->play();
-    });
-    now_->addAction("Open containing folder", c_, [t] { openFolderOf(*t); })->setEnabled(local);
-    const auto more = [&](const QString& name, auto add) {
-        QMenu* m = now_->addMenu(name);
-        add(m, c_, tracks, window_);
-        m->setEnabled(local);
     };
-    more("Tagging", addTaggingActions);
-    more("File operations", addFileActions);
-    more("Convert", addConvertActions);
-    more("ReplayGain", addGainActions);
-    now_->addSeparator();
-    now_->addAction("Properties", c_, [this, tracks] { (new PropertiesDialog(c_, tracks, window_))->show(); });
+    actions.send = [this, tracks] { sendToNew(c_, tracks, "New playlist"); };
+    actions.properties = [this, tracks] { (new PropertiesDialog(c_, tracks, window_))->show(); };
+    fillContextMenu(now_, c_, tracks, actions, window_);
 }
 
 } // namespace lv::ui

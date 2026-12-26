@@ -99,7 +99,9 @@ public:
     std::vector<core::TrackRef> selectedTracks() const;
     void fillHeaderMenu(QMenu& menu); // of the columns
     void showPlaying();
-    void addTrackActions(QMenu* menu); // what applies to the selection, here and in the main menu
+    void addTrackActions(QMenu* menu, bool all); // what applies to the selection, here and in the main menu. all: also what the preferences hide
+    void fillMenu(QMenu* menu, bool all); // as at a right-click
+    bool canPaste() const;
 
 public slots:
     void removeSelected();
@@ -107,6 +109,10 @@ public slots:
     void enqueueSelected();
     void showProperties();
     void copyToNewPlaylist();
+    void copySelected();
+    void cutSelected();
+    void paste();
+    void sortSelected();
 
 protected:
     void contextMenuEvent(QContextMenuEvent* e) override;
@@ -118,6 +124,7 @@ protected:
     void keyPressEvent(QKeyEvent* e) override;
 
 private:
+    std::vector<size_t> queued() const;
     void reload();
     void reload(bool style); // style: columns and grouping too, as set
     void showStyle();

@@ -313,7 +313,7 @@ void MainWindow::makeMenus() {
     add(edit, "&Clear", "", [this] { removeWhere([](auto&) { return true; }); });
     add(edit, "Select &all", "Ctrl+A", [this] { playlist()->selectAll(); });
     QMenu* selection = edit->addMenu("&Selection");
-    connect(selection, &QMenu::aboutToShow, this, [this, selection] { selection->clear(); playlist()->addTrackActions(selection); });
+    connect(selection, &QMenu::aboutToShow, this, [this, selection] { selection->clear(); playlist()->addTrackActions(selection, true); });
     QMenu* sort = edit->addMenu("S&ort");
     add(sort, "Sort by...", "", [this] {
         const QString format = QInputDialog::getText(this, "Sort by", "Pattern", QLineEdit::Normal, "%album artist%|%date%|%album%|%discnumber%|%tracknumber%");
