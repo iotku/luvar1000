@@ -162,6 +162,8 @@ Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above 
 
 - Components decode through `input_manager`, so that is where the worker steps in: if no loaded component knows the file, it
   asks the player for the sound. Tags that a component changes are compared before and after, and only the difference goes to the player.
+- With Wine 10, `wait_for()` of `std::condition_variable` keeps the mutex, so whoever should wake it waits, too. Wine 11 does not.
+  The worker uses the functions of Windows itself.
 - Dialogs that derive from `message_filter_impl_base` crash in their constructor without the service `message_loop`.
 
 ## Visualisations

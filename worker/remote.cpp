@@ -11,11 +11,9 @@
 
 #include <windows.h>
 
-#include <condition_variable>
 #include <cstring>
 #include <deque>
 #include <map>
-#include <mutex>
 #include <optional>
 #include <utility>
 
@@ -93,13 +91,23 @@ public:
 
 // Questions to the player that are waiting for an answer
 using namespace lv::bridge;
-std::mutex g_mutex;
-std::condition_variable g_news;
+// Not std::condition_variable: with the C++ runtime of Wine 10, its wait_for() keeps the mutex
+SRWLOCK g_lock = SRWLOCK_INIT;
+CONDITION_VARIABLE g_news = CONDITION_VARIABLE_INIT;
+struct Lock {
+    Lock() { lock(); }
+    ~Lock() { if (held_) unlock(); }
+    void lock() { AcquireSRWLockExclusive(&g_lock); held_ = true; }
+    void unlock() { held_ = false; ReleaseSRWLockExclusive(&g_lock); }
+
+private:
+    bool held_ = false;
+};
 std::map<uint32_t, std::optional<SourceAnswer>> g_waiting;
 
 SourceAnswer ask(SourceQuestion q, abort_callback& abort) {
     static uint32_t last = 0;
-    std::unique_lock<std::mutex> lock(g_mutex);
+    Lock lock;
     q.number = ++last;
     g_waiting[q.number];
     lock.unlock();
@@ -108,7 +116,7 @@ SourceAnswer ask(SourceQuestion q, abort_callback& abort) {
     sendEvent(Msg::Question, w.data);
     lock.lock();
     while (!g_waiting[q.number]) {
-        g_news.wait_for(lock, std::chrono::milliseconds(50));
+        SleepConditionVariableSRW(&g_news, &g_lock, 50, 0);
         if (!abort.is_aborting()) continue;
         g_waiting.erase(q.number);
         lock.unlock();
@@ -212,12 +220,12 @@ bool onWeb(const char* path) { return !pfc::strcmp_partial(path, "http://") || !
 
 void answered(SourceAnswer a) {
     {
-        std::lock_guard<std::mutex> lock(g_mutex);
+        Lock lock;
         const auto at = g_waiting.find(a.number);
         if (at == g_waiting.end()) return; // it was given up
         at->second = std::move(a);
     }
-    g_news.notify_all();
+    WakeAllConditionVariable(&g_news);
 }
 input_decoder::ptr playersDecoder(const char* path) {
     pfc::string8 full;

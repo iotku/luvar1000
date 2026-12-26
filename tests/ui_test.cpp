@@ -3986,7 +3986,10 @@ static void componentCommands() {
         auto* undoing = action(w, "Library", "Undo file changes...");
         CHECK(until([&] { return undoing->isEnabled(); }) && c->fileHistory().next(true)->files == 2);
         auto* p = undoFiles(c.get(), true, &w);
-        CHECK(p && until([&] { return p->finished(); }) && library::readTags(a) == wasA);
+        CHECK(p);
+        p->setAttribute(Qt::WA_DeleteOnClose, false);
+        CHECK(until([&] { return p->finished(); }) && library::readTags(a) == wasA);
+        delete p;
         // The same worker does the next one. Another takes the place of one that crashed
         run(view, "Measure && write");
         CHECK(until([&] { return values(0, "bpm").size() == 1 && !c->commandsRunning(); }) && workers().size() == before + 1);
