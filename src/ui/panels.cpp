@@ -1,15 +1,25 @@
 #include "panels.h"
 #include "covers.h"
 #include "dialogs.h"
+#include "playlist_view.h"
 
+#include <QCheckBox>
 #include <QContextMenuEvent>
+#include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QHeaderView>
 #include <QInputDialog>
+#include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPushButton>
 #include <QTimer>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <ctime>
 
 
 namespace lv::ui {
@@ -39,6 +49,17 @@ void savePlaylist(Controller* c, uint64_t list, QWidget* parent) {
     catch (const std::exception& e) { QMessageBox::warning(parent, "Save playlist", qt(e.what())); }
 }
 
+// Onto the name of a playlist, or none: into a new one
+static void dropOnto(Controller* c, uint64_t list, const QMimeData* data) {
+    if (const auto* p = c->lists().find(list); p && p->automatic()) return; // it follows the library
+    if (!list) {
+        list = c->lists().create("New playlist");
+        c->edited();
+        c->setActive(list);
+    }
+    dropOn(c, list, SIZE_MAX, data, Qt::CopyAction);
+}
+
 static void removePlaylist(Controller* c, uint64_t list) {
     // The neighbour becomes active rather than the first.
     const auto& all = c->lists().all();
@@ -55,7 +76,84 @@ void fillPlaylistMenu(QMenu* menu, Controller* c, uint64_t list, QWidget* parent
     }
     menu->addAction("Add new playlist", c, [c] { const uint64_t n = c->lists().create("New playlist"); c->edited(); c->setActive(n); });
     menu->addAction("Restore removed playlist", c, [c] { if (const uint64_t n = c->lists().restore()) { c->edited(); c->setActive(n); } });
-    if (list) menu->addAction("Save playlist...", c, [=] { savePlaylist(c, list, parent); });
+    if (!list) return;
+    menu->addAction("Save playlist...", c, [=] { savePlaylist(c, list, parent); });
+    menu->addSeparator();
+    menu->addAction("Duplicate playlist", c, [=] {
+        const auto& all = c->lists().all();
+        const size_t at = size_t(std::find_if(all.begin(), all.end(), [&](auto& p) { return p.id == list; }) - all.begin());
+        if (at >= all.size()) return;
+        std::vector<core::TrackRef> tracks;
+        for (auto& i : all[at].items) tracks.push_back(i.track);
+        const uint64_t copy = c->lists().create(all[at].name + " (copy)", at + 1);
+        c->lists().insert(copy, 0, tracks);
+        c->edited();
+        c->setActive(copy);
+    });
+    const auto* p = c->lists().find(list);
+    const bool automatic = p && p->automatic();
+    menu->addAction(automatic ? "Autoplaylist properties..." : "Convert to autoplaylist...", c, [=] { (new AutoplaylistDialog(c, list, parent))->open(); });
+    if (automatic) menu->addAction("Convert to normal playlist", c, [=] { c->lists().setQuery(list, "", false); c->edited(); }); // with what is in it now
+}
+
+AutoplaylistDialog::AutoplaylistDialog(Controller* controller, uint64_t list, QWidget* parent)
+    : QDialog(parent), c_(controller), list_(list), query_(new QLineEdit), sorted_(new QCheckBox("Always in the order of its SORT BY")), note_(new QLabel) {
+    setAttribute(Qt::WA_DeleteOnClose);
+    setObjectName("autoplaylist");
+    const auto* p = c_->lists().find(list);
+    setWindowTitle(p->automatic() ? "Autoplaylist properties" : "Convert to autoplaylist");
+    query_->setObjectName("query");
+    query_->setText(qt(p->query));
+    query_->setPlaceholderText("such as: genre IS jazz AND date AFTER 1990 SORT BY %date%");
+    connect(query_->addAction(helpIcon(), QLineEdit::TrailingPosition), &QAction::triggered, this, [this] { showQueryHelp(this); });
+    sorted_->setObjectName("keep_sorted");
+    sorted_->setChecked(p->keepSorted);
+    sorted_->setToolTip("Otherwise new tracks are added at the end");
+    note_->setObjectName("query_note");
+    note_->setWordWrap(true);
+    note_->setTextFormat(Qt::PlainText);
+    note_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    note_->setMinimumHeight(2 * note_->fontMetrics().lineSpacing() + 2);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    ok_ = buttons->button(QDialogButtonBox::Ok);
+    connect(buttons, &QDialogButtonBox::accepted, this, [this] { if (apply()) accept(); });
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    auto* layout = new QVBoxLayout(this);
+    layout->addWidget(new QLabel(QString("What “%1” holds is what this search finds in the library:").arg(qt(p->name))));
+    layout->addWidget(query_);
+    layout->addWidget(sorted_);
+    layout->addWidget(note_);
+    layout->addStretch();
+    layout->addWidget(buttons);
+    resize(560, sizeHint().height());
+    auto* wait = new QTimer(this); // for the end of typing
+    wait->setSingleShot(true);
+    wait->setInterval(150);
+    connect(query_, &QLineEdit::textChanged, wait, qOverload<>(&QTimer::start));
+    connect(wait, &QTimer::timeout, this, &AutoplaylistDialog::check);
+    check();
+}
+void AutoplaylistDialog::check() {
+    const std::string text = std8(query_->text().trimmed());
+    const auto* p = c_->lists().find(list_);
+    QString note = p && !p->automatic() && !p->items.empty() ? "They replace what is in the playlist now, for good, and it cannot be edited by hand then." : "The playlist cannot be edited by hand.";
+    bool good = !text.empty(), sorts = false;
+    try {
+        const core::Query query(text);
+        sorts = query.sorted();
+        if (good) note = QString("%1 tracks. ").arg(query.select(*c_->library().tracks(), int64_t(time(nullptr))).size()) + note;
+    } catch (const core::QueryError& e) { note = qt(e.what()); good = false; }
+    note_->setText(note);
+    sorted_->setEnabled(sorts);
+    ok_->setEnabled(good);
+}
+bool AutoplaylistDialog::apply() {
+    check(); // what was typed last
+    if (!ok_->isEnabled() || !c_->lists().find(list_)) return false;
+    c_->lists().setQuery(list_, std8(query_->text().trimmed()), sorted_->isEnabled() && sorted_->isChecked());
+    c_->lists().refresh(c_->library().tracks(), int64_t(time(nullptr)));
+    c_->edited();
+    return true;
 }
 
 PlaylistTabs::PlaylistTabs(Controller* controller, QWidget* parent) : QTabBar(parent), c_(controller) {
@@ -69,7 +167,28 @@ PlaylistTabs::PlaylistTabs(Controller* controller, QWidget* parent) : QTabBar(pa
     connect(this, &QTabBar::tabBarDoubleClicked, this, [this](int i) { if (i >= 0) renamePlaylist(c_, list(i), window()); });
     connect(c_, &Controller::listsChanged, this, &PlaylistTabs::reload);
     connect(c_, &Controller::activeChanged, this, &PlaylistTabs::reload);
+    setAcceptDrops(true);
+    hover_.setSingleShot(true);
+    hover_.setInterval(700);
+    connect(&hover_, &QTimer::timeout, this, [this] { if (hovered_ >= 0 && hovered_ < count()) c_->setActive(list(hovered_)); }); // to drop at a place in it
     reload();
+}
+void PlaylistTabs::dragEnterEvent(QDragEnterEvent* e) { if (canDrop(e->mimeData())) e->acceptProposedAction(); }
+void PlaylistTabs::dragMoveEvent(QDragMoveEvent* e) {
+    if (!canDrop(e->mimeData())) return;
+    const int tab = tabAt(e->position().toPoint());
+    if (tab != hovered_) { hovered_ = tab; if (tab < 0) hover_.stop(); else hover_.start(); }
+    e->acceptProposedAction();
+}
+void PlaylistTabs::dragLeaveEvent(QDragLeaveEvent*) { hover_.stop(); hovered_ = -1; }
+void PlaylistTabs::dropEvent(QDropEvent* e) {
+    hover_.stop();
+    hovered_ = -1;
+    if (!canDrop(e->mimeData())) return;
+    const int tab = tabAt(e->position().toPoint());
+    dropOnto(c_, tab < 0 ? 0 : list(tab), e->mimeData());
+    e->setDropAction(Qt::CopyAction);
+    e->accept();
 }
 void PlaylistTabs::reload() {
     const QSignalBlocker quiet(this);
@@ -83,6 +202,7 @@ void PlaylistTabs::reload() {
     for (int i = 0; i < count(); ++i) {
         const QString name = qt(lists[size_t(i)].name).replace('&', "&&");
         if (tabText(i) != name) setTabText(i, name);
+        setTabToolTip(i, lists[size_t(i)].automatic() ? "Autoplaylist: " + qt(lists[size_t(i)].query) : "");
         if (lists[size_t(i)].id == c_->active()) setCurrentIndex(i);
     }
 }
@@ -105,7 +225,30 @@ PlaylistManager::PlaylistManager(Controller* controller, QWidget* parent) : QLis
     }, Qt::QueuedConnection);
     connect(c_, &Controller::listsChanged, this, &PlaylistManager::reload);
     connect(c_, &Controller::activeChanged, this, &PlaylistManager::reload);
+    for (auto changed : {&Controller::trackChanged, &Controller::stateChanged}) connect(c_, changed, this, &PlaylistManager::reload);
     reload();
+}
+void PlaylistManager::keyPressEvent(QKeyEvent* e) {
+    const uint64_t p = list(currentItem());
+    if (!p || (e->modifiers() & ~Qt::KeypadModifier)) return QListWidget::keyPressEvent(e);
+    if (e->key() == Qt::Key_F2) renamePlaylist(c_, p, window());
+    else if (e->key() == Qt::Key_Delete) removePlaylist(c_, p);
+    else if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) { if (!c_->lists().find(p)->items.empty()) c_->playItem(p, 0); }
+    else QListWidget::keyPressEvent(e);
+}
+void PlaylistManager::dragEnterEvent(QDragEnterEvent* e) {
+    if (e->source() != this && canDrop(e->mimeData())) e->acceptProposedAction();
+    else QListWidget::dragEnterEvent(e);
+}
+void PlaylistManager::dragMoveEvent(QDragMoveEvent* e) {
+    if (e->source() != this && canDrop(e->mimeData())) e->acceptProposedAction();
+    else QListWidget::dragMoveEvent(e);
+}
+void PlaylistManager::dropEvent(QDropEvent* e) {
+    if (e->source() == this || !canDrop(e->mimeData())) return QListWidget::dropEvent(e);
+    dropOnto(c_, list(itemAt(e->position().toPoint())), e->mimeData());
+    e->setDropAction(Qt::CopyAction);
+    e->accept();
 }
 void PlaylistManager::reload() {
     const QSignalBlocker quiet(this);
@@ -116,6 +259,9 @@ void PlaylistManager::reload() {
         const auto& p = lists[size_t(i)];
         item(i)->setText(QString("%1 (%2)").arg(qt(p.name)).arg(p.items.size()));
         item(i)->setData(Qt::UserRole, qulonglong(p.id));
+        QFont f = font();
+        f.setBold(c_->state() != Controller::State::Stopped && c_->lists().playing().list == p.id); // as the playing track in a playlist
+        item(i)->setFont(f);
         if (p.id == c_->active()) setCurrentRow(i);
     }
 }
@@ -150,8 +296,8 @@ void ArtworkPanel::load() {
     path_ = path;
     if (path.empty()) { image_ = {}; scaled_ = {}; return update(); }
     pool_.clear(); // those not begun are no longer wanted
-    pool_.start([this, path, t, room, mine = ++wanted_, components = c_->decoders()] {
-        QImage image = findArtwork(*t, components.get(), [this] { return bool(gone_); });
+    pool_.start([this, path, t, room, mine = ++wanted_, kind = kind_, components = c_->decoders()] {
+        QImage image = findArtwork(*t, components.get(), [this] { return bool(gone_); }, kind);
         const bool reduced = image.width() > room.width() || image.height() > room.height(); // large ones take tens of megabytes
         if (reduced) image = image.scaled(room, Qt::KeepAspectRatio, Qt::SmoothTransformation);
         QMetaObject::invokeMethod(this, [this, path, image, reduced, mine] {
@@ -176,8 +322,7 @@ void ArtworkPanel::paintEvent(QPaintEvent*) {
     const QSizeF shown = scaled_.deviceIndependentSize();
     QPainter(this).drawPixmap(QPointF((width() - shown.width()) / 2, (height() - shown.height()) / 2), scaled_);
 }
-static void followMenu(const QPoint& at, Controller* c) {
-    QMenu menu;
+static void addFollowing(QMenu& menu, Controller* c) {
     for (const bool playing : {false, true}) {
         QAction* a = menu.addAction(playing ? "Prefer currently playing track" : "Prefer current selection", c, [=] {
             c->settings().setValue("viewers_follow_playback", playing);
@@ -186,9 +331,31 @@ static void followMenu(const QPoint& at, Controller* c) {
         a->setCheckable(true);
         a->setChecked(c->settings().value("viewers_follow_playback", false).toBool() == playing);
     }
-    menu.exec(at);
 }
-void ArtworkPanel::contextMenuEvent(QContextMenuEvent* e) { followMenu(e->globalPos(), c_); }
+constexpr struct { const char *id, *name; } kKinds[] = {{"", "Front cover"}, {"back", "Back cover"}, {"disc", "Disc"}, {"artist", "Artist"}}; // as ArtworkKind
+QString ArtworkPanel::kind() const { return kKinds[int(kind_)].id; }
+void ArtworkPanel::setKind(const QString& kind) {
+    int now = 0;
+    for (int i = 0; i < int(std::size(kKinds)); ++i) if (kind == kKinds[i].id) now = i;
+    if (now == int(kind_)) return;
+    kind_ = ArtworkKind(now);
+    path_.clear();
+    load();
+}
+void ArtworkPanel::fillMenu(QMenu* menu) {
+    for (auto& k : kKinds) {
+        auto* a = menu->addAction(k.name, this, [this, id = QString(k.id)] { setKind(id); });
+        a->setCheckable(true);
+        a->setChecked(kind() == k.id);
+    }
+    menu->addSeparator();
+    addFollowing(*menu, c_);
+}
+void ArtworkPanel::contextMenuEvent(QContextMenuEvent* e) {
+    QMenu menu;
+    fillMenu(&menu);
+    menu.exec(e->globalPos());
+}
 
 // Properties
 
@@ -199,7 +366,8 @@ PropertiesPanel::PropertiesPanel(Controller* controller, QWidget* parent) : QTab
     setColumnWidth(0, 110);
     verticalHeader()->hide();
     verticalHeader()->setDefaultSectionSize(fontMetrics().height() + 6);
-    setEditTriggers(NoEditTriggers);
+    setEditTriggers(DoubleClicked | EditKeyPressed);
+    connect(this, &QTableWidget::itemChanged, this, &PropertiesPanel::edited);
     setShowGrid(false);
     setWordWrap(false);
     connect(c_, &Controller::trackChanged, this, &PropertiesPanel::reload);
@@ -210,28 +378,68 @@ PropertiesPanel::PropertiesPanel(Controller* controller, QWidget* parent) : QTab
     connect(c_, &Controller::listsChanged, this, &PropertiesPanel::reload); // tags may have been edited
     reload();
 }
+static bool shows(Controller* c, const char* section) { return !c->settings().value("properties_hidden").toStringList().contains(section); }
 void PropertiesPanel::reload() {
+    late_ = state() == EditingState;
+    if (late_) return; // see closeEditor()
+    const QSignalBlocker quiet(this);
     std::vector<core::TrackRef> tracks = c_->selection();
     if (const auto t = c_->viewed(); t && (tracks.empty() || t != tracks[0])) tracks = {t}; // the playing one
     setRowCount(0);
+    shown_ = tracks;
     if (tracks.empty()) return;
-    const auto section = [this](const QString& title, const std::vector<Property>& all) {
-        const auto row = [this](const QString& name, const QString& value, bool heading) {
+    const bool files = std::none_of(tracks.begin(), tracks.end(), [](auto& t) { return audio::isAddress(t->path); });
+    const auto section = [&, this](const QString& title, const std::vector<Property>& all, bool editable) {
+        const auto row = [this, editable](const QString& name, const QString& value, bool heading) {
             const int r = rowCount();
             insertRow(r);
             auto *n = new QTableWidgetItem(name), *v = new QTableWidgetItem(value);
             if (heading) { QFont f = font(); f.setBold(true); n->setFont(f); }
             v->setToolTip(value);
+            n->setFlags(n->flags() & ~Qt::ItemIsEditable);
+            if (heading || !editable) v->setFlags(v->flags() & ~Qt::ItemIsEditable);
+            v->setData(Qt::UserRole, value); // as it was
             setItem(r, 0, n);
             setItem(r, 1, v);
         };
         row(title, "", true);
         for (auto& p : all) if (!p.value.isEmpty()) row(p.name, p.value, false);
     };
-    section("Metadata", metadata(tracks));
-    section("General", details(tracks));
+    if (shows(c_, "Metadata")) section("Metadata", metadata(tracks), files);
+    if (shows(c_, "General")) section("General", details(tracks), false);
 }
-void PropertiesPanel::contextMenuEvent(QContextMenuEvent* e) { followMenu(e->globalPos(), c_); }
+void PropertiesPanel::edited(QTableWidgetItem* i) {
+    if (i->column() != 1 || i->text() == i->data(Qt::UserRole).toString()) return;
+    const std::string name = std8(item(i->row(), 0)->text());
+    std::vector<core::Track> tracks;
+    for (auto& t : shown_) tracks.push_back(*t);
+    const QSignalBlocker quiet(this);
+    i->setData(Qt::UserRole, i->text());
+    c_->writeTags(tracks, {{name, splitValues(name, i->text())}});
+}
+void PropertiesPanel::closeEditor(QWidget* editor, QAbstractItemDelegate::EndEditHint hint) {
+    QTableWidget::closeEditor(editor, hint);
+    if (std::exchange(late_, false)) QTimer::singleShot(0, this, &PropertiesPanel::reload);
+}
+void PropertiesPanel::fillMenu(QMenu* menu) {
+    for (const char* section : {"Metadata", "General"}) {
+        auto* a = menu->addAction(QString("Show %1").arg(QString(section).toLower()), c_, [this, section] {
+            auto hidden = c_->settings().value("properties_hidden").toStringList();
+            if (!hidden.removeOne(section)) hidden.append(section);
+            c_->settings().setValue("properties_hidden", hidden);
+            emit c_->styleChanged();
+        });
+        a->setCheckable(true);
+        a->setChecked(shows(c_, section));
+    }
+    menu->addSeparator();
+    addFollowing(*menu, c_);
+}
+void PropertiesPanel::contextMenuEvent(QContextMenuEvent* e) {
+    QMenu menu;
+    fillMenu(&menu);
+    menu.exec(e->globalPos());
+}
 
 // Console
 

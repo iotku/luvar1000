@@ -239,6 +239,11 @@ static void frames() {
     const auto frame = [&](int i) { return qobject_cast<columns::Frame*>(w.layout()->findChildren<QSplitter*>()[1]->widget(i)); };
     const auto saved = [&](int i) { return w.layout()->layout()["children"].toArray()[0].toObject()["children"].toArray()[i].toObject(); };
     const auto size = [&](int i) { return w.layout()->layout()["children"].toArray()[0].toObject()["sizes"].toArray()[i].toInt(); };
+    { // a splitter in another can be locked itself, and have locked parts of the default interface
+        QJsonObject inner{{"type", "vertical"}, {"locked", true}, {"locked_parts", QJsonArray{true, false}}, {"children", QJsonArray{panel("artwork", false), panel("properties", false)}}};
+        const QJsonObject read = readLayout(writeLayout({{"type", "horizontal"}, {"children", QJsonArray{inner, panel("playlist", false)}}}))["children"].toArray()[0].toObject();
+        CHECK(read["locked"].toBool() && read["locked_parts"].toArray() == (QJsonArray{true, false}));
+    }
     CHECK(frame(0) && frame(1) && frame(2) && frame(0)->locked() && !columns::Frame::around(w.playlist()) && w.layout()->at(frame(1)) == (LayoutView::Path{0, 1}));
     CHECK(frame(0)->height() == 200);
     w.resize(1000, 900);

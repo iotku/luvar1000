@@ -12,6 +12,7 @@
 #include <map>
 
 class QMenu;
+class QSplitter;
 
 namespace lv::ui {
 
@@ -41,6 +42,7 @@ public:
     void add(const Path& container, const QJsonObject& element);
     void remove(const Path& at);
     void move(const Path& at, int by);
+    void lock(const Path& at, bool on); // the size of a part of a splitter
     void renameTab(const Path& at, const QString& title);
     bool undo();
     void forget() { undo_.clear(); } // starts anew
@@ -62,6 +64,7 @@ private:
     QJsonObject capture(const QJsonObject& node, const Path& path) const;
     void change(const Path& at, const std::function<QJsonObject(QJsonObject)>& how);
     void rebuild();
+    void lockHandles(QSplitter* splitter, const QJsonArray& locked) const;
     void outline(QWidget* element);
 
     Controller* c_;

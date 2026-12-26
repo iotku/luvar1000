@@ -80,6 +80,9 @@ private:
     void showOutputFailure(const QString& why);
     void showConsole();
     void sortBy(const std::string& format);
+    void showNowPlaying(); // in its playlist
+    void statusMenu(const QPoint& at);
+    void showSums();
     void removeWhere(const std::function<bool(const core::Track&)>& which);
 
     Controller* c_;
@@ -95,7 +98,7 @@ private:
     QMenuBar* menus_;
     QSlider *seek_, *volume_;
     QComboBox* order_;
-    QLabel* status_;
+    QLabel *status_, *sums_; // sums_: how much is selected
     QTimer saying_; // while a message is in its place
     QToolButton *decoder_, *output_; // in the status bar
     QPointer<PreferencesDialog> preferences_; // while it is open

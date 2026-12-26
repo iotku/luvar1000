@@ -17,6 +17,11 @@ class Spectrum : public Visualisation {
 
 public:
     Spectrum(Controller* controller, bool small, QWidget* parent = nullptr); // small: for the toolbar, without a scale
+    std::vector<Choice> choices() const override {
+        if (small_) return {};
+        return {{"bars", "Bars", 0, {{"Automatic", 0}, {"10", 10}, {"20", 20}, {"40", 40}, {"80", 80}}}, {"range", "Range", 60, {{"60 dB", 60}, {"80 dB", 80}, {"100 dB", 100}}},
+                {"peaks", "Peaks", 1, {{"Shown", 1}, {"Hidden", 0}}}};
+    }
     const std::vector<double>& levels() const { return levels_; }
     QRectF bar(int i, double level) const; // where it is drawn
     QRectF area() const; // of the bars
@@ -28,6 +33,7 @@ protected:
 
 private:
     int bars() const;
+    double floor() const { return small_ ? -60 : -option("range"); }
     const bool small_;
     std::vector<double> levels_, peaks_;
 };
@@ -40,6 +46,7 @@ public:
     static constexpr double kQuiet = -90; // decibels; this and less is the background
     static constexpr int kSpeed = 50;     // pixels a second, more on a full screen
 
+    std::vector<Choice> choices() const override { return {{"speed", "Speed", kSpeed, {{"Slow", 20}, {"Normal", kSpeed}, {"Fast", 100}}}}; }
     explicit Spectrogram(Controller* controller, QWidget* parent = nullptr);
     QRect area() const;     // of the picture
     QImage picture() const; // the newest at its right, in pixels of the screen

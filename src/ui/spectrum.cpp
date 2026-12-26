@@ -77,31 +77,35 @@ Spectrum::Spectrum(Controller* controller, bool small, QWidget* parent) : Visual
 QRectF Spectrum::area() const {
     if (small_) return QRectF(rect()).adjusted(1, 1, -1, -1);
     const QFontMetrics m(small());
-    return QRectF(rect()).adjusted(0, m.height() * 0.7, -m.horizontalAdvance("-60dB") - 5 * unit(), -m.height() * 1.4);
+    return QRectF(rect()).adjusted(0, m.height() * 0.7, -m.horizontalAdvance(floor() <= -100 ? "-100dB" : "-60dB") - 5 * unit(), -m.height() * 1.4);
 }
 // On whole pixels of the screen, as gaps would look uneven otherwise
 QRectF Spectrum::bar(int i, double level) const {
     const QRectF a = area();
-    const double scale = devicePixelRatioF(), count = double(levels_.size());
+    const double lowest = floor(), scale = devicePixelRatioF(), count = double(levels_.size());
     const double gap = std::max(1.0, std::round((small_ ? 1 : 1.5 * unit()) * scale));
     const auto left = [&](int n) { return std::round(a.left() * scale) + (small_ ? n * std::floor(a.width() * scale / count) : std::round(n * a.width() * scale / count)); };
-    const double top = a.bottom() - (level - kFloor) / -kFloor * a.height();
+    const double top = a.bottom() - (level - lowest) / -lowest * a.height();
     return {left(i) / scale, top, std::max(1.0, left(i + 1) - left(i) - gap) / scale, a.bottom() - top};
 }
-int Spectrum::bars() const { return small_ ? std::clamp(width() / 4, 4, 22) : std::clamp(int(width() / 16 / std::sqrt(unit())), 4, 80); }
+int Spectrum::bars() const {
+    if (const int wanted = small_ ? 0 : option("bars")) return std::min(wanted, std::max(4, width() / 4));
+    return small_ ? std::clamp(width() / 4, 4, 22) : std::clamp(int(width() / 16 / std::sqrt(unit())), 4, 80);
+}
 
 bool Spectrum::step() {
+    const double lowest = floor();
     const size_t count = size_t(bars());
-    if (levels_.size() != count) { levels_.assign(count, kFloor); peaks_ = levels_; }
+    if (levels_.size() != count) { levels_.assign(count, lowest); peaks_ = levels_; }
     uint32_t rate = 0;
     std::vector<double> now(count, -200);
     if (playing()) { const auto samples = c_->heard(kSpectrumFrames, rate); now = spectrum(samples, rate, int(count)); }
     bool still = !playing();
     for (size_t i = 0; i < count; ++i) {
-        const double level = std::clamp(now[i], kFloor, 0.0);
+        const double level = std::clamp(now[i], lowest, 0.0);
         levels_[i] = std::max(level, levels_[i] - 2.5); // rises at once, falls gently
         peaks_[i] = std::max(levels_[i], peaks_[i] - 0.4);
-        still &= peaks_[i] <= kFloor;
+        still &= peaks_[i] <= lowest;
     }
     return !still;
 }
@@ -110,14 +114,15 @@ void Spectrum::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.fillRect(rect(), palette().color(QPalette::Base));
     const QRectF a = area();
-    const auto y = [&](double level) { return a.bottom() - (level - kFloor) / -kFloor * a.height(); };
+    const double lowest = floor();
+    const auto y = [&](double level) { return a.bottom() - (level - lowest) / -lowest * a.height(); };
     const QColor text = palette().color(QPalette::Text);
     QColor faint = text;
     faint.setAlpha(45);
     if (!small_) {
         p.setFont(small());
         const double tall = p.fontMetrics().height();
-        for (int level = 0; level >= int(kFloor); level -= 10) {
+        for (int level = 0; level >= int(lowest); level -= lowest < -60 ? 20 : 10) {
             p.setPen(faint);
             p.drawLine(QPointF(a.left(), y(level)), QPointF(a.right(), y(level)));
             p.setPen(text);
@@ -131,13 +136,14 @@ void Spectrum::paintEvent(QPaintEvent*) {
     colours.setColorAt(1, QColor(190, 190, 190));
     const QString end = hertz(kHighest);
     const double last = a.right() - p.fontMetrics().horizontalAdvance(end);
+    const bool peaks = !small_ && option("peaks");
     double labelled = -100;
     for (int i = 0; i < count; ++i) {
         p.fillRect(bar(i, levels_[size_t(i)]), colours);
         if (small_) continue;
         QRectF peak = bar(i, peaks_[size_t(i)]);
         peak.setHeight(unit());
-        if (peaks_[size_t(i)] > kFloor) p.fillRect(peak, text);
+        if (peaks && peaks_[size_t(i)] > lowest) p.fillRect(peak, text);
         const QString name = hertz(edge(i, count));
         const double x = peak.left(), after = x + p.fontMetrics().horizontalAdvance(name) + 3;
         if (x > labelled && after < last) {
@@ -192,7 +198,7 @@ bool Spectrogram::step() {
     // By the clock, so that it moves as fast however often it is drawn
     const double passed = clock_.isValid() ? std::min(0.25, double(clock_.nsecsElapsed()) / 1e9) : 0;
     clock_.start();
-    due_ += passed * kSpeed * unit() * devicePixelRatioF();
+    due_ += passed * option("speed") * unit() * devicePixelRatioF();
     const int columns = std::min(int(due_), ring_.width()), rows = ring_.height();
     due_ -= int(due_);
     if (!columns) return true;

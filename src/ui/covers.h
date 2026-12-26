@@ -12,9 +12,10 @@
 
 namespace lv::ui {
 
-// Slow; null if there is none. With components, also for what only those know, which may wait for a server
+enum class ArtworkKind { Front, Back, Disc, Artist };
+// Slow; null if there is none. A front is any picture if none is said to be one. With components, also for what only those know, which may wait for a server
 // until unwanted() says so.
-QImage findArtwork(const core::Track& track, const components::Decoders* components = nullptr, const std::function<bool()>& unwanted = {});
+QImage findArtwork(const core::Track& track, const components::Decoders* components = nullptr, const std::function<bool()>& unwanted = {}, ArtworkKind kind = ArtworkKind::Front);
 
 // Which files beside a track are its cover: names in title formatting, separated by ;, and whether they come before pictures inside it.
 // True if that is new.

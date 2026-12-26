@@ -58,130 +58,6 @@
 
 namespace lv::ui {
 
-// Properties
-
-namespace {
-constexpr const char* kCommon[] = {"artist", "title", "album", "date", "genre", "composer", "performer", "album artist", "tracknumber", "totaltracks", "discnumber", "totaldiscs", "comment"};
-const QString kMixed = "«multiple values»";
-QString joined(const core::Track& t, const std::string& name) {
-    QStringList all;
-    for (auto& v : t.values(name)) all.append(qt(v));
-    return all.join("; ");
-}
-} // namespace
-
-std::vector<Property> metadata(const std::vector<core::TrackRef>& tracks) {
-    std::vector<std::string> names(std::begin(kCommon), std::end(kCommon));
-    std::set<std::string> known(names.begin(), names.end());
-    for (auto& t : tracks) for (auto& [name, value] : t->tags) if (known.insert(std::string(name)).second) names.emplace_back(name);
-    std::vector<Property> out;
-    for (auto& name : names) {
-        const QString value = joined(*tracks[0], name);
-        const bool mixed = std::any_of(tracks.begin(), tracks.end(), [&](auto& t) { return joined(*t, name) != value; });
-        out.push_back({qt(name), mixed ? kMixed : value, mixed});
-    }
-    return out;
-}
-
-std::vector<Property> details(const std::vector<core::TrackRef>& tracks) {
-    std::vector<Property> out;
-    double length = 0;
-    int64_t size = 0;
-    for (auto& t : tracks) { length += t->length; size += std::max<int64_t>(0, t->size); }
-    if (tracks.size() > 1) return {{"Tracks", QString::number(tracks.size())}, {"Duration", qt(core::formatTime(length))}, {"Size", QString::number(size) + " bytes"}};
-    const core::Track& t = *tracks[0];
-    for (auto& [name, format] : std::initializer_list<std::pair<const char*, const char*>>{{"File name", "%filename_ext%"}, {"Folder", "$directory_path(%path%)"}, {"Path", "%path%"},
-                                {"Subsong", "%subsong%"}, {"Size", "%filesize_natural% (%filesize% bytes)"}, {"Modified", "%last_modified%"}, {"Added", "%added%"}})
-        out.push_back({name, qt(core::TitleFormat(format)(t))});
-    if (const auto s = core::statistics().get(t); s.plays) {
-        out.push_back({"Played", s.plays == 1 ? "once" : QString("%1 times").arg(s.plays)});
-        out.push_back({"First played", qt(core::formatDate(s.first))});
-        out.push_back({"Last played", qt(core::formatDate(s.last))});
-    }
-    if (const auto stars = core::trackField(t, "rating_stars"); stars.truth) out.push_back({"Rating", qt(stars.text)});
-    if (!t.sheet.empty()) out.push_back({"Cue sheet", qt(t.sheet)});
-    out.push_back({"Duration", qt(core::formatTime(t.length, true))});
-    for (auto& [name, value] : t.info) out.push_back({qt(name), qt(value)});
-    return out;
-}
-
-PropertiesDialog::PropertiesDialog(Controller* controller, std::vector<core::TrackRef> tracks, QWidget* parent)
-    : QDialog(parent), c_(controller), tracks_(std::move(tracks)), table_(new QTableWidget(0, 2)) {
-    setAttribute(Qt::WA_DeleteOnClose);
-    setObjectName("properties");
-    setWindowTitle(tracks_.size() == 1 ? "Properties" : QString("Properties of %1 tracks").arg(tracks_.size()));
-    resize(560, 520);
-    table_->setObjectName("tags");
-    table_->setHorizontalHeaderLabels({"Name", "Value"});
-    table_->horizontalHeader()->setStretchLastSection(true);
-    table_->setColumnWidth(0, 160);
-    table_->verticalHeader()->hide();
-
-    for (auto& p : ui::metadata(tracks_)) addRow(p.name, p.value, p.mixed);
-
-    auto* details = new QTableWidget(0, 2);
-    details->setHorizontalHeaderLabels({"Name", "Value"});
-    details->horizontalHeader()->setStretchLastSection(true);
-    details->setColumnWidth(0, 160);
-    details->verticalHeader()->hide();
-    details->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    for (auto& p : ui::details(tracks_)) {
-        const int r = details->rowCount();
-        details->insertRow(r);
-        details->setItem(r, 0, new QTableWidgetItem(p.name));
-        details->setItem(r, 1, new QTableWidgetItem(p.value));
-    }
-
-    auto* metadata = new QWidget;
-    auto* column = new QVBoxLayout(metadata);
-    column->addWidget(table_);
-    auto* add = new QPushButton("Add field");
-    connect(add, &QPushButton::clicked, this, [this] { addRow("", "", false); table_->editItem(table_->item(table_->rowCount() - 1, 0)); });
-    auto* row = new QHBoxLayout;
-    row->addWidget(new QLabel("Several values are separated by “; ”. An empty value removes a field."), 1);
-    row->addWidget(add);
-    column->addLayout(row);
-    auto* tabs = new QTabWidget;
-    tabs->addTab(metadata, "Metadata");
-    tabs->addTab(details, "Details");
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    connect(buttons, &QDialogButtonBox::accepted, this, [this] { apply(); accept(); });
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    auto* layout = new QVBoxLayout(this);
-    layout->addWidget(tabs);
-    layout->addWidget(buttons);
-}
-
-void PropertiesDialog::addRow(const QString& name, const QString& value, bool mixed) {
-    const int r = table_->rowCount();
-    table_->insertRow(r);
-    auto* n = new QTableWidgetItem(name);
-    if (!name.isEmpty()) n->setFlags(n->flags() & ~Qt::ItemIsEditable);
-    n->setData(Qt::UserRole, name);
-    auto* v = new QTableWidgetItem(value);
-    v->setData(Qt::UserRole, value); // as it was
-    if (mixed) v->setForeground(palette().color(QPalette::Disabled, QPalette::Text));
-    table_->setItem(r, 0, n);
-    table_->setItem(r, 1, v);
-}
-
-void PropertiesDialog::apply() {
-    if (auto* editor = focusWidget(); editor && table_->isAncestorOf(editor)) table_->setFocus(); // finishes an open edit
-    std::map<std::string, std::vector<std::string>> changes;
-    for (int r = 0; r < table_->rowCount(); ++r) {
-        const QString name = table_->item(r, 0)->text().trimmed().toLower(), value = table_->item(r, 1)->text();
-        if (name.isEmpty() || value == table_->item(r, 1)->data(Qt::UserRole).toString()) continue;
-        auto& values = changes[std8(name)];
-        for (auto& v : value.split(';')) if (!v.trimmed().isEmpty()) values.push_back(std8(v.trimmed()));
-        // A single-valued comment may well hold a semicolon.
-        if (name == "comment") values = value.isEmpty() ? std::vector<std::string>{} : std::vector{std8(value)};
-    }
-    if (changes.empty()) return;
-    std::vector<core::Track> tracks;
-    for (auto& t : tracks_) tracks.push_back(*t);
-    c_->writeTags(tracks, changes);
-}
-
 // Search
 
 SearchDialog::SearchDialog(Controller* controller, bool playlist, QWidget* parent) : QDialog(parent) {
@@ -608,8 +484,23 @@ QWidget* PreferencesDialog::standardPage() {
         form->addRow(label, e);
         all.push_back(e);
     }
-    auto* about = new QLabel("What the window is made of is chosen under View > Layout. The pages below this one have the rest.");
+    auto* about = new QLabel("The buttons work at once, without Apply. The pages below this one have the rest.");
     about->setWordWrap(true);
+    auto* themes = new QGroupBox("Theme");
+    auto* row = new QHBoxLayout(themes);
+    const auto button = [&](const char* text, const char* name, const char* tip, auto action) {
+        auto* b = new QPushButton(text);
+        b->setObjectName(name);
+        b->setToolTip(tip);
+        connect(b, &QPushButton::clicked, this, action);
+        row->addWidget(b);
+    };
+    button("Quick setup...", "quick_setup_button", "Whole layouts, colours and playlist styles to choose from", [this] { emit quickSetupWanted(); });
+    button("Import...", "import_theme", "Of a file, the layout, colours, fonts and playlist columns that you want of it", [this] { emit themeWanted(true); });
+    button("Export...", "export_theme", "Writes the layout, colours, fonts and playlist columns into a file", [this] { emit themeWanted(false); });
+    button("Edit layout", "edit_layout", "Layout editing mode, as in View > Layout", [this] { emit editingWanted(); });
+    row->addStretch();
+    layout->addWidget(themes);
     layout->addWidget(texts);
     layout->addWidget(about);
     layout->addStretch();

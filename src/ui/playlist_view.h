@@ -16,7 +16,7 @@ namespace lv::ui {
 
 class TrackMime : public QMimeData { Q_OBJECT public: std::vector<core::TrackRef> tracks; }; // dragged within the program
 
-struct Column { QString title, format; int width; bool right = false; };
+struct Column { QString title, format; int width; bool right = false, centre = false; };
 std::vector<Column> loadColumns(QSettings& settings);
 void saveColumns(QSettings& settings, const std::vector<Column>& columns);
 const std::vector<Column>& defaultColumns();
@@ -70,6 +70,7 @@ private:
     std::vector<core::Item> items_;
     std::vector<Column> columns_;
     std::vector<core::TitleFormat> formats_;
+    std::vector<char> marked_; // which of them have dimmed or highlighted parts
     uint64_t list_ = 0;
     // Grouping
     void arrange();
@@ -92,6 +93,10 @@ private:
 
 void openFolderOf(const core::Track& track); // in the file manager
 
+// Tracks and files that are dragged onto a playlist, or onto its name in tabs and lists
+bool canDrop(const QMimeData* data);
+void dropOn(Controller* c, uint64_t list, size_t at, const QMimeData* data, Qt::DropAction action);
+
 class TrackView : public Steady<QTreeView> {
     Q_OBJECT
 
@@ -100,7 +105,7 @@ public:
     TrackModel* model() const { return model_; }
     std::vector<size_t> selection() const; // rows, in order
     std::vector<core::TrackRef> selectedTracks() const;
-    void fillHeaderMenu(QMenu& menu); // of the columns
+    void fillHeaderMenu(QMenu& menu, int column = -1); // of the columns, as for a right-click on this one
     void showPlaying();
     void addTrackActions(QMenu* menu, bool all); // what applies to the selection, here and in the main menu. all: also what the preferences hide
     void fillMenu(QMenu* menu, bool all); // as at a right-click
@@ -125,8 +130,11 @@ protected:
     void paintEvent(QPaintEvent* e) override;
     void drawRow(QPainter* p, const QStyleOptionViewItem& o, const QModelIndex& index) const override;
     void keyPressEvent(QKeyEvent* e) override;
+    void resizeEvent(QResizeEvent* e) override;
 
 private:
+    void fit(int keep = -1); // the columns to the window, if that is wanted; keep: the one whose width is right
+    void moved(int column, int from, int to); // a header, by the mouse
     std::vector<size_t> queued() const;
     void reload();
     void reload(bool style); // style: columns and grouping too, as set
@@ -142,6 +150,7 @@ private:
     QTimer selected_, resized_;
     Covers covers_;
     bool onHeader_ = false; // the mouse was pressed there
+    bool fitting_ = false, moving_ = false; // not by the user
 };
 
 } // namespace lv::ui

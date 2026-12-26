@@ -635,11 +635,17 @@ void Controller::tagsWritten(const std::vector<Track>& fresh) {
     rescan({false, {}, {files.begin(), files.end()}});
 }
 void Controller::writeTags(const std::vector<Track>& tracks, const TagChanges& changes) {
-    later([this, tracks, changes, step = history_.begin("Edit tags")]() mutable {
+    std::vector<std::pair<Track, TagChanges>> work;
+    for (auto& t : tracks) work.push_back({t, changes});
+    writeEach(std::move(work));
+}
+void Controller::writeEach(std::vector<std::pair<Track, TagChanges>> work) {
+    later([this, work = std::move(work), step = history_.begin("Edit tags")]() mutable {
         std::vector<Track> fresh;
         QStringList problems;
         std::set<std::string> done;
-        for (auto& t : tracks) {
+        for (auto& [track, changes] : work) {
+            const Track& t = track;
             if (!done.insert(t.path).second) continue;
             try { step->change(t, [&] { for (auto& again : writeTagsNow(t, changes)) fresh.push_back(std::move(again)); }); }
             catch (const std::exception& e) { problems.append(qt(e.what())); }

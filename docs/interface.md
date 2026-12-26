@@ -9,9 +9,9 @@ active playlist. `cmake -DUI=OFF` builds without it, and then without Qt.
 | Quick setup | On the first start, and under View > Layout: whole layouts, colours and playlist styles to choose from. What is in use is selected, and stays until something else is. |
 | Album list | The library as a tree, in one of six views. View and filter are below it. The filter takes the same queries as the search. Double-click a track to add it; right-click or drag anything. The numbers count files, however many tracks a cue sheet makes of one. |
 | Facets | The library as columns of values, such as genre, album artist and album. Each column shows what is left by those before it; Ctrl and Shift choose several values. What is chosen appears in the playlist "Library selection", which is replaced each time; other playlists stay as they are. Double-click or Enter plays it. Right-click a column's header to change, add or remove columns, also with a pattern of your own, or to do without that playlist: a double-click then adds to the active one. A file with several genres or artists counts for each. In the *Library* menu, in *Quick setup*, or as a panel. |
-| Tabs | One per playlist. Drag to reorder, double-click to rename, right-click for the rest. |
-| Playlist | Double-click plays. Drag to reorder, or drop files on it. Clicking a column's header sorts the playlist, which Undo reverts. Right-click the headers for album headers and covers. |
-| Status bar | The track, its decoder, and the output: sound server, device, "exclusive" or "direct" if no other program shares it, and "bit-perfect" whenever it is. The tooltip has what the device is given, the buffer size PipeWire uses, and why it is not bit-perfect. Clicking the decoder opens its settings, or the list of decoders for the built-in one. Clicking the output opens its preferences. |
+| Tabs | One per playlist. Drag to reorder, double-click to rename, right-click for the rest. Tracks and files can be dropped on a tab, or beside the tabs for a new playlist. While they are held over a tab, its playlist opens. The right-click menu also makes an autoplaylist of a playlist, changes what one looks for, and makes copies. |
+| Playlist | Double-click plays. Drag to reorder, or drop files on it. Clicking a column's header sorts the playlist, which Undo reverts. Drag a header to move the column. Right-click the headers to choose columns, their alignment, album headers and covers. |
+| Status bar | The track, its decoder, and the output: sound server, device, "exclusive" or "direct" if no other program shares it, and "bit-perfect" whenever it is. The tooltip has what the device is given, the buffer size PipeWire uses, and why it is not bit-perfect. Clicking the decoder opens its settings, or the list of decoders for the built-in one. Clicking the output opens its preferences. A double-click on the text shows the playing track in its playlist. A right-click can add how long what is selected is (or the whole playlist), and the volume. |
 
 *File > Open...* puts the files in place of what is in the active playlist and plays them at once; Undo brings the
 others back. *Add files...*, *Add folder...* and *Add location...* add to its end and play nothing.
@@ -106,8 +106,30 @@ The plain list is the default. Quick setup, or a right-click on the column heade
   Albums without one take no extra room.
   In the column settings its pattern is `%album_cover%`.
 
-Both only show the playlist's order and never change it, so an album whose tracks are apart appears
+Right-click the column headers for more:
+
+- *Columns* has a tick for each column that is shown. The one clicked can be aligned to the left, the centre or the right under *Alignment*.
+- *Grouping* chooses what the headers go by. Under *More...* one can add columns and groupings with patterns of one's own; they are
+  listed with the others, and stay when they are hidden.
+- *Fit columns to the window* keeps the columns together as wide as the playlist. Widening one takes the room from those to its right.
+
+In the pattern of a column, `<text>` is dimmed and `>text<` is highlighted; `<<` and `<<<`, or `>>` and `>>>`, make it stronger. Put
+these characters in quotes, `'<'`, to show them. In tags they are only text.
+
+Headers and covers only show the playlist's order and never change it, so an album whose tracks are apart appears
 more than once.
+
+## Properties
+
+Alt+Enter shows the tags of the selected tracks. A value that is typed is for all of them; *Apply* writes the changes, which are
+bold until then, and *Library > Undo file changes...* takes them back. *Tools*, or a right-click on a field, has more:
+
+- *Edit...*, or a double-click on a field's name, opens its value in a window: one for all tracks, or one for each.
+- *Copy fields* and *Paste fields* go through the clipboard, a line such as `album: Letters` for each. Other text is pasted into the selected fields.
+- *Auto track number* numbers the tracks in the order in which they were selected, anew in each folder, and says how many there are.
+- *Automatically fill values...* reads fields out of the names of the files, or of anything else that title formatting gives,
+  by a pattern such as `%tracknumber% - %title%`.
+- *Discard changes* goes back to what was last read or written.
 
 ## Album list and Facets
 
@@ -138,6 +160,12 @@ a colour of one's own for text, background and selection. These three are for li
 keeps the theme's. The playlist, the album list with Facets, the playlist tabs and everything else can each have a font.
 *Default* takes a choice back. Quick setup offers the three themes too, and choosing one there removes the colours, not the fonts.
 
+## Themes
+
+*Import...* and *Export...* in *Preferences > Display > Default User Interface* read and write a file with the layout, colours and fonts,
+and the columns and grouping of playlists. When importing, one chooses which of them to use. Files from *View > Layout > Export
+layout* have only the first, and *Import layout* there takes only that from a theme. Themes of foobar2000 (`.fth`) cannot be read.
+
 ## Advanced options
 
 *Preferences > Advanced* lists what few people need: how much is read ahead, how long to wait for servers, which
@@ -154,14 +182,14 @@ splitters and tabs do. *Done* in the bar or Escape ends it.
 
 | Element | |
 |---|---|
-| Splitter, left/right or top/bottom | Holds any number of others. Replacing a panel with one keeps the panel as its first part. |
+| Splitter, left/right or top/bottom | Holds any number of others. Replacing a panel with one keeps the panel as its first part. *Lock width* or *Lock height*, for a part of it, keeps that size when the window changes, and its edge from being dragged. |
 | Tabs | Holds any number of others, one shown at a time. |
 | Playlist tabs | One tab per playlist, around one other element. |
 | Playlist view, playlist manager, album list, Facets | |
 | Library search | The same as *Library > Search*. It keeps what was found, also in another layout, and follows changes of the library. |
-| Artwork | Embedded pictures, else front, cover, folder or album (.jpg, .png, .gif, .bmp) next to the file; *Preferences > Advanced* changes names and order. For tracks of a music server, what its component provides. |
+| Artwork | Embedded pictures, else front, cover, folder or album (.jpg, .png, .gif, .bmp) next to the file; *Preferences > Advanced* changes names and order. For tracks of a music server, what its component provides. A right-click chooses the front, the back, the disc or the artist instead; each panel remembers its own. |
 | Item details | A text about the same track, by a pattern of your own with fonts and colours. Right-click to edit or align it. |
-| Selection properties | Tags and details. This and artwork prefer the selection, or the playing track if so set; right-click them. |
+| Selection properties | Tags and details. Double-click a tag, or press F2, to change it in the files at once; *Library > Undo file changes...* takes it back. A right-click hides one part or the other. This and artwork prefer the selection, or the playing track if so set; right-click them. |
 | Waveform seekbar | The whole playing track: how far its samples reach, and darker how loud it is. Click, or drag and let go, to go there; the right button calls it off. The panel reads each track once when it is first played, and keeps the result in `~/.cache` (in a Flatpak, its own) until the file changes. For a track from a server it fills in as the track arrives, without asking the server for it again; radio stations have none. |
 | Spectrum | What is being heard, 50 Hz to 20 kHz, 0 to -60 dB, with falling peaks. |
 | Spectrogram | The same notes over time, low ones at the bottom, the brighter the louder (down to -90 dB). It moves to the left, and stands still while nothing plays. |
@@ -169,9 +197,12 @@ splitters and tabs do. *Done* in the bar or Escape ends it.
 | VU meter | Loudness of each channel over 300 ms, and the highest sample as a line that falls slowly. A full-scale sine is 0 dB in both. |
 | Peak meter | The highest sample of each channel, at once. A line stays at the highest of the last second, then falls. |
 | Equalizer | The player's own, as in *View > DSP > Equalizer*. It changes the first one among the active DSPs. Where it does not fit, it scrolls. |
-| Playlist manager | The playlists, as in *View > Playlist manager*. A click shows one, a double-click renames it, dragging reorders them. |
+| Playlist manager | The playlists, as in *View > Playlist manager*. A click shows one, a double-click or F2 renames it, Enter plays it, Delete removes it, dragging reorders them. The one that plays is bold. Tracks and files can be dropped on it as on the tabs. |
 | Console | As *View > Console*. Right-click to copy or clear what is shown. |
 | Those of components | Visualisations of installed components, by their names, after ours. |
+
+A right-click on the spectrum chooses the number of bars, the range and whether peaks are shown; on the oscilloscope how long a piece it shows, and on
+the spectrogram its speed. Each panel remembers its own.
 
 A double-click shows a visualisation on the whole screen, until another double-click or Escape. The cursor hides there after three seconds without a move. That
 also works in the toolbar and in the windows from *View > Visualisations*. All show the sound
@@ -187,8 +218,8 @@ Each panel keeps its own settings, in the layout; windows keep theirs apart from
 again. A panel whose component is not installed keeps its place and says what is missing. Some components
 open a window themselves instead; those are only in the menu.
 
-*Export layout* writes JSON. Each element has a `type`, containers have `children`, and `sizes` or
-`titles` for them. Elements this version does not know are kept and shown by name:
+*Export layout* writes JSON. Each element has a `type`, containers have `children`, and `sizes`,
+`titles` or `locked` for them. Elements this version does not know are kept and shown by name:
 
     {"version": 1, "layout": {"type": "horizontal", "sizes": [280, 820], "children": [
         {"type": "album_list"},

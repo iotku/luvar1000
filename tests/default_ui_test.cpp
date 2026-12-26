@@ -1,0 +1,591 @@
+// The default interface, driven without a screen: what ui_test.cpp has for the rest of the program.
+#include "check.h"
+#include "ui/dialogs.h"
+#include "ui/layout.h"
+#include "ui/main_window.h"
+#include "ui/panels.h"
+#include "ui/playlist_columns.h"
+#include "ui/preference_pages.h"
+#include "ui/file_history.h"
+#include "ui/look.h"
+#include "ui/spectrum.h"
+#include "ui/theme.h"
+
+#include <QAbstractButton>
+#include <QApplication>
+#include <QCheckBox>
+#include <QClipboard>
+#include <QDialogButtonBox>
+#include <QDragEnterEvent>
+#include <QFile>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QSplitter>
+#include <QTabWidget>
+#include <QMimeData>
+#include <QComboBox>
+#include <QElapsedTimer>
+#include <QHeaderView>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QTableWidget>
+#include <QTemporaryDir>
+#include <QThread>
+
+#include <fstream>
+#include <numeric>
+
+using namespace lv;
+using namespace lv::ui;
+
+static QTemporaryDir* g_dir;
+static std::string path(const std::string& name) { return std8(g_dir->path()) + "/" + name; }
+
+template <class F> static bool until(F done, int milliseconds = 10000) {
+    QElapsedTimer t;
+    for (t.start(); t.elapsed() < milliseconds; QThread::msleep(2)) {
+        QApplication::processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        if (done()) return true;
+    }
+    return false;
+}
+static std::string wav(const std::string& name) { // half a second of silence
+    const uint32_t rate = 8000, bytes = rate;
+    QByteArray b;
+    const auto number = [&](uint32_t v, int n) { for (int i = 0; i < n; ++i) b.append(char(v >> (8 * i))); };
+    b.append("RIFF"); number(36 + bytes, 4); b.append("WAVEfmt "); number(16, 4); number(1, 2); number(1, 2);
+    number(rate, 4); number(rate * 2, 4); number(2, 2); number(16, 2); b.append("data"); number(bytes, 4);
+    b.append(QByteArray(bytes, 0));
+    CHECK(QDir().mkpath(QFileInfo(qt(path(name))).path()));
+    QFile f(qt(path(name)));
+    CHECK(f.open(QIODevice::WriteOnly) && f.write(b) == b.size());
+    return path(name);
+}
+static std::unique_ptr<Controller> open() {
+    auto* s = new QSettings(qt(path("settings.ini")), QSettings::IniFormat);
+    s->setValue("device", "null");
+    return std::make_unique<Controller>(path("library.db"), path("playlists.db"), s);
+}
+static void picture(QWidget& w, const char* name) { for (int i = 0; i < 5; ++i) QApplication::processEvents(); if (const auto to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) CHECK(w.grab().save(to + "/" + name + ".png")); }
+// By the names of the menus on the way
+static QAction* entry(QMenu& menu, const QStringList& way) {
+    QMenu* m = &menu;
+    QAction* found = nullptr;
+    for (auto& name : way) {
+        found = nullptr;
+        if (m) for (auto* a : m->actions()) if (a->text() == name) found = a;
+        m = found ? found->menu() : nullptr;
+    }
+    if (!found) std::fprintf(stderr, "no entry %s\n", qPrintable(way.join(" > ")));
+    CHECK(found);
+    return found;
+}
+static std::vector<core::TrackRef> someTracks(int count) { // albums of four
+    std::vector<core::TrackRef> out;
+    for (int i = 0; i < count; ++i) {
+        core::Track t;
+        t.path = path("music/" + std::to_string(i / 4) + "/" + std::to_string(i % 4 + 1) + ".flac");
+        t.length = 180 + 7 * i;
+        t.tags = {{"artist", i / 4 % 2 ? "Second Artist" : "First Artist"}, {"album", "Album " + std::to_string(i / 4 + 1)}, {"date", std::to_string(1990 + i / 4)},
+                  {"title", "Song <" + std::to_string(i) + ">"}, {"tracknumber", std::to_string(i % 4 + 1)}, {"genre", "Jazz"}};
+        t.info = {{"codec", "FLAC"}, {"bitrate", "900"}};
+        out.push_back(std::make_shared<core::Track>(t));
+    }
+    return out;
+}
+
+static void columns() {
+    CHECK(marked("%title%") == "%title%" && unmarked(marked("a<b>")) == "ab" && marked("'<'a") == "'<'a");
+    const Marked m = readMarks(marked("a<<b>c>>>d<<e"));
+    CHECK(m.text == "abcde" && m.levels == (std::vector<int>{0, -2, -1, 2, 0}));
+
+    auto c = open();
+    MainWindow w(c.get());
+    w.resize(1000, 500);
+    w.show();
+    c->lists().insert(c->active(), 0, someTracks(12));
+    c->edited();
+    TrackView* v = w.playlist();
+    const auto titles = [&] { QStringList out; for (auto& x : loadColumns(c->settings())) out.append(x.title); return out.join("|"); };
+    const auto press = [&](const QStringList& way, int column = -1) { QMenu menu; v->fillHeaderMenu(menu, column); entry(menu, way)->trigger(); };
+    const auto ticked = [&](const QStringList& way, int column = -1) { QMenu menu; v->fillHeaderMenu(menu, column); return entry(menu, way)->isChecked(); };
+    const QString usual = "Playing|Artist/album|Track no|Title / track artist|Duration";
+
+    // Which are shown
+    CHECK(titles() == usual && ticked({"Columns", "Duration"}) && !ticked({"Columns", "Genre"}));
+    press({"Columns", "Genre"});
+    press({"Columns", "Playing"});
+    CHECK(titles() == "Artist/album|Track no|Title / track artist|Duration|Genre" && v->model()->index(0, 4).data() == "Jazz");
+    // One of the user's own is only hidden
+    auto now = loadColumns(c->settings());
+    now.push_back({"Mine", "<%date%> - >%title%<", 200});
+    setPlaylistStyle(c.get(), now, "");
+    CHECK(v->model()->index(0, 5).data() == "1990 - Song <0>"); // those of a tag are only text
+    picture(w, "columns-marked");
+    press({"Columns", "Mine"});
+    CHECK(titles() == "Artist/album|Track no|Title / track artist|Duration|Genre" && !ticked({"Columns", "Mine"}));
+    press({"Columns", "Mine"});
+    CHECK(titles().endsWith("|Mine") && loadColumns(c->settings()).back().width == 200);
+
+    // Sides
+    { QMenu menu; v->fillHeaderMenu(menu); for (auto* a : menu.actions()) CHECK(a->text() != "Alignment"); }
+    CHECK(ticked({"Alignment", "Right"}, 1) && ticked({"Alignment", "Left"}, 0));
+    press({"Alignment", "Centre"}, 1);
+    CHECK(ticked({"Alignment", "Centre"}, 1) && !ticked({"Alignment", "Right"}, 1) && v->model()->index(0, 1).data(Qt::TextAlignmentRole).toInt() & Qt::AlignHCenter);
+    press({"Alignment", "Right"}, 5);
+    picture(w, "columns-right");
+
+    // Dragging a header, the first one too
+    v->header()->moveSection(0, 2);
+    CHECK(until([&] { return titles() == "Track no|Title / track artist|Artist/album|Duration|Genre|Mine"; }));
+    for (int i = 0; i < 6; ++i) CHECK(v->header()->logicalIndex(i) == i);
+    CHECK(v->model()->headerData(2, Qt::Horizontal, Qt::DisplayRole) == "Artist/album" && v->columnWidth(2) == 260);
+    v->header()->moveSection(5, 0);
+    CHECK(until([&] { return titles().startsWith("Mine|"); }));
+
+    // As wide as the window
+    const auto all = [&] { int sum = 0; for (int i = 0; i < v->header()->count(); ++i) sum += v->columnWidth(i); return sum; };
+    const auto before = loadColumns(c->settings());
+    CHECK(all() != v->viewport()->width());
+    press({"Fit columns to the window"});
+    CHECK(all() == v->viewport()->width() && ticked({"Fit columns to the window"}));
+    w.resize(1300, 500);
+    CHECK(until([&] { return all() == v->viewport()->width(); }) && loadColumns(c->settings())[0].width == before[0].width);
+    const int first = v->columnWidth(0);
+    v->header()->resizeSection(1, 200); // those to its right give way
+    CHECK(v->columnWidth(0) == first && v->columnWidth(1) == 200 && all() == v->viewport()->width() && loadColumns(c->settings())[1].width == 200);
+    picture(w, "columns-fit");
+    press({"Fit columns to the window"});
+    CHECK(v->columnWidth(1) == 200);
+
+    // Groups, also the user's own
+    press({"Grouping", "By artist"});
+    CHECK(v->model()->groups().size() == 3 && ticked({"Grouping", "By artist"}) && !ticked({"Grouping", "None"}));
+    PlaylistViewPage p(c.get());
+    p.resize(660, 600);
+    p.show();
+    auto *table = p.findChild<QTableWidget*>("columns"), *schemes = p.findChild<QTableWidget*>("schemes");
+    CHECK(table->rowCount() == 6 && schemes->rowCount() == 0 && p.findChild<QComboBox*>("grouping")->currentText() == "By artist");
+    table->item(0, 0)->setCheckState(Qt::Unchecked); // Mine
+    table->item(1, 3)->setText("Left");
+    const auto button = [&](QTableWidget* t, const char* name) { for (auto* b : t->parentWidget()->findChildren<QAbstractButton*>()) if (b->text() == name) return b->click(); CHECK(false); };
+    button(schemes, "Add");
+    schemes->closePersistentEditor(schemes->currentItem());
+    schemes->item(0, 0)->setText("Decades");
+    schemes->item(0, 1)->setText("$left(%date%,3)0s");
+    picture(p, "columns-page");
+    p.apply();
+    emit c->styleChanged();
+    CHECK(titles() == "Track no|Title / track artist|Artist/album|Duration|Genre" && ownColumns(c->settings()).size() == 1 && !loadColumns(c->settings())[0].centre);
+    press({"Grouping", "Decades"});
+    CHECK(v->model()->groups().size() == 1 && v->model()->groups()[0].title == "1990s" && ticked({"Grouping", "Decades"}));
+    PlaylistViewPage again(c.get());
+    CHECK(again.findChild<QComboBox*>("grouping")->currentText() == "Decades" && again.findChild<QTableWidget*>("columns")->rowCount() == 6);
+    again.reset();
+    again.apply();
+    CHECK(titles() == usual && ownColumns(c->settings()).size() == 1 && ownGroupings(c->settings()).size() == 1);
+    // "More..." opens the page
+    press({"Columns", "More..."});
+    CHECK(w.findChild<PreferencesDialog*>());
+}
+
+static void dropping() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.resize(1000, 500);
+    w.show();
+    const uint64_t first = c->active(), second = c->lists().create("Second"), third = c->lists().create("Automatic");
+    c->lists().insert(first, 0, someTracks(6));
+    c->lists().setQuery(third, "ALL", false);
+    c->edited();
+    const auto size = [&](uint64_t list) { return c->lists().find(list)->items.size(); };
+    // As the mouse would: over the widget, then let go
+    const auto drop = [](QWidget* on, QPoint at, const QMimeData* data) {
+        QDragEnterEvent enter(at, Qt::MoveAction | Qt::CopyAction, data, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(on, &enter);
+        QDragMoveEvent move(at, Qt::MoveAction | Qt::CopyAction, data, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(on, &move);
+        QDropEvent e(at, Qt::MoveAction | Qt::CopyAction, data, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(on, &e);
+        return enter.isAccepted() && move.isAccepted();
+    };
+    auto* tabs = w.findChild<PlaylistTabs*>();
+    const auto* model = w.playlist()->model();
+    const std::unique_ptr<QMimeData> two(model->mimeData({model->index(1, 0), model->index(3, 0)}));
+    CHECK(drop(tabs, tabs->tabRect(1).center(), two.get()) && size(second) == 2 && size(first) == 6 && c->active() == first);
+    CHECK(c->lists().find(second)->items[1].track == c->lists().find(first)->items[3].track);
+    drop(tabs, tabs->tabRect(2).center(), two.get());
+    CHECK(size(third) == 0);
+    // Beside the tabs, into a new one
+    CHECK(drop(tabs, {tabs->width() - 3, 5}, two.get()) && c->lists().all().size() == 4 && size(c->active()) == 2 && c->active() == c->lists().all().back().id);
+    QMimeData other;
+    other.setText("only words");
+    CHECK(!drop(tabs, tabs->tabRect(1).center(), &other) && size(second) == 2);
+    // Resting on a tab shows it, so that one can drop at a place in it
+    QDragEnterEvent enter(tabs->tabRect(1).center(), Qt::CopyAction, two.get(), Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(tabs, &enter);
+    QDragMoveEvent move(tabs->tabRect(1).center(), Qt::CopyAction, two.get(), Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(tabs, &move);
+    CHECK(c->active() != second && until([&] { return c->active() == second; }));
+
+    // The playlist manager
+    w.layout()->setLayout(QJsonObject{{"type", "playlist_manager"}});
+    auto* m = w.layout()->findChild<PlaylistManager*>();
+    QApplication::processEvents();
+    CHECK(drop(m->viewport(), m->visualItemRect(m->item(1)).center(), two.get()) && size(second) == 4);
+    CHECK(drop(m->viewport(), {20, m->viewport()->height() - 5}, two.get()) && c->lists().all().size() == 5);
+    const auto key = [&](int k) { QKeyEvent e(QEvent::KeyPress, k, Qt::NoModifier); QApplication::sendEvent(m, &e); };
+    key(Qt::Key_Delete);
+    CHECK(c->lists().all().size() == 4 && m->count() == 4);
+    m->setCurrentRow(2);
+    key(Qt::Key_Return); // nothing to play
+    CHECK(c->state() == Controller::State::Stopped && !m->item(1)->font().bold());
+    m->setCurrentRow(0);
+    key(Qt::Key_Return);
+    CHECK(c->lists().playing().list == first);
+}
+
+static void properties() {
+    // Reading fields out of names
+    const auto read = [](const char* pattern, const char* text) { QStringList out; if (const auto f = readFields(pattern, text)) for (auto& [name, value] : *f) out.append(name + "=" + value); return out.join("|"); };
+    CHECK(read("%tracknumber% - %title%", "03 - One - Two") == "title=One - Two|tracknumber=03");
+    CHECK(read("%Artist% - %title%", "A (b) - C") == "artist=A (b)|title=C" && read("%artist% - %title%", "nothing") == "" && read("%%. %title%", "x. y") == "title=y");
+    CHECK(read("%tracknumber% %title%", "Not a number") == "" && read("%artist%/[%date%] %title%", "A/[1999] B") == "artist=A|date=1999|title=B");
+
+    std::vector<core::TrackRef> tracks;
+    for (auto* name : {"p/one/01 - Alpha.wav", "p/one/02 - Beta.wav", "p/two/01 - Gamma.wav"}) tracks.push_back(std::make_shared<core::Track>(library::readTracks(wav(name)).at(0)));
+    CHECK(numbered(tracks) == (std::vector<std::pair<int, int>>{{1, 2}, {2, 2}, {1, 1}}));
+    auto c = open();
+    MainWindow w(c.get());
+    c->lists().insert(c->active(), 0, tracks);
+    c->edited();
+    auto* d = new PropertiesDialog(c.get(), tracks, &w);
+    d->show();
+    auto* table = d->findChild<QTableWidget*>("tags");
+    const auto row = [&](const QString& name) { for (int r = 0; r < table->rowCount(); ++r) if (table->item(r, 0)->text() == name) return r; return -1; };
+    const auto value = [&](const QString& name) { const int r = row(name); return r < 0 ? QString("none") : table->item(r, 1)->text(); };
+    const auto tool = [&](const char* name) { QMenu m; d->fillTools(&m); return entry(m, {name})->isEnabled(); };
+    const auto press = [&](const char* name) { QMenu m; d->fillTools(&m); entry(m, {name})->trigger(); };
+    const auto file = [&](int i, const char* tag) { const auto v = library::readTracks(tracks[size_t(i)]->path).at(0).values(tag); return v.empty() ? std::string() : v[0]; };
+    CHECK(!tool("Discard changes") && !tool("Copy fields"));
+
+    press("Auto track number");
+    CHECK(value("tracknumber") == "«multiple values»" && table->item(row("tracknumber"), 1)->font().bold() && tool("Discard changes"));
+    press("Automatically fill values...");
+    auto* fill = d->findChild<FillDialog*>();
+    CHECK(fill);
+    fill->findChild<QComboBox*>("pattern")->setCurrentText("%% - %title%");
+    fill->findChild<QComboBox*>("source")->setCurrentText("%filename%");
+    CHECK(fill->findChild<QTableWidget*>("found")->item(1, 1)->text() == "Beta");
+    picture(*fill, "properties-fill");
+    fill->accept();
+    CHECK(value("title") == "«multiple values»");
+    table->item(row("album"), 1)->setText("Letters"); // for all
+    // One by one
+    emit table->cellDoubleClicked(row("genre"), 0);
+    auto* edit = d->findChild<QDialog*>("edit_values");
+    CHECK(edit && edit->findChild<QTabWidget*>()->currentIndex() == 0);
+    edit->findChild<QTabWidget*>()->setCurrentIndex(1);
+    edit->findChild<QTableWidget*>("individual")->item(2, 1)->setText("Jazz; Blues");
+    picture(*edit, "properties-edit");
+    edit->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    CHECK(value("genre") == "«multiple values»");
+    picture(*d, "properties-dialog");
+
+    // Copying and pasting fields
+    table->selectRow(row("album"));
+    press("Copy fields");
+    CHECK(QApplication::clipboard()->text() == "album: Letters");
+    QApplication::clipboard()->setText("Date: 2001\nmood: calm");
+    press("Paste fields");
+    CHECK(value("date") == "2001" && value("mood") == "calm");
+    table->selectRow(row("date"));
+    QApplication::clipboard()->setText("2002");
+    press("Paste fields");
+    CHECK(value("date") == "2002");
+    table->selectRow(row("mood"));
+    press("Remove fields");
+    CHECK(value("mood").isEmpty());
+
+    // Apply writes, and leaves the window open
+    d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+    CHECK(d->isVisible() && !table->item(row("album"), 1)->font().bold() && !tool("Discard changes"));
+    CHECK(until([&] { const auto& i = c->lists().find(c->active())->items; return !i[2].track->values("genre").empty() && !i[0].track->values("title").empty(); }));
+    CHECK(file(0, "title") == "Alpha" && file(1, "title") == "Beta" && file(2, "title") == "Gamma" && file(1, "tracknumber") == "2" && file(2, "tracknumber") == "1" && file(0, "totaltracks") == "2");
+    CHECK(file(0, "genre").empty() && library::readTracks(tracks[2]->path)[0].values("genre") == (std::vector<std::string>{"Jazz", "Blues"}) && file(1, "album") == "Letters" && file(0, "date") == "2002");
+    // As one step that can be undone
+    const auto step = c->fileHistory().next(true);
+    CHECK(step && step->files == 3);
+    table->item(row("album"), 1)->setText("Other");
+    press("Discard changes");
+    CHECK(value("album") == "Letters");
+    d->close();
+
+    // Tracks that share a file have its tags in common
+    PropertiesDialog shared(c.get(), {tracks[0], tracks[0]}, nullptr);
+    QMenu m;
+    shared.fillTools(&m);
+    CHECK(!entry(m, {"Auto track number"})->isEnabled() && entry(m, {"Add field"})->isEnabled());
+}
+
+static void elements() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.resize(1000, 600);
+    w.show();
+    LayoutView* l = w.layout();
+    const auto press = [&](const LayoutView::Path& at, const char* name) { QMenu m; l->fillMenu(&m, at); entry(m, {name})->trigger(); };
+
+    // A part of a splitter keeps its size, whatever the window does
+    l->setLayout(readLayout(R"({"version":1,"layout":{"type":"horizontal","sizes":[300,350,340],"children":[{"type":"artwork"},{"type":"properties"},{"type":"empty"}]}})"));
+    const auto splitter = [&] { return l->findChild<QSplitter*>(); };
+    QApplication::processEvents();
+    press({0}, "Lock width");
+    QApplication::processEvents();
+    const int width = splitter()->sizes()[0];
+    CHECK(std::abs(width - 300) < 5 && !splitter()->handle(1)->isEnabled() && splitter()->handle(2)->isEnabled());
+    w.resize(1400, 600);
+    QApplication::processEvents();
+    CHECK(splitter()->sizes()[0] == width && splitter()->sizes()[1] > 450);
+    w.resize(900, 600);
+    QApplication::processEvents();
+    CHECK(splitter()->sizes()[0] == width);
+    l->setEditing(true);
+    CHECK(splitter()->handle(1)->isEnabled());
+    l->setEditing(false);
+    CHECK(!splitter()->handle(1)->isEnabled());
+    press({0}, "Move right"); // it goes along
+    CHECK(l->layout()["locked_parts"].toArray() == (QJsonArray{false, true, false}));
+    l->add({}, QString("empty"));
+    CHECK(l->layout()["locked_parts"].toArray().size() == 4);
+    press({1}, "Move left");
+    l->remove({2});
+    CHECK(l->layout()["locked_parts"].toArray() == (QJsonArray{true, false, false}));
+    { QMenu m; l->fillMenu(&m, {0}); CHECK(entry(m, {"Lock width"})->isChecked()); }
+    press({0}, "Lock width");
+    CHECK(!l->layout().contains("locked_parts"));
+
+    // Other pictures than the front
+    const auto colour = [&](const char* name, Qt::GlobalColor what) { QImage i(40, 40, QImage::Format_RGB32); i.fill(what); CHECK(i.save(qt(path(name)))); };
+    auto track = std::make_shared<core::Track>(library::readTracks(wav("e/one.wav")).at(0));
+    colour("e/cover.png", Qt::red);
+    colour("e/Back.png", Qt::blue);
+    c->lists().insert(c->active(), 0, {track});
+    c->edited();
+    c->setSelection({track});
+    auto* art = l->findChild<ArtworkPanel*>();
+    const auto shown = [&] { return art->image().isNull() ? QColor() : art->image().pixelColor(5, 5); };
+    CHECK(until([&] { return shown() == QColor(Qt::red); }) && !QJsonDocument(l->layout()).toJson().contains("shows"));
+    const auto show = [&](const char* name) { QMenu m; art->fillMenu(&m); entry(m, {name})->trigger(); };
+    show("Back cover");
+    CHECK(until([&] { return shown() == QColor(Qt::blue); }) && QJsonDocument(l->layout()).toJson().contains("back"));
+    const QJsonObject kept = l->layout();
+    l->setLayout(QJsonObject{{"type", "empty"}});
+    l->setLayout(kept);
+    art = l->findChild<ArtworkPanel*>();
+    CHECK(art->kind() == "back" && until([&] { return shown() == QColor(Qt::blue); }));
+    show("Artist");
+    CHECK(until([&] { return art->image().isNull(); }));
+
+    // Values can be edited in the panel
+    c->writeTags({*track}, {{"title", {"Old"}}, {"genre", {"Jazz"}}});
+    auto* info = l->findChild<PropertiesPanel*>();
+    const auto now = [&] { return c->lists().find(c->active())->items[0].track; };
+    CHECK(until([&] { return !now()->values("title").empty(); }));
+    c->setSelection({now()});
+    const auto cell = [&](const char* name) -> QTableWidgetItem* { for (int r = 0; r < info->rowCount(); ++r) if (info->item(r, 0)->text() == name) return info->item(r, 1); return nullptr; };
+    CHECK(cell("title") && cell("title")->flags() & Qt::ItemIsEditable && !(cell("Duration")->flags() & Qt::ItemIsEditable) && !(cell("Metadata")->flags() & Qt::ItemIsEditable));
+    info->setCurrentItem(cell("title"));
+    info->editItem(cell("title"));
+    auto* line = info->findChild<QLineEdit*>();
+    CHECK(line && line->text() == "Old");
+    line->setText("New");
+    emit c->trackChanged(); // does not take the editor away
+    CHECK(info->findChild<QLineEdit*>() == line && line->text() == "New");
+    picture(w, "elements-editing");
+    for (auto type : {QEvent::KeyPress, QEvent::KeyRelease}) { QKeyEvent e(type, Qt::Key_Return, {}, "\r"); QApplication::sendEvent(line, &e); }
+    CHECK(until([&] { return now()->values("title") == std::vector<std::string>{"New"}; }) && library::readTracks(track->path)[0].values("title")[0] == "New");
+    // and its parts hidden
+    const auto part = [&](const char* name) { QMenu m; info->fillMenu(&m); entry(m, {name})->trigger(); };
+    part("Show general");
+    CHECK(!cell("Duration") && cell("title"));
+    part("Show metadata");
+    CHECK(info->rowCount() == 0);
+    part("Show general");
+    part("Show metadata");
+    CHECK(cell("Duration") && cell("title") && c->settings().value("properties_hidden").toStringList().isEmpty());
+}
+
+static void themes() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.resize(1000, 500);
+    w.show();
+    c->lists().insert(c->active(), 0, someTracks(12));
+    c->edited();
+    LayoutView* l = w.layout();
+    const QJsonObject usual = l->layout();
+
+    // A theme comes back as it was, or parts of it
+    saveLook(c->settings(), Look{"dark", {{"selection", "#804020"}}, {}});
+    applyLook(loadLook(c->settings()));
+    auto mine = defaultColumns();
+    mine[2].right = false;
+    mine[2].centre = true;
+    mine.push_back({"Genre", "[%genre%]", 111});
+    setPlaylistStyle(c.get(), mine, "%genre%");
+    l->setLayout(QJsonObject{{"type", "playlist"}});
+    picture(w, "theme");
+    const QByteArray file = writeTheme(c.get(), l);
+    CHECK(readLayout(file) == l->layout()); // as an older version reads it, too
+    const auto back = [&] {
+        saveLook(c->settings(), {});
+        applyLook({});
+        setPlaylistStyle(c.get(), defaultColumns(), "");
+        l->setLayout(usual);
+    };
+    back();
+    const auto theme = readTheme(file);
+    applyTheme(c.get(), l, theme);
+    CHECK(l->layout()["type"] == "playlist" && loadLook(c->settings()).theme == "dark" && lookColour("selection") == QColor("#804020"));
+    CHECK(loadColumns(c->settings()).size() == 6 && loadColumns(c->settings())[5].width == 111 && loadColumns(c->settings())[2].centre && c->settings().value("playlist_group") == "%genre%");
+    back();
+    auto* d = new ThemeDialog(c.get(), l, theme, &w);
+    d->show();
+    d->findChild<QCheckBox*>("look")->setChecked(false);
+    d->findChild<QCheckBox*>("layout")->setChecked(false);
+    picture(*d, "theme-parts");
+    d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    CHECK(loadColumns(c->settings()).size() == 6 && loadLook(c->settings()) == Look{} && sameLayout(l->layout(), usual));
+    ThemeDialog some(c.get(), l, readTheme(writeLayout(usual)), nullptr);
+    CHECK(some.findChild<QCheckBox*>("layout")->isChecked() && !some.findChild<QCheckBox*>("look")->isEnabled());
+    CHECK_THROWS(readTheme("{}"), std::runtime_error);
+    CHECK_THROWS(readTheme(R"({"version":2,"look":{}})"), std::runtime_error);
+
+    // The page of the preferences follows what is changed elsewhere, and does not undo it
+    PlaylistViewPage p(c.get());
+    CHECK(p.findChild<QTableWidget*>("columns")->rowCount() == 6);
+    back();
+    CHECK(p.findChild<QTableWidget*>("columns")->rowCount() == 5);
+    p.apply();
+    CHECK(loadColumns(c->settings()).size() == 5);
+    PreferencesDialog prefs(c.get(), nullptr);
+    prefs.showPage("Default User Interface");
+    prefs.show();
+    picture(prefs, "theme-page");
+
+    // The status bar
+    auto *status = w.findChild<QLabel*>("status"), *sums = w.findChild<QLabel*>("sums");
+    CHECK(!sums->isVisible());
+    c->setOption("status_selection", true);
+    c->setSelection({});
+    CHECK(sums->isVisible() && sums->text() == "12 tracks, 43:42");
+    c->setSelection({c->lists().find(c->active())->items[1].track});
+    CHECK(sums->text() == "1 track, 3:07");
+    c->setOption("status_volume", true);
+    c->setVolume(-6);
+    CHECK(sums->text() == "1 track, 3:07 | -6.0 dB");
+    picture(w, "theme-status");
+    const uint64_t first = c->active(), second = c->lists().create("Second");
+    c->lists().insert(second, 0, {std::make_shared<core::Track>(library::readTracks(wav("s/one.wav")).at(0))});
+    c->edited();
+    c->playItem(second, 0);
+    CHECK(until([&] { return c->state() == Controller::State::Playing; }) && c->active() == first);
+    c->playOrPause();
+    QMouseEvent twice(QEvent::MouseButtonDblClick, QPointF(5, 5), status->mapToGlobal(QPointF(5, 5)), Qt::LeftButton, Qt::LeftButton, {});
+    QApplication::sendEvent(status, &twice);
+    CHECK(c->active() == second && w.playlist()->currentIndex().row() == 0);
+}
+
+static void visuals() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.resize(900, 600);
+    w.show();
+    LayoutView* l = w.layout();
+    l->setLayout(readLayout(R"({"version":1,"layout":{"type":"vertical","children":[{"type":"spectrum"},{"type":"spectrum","options":{"bars":20,"range":100,"nonsense":3,"peaks":7}},{"type":"oscilloscope"},{"type":"spectrogram"}]}})"));
+    std::vector<Visualisation*> all;
+    for (int i = 0; i < 4; ++i) all.push_back(qobject_cast<Visualisation*>(l->findChild<QSplitter*>()->widget(i)));
+    CHECK(all[0]->options().isEmpty() && all[1]->options() == (QJsonObject{{"bars", 20}, {"range", 100}}));
+    auto* second = qobject_cast<Spectrum*>(all[1]);
+    CHECK(until([&] { return second->levels().size() == 20; }));
+    CHECK(std::abs(second->bar(0, -100).height()) < 0.01 && std::abs(second->bar(0, -50).height() - second->area().height() / 2) < 0.01);
+    picture(w, "visuals");
+    const auto press = [&](int i, const QStringList& way) { QMenu m; all[i]->fillMenu(&m); entry(m, way)->trigger(); };
+    press(2, {"Duration", "100 ms"});
+    press(3, {"Speed", "Fast"});
+    press(1, {"Bars", "Automatic"});
+    press(1, {"Peaks", "Hidden"});
+    const auto kept = [&](int i) { return l->element({i})["options"].toObject(); };
+    CHECK(kept(2) == (QJsonObject{{"ms", 100}}) && kept(3) == (QJsonObject{{"speed", 100}}) && kept(1) == (QJsonObject{{"range", 100}, {"peaks", 0}}) && !l->element({0}).contains("options"));
+    { QMenu m; all[1]->fillMenu(&m); CHECK(entry(m, {"Range", "100 dB"})->isChecked() && entry(m, {"Peaks", "Hidden"})->isChecked()); }
+    // The one on the whole screen is the same
+    auto* full = all[2]->showFullScreen();
+    CHECK(full->options() == all[2]->options());
+    { QMenu m; full->fillMenu(&m); entry(m, {"Duration", "10 ms"})->trigger(); CHECK(kept(2) == (QJsonObject{{"ms", 10}})); entry(m, {"Leave full screen"})->trigger(); }
+    CHECK(until([&] { return l->findChildren<Visualisation*>().size() == 4; }));
+}
+
+static void autoplaylists() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.resize(900, 500);
+    w.show();
+    for (auto* name : {"lib/a.wav", "lib/b.wav", "lib/c.wav"}) library::writeTags(wav(name), {{"title", {QFileInfo(name).completeBaseName().toStdString()}}, {"genre", {name[4] == 'c' ? "Rock" : "Jazz"}}});
+    c->library().addFolder(path("lib"));
+    c->rescan();
+    CHECK(until([&] { return c->library().tracks()->size() == 3 && !c->scanning(); }));
+    const uint64_t list = c->active();
+    c->lists().insert(list, 0, someTracks(2));
+    c->edited();
+    const auto press = [&](const char* name) { QMenu m; fillPlaylistMenu(&m, c.get(), c->active(), &w); entry(m, {name})->trigger(); };
+    const auto names = [&] { QStringList out; for (auto& i : c->lists().find(c->active())->items) out.append(qt(i.track->values("title")[0])); return out.join("|"); };
+    press("Duplicate playlist");
+    CHECK(c->active() != list && c->lists().all().size() == 2 && c->lists().all()[1].id == c->active() && c->lists().find(c->active())->name == "Default (copy)" && names() == "Song <0>|Song <1>");
+    press("Convert to autoplaylist...");
+    auto* d = w.findChild<AutoplaylistDialog*>();
+    auto* ok = d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+    auto *query = d->findChild<QLineEdit*>("query");
+    CHECK(d && !ok->isEnabled());
+    query->setText("genre IS");
+    CHECK(until([&] { return !d->findChild<QLabel*>("query_note")->text().contains("by hand"); }) && !ok->isEnabled());
+    query->setText("genre IS jazz SORT DESCENDING BY %title%");
+    CHECK(until([&] { return ok->isEnabled(); }) && d->findChild<QLabel*>("query_note")->text().startsWith("2 tracks"));
+    d->findChild<QCheckBox*>("keep_sorted")->setChecked(true);
+    picture(*d, "autoplaylist");
+    ok->click();
+    CHECK(names() == "b|a" && c->lists().find(c->active())->automatic() && c->lists().find(c->active())->keepSorted);
+    CHECK(w.findChild<PlaylistTabs*>()->tabToolTip(1).contains("genre IS jazz"));
+    CHECK(until([&] { return !w.findChild<AutoplaylistDialog*>(); }));
+    press("Autoplaylist properties...");
+    d = w.findChild<AutoplaylistDialog*>();
+    query = d->findChild<QLineEdit*>("query");
+    CHECK(query->text().startsWith("genre IS jazz") && d->findChild<QCheckBox*>("keep_sorted")->isChecked());
+    query->setText("genre IS rock");
+    d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click(); // at once, before the search was tried
+    CHECK(names() == "c" && !c->lists().find(c->active())->keepSorted);
+    press("Convert to normal playlist");
+    CHECK(names() == "c" && !c->lists().find(c->active())->automatic() && c->lists().erase(c->active(), {0}));
+}
+
+int main(int argc, char** argv) {
+    CHECK(argc >= 2);
+    for (auto* name : {"XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "KDE_FULL_SESSION", "KDE_SESSION_VERSION", "GNOME_DESKTOP_SESSION_ID", "QT_QPA_PLATFORMTHEME", "QT_STYLE_OVERRIDE"}) qunsetenv(name);
+    qputenv("DBUS_SESSION_BUS_ADDRESS", "disabled:");
+    QApplication app(argc, argv);
+    QTemporaryDir dir;
+    g_dir = &dir;
+    const std::string t = argv[1];
+    if (t == "columns") columns();
+    else if (t == "dropping") dropping();
+    else if (t == "properties") properties();
+    else if (t == "elements") elements();
+    else if (t == "themes") themes();
+    else if (t == "visuals") visuals();
+    else if (t == "autoplaylists") autoplaylists();
+    else return 2;
+}

@@ -16,15 +16,18 @@ class QTreeWidget;
 
 namespace lv::ui {
 
-// Names with their patterns, in an order. For the columns of a playlist also their widths and sides.
+// Names with their patterns, in an order. For the columns of a playlist also their widths and sides, and whether they are shown.
 class PatternTable : public QWidget {
     Q_OBJECT
 
 public:
-    struct Row { QString name, pattern; int width = 100; bool right = false; };
-    PatternTable(const char* name, bool columns, int most = 100, QWidget* parent = nullptr);
+    struct Row { QString name, pattern; int width = 100; bool right = false, centre = false, shown = true; };
+    PatternTable(const char* name, bool columns, int most = 100, int least = 1, QWidget* parent = nullptr);
     void setRows(const std::vector<Row>& rows);
     std::vector<Row> rows() const; // without empty ones
+
+signals:
+    void changed();
 
 private:
     void add(const Row& row);
@@ -43,7 +46,11 @@ public:
 
 private:
     Controller* c_;
-    PatternTable* columns_;
+    void load();
+    QStringList state() const;
+    QStringList loaded_; // as in the settings, or as they were applied
+    void showGroupings(); // to choose from
+    PatternTable *columns_, *schemes_;
     QComboBox* grouping_;
     QLineEdit* group_;
     QPlainTextEdit* levels_ = nullptr; // instead of both in the Columns interface

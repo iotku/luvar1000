@@ -1,6 +1,7 @@
-// Properties, search, preferences.
+// Search, quick setup, preferences.
 #pragma once
 #include "controller.h"
+#include "properties.h"
 
 #include <QDialog>
 #include <QTimer>
@@ -19,25 +20,6 @@ namespace lv::ui {
 class ComponentPage;
 class LayoutView;
 class TrackView;
-
-struct Property { QString name, value; bool mixed = false; };
-std::vector<Property> metadata(const std::vector<core::TrackRef>& tracks); // the common fields, also if empty, then the others
-std::vector<Property> details(const std::vector<core::TrackRef>& tracks);  // files and audio
-
-// Shows and edits the tags of one or more files.
-class PropertiesDialog : public QDialog {
-    Q_OBJECT
-
-public:
-    PropertiesDialog(Controller* controller, std::vector<core::TrackRef> tracks, QWidget* parent);
-    void apply(); // writes what was edited
-
-private:
-    void addRow(const QString& name, const QString& value, bool mixed);
-    Controller* c_;
-    const std::vector<core::TrackRef> tracks_;
-    QTableWidget* table_;
-};
 
 // Searches the library, or the active playlist.
 class SearchView : public QWidget {
@@ -143,6 +125,9 @@ public:
 
 signals:
     void displayChanged();
+    void quickSetupWanted();
+    void themeWanted(bool import); // or to export it
+    void editingWanted(); // of the layout
     void albumListWanted();
     void importWanted();
     void undoImportWanted();

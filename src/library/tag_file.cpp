@@ -495,7 +495,7 @@ std::vector<PictureData> readPictures(const std::string& path) {
     std::vector<PictureData> out;
     const TagLib::FileRef ref(path.c_str(), false);
     if (!ref.isNull())
-        for (auto& p : pictures(ref.file())) out.push_back({std::string(p->data().data(), p->data().size()), p->type() == Picture::FrontCover});
+        for (auto& p : pictures(ref.file())) out.push_back({std::string(p->data().data(), p->data().size()), p->type() == Picture::FrontCover, int(p->type())});
     return out;
 }
 

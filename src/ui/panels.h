@@ -1,16 +1,23 @@
 // The smaller panels of the main window.
 #pragma once
 #include "controller.h"
+#include "covers.h"
 
+#include <QDialog>
 #include <QImage>
 #include <QListWidget>
 #include <QPlainTextEdit>
 #include <QTabBar>
 #include <QTableWidget>
+#include <QTimer>
 
 #include <atomic>
 
+class QCheckBox;
+class QLabel;
+class QLineEdit;
 class QMenu;
+class QPushButton;
 
 namespace lv::ui {
 
@@ -18,6 +25,23 @@ namespace lv::ui {
 void fillPlaylistMenu(QMenu* menu, Controller* controller, uint64_t list, QWidget* parent);
 void renamePlaylist(Controller* controller, uint64_t list, QWidget* parent);
 void savePlaylist(Controller* controller, uint64_t list, QWidget* parent);
+
+class AutoplaylistDialog : public QDialog { // what an autoplaylist looks for, or makes one of a playlist
+    Q_OBJECT
+
+public:
+    AutoplaylistDialog(Controller* controller, uint64_t list, QWidget* parent);
+
+private:
+    void check();
+    bool apply();
+    Controller* c_;
+    const uint64_t list_;
+    QLineEdit* query_;
+    QCheckBox* sorted_;
+    QLabel* note_;
+    QPushButton* ok_;
+};
 
 class PlaylistTabs : public QTabBar {
     Q_OBJECT
@@ -27,8 +51,14 @@ public:
 
 protected:
     void contextMenuEvent(QContextMenuEvent* e) override;
+    void dragEnterEvent(QDragEnterEvent* e) override;
+    void dragMoveEvent(QDragMoveEvent* e) override;
+    void dragLeaveEvent(QDragLeaveEvent* e) override;
+    void dropEvent(QDropEvent* e) override; // tracks and files, onto a playlist or, beside the tabs, into a new one
 
 private:
+    QTimer hover_; // until the tab under what is dragged is shown
+    int hovered_ = -1;
     void reload();
     uint64_t list(int tab) const { return tabData(tab).toULongLong(); }
     Controller* c_;
@@ -56,8 +86,13 @@ public:
 
 protected:
     void contextMenuEvent(QContextMenuEvent* e) override;
+    void keyPressEvent(QKeyEvent* e) override; // F2 renames, Delete removes, Enter plays
+    void dragEnterEvent(QDragEnterEvent* e) override;
+    void dragMoveEvent(QDragMoveEvent* e) override;
+    void dropEvent(QDropEvent* e) override; // as on tabs
 
 private:
+    uint64_t list(const QListWidgetItem* i) const { return i ? i->data(Qt::UserRole).toULongLong() : 0; }
     void reload();
     Controller* c_;
 };
@@ -69,6 +104,9 @@ public:
     explicit ArtworkPanel(Controller* controller, QWidget* parent = nullptr);
     ~ArtworkPanel() override { gone_ = true; }
     const QImage& image() const { return image_; }
+    QString kind() const; // as in layouts; empty for the front
+    void setKind(const QString& kind);
+    void fillMenu(QMenu* menu);
 
 protected:
     void paintEvent(QPaintEvent* e) override;
@@ -77,6 +115,7 @@ protected:
 private:
     void load();
     Controller* c_;
+    ArtworkKind kind_ = ArtworkKind::Front;
     std::string path_;   // of the track shown
     QImage image_;       // no larger than there was room for
     QSize room_;
@@ -92,11 +131,16 @@ class PropertiesPanel : public QTableWidget {
 
 public:
     explicit PropertiesPanel(Controller* controller, QWidget* parent = nullptr);
+    void fillMenu(QMenu* menu);
 
 protected:
     void contextMenuEvent(QContextMenuEvent* e) override;
+    void closeEditor(QWidget* editor, QAbstractItemDelegate::EndEditHint hint) override;
 
 private:
+    void edited(QTableWidgetItem* item); // is written at once
+    std::vector<core::TrackRef> shown_;
+    bool late_ = false; // something changed while a value was being typed
     void reload();
     Controller* c_;
 };

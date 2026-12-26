@@ -30,7 +30,7 @@ Mp3Tags mp3Tags(const std::string& path);
 // Error, leaving the file as it was, also if ID3v2.3 cannot hold something.
 void setMp3Tags(const std::string& path, Mp3Tags want);
 
-struct PictureData { std::string bytes; bool front = false; };
+struct PictureData { std::string bytes; bool front = false; int type = 0; }; // type: what it shows, by the numbers of ID3v2, such as 3 for the front
 std::vector<PictureData> readPictures(const std::string& path);
 
 // Adds the pictures in one file to another, which is still being made. Does nothing for formats

@@ -103,7 +103,7 @@ QJsonObject checked(QJsonObject node, int depth = 0) {
     if (typeOf(node["type"].toString())->kind == Type::Single) while (children.size() > 1) children.removeLast();
     if (children.isEmpty()) children.append(make("empty"));
     node["children"] = children;
-    for (auto* key : {"sizes", "titles"}) if (node.contains(key) && node[key].toArray().size() != children.size()) node.remove(key);
+    for (auto* key : {"sizes", "titles", "locked_parts"}) if (node.contains(key) && node[key].toArray().size() != children.size()) node.remove(key);
     return node;
 }
 
@@ -271,12 +271,18 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
             const QJsonObject its = children[i].toObject();
             if (columns::Frame::wanted(its)) part = new columns::Frame(part, its["title"].toString().isEmpty() ? nameOf(its) : its["title"].toString(), its, s->orientation(), node["sizes"].toArray().at(i).toInt());
             s->addWidget(part);
-            s->setStretchFactor(i, !any || hasPlaylist(children[i].toObject())); // the playlist takes what a larger window offers
             sizes.append(node.contains("sizes") ? std::max(1, node["sizes"].toArray().at(i).toInt()) : 1000);
             if (auto* f = qobject_cast<columns::Frame*>(part)) sizes.back() = f->shownSize(sizes.back());
         }
         columns::Frame::arrange(s);
         s->setSizes(sizes);
+        // The playlist takes what a larger window offers, else all parts whose size is not locked
+        const QJsonArray locked = node["locked_parts"].toArray();
+        const auto takes = [&](int i, bool playlists) { return !locked.at(i).toBool() && (!playlists || hasPlaylist(children[i].toObject())); };
+        bool some = false;
+        for (int i = 0; i < children.size(); ++i) some |= takes(i, any);
+        for (int i = 0; i < children.size(); ++i) s->setStretchFactor(i, takes(i, any && some));
+        lockHandles(s, locked);
         w = s;
     } else if (type == "tabs") {
         auto* t = new QTabWidget;
@@ -319,16 +325,24 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
             w->setAttribute(Qt::WA_WState_ExplicitShowHide, false);
         }
     }
-    else if (type == "artwork") w = new ArtworkPanel(c_);
+    else if (type == "artwork") {
+        auto* a = new ArtworkPanel(c_);
+        a->setKind(node["shows"].toString());
+        w = a;
+    }
     else if (type == "item_details") w = new columns::ItemDetails(c_, node);
     else if (type == "equalizer") w = EqualizerPanel::scrolling(c_);
     else if (type == "console") w = new ConsoleView(c_);
     else if (type == "waveform") w = new WaveformSeekbar(c_);
     else if (type == "properties") w = new PropertiesPanel(c_);
-    else if (auto* v = Visualisation::make(type, c_)) w = v;
+    else if (auto* v = Visualisation::make(type, c_)) { v->setOptions(node["options"].toObject()); w = v; }
     else w = new Placeholder(this, type != "empty" ? nameOf(node) : !node["wanted"].toString().isEmpty() ? nameOf(node) + "\n(not available here)" : "");
     widgets_[path] = w;
     return w;
+}
+
+void LayoutView::lockHandles(QSplitter* s, const QJsonArray& locked) const { // those beside a part that keeps its size, unless the layout is being edited
+    for (int i = 1; i < s->count(); ++i) s->handle(i)->setEnabled(editing_ || (!locked.at(i - 1).toBool() && !locked.at(i).toBool()));
 }
 
 QJsonObject LayoutView::layout() const { return capture(root_, {}); }
@@ -344,7 +358,11 @@ QJsonObject LayoutView::capture(const QJsonObject& node, const Path& path) const
             out["sizes"] = a;
         }
     } else if (auto* t = qobject_cast<QTabWidget*>(w)) out["current"] = t->currentIndex();
-    else if (auto* v = qobject_cast<ComponentVisual*>(w); v && !v->settings().empty())
+    else if (auto* a = qobject_cast<ArtworkPanel*>(w)) {
+        if (const QString kind = a->kind(); kind.isEmpty()) out.remove("shows"); else out["shows"] = kind;
+    } else if (auto* v = qobject_cast<Visualisation*>(w)) {
+        if (v->options().isEmpty()) out.remove("options"); else out["options"] = v->options();
+    } else if (auto* v = qobject_cast<ComponentVisual*>(w); v && !v->settings().empty())
         out["settings"] = QString(QByteArray(reinterpret_cast<const char*>(v->settings().data()), qsizetype(v->settings().size())).toBase64());
     else if (auto* d = qobject_cast<columns::ItemDetails*>(w)) d->save(out);
     if (auto* f = columns::Frame::around(w)) f->save(out);
@@ -406,6 +424,7 @@ void LayoutView::add(const Path& container, const QJsonObject& element) {
             o["sizes"] = sizes;
         }
         if (!titles.isEmpty()) { titles.append(""); o["titles"] = titles; }
+        if (QJsonArray locked = o["locked_parts"].toArray(); !locked.isEmpty()) { locked.append(false); o["locked_parts"] = locked; }
         o["children"] = children;
         return o;
     });
@@ -422,7 +441,7 @@ void LayoutView::remove(const Path& at) {
         // Nothing is left to split
         if (children.size() == 1 && (o["type"] == "horizontal" || o["type"] == "vertical")) return children[0].toObject();
         o["children"] = children;
-        for (auto* key : {"sizes", "titles"}) if (QJsonArray a = o[key].toArray(); i < a.size()) { a.removeAt(i); o[key] = a; }
+        for (auto* key : {"sizes", "titles", "locked_parts"}) if (QJsonArray a = o[key].toArray(); i < a.size()) { a.removeAt(i); o[key] = a; }
         return o;
     });
 }
@@ -431,7 +450,7 @@ void LayoutView::move(const Path& at, int by) {
     change(Path(at.begin(), at.end() - 1), [&](QJsonObject o) {
         const int i = at.back(), to = i + by;
         if (to < 0 || to >= o["children"].toArray().size()) return o;
-        for (auto* key : {"children", "sizes", "titles"}) {
+        for (auto* key : {"children", "sizes", "titles", "locked_parts"}) {
             QJsonArray a = o[key].toArray();
             if (a.isEmpty()) continue;
             const QJsonValue x = a[i], y = a[to];
@@ -440,6 +459,17 @@ void LayoutView::move(const Path& at, int by) {
             o[key] = a;
         }
         if (o["current"] == i) o["current"] = to;
+        return o;
+    });
+}
+void LayoutView::lock(const Path& at, bool on) {
+    if (at.empty()) return;
+    change(Path(at.begin(), at.end() - 1), [&](QJsonObject o) {
+        QJsonArray locked = o["locked_parts"].toArray();
+        while (locked.size() < o["children"].toArray().size()) locked.append(false);
+        locked[at.back()] = on;
+        if (std::any_of(locked.begin(), locked.end(), [](const auto& l) { return l.toBool(); })) o["locked_parts"] = locked;
+        else o.remove("locked_parts");
         return o;
     });
 }
@@ -463,7 +493,10 @@ void LayoutView::setEditing(bool on) {
     else qApp->removeEventFilter(this);
     outline(nullptr);
     update();
-    for (auto& [path, w] : widgets_) w->update();
+    for (auto& [path, w] : widgets_) {
+        w->update();
+        if (auto* s = qobject_cast<QSplitter*>(w)) lockHandles(s, element(path)["locked_parts"].toArray());
+    }
     emit editingChanged(on);
 }
 
@@ -509,6 +542,12 @@ void LayoutView::fillMenu(QMenu* menu, const Path& at) {
         const bool down = around["type"] == "vertical";
         menu->addAction(down ? "Move up" : "Move left", this, [this, at] { move(at, -1); })->setEnabled(at.back() > 0);
         menu->addAction(down ? "Move down" : "Move right", this, [this, at] { move(at, 1); })->setEnabled(at.back() + 1 < count);
+    }
+    if (!columns::active(c_->settings()) && (around["type"] == "horizontal" || around["type"] == "vertical")) { // there, frames do it
+        const bool locked = around["locked_parts"].toArray().at(at.back()).toBool();
+        auto* a = menu->addAction(around["type"] == "horizontal" ? "Lock width" : "Lock height", this, [this, at, locked] { lock(at, !locked); });
+        a->setCheckable(true);
+        a->setChecked(locked);
     }
     if (around["type"] == "tabs")
         menu->addAction("Rename tab...", this, [this, at, old = around["titles"].toArray().at(at.back()).toString()] {

@@ -2969,7 +2969,7 @@ static void groups() {
         w.playlist()->fillHeaderMenu(m);
         QStringList entries;
         for (auto* x : m.actions()) if (!x->isSeparator()) entries.append(x->text());
-        CHECK(entries.join("|") == "Group by album|Album cover|Separate album && artist columns|Album art in playlist|Default playlist");
+        CHECK(entries.join("|") == "Columns|Grouping|Album cover|Fit columns to the window|Separate album && artist columns|Album art in playlist|Default playlist");
         CHECK(artistApart(withArtistApart({}, true)) && artistApart(withArtistApart({mine[0], mine[5]}, true)));
     }
     setPlaylistStyle(c.get(), columns, "");
