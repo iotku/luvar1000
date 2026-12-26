@@ -67,6 +67,18 @@ public:
     QuickSetup(Controller* controller, LayoutView* layout, QWidget* parent);
 };
 
+// What bit-perfect output needs, in two columns: what is not met is red. Tooltips tell more.
+class NeedsView : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit NeedsView(QWidget* parent = nullptr);
+    void show(const std::vector<Controller::Need>& needs);
+
+private:
+    std::vector<QLabel*> labels_;
+};
+
 class PreferencesDialog : public QDialog {
     Q_OBJECT
 

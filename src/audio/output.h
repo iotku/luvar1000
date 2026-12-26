@@ -10,7 +10,7 @@ namespace lv::audio {
 struct CannotPlay : Error { using Error::Error; };
 
 // Something that bit-perfect output needs.
-struct Condition { std::string what; bool met; std::string why; }; // why: it is not met
+struct Condition { std::string what; bool met; std::string why; }; // what: a few words. why: it is not met
 
 class Output {
 public:

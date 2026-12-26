@@ -883,6 +883,35 @@ QWidget* PreferencesDialog::playbackPage() {
     return page;
 }
 
+NeedsView::NeedsView(QWidget* parent) : QWidget(parent) {
+    auto* grid = new QGridLayout(this);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setVerticalSpacing(1);
+    for (int column : {0, 1}) grid->setColumnStretch(column, 1);
+}
+void NeedsView::show(const std::vector<Controller::Need>& needs) {
+    while (labels_.size() < needs.size()) {
+        auto* l = new QLabel;
+        l->setTextFormat(Qt::PlainText);
+        static_cast<QGridLayout*>(layout())->addWidget(l, int(labels_.size() / 2), int(labels_.size() % 2));
+        labels_.push_back(l);
+    }
+    const QPalette usual = palette();
+    QPalette red = usual, faint = usual;
+    red.setColor(QPalette::WindowText, usual.color(QPalette::Window).lightness() < 128 ? QColor(255, 110, 100) : QColor(190, 20, 20));
+    faint.setColor(QPalette::WindowText, usual.color(QPalette::Disabled, QPalette::WindowText));
+    for (size_t i = 0; i < labels_.size(); ++i) {
+        QLabel* l = labels_[i];
+        l->setVisible(i < needs.size());
+        if (i >= needs.size()) continue;
+        const auto& n = needs[i];
+        const QString text = QString::fromUtf8(!n.met ? "?  " : *n.met ? "✓  " : "✗  ") + n.what;
+        if (text != l->text()) l->setText(text);
+        l->setToolTip(n.why);
+        if (const QPalette& p = !n.met ? faint : *n.met ? usual : red; p != l->palette()) l->setPalette(p);
+    }
+}
+
 QWidget* PreferencesDialog::outputPage() {
     auto* page = new QWidget;
     auto* layout = new QVBoxLayout(page);
@@ -896,7 +925,8 @@ QWidget* PreferencesDialog::outputPage() {
     const auto row = [&](const QString& text, const QString& through, const QString& name) {
         auto* i = new QTreeWidgetItem(device, {text, through, name});
         i->setData(0, Qt::UserRole, name);
-        for (int column = 0; column < 3; ++column) i->setToolTip(column, text);
+        const bool direct = through == "ALSA, direct";
+        for (int column = 0; column < 3; ++column) i->setToolTip(column, direct ? text + "\nOther programs cannot use the device while something plays" : text);
         if (name == current) device->setCurrentItem(i);
     };
     row("System default", "PipeWire, else ALSA", "");
@@ -912,10 +942,6 @@ QWidget* PreferencesDialog::outputPage() {
     device->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
     layout->addWidget(new QLabel("Output device"));
     layout->addWidget(device, 1);
-    auto* note = new QLabel("\"ALSA, direct\" gives the device the samples of a file unchanged, as long as the volume is at 0 dB "
-                            "and ReplayGain is off. Other programs cannot use the device meanwhile.");
-    note->setWordWrap(true);
-    layout->addWidget(note);
     auto* dop = new QCheckBox("Send DSD as DoP. Only for devices that support it, others play noise");
     dop->setChecked(c_->settings().value("dop", false).toBool());
     layout->addWidget(dop);
@@ -932,19 +958,24 @@ QWidget* PreferencesDialog::outputPage() {
                       "Below is what is met and what is not.");
     layout->addWidget(exact);
     auto* state = new QLabel;
+    auto* needs = new NeedsView;
     state->setObjectName("bit_perfect_state");
     state->setTextFormat(Qt::PlainText);
     state->setWordWrap(true);
-    state->setIndent(20);
-    layout->addWidget(state);
-    const auto showState = [this, device, exact, state] {
+    state->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    state->setMinimumHeight(2 * state->fontMetrics().lineSpacing()); // so that the longest reason fits, and nothing moves
+    auto* below = new QVBoxLayout;
+    below->setContentsMargins(20, 0, 0, 0);
+    below->addWidget(state);
+    below->addWidget(needs);
+    layout->addLayout(below);
+    const auto showState = [this, device, exact, state, needs] {
         const QString name = device->currentItem() ? device->currentItem()->data(0, Qt::UserRole).toString() : "";
         const bool forced = exact->isChecked(), now = c_->hears(name, forced), changed = name != c_->settings().value("device").toString() || forced != c_->bitPerfect();
-        QStringList lines{now ? c_->status().bitPerfect ? "What plays now is bit-perfect." : "What plays now is not bit-perfect: " + qt(c_->status().why) + "."
-                              : changed ? "After Apply:" : "Nothing plays now. What is known so far:"};
-        for (auto& n : c_->bitPerfectNeeds(name, forced))
-            lines.append(!n.met ? "?  " + n.what + " (known while something plays)" : *n.met ? QString::fromUtf8("✓  ") + n.what : QString::fromUtf8("✗  ") + n.what + ": " + n.why);
-        if (const QString text = lines.join('\n'); text != state->text()) state->setText(text);
+        const QString text = now ? c_->status().bitPerfect ? "What plays now is bit-perfect." : "Not bit-perfect: " + qt(c_->status().why) + "."
+                                 : changed ? "After Apply (? is known once something plays):" : "Nothing plays now (? is known once something does):";
+        if (text != state->text()) state->setText(text);
+        needs->show(c_->bitPerfectNeeds(name, forced));
     };
     for (auto signal : {&Controller::positionChanged, &Controller::stateChanged, &Controller::trackChanged, &Controller::optionsChanged, &Controller::dspsChanged}) connect(c_, signal, state, showState);
     connect(exact, &QCheckBox::toggled, state, showState);

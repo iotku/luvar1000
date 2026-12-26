@@ -496,7 +496,7 @@ static void gain() {
             q.play({file});
             q.wait();
             const auto s = q.status();
-            CHECK(!s.bitPerfect && s.why.rfind(why, 0) == 0 && !s.conditions.empty() && !s.conditions[0].met && s.conditions[0].what == "The file holds exact samples");
+            CHECK(!s.bitPerfect && s.why.rfind(why, 0) == 0 && !s.conditions.empty() && !s.conditions[0].met && s.conditions[0].what == "Lossless file");
         }
         // What is only processed is still a lossless file
         Player q(openNative, std::make_unique<Recorder>(std::make_shared<Record>()), std::make_shared<Amplifier>());

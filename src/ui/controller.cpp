@@ -1041,12 +1041,13 @@ std::vector<Controller::Need> Controller::bitPerfectNeeds(const QString& device,
         for (auto& c : status_.conditions) out.push_back({qt(c.what), c.met, qt(c.why)});
         return out;
     }
-    if (device == "jack") out.push_back({"Nothing between the player and the device", false, "JACK may mix in other sound"});
+    if (device == "jack") out.push_back({"Direct access to the device", false, "JACK may mix in other sound"});
     else if (device.startsWith("hw:")) out.push_back({"Direct access to the device", true, ""});
     else if (!device.isEmpty() && !device.startsWith("pipewire")) out.push_back({"Direct access to the device", false, '"' + device + "\" may convert the sound"});
-    else if (forced) out.push_back({"Exclusive access through PipeWire", std::nullopt, ""});
-    else out.push_back({"Exclusive access through PipeWire", false, "only asked for with the option above"});
-    out.push_back({"A lossless file with a sample rate that the device supports", std::nullopt, ""});
+    else if (forced) out.push_back({"Exclusive access", std::nullopt, "PipeWire decides that when something plays"});
+    else out.push_back({"Exclusive access", false, "PipeWire is only asked for it with the option above"});
+    out.push_back({"Lossless file", std::nullopt, "that depends on what plays"});
+    out.push_back({"No resampling", std::nullopt, "that depends on what plays: the device may not support its sample rate"});
     return out;
 }
 

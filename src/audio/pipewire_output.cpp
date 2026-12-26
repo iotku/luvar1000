@@ -366,19 +366,19 @@ public:
     std::vector<Condition> conditions(const Format& f) const override {
         const float v = volume_;
         const auto turned = [](float to) { return to == 0 ? std::string("muted") : "turned to " + percent(to); };
-        std::vector<Condition> out{{"The player at 100% in the system mixer", v == 1, turned(v) + " in the system mixer"},
-                                   {"Exclusive access through PipeWire", exclusive_, wanted_ ? "PipeWire did not give exclusive access to the device, perhaps as another program uses it"
+        std::vector<Condition> out{{"Player at 100% in mixer", v == 1, turned(v) + " in the system mixer"},
+                                   {"Exclusive access", exclusive_, wanted_ ? "PipeWire did not give exclusive access to the device, perhaps as another program uses it"
                                                                                              : "PipeWire may mix in other sound or change the volume"}};
         if (!exclusive_) return out; // the rest is not watched
         Lock lock(loop_);
         const auto& w = watch_;
-        if (!w.node || w.volume < 0 || !w.bits) { out.push_back({"PipeWire tells what it does with the sound", false, "PipeWire does not tell what it does with the sound"}); return out; }
-        out.push_back({"No other program on the device", !shared(), "another program plays on the same device"});
-        out.push_back({"The output is a sound card", w.hardware, w.name + " is not a sound card, but may pass the sound on to one"});
-        out.push_back({"The device at 100% in the system mixer", w.volume == 1, "the device is " + turned(w.volume) + " in the system mixer"});
-        out.push_back({"PipeWire runs at the file's rate", w.rate == f.rate, "PipeWire resamples to " + rateName(w.rate)});
-        out.push_back({"As many channels as the file", w.channels == f.channels, "PipeWire mixes " + std::to_string(f.channels) + " channels to " + std::to_string(w.channels)});
-        if (f.bits) out.push_back({"PipeWire passes on all " + std::to_string(f.bits) + " bits", f.bits <= w.bits, "PipeWire passes on " + std::to_string(w.bits) + " bits"});
+        if (!w.node || w.volume < 0 || !w.bits) { out.push_back({"PipeWire tells what it does", false, "PipeWire does not tell what it does with the sound"}); return out; }
+        out.push_back({"No other program", !shared(), "another program plays on the same device"});
+        out.push_back({"Is a sound card", w.hardware, w.name + " is not a sound card, but may pass the sound on to one"});
+        out.push_back({"Device at 100% in mixer", w.volume == 1, "the device is " + turned(w.volume) + " in the system mixer"});
+        out.push_back({"File's sample rate", w.rate == f.rate, "PipeWire resamples to " + rateName(w.rate)});
+        out.push_back({"File's channels", w.channels == f.channels, "PipeWire mixes " + std::to_string(f.channels) + " channels to " + std::to_string(w.channels)});
+        if (f.bits) out.push_back({"All " + std::to_string(f.bits) + " bits passed on", f.bits <= w.bits, "PipeWire passes on " + std::to_string(w.bits) + " bits"});
         return out;
     }
     std::string description() const override {

@@ -365,7 +365,7 @@ public:
     std::string rateReason() const override { return rateReason_; }
     std::vector<Condition> conditions(const Format& f) const override {
         std::vector<Condition> out{{"Direct access to the device", direct(), "\"" + device_ + "\" may convert the sound"}};
-        if (direct() && f.bits) out.push_back({"The device takes all " + std::to_string(f.bits) + " bits", encoding_ && f.bits <= bits_, "it uses " + std::to_string(bits_)});
+        if (direct() && f.bits) out.push_back({"All " + std::to_string(f.bits) + " bits used", encoding_ && f.bits <= bits_, "the device uses " + std::to_string(bits_) + " bits"});
         return out;
     }
     std::string description() const override {

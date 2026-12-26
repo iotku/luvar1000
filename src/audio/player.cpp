@@ -557,7 +557,7 @@ void Player::outputLoop() {
             Format file = original;
             if (!file.bits) file.bits = before; // ReplayGain and DSPs left none
             conditions = output_->conditions(file);
-            conditions.insert(conditions.begin(), {{"The file holds exact samples", file.bits != 0, file.bits ? "" : whyNoSamples(codec)},
+            conditions.insert(conditions.begin(), {{"Lossless file", file.bits != 0, file.bits ? "" : whyNoSamples(codec)},
                                                    {"No resampling", !resampler_, resampler_ ? "resampled, as " + output_->rateReason() : ""}});
         }
         const auto unmet = std::find_if(conditions.begin(), conditions.end(), [](auto& c) { return !c.met; });
