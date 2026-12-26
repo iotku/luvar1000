@@ -192,7 +192,7 @@ static void columns() {
         w.resize(window, 900);
         const auto full = [&] { return all() == v->viewport()->width(); };
         const auto width = [&](int i) { return v->columnWidth(i); };
-        const auto settled = [&] { return until([&] { const auto& s = v->model()->coverSpace(); return s.width == std::min(width(cover) - 4, std::clamp(v->viewport()->height() - 2 * s.row, 200, 1000)); }); };
+        const auto settled = [&] { return until([&] { const auto& s = v->model()->coverSpace(); return s.width == std::min(width(cover) - 4, 1000); }); };
         const auto drag = [&](int i, int to) { v->header()->resizeSection(i, to); };
         CHECK(until(full) && width(cover) > 150 && width(beside) == 100 && settled());
         const int grown = width(cover);
@@ -244,6 +244,34 @@ static void columns() {
                 bars += v->verticalScrollBar()->isVisible();
             }
             CHECK(bars > 0 && bars < 21 && gaps <= 3);
+            // A long album has a large one, as high as its tracks at most. One with a single track keeps the size that was given
+            std::vector<core::TrackRef> more;
+            for (int i = 2; i < 21; ++i) {
+                core::Track t = *two[1];
+                t.path = path("grow2/" + std::to_string(i) + ".flac");
+                more.push_back(std::make_shared<core::Track>(t));
+            }
+            c->lists().insert(list, 2, more);
+            c->edited();
+            w.resize(window, 1000);
+            const auto red = [&](int g) {
+                const QImage i = v->viewport()->grab().toImage();
+                const double ratio = i.devicePixelRatio();
+                const auto& group = v->model()->groups()[size_t(g)];
+                const int row = v->model()->coverSpace().row, top = v->visualRect(v->model()->index(group.row, 0)).y();
+                QRect found;
+                for (int y = int(top * ratio); y < int((top + group.rows * row) * ratio); ++y) for (int x = int(v->columnViewportPosition(cover) * ratio); x < i.width(); ++x) if (i.valid(x, y) && i.pixelColor(x, y) == QColor(Qt::red)) found |= QRect(x, y, 1, 1);
+                return (QSizeF(found.size()) / ratio).toSize();
+            };
+            const auto side = [&](int g, int size) { const QSize s = red(g); return std::abs(s.width() - size) <= 1 && std::abs(s.height() - size) <= 1; };
+            const auto& groups = v->model()->groups();
+            const int row = v->model()->coverSpace().row;
+            CHECK(until([&] { v->viewport()->update(); return groups.size() == 2 && side(0, 146) && side(1, std::min(width(cover) - 4, 20 * row - 4)); }));
+            CHECK(width(cover) > 300 && groups[0].rows == (146 + 4 + row - 1) / row && groups[1].rows == 20);
+            picture(w, "cover-heights");
+            const int rows = v->model()->rowCount();
+            w.resize(window + 300, 1000); // more room for the long one, and none added below the short one
+            CHECK(until([&] { v->viewport()->update(); return full() && side(0, 146) && side(1, 20 * row - 4); }) && v->model()->rowCount() == rows);
             c->setActive(before);
             c->lists().remove(list);
             c->edited();

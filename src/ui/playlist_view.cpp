@@ -448,8 +448,9 @@ TrackModel::CoverSpace TrackView::coverSpace(int width) const {
     if (column < 0) return {};
     if (width < 0) width = header()->sectionSize(column);
     const int row = QFontMetrics(lookFont("playlist")).height() + 4;
-    const int most = std::clamp(viewport()->height() - 2 * row, 200, 1000); // so that a square one can be seen as a whole
-    return {std::clamp(width - 4, 16, most), row, c_->settings().value("playlist_cover_square", false).toBool()};
+    width = std::clamp(width - 4, 16, 1000);
+    const int given = model_->columns()[size_t(column)].width - 4; // also while the column is wider
+    return {width, row, std::clamp(given, 16, width), c_->settings().value("playlist_cover_square", false).toBool()};
 }
 void TrackView::showStyle() { reload(true); }
 void TrackView::headerMenu(const QPoint& at) {
@@ -666,13 +667,15 @@ void TrackView::paintEvent(QPaintEvent* e) {
         const QRect place(x, y, header()->sectionSize(column), g->rows * height);
         p.setClipping(false);
         p.fillRect(place, palette().color(QPalette::Base)); // over the stripes and the selection
-        const QPixmap* cover = covers_.get(model_->items()[g->first].track, (QSizeF(space.room()) * ratio).toSize());
-        QSizeF shown;
-        if (cover) shown = QSizeF(cover->size()) / ratio;
-        else if ((cover = covers_.last(model_->items()[g->first].track))) shown = QSizeF(cover->size()).scaled(space.room(), Qt::KeepAspectRatio);
+        const QSizeF room = space.room(g->count);
+        constexpr double kMost = 1200; // pixels; so that all that are seen at once fit into the cache
+        const auto& track = model_->items()[g->first].track;
+        const QPixmap* cover = covers_.get(track, (room * std::min(ratio, kMost / std::max(room.width(), room.height()))).toSize());
+        if (!cover) cover = covers_.last(track);
         if (!cover || cover->isNull()) continue;
+        const QSizeF shown = QSizeF(cover->size()).scaled(room, Qt::KeepAspectRatio);
         p.setClipRect(place);
-        p.drawPixmap(QRectF(QPointF(x + (place.width() - shown.width()) / 2, y + 2 + (space.square ? (space.width - shown.height()) / 2 : 0)), shown), *cover, QRectF(cover->rect()));
+        p.drawPixmap(QRectF(QPointF(x + (place.width() - shown.width()) / 2, y + 2 + (space.square ? std::max(0.0, (std::min(room.width(), room.height()) - shown.height()) / 2) : 0)), shown), *cover, QRectF(cover->rect()));
     }
 }
 void TrackView::mouseMoveEvent(QMouseEvent* e) { if (!onHeader_) QTreeView::mouseMoveEvent(e); }

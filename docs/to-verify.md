@@ -382,8 +382,8 @@ bypasses the desktop volume.
 - [ ] With music playing, moving the mouse quickly between the playlist and the panels beside it no longer slows down visualisations
 - [ ] With the album cover as the last column: making the one before it narrower or wider lets the cover grow and shrink, without a gap at the
       right, with *Fit columns to the window* on and off; also when the window is resized
-- [ ] Album covers in the playlist fill the column from side to side, square ones too; tall ones are not cut off, and scrolling past
-      albums that were not seen yet does not jump
+- [ ] Album covers in the playlist, grouped by album: large beside long albums, but no higher than the tracks; still useful beside a single
+      track, without a large empty space below it. Scrolling past albums that were not seen yet does not jump
 - [ ] The artwork panel with another picture chosen, for files that have a back cover
 - [ ] With music playing: the options in the right-click menus of the spectrum, oscilloscope and spectrogram look right
 

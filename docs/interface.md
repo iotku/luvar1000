@@ -104,9 +104,9 @@ The plain list is the default. Quick setup, or a right-click on the column heade
   under *Preferences > Display > Default User Interface > Playlist View*, which also has the columns. Clicking a header selects its tracks.
 - **Album cover**: a column with the cover beside each album. The column takes the room that the others leave free, wherever
   it stands, and at least the width that it was given. *Album cover fills free space*, with a right-click on the column headers, turns that off.
-  The cover fills the width of the column, as long as it fits into the window's height, and keeps its shape: a tall cover gets
-  more rows, up to twice as high as the column is wide, and a wide one fewer. Albums without a cover take no extra room.
-  *Fit covers into a square*, in the same menu, gives all of them the same room.
+  The cover fills the width of the column and keeps its shape, but is no higher than the album's tracks. Beside a short album it may be
+  as high as the column was made wide, and empty rows make room for that. Albums without a cover take no extra room.
+  *Fit covers into a square*, in the same menu, gives wide covers as much room as the others.
   In the column settings its pattern is `%album_cover%`.
 
 Right-click the column headers for more:

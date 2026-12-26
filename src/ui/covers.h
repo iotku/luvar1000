@@ -42,7 +42,7 @@ private:
     struct Wanted { QString key; core::TrackRef track; QSize room; };
     void next();
     Controller* c_;
-    QCache<QString, QPixmap> cache_{24000}; // kilobytes
+    QCache<QString, QPixmap> cache_{32000}; // kilobytes
     QHash<QString, QString> last_; // by path: the key of the last one
     std::vector<Wanted> wanted_;
     QString loading_; // its key

@@ -40,14 +40,14 @@ public:
     TrackModel(Controller* controller, QObject* parent);
     void setItems(std::vector<core::Item> items, uint64_t list); // list 0: not a playlist, so read-only
     void setColumns(std::vector<Column> columns);
-    // How covers are shown. A square: all are as wide or as high as that; else all are as wide, and at most kTallest times as high
+    // How covers are shown: as wide as the column, but no higher than the tracks beside them, or than `least` if those take less
     struct CoverSpace {
         int width = 0, row = 1; // 0: none are shown; row: its height
-        bool square = false;
-        static constexpr double kTallest = 2;
+        int least = 0;          // rows are added up to this height only, so that a wide column does not push albums apart
+        bool square = false;    // all have the same room, whatever their shape
         bool operator==(const CoverSpace&) const = default;
-        QSize room() const { return {width, square ? width : int(width * kTallest)}; }
-        int rows(double tall) const { return width && tall > 0 ? (int(std::ceil(width * (square ? 1 : std::min(tall, kTallest)))) + 4 + row - 1) / row : 0; }
+        QSize room(size_t tracks) const { return {width, std::max(int(tracks) * row - 4, least)}; }
+        int rows(double tall) const { return width && tall > 0 ? (int(std::ceil(square ? least : std::min(width * tall, double(least)))) + 4 + row - 1) / row : 0; }
     };
     void setGrouping(const QString& pattern, const CoverSpace& covers); // empty: none, a line for each level
     // How high the cover of the group that starts with this track is, as a part of its width, or 0 if there is none. Until told, room is kept for a square.

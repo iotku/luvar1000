@@ -2966,25 +2966,27 @@ static void groups() {
     v->viewport()->update();
     CHECK(until([&] { return m->groups()[1].rows == m->groups()[0].rows; }));
 
-    { // As wide as the column whatever their shape, with as many rows as that needs; or all in a square
+    { // As wide as the column, where the tracks are as high as that needs, and else as high as the column is wide; or all with the same room
         std::vector<core::TrackRef> shapes;
-        const QSize sizes[] = {{60, 90}, {90, 90}, {90, 30}, {20, 200}};
-        for (int i = 0; i < 4; ++i) {
+        const QSize sizes[] = {{60, 90}, {90, 90}, {90, 30}, {20, 200}, {60, 90}, {20, 200}};
+        for (int i = 0; i < 6; ++i) {
             const std::string folder = "shape" + std::to_string(i);
             CHECK(QDir(g_dir->path()).mkpath(qt(folder)));
             QImage cover(sizes[i], QImage::Format_RGB32);
             cover.fill(Qt::blue);
             CHECK(cover.save(qt(path(folder + "/cover.png"))));
-            core::Track t;
-            t.path = path(folder + "/1.flac");
-            t.tags = {{"artist", "A"}, {"album", folder}, {"title", "s"}};
-            shapes.push_back(std::make_shared<core::Track>(t));
+            for (int n = 0; n < (i < 4 ? 1 : 12); ++n) {
+                core::Track t;
+                t.path = path(folder + "/" + std::to_string(n) + ".flac");
+                t.tags = {{"artist", "A"}, {"album", folder}, {"title", "s"}};
+                shapes.push_back(std::make_shared<core::Track>(t));
+            }
         }
         const uint64_t before = c->active(), list = c->lists().create("Shapes");
         c->lists().insert(list, 0, shapes);
         c->edited();
         c->setActive(list);
-        w.resize(1400, 1100);
+        w.resize(1400, 1500);
         const int width = m->coverSpace().width, row = m->coverSpace().row;
         const auto blue = [&](int g) { // what is painted beside that album
             const QImage i = v->viewport()->grab().toImage();
@@ -2998,18 +3000,18 @@ static void groups() {
         const auto rows = [&](int g) { return m->groups()[size_t(g)].rows; };
         const auto need = [&](double height) { return (int(std::ceil(height)) + 4 + row - 1) / row; };
         const auto is = [&](int g, double w, double h) { const QSize s = blue(g); return std::abs(s.width() - w) <= 1 && std::abs(s.height() - h) <= 1; };
-        CHECK(width == 116 && until([&] { v->viewport()->update(); return is(0, width, width * 1.5) && is(1, width, width) && is(2, width, width / 3.0) && is(3, width / 5.0, width * 2); }));
-        CHECK(rows(0) == need(width * 1.5) && rows(1) == need(width) && rows(2) == need(width / 3.0) && rows(3) == need(width * 2) && rows(2) < rows(1) && rows(1) < rows(0));
+        CHECK(width == 116 && until([&] { v->viewport()->update(); return is(0, width / 1.5, width) && is(1, width, width) && is(2, width, width / 3.0) && is(3, width / 10.0, width) && is(4, width, width * 1.5) && is(5, (12 * row - 4) / 10.0, 12 * row - 4); }));
+        CHECK(rows(0) == need(width) && rows(1) == need(width) && rows(2) == need(width / 3.0) && rows(3) == need(width) && rows(2) < rows(1) && rows(4) == 12 && rows(5) == 12);
         for (auto& g : m->groups()) CHECK(m->row(g.first) == g.row && (g.row + g.rows == m->rowCount() || m->header(g.row + g.rows)));
         if (const auto to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) CHECK(v->grab().save(to + "/cover-shapes.png"));
         const auto press = [&] { QMenu menu; v->fillHeaderMenu(menu); for (auto* a : menu.actions()) if (a->text() == "Fit covers into a square") { const bool was = a->isChecked(); a->trigger(); return was; } CHECK(!"there"); return false; };
         CHECK(!press());
-        CHECK(until([&] { v->viewport()->update(); return is(0, width / 1.5, width) && is(1, width, width) && is(2, width, width / 3.0) && is(3, width / 10.0, width); }));
-        for (int g = 0; g < 4; ++g) CHECK(rows(g) == need(width));
-        CHECK(press() && rows(0) == need(width * 1.5)); // still known
+        CHECK(until([&] { v->viewport()->update(); return is(0, width / 1.5, width) && is(1, width, width) && is(2, width, width / 3.0) && is(3, width / 10.0, width) && is(4, width, width * 1.5); }));
+        for (int g = 0; g < 6; ++g) CHECK(rows(g) == (g < 4 ? need(width) : 12));
+        CHECK(press() && rows(2) == need(width / 3.0)); // still known
         // A wider column has the same shapes
         v->header()->resizeSection(m->coverColumn(), 204);
-        CHECK(until([&] { v->viewport()->update(); return m->coverSpace().width == 200 && rows(0) == need(300) && is(0, 200, 300); }));
+        CHECK(until([&] { v->viewport()->update(); return m->coverSpace().width == 200 && rows(0) == need(200) && rows(4) == 12 && is(0, 200 / 1.5, 200); }));
         setPlaylistStyle(c.get(), covers, kAlbumHeader);
         c->setActive(before);
         c->lists().remove(list);
