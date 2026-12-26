@@ -279,14 +279,14 @@ bypasses the desktop volume.
 - [ ] Settings... on a second component opens that one's window beside the first
 - [x] DSP Manager: add one while music plays. It is heard within a moment; `…` opens its window, and
       changes there are heard while it is open (2026-12-24)
-- [x] Geiss keeps drawing in a window (2026-12-26)
+- [x] Geiss and foo_vis_matrix draw and work well (2026-12-26)
 - [ ] After building the player and `tools/build-worker.sh`:
   - [ ] Geiss: a double-click fills the right screen, in front of the player, and Escape or another double-click ends it.
         Music plays on meanwhile
   - [ ] Geiss: right-click > Configure opens in front of the player, not behind it. So do Preferences > Components > Settings...
         in a window and library windows, without much flicker
   - [ ] Geiss can save a preset, and still has it after a restart
-  - [ ] foo_vis_matrix draws in a window and as a panel, smoothly, with the real graphics card. Also in full screen
+  - [ ] foo_vis_matrix: the same in full screen
 - [ ] After `tools/build-worker.sh`: a component with a visualisation. So far tried with test components, and Geiss as a panel:
   - [ ] It is in View > Visualisations, and moves smoothly and in time with the music
   - [ ] As a panel (View > Layout > Enable layout editing mode, right-click > Replace UI element): it fills its place, also after moving a

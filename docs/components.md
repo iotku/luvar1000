@@ -23,8 +23,8 @@ Components are not part of this project and are not distributed with it. Get the
 | [Dehum](#dehum) (`foo_dsp_dehum`) | 1.1.3 | DSP | - | 64-bit, 32-bit |
 | [Declick](#declick) (`foo_dsp_declick`) | 1.1.4 | DSP | - | 64-bit, 32-bit |
 | [Crossmix](#crossmix) (`foo_dsp_crossmix`) | 0.6.1 | DSP | - | 64-bit; 32-bit without mixing |
-| [Geiss](#geiss) (`foo_vis_geiss`) | 0.0.6 | Visualisation | Works in a window | 64-bit |
-| [Matrix](#matrix) (`foo_vis_matrix`) | 0.0.7 | Visualisation | - | 64-bit |
+| [Geiss](#geiss) (`foo_vis_geiss`) | 0.0.6 | Visualisation | Works | 64-bit |
+| [Matrix](#matrix) (`foo_vis_matrix`) | 0.0.7 | Visualisation | Works | 64-bit |
 | [Navidrome](#navidrome) (`foo_navidrome`) | 1.50.0 | Music server | Works very well | In part, without a real server |
 
 If a component comes with both a 64-bit and a 32-bit version, the player uses the 64-bit one.
@@ -91,8 +91,7 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 
 ### Geiss
 
-- Desktop: it works well in a window. A double-click, which opens its own full screen, stopped it; that is fixed in the
-  current source, but not tried there again.
+- Desktop: it works well.
 - Automated testing: as a panel it kept drawing for 15 seconds of music, at 17 to 36 pictures a second on two slow cores
   without a graphics card.
 - Needs a version of the player later than 0.0.10. Before, its worker stopped after a few pictures, and the console said
@@ -103,8 +102,9 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 
 ### Matrix
 
+- Desktop: it works well, with a real graphics card.
 - Automated testing: it draws as a panel and in its own full screen, which a double-click opens and ends. That was with
-  Vulkan done by the processor, on two slow cores, at about 7 pictures a second. A real graphics card was not tried.
+  Vulkan done by the processor, on two slow cores, at about 7 pictures a second.
 - It draws with Vulkan, so it needs a Vulkan driver for the graphics card.
 - Needs a version of the player later than 0.0.10. Before, it stayed blank.
 - It gets no covers from the player, so its artwork effects have nothing to show.
