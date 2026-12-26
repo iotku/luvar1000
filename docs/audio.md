@@ -52,6 +52,10 @@ Source (FFmpeg or component) -> decoded sound -> ReplayGain, DSP chain -> proces
   and converts with a lesser resampler. If something keeps it at another rate, soxr converts here.
   Samples up to 24 bits arrive unchanged as long as its mixer is at 100% and nothing else plays, but
   since neither can be promised the status never says bit-perfect. It does say when the mixer is lower.
+- After it changed its rate for us, PipeWire loses the second cycle it gets, 23 ms at 44.1 kHz. So playback begins with
+  at least two cycles and 60 ms of silence, and the stream then runs on through seeking and skipping, as it would lose that again.
+- A sink that changes its rate is gone for a moment for WirePlumber 0.5, which removed streams meant for just that sink. They
+  now wait for it (`node.linger`), and the player itself looks whether the sink still exists.
 - PipeWire is asked for 1024 samples per cycle, more above 48 kHz, but the server's limit and programs that
   want less win. One case is forced (`node.force-quantum`): a server limited to 128 at 48 kHz would go down
   to 64 at 44.1 kHz, as it scales the limit and rounds down to a power of two, so it is told to stay at 128.

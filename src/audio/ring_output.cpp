@@ -16,7 +16,6 @@ void RingOutput::allocate(const Format& f) {
     level_ = fadeTo_ = fadeStep_ = 1;
     written_ = read_ = skipTo_ = 0;
     running_ = draining_ = failed_ = false;
-    active_ = true;
 }
 
 void RingOutput::await(size_t most) {
@@ -32,7 +31,6 @@ void RingOutput::await(size_t most) {
 }
 
 void RingOutput::write(const Block& block) {
-    if (!active_) { active_ = true; activate(true); }
     const double* in = block.samples.data();
     for (size_t left = block.frames(); left;) {
         const size_t space = capacity_ - waiting();
@@ -63,11 +61,10 @@ void RingOutput::drain() {
     drop();
 }
 
+// The stream goes on with silence: when one is stopped and started again, the server may lose the beginning.
 void RingOutput::drop() {
     running_ = draining_ = false;
     skipTo_.store(written_.load(), std::memory_order_release);
-    if (active_ && capacity_) activate(false);
-    active_ = false;
 }
 
 bool RingOutput::pause(bool on) {

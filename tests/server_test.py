@@ -118,6 +118,9 @@ def pipewire(d):
             n += 2
         report("PipeWire: pause and resume lose nothing", 0 < n < len(s) and s[n:].tobytes() in whole, f"{n} of {len(s)} before the pause\n{compare(s, got)}{text}")
 
+        got, text = record(44100, [f"{d}/a.flac", f"{d}/b.flac"], [(1.1, b"\x1b[D")])
+        report("PipeWire: going back to the start loses nothing there", got.tobytes().count(s[:2 * 4096].tobytes()) == 2, compare(s, got) + text)
+
         # Alone on what poses as a sound card. The recorder is linked by hand, as it would count as another program
         subprocess.run(["pw-cli", "create-node", "adapter", "{ factory.name=support.null-audio-sink node.name=" + card +
                         " device.api=alsa media.class=Audio/Sink object.linger=true audio.position=[ FL FR ] }"], check=True, stdout=subprocess.DEVNULL)
@@ -199,6 +202,12 @@ def pipewire(d):
             subprocess.run([*settings, "0"], stdout=subprocess.DEVNULL)
         clean = tone_error(got, 48000, 1000)
         report("PipeWire at another rate gets a clean tone, and the status says why", clean > 110 and "resampled, as PipeWire runs at 48 kHz" in text, f"{clean:.0f} dB\n{text}")
+        p = subprocess.Popen([player, "-d", "pipewire:" + card, f"{d}/long.flac"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        time.sleep(1.5)
+        subprocess.run(["pw-cli", "destroy", card], stdout=subprocess.DEVNULL)
+        begin = time.time()
+        text = p.communicate(timeout=30)[0].decode()
+        report("PipeWire: a device that disappears ends playback with an error", "error: PipeWire: " + card + " is gone" in text and time.time() - begin < 2, f"{time.time() - begin:.1f} s\n{text}")
     finally:
         for made in (sink, card):
             subprocess.run(["pw-cli", "destroy", made], stdout=subprocess.DEVNULL)
@@ -224,7 +233,7 @@ def jack(d):
         got = wav_floats(f"{d}/jack.wav")
         if rate == 44100:
             middle = got[rate // 2 * 2:rate * 3 // 2 * 2]  # a second of it
-            report("JACK at the file's rate gets every sample", len(middle) == rate * 2 and len(middle) == 96000 and any(middle) and middle.tobytes() in s.tobytes(), f"{len(got)} samples\n{text}\n{ports}")
+            report("JACK at the file's rate gets every sample", len(middle) == rate * 2 and any(middle) and middle.tobytes() in s.tobytes(), f"{len(got)} samples\n{text}\n{ports}")
             report("JACK: connected to the speakers", "system:playback_1" in ports and f"{name}:out_1" in ports.split("system:playback_1", 1)[1], ports)
         else:
             report("JACK at another rate gets a clean tone, and the status says why",

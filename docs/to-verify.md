@@ -35,6 +35,9 @@ bypasses the desktop volume.
 ## PipeWire (no `-d`)
 
 - [ ] The status says `PipeWire, 44.1 kHz` for a CD-quality file, and it sounds right.
+- [ ] A track that begins without silence is heard from its very beginning, also after going back to the start with a seek.
+      Measured with virtual devices only, not with a real sound card
+- [ ] With your sound card chosen by name under Preferences > Output (through PipeWire), files of 44.1 and 96 kHz play
 - [ ] Another program playing at the same time (a browser) still sounds normal, and so does its video.
 - [ ] After playback, `pw-top` shows the device back at its usual rate and buffer size (QUANT).
 - [ ] With the buffer size on "Automatic", other programs (Discord) stay audible while music plays, also when

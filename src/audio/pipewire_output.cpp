@@ -27,6 +27,7 @@ constexpr Speaker kSpeakers[] = {
 // The largest cycle the server allows, in samples at its usual rate, and that rate. Zeros if unknown.
 struct Limit { uint32_t frames = 0, rate = 0; };
 Limit serverLimit();
+template <class F> bool eachSink(F found);
 
 // The cycle to insist on, or 0 where asking is enough. A server scales its limit to our rate and rounds down to a
 // power of two, so one set to 128 at 48 kHz goes down to 64 at 44.1 kHz. Then it is told to keep its 128. Nothing
@@ -50,6 +51,9 @@ class PipewireOutput : public RingOutput {
     pw_stream_state state_ = PW_STREAM_STATE_UNCONNECTED;
     uint32_t graphRate_ = 0;
     std::atomic<float> volume_{1}; // ours in the system's mixer
+    // Until it is connected again. Callback only
+    bool settled_ = false;
+    uint32_t cycles_ = 0, frames_ = 0; // of silence so far
     std::atomic<uint32_t> cycle_{0}; // samples the server asks for at a time, whatever we wished for
 
     struct Lock {
@@ -74,11 +78,12 @@ class PipewireOutput : public RingOutput {
         if (id == SPA_PROP_mute && control->n_values && control->values[0] != 0) o.volume_ = 0;
     }
 
-    // Where the audio ends up, watched while we should be alone there. Guarded by the loop's lock.
+    // Where the audio ends up. More than whether a chosen sink still exists is only watched while we should be alone there. Guarded by the loop's lock.
     struct Watch {
         pw_registry* registry = nullptr;
         pw_node* node = nullptr;
         uint32_t id = SPA_ID_INVALID; // of the sink we are linked to
+        uint32_t chosen = SPA_ID_INVALID; // the one the user named
         spa_hook registryHook{}, nodeHook{};
         std::string name;
         bool hardware = false;
@@ -151,14 +156,26 @@ class PipewireOutput : public RingOutput {
     }
     static void onGlobal(void* self, uint32_t id, uint32_t, const char* type, uint32_t, const spa_dict* props) {
         auto& o = *static_cast<PipewireOutput*>(self);
-        if (strcmp(type, PW_TYPE_INTERFACE_Link)) return;
+        if (!strcmp(type, PW_TYPE_INTERFACE_Node)) {
+            const char* name = props ? spa_dict_lookup(props, PW_KEY_NODE_NAME) : nullptr;
+            if (name && !o.target_.empty() && o.target_ == name) o.watch_.chosen = id;
+        }
+        if (!o.wanted_ || strcmp(type, PW_TYPE_INTERFACE_Link)) return;
         o.watch_.links[id] = {number(props, PW_KEY_LINK_OUTPUT_NODE), number(props, PW_KEY_LINK_INPUT_NODE)};
         o.findSink();
     }
     static void onGone(void* self, uint32_t id) {
         auto& o = *static_cast<PipewireOutput*>(self);
+        if (id == o.watch_.chosen) { // we would wait for its return, in silence
+            o.error_ = o.target_ + " is gone";
+            o.fail();
+        }
         o.watch_.links.erase(id);
         if (id == o.watch_.id) o.leaveSink();
+    }
+    bool shared() const { // with the loop's lock
+        const uint32_t ours = pw_stream_get_node_id(stream_);
+        return std::any_of(watch_.links.begin(), watch_.links.end(), [&](auto& l) { return watch_.id != SPA_ID_INVALID && l.second.second == watch_.id && l.second.first != ours; });
     }
     void watch() { // with the loop's lock, as is unwatch()
         static const pw_registry_events events = [] { pw_registry_events e{}; e.version = PW_VERSION_REGISTRY_EVENTS; e.global = onGlobal; e.global_remove = onGone; return e; }();
@@ -183,8 +200,7 @@ class PipewireOutput : public RingOutput {
         if (!exclusive_) return "PipeWire did not give exclusive access to the device, perhaps as another program uses it";
         Lock lock(loop_);
         if (!watch_.node || watch_.volume < 0 || !watch_.bits) return "PipeWire does not tell what it does with the sound";
-        const uint32_t ours = pw_stream_get_node_id(stream_);
-        for (auto& [id, link] : watch_.links) if (link.second == watch_.id && link.first != ours) return "another program plays on the same device";
+        if (shared()) return "another program plays on the same device";
         if (!watch_.hardware) return watch_.name + " is not a sound card, but may pass the sound on to one";
         if (watch_.volume == 0) return "the device is muted in the system mixer";
         if (watch_.volume != 1) return "the device is turned to " + percent(watch_.volume) + " in the system mixer";
@@ -192,6 +208,17 @@ class PipewireOutput : public RingOutput {
         if (watch_.channels != f.channels) return "PipeWire mixes " + std::to_string(f.channels) + " channels to " + std::to_string(watch_.channels);
         if (!f.bits || f.bits > watch_.bits) return "PipeWire passes on " + std::to_string(watch_.bits) + " bits";
         return "";
+    }
+
+    // A server that changes its rate for us loses the second cycle after that. Silence goes first, so that it is no music.
+    bool settled(size_t frames) {
+        if (settled_) return true;
+        if (cycles_ >= 2 && frames_ >= format_.rate * 3 / 50) return settled_ = true;
+        pw_time t{};
+        const bool ours = pw_stream_get_time_n(stream_, &t, sizeof t) < 0 || t.rate.denom == format_.rate;
+        frames_ += uint32_t(frames);
+        if (ours || frames_ > format_.rate / 2) ++cycles_; // it may never come to our rate
+        return false;
     }
 
     static void onProcess(void* self) { // real-time thread
@@ -206,7 +233,7 @@ class PipewireOutput : public RingOutput {
             o.cycle_.store(uint32_t(b->requested), std::memory_order_relaxed);
         }
         auto out = static_cast<float*>(d.data);
-        const size_t got = o.take(frames, [&](size_t i, const float* in) { std::copy_n(in, channels, out + i * channels); });
+        const size_t got = o.settled(frames) ? o.take(frames, [&](size_t i, const float* in) { std::copy_n(in, channels, out + i * channels); }) : 0;
         std::fill(out + got * channels, out + frames * channels, 0.0f);
         d.chunk->offset = 0;
         d.chunk->stride = int32_t(stride);
@@ -260,7 +287,8 @@ class PipewireOutput : public RingOutput {
         } else pw_properties_set(p, PW_KEY_NODE_LATENCY, (std::to_string(f.rate / 20) + "/" + rate).c_str());
         if (!target_.empty()) {
             pw_properties_set(p, PW_KEY_TARGET_OBJECT, target_.c_str());
-            pw_properties_set(p, "node.dont-fallback", "true"); // an error rather than some other device
+            pw_properties_set(p, "node.dont-fallback", "true"); // rather nothing than some other device
+            pw_properties_set(p, "node.linger", "true"); // a sink that changes its rate for us is gone for a moment, and we would be removed
         }
         if (exclusive) pw_properties_set(p, PW_KEY_NODE_EXCLUSIVE, "true");
         if (wanted_) {
@@ -269,6 +297,8 @@ class PipewireOutput : public RingOutput {
         }
         state_ = PW_STREAM_STATE_UNCONNECTED;
         cycle_ = 0;
+        settled_ = false;
+        cycles_ = frames_ = 0;
         error_.clear();
         stream_ = pw_stream_new_simple(pw_thread_loop_get_loop(loop_), APP_NAME, p, &events, this);
         if (!stream_) throw Error("cannot create a PipeWire stream");
@@ -286,12 +316,20 @@ class PipewireOutput : public RingOutput {
         const spa_pod* format = spa_format_audio_raw_build(&builder, SPA_PARAM_EnumFormat, &info);
         const auto flags = pw_stream_flags(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS);
         if (pw_stream_connect(stream_, PW_DIRECTION_OUTPUT, PW_ID_ANY, flags, &format, 1) < 0) throw Error("cannot connect to PipeWire");
-        if (exclusive) watch();
+        if (exclusive || !target_.empty()) watch();
         timespec until;
         pw_thread_loop_get_time(loop_, &until, 5 * SPA_NSEC_PER_SEC);
         while (state_ != PW_STREAM_STATE_STREAMING) {
             if (failed_) throw Error("PipeWire: " + (target_.empty() ? "" : target_ + ": ") + error_);
             if (pw_thread_loop_timed_wait_full(loop_, &until) < 0) throw Error("PipeWire has no output that plays this");
+        }
+        if (exclusive) { // a session manager may let us in although the device is in use
+            for (int i = 0; i < 50 && watch_.id == SPA_ID_INVALID; ++i) {
+                pw_thread_loop_unlock(loop_);
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                pw_thread_loop_lock(loop_);
+            }
+            if (shared()) throw Error("another program plays on the same device");
         }
         exclusive_ = exclusive;
         // The rate is known once the first cycles have run.
@@ -306,11 +344,6 @@ class PipewireOutput : public RingOutput {
     }
 
 protected:
-    void activate(bool on) override {
-        if (!stream_) return;
-        Lock lock(loop_);
-        pw_stream_set_active(stream_, on);
-    }
     double deviceDelay() override {
         if (!stream_) return 0;
         Lock lock(loop_);
@@ -334,6 +367,10 @@ public:
 
     Format open(const Format& f) override {
         if (f.dop) throw CannotPlay("DSD needs direct access to the device: choose a hw: one");
+        if (bool there = target_.empty(); !there) {
+            const bool runs = eachSink([&](const char* name, const char*) { there |= target_ == name; });
+            if (runs && !there) throw Error("PipeWire has no output called " + target_);
+        }
         graphRate_ = connect(f);
         if (graphRate_ == f.rate) return f;
         // Something keeps the server at another rate. Our resampler is better than the server's.

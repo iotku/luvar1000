@@ -53,7 +53,6 @@ protected:
     }
     void fail() { failed_ = true; } // from any thread; the output thread reports failure()
 
-    virtual void activate(bool) {}      // false: nothing will be played for a while
     virtual double deviceDelay() = 0;   // seconds between the callback and the ear
     virtual std::string failure() = 0;
 
@@ -73,7 +72,6 @@ private:
     std::atomic<uint64_t> written_{0}, read_{0}, skipTo_{0}; // frames since the start
     std::atomic<bool> running_{false}, draining_{false};
     std::atomic<unsigned> underruns_{0};
-    bool active_ = true;
 };
 
 } // namespace lv::audio
