@@ -1,25 +1,29 @@
 An early version. It works, but expect rough edges, and keep backups of files you move or convert with it.
 
-## Fits in with your desktop
+## DSPs without Wine
 
-- **An icon in the notification area**, with playback in its menu. The player can go on playing there when you close its window. *Preferences > Display > Default User Interface > Background and Notifications* sets this up, and also turns on the desktop's messages on a change of song.
-- **Global shortcuts**, also under Wayland. Tick a command in *Preferences > Keyboard Shortcuts*. Your desktop needs the GlobalShortcuts portal, as KDE Plasma has.
-- **Your own colours and fonts**, light or dark, in *Colours and fonts* beside it.
-- **A new icon**: a fish with headphones.
+These are built in, and marked *(Native)* in *Preferences > Playback > DSP Manager*:
 
-## Playlists and files
+- **An 18-band equalizer**, also in *View > DSP*. *Drag across bands* lets you draw a curve with the mouse.
+- **A parametric equalizer** that loads the `ParametricEQ.txt` of [AutoEq](https://autoeq.app), for headphone corrections.
+- **A resampler** with libsoxr. If your device lacks the rate you choose, audio is still converted only once.
+- **Crossfader, skip silence, two limiters**, and conversions between mono, stereo and surround.
 
-- **`.fpl` playlists can be opened.** Files listed with Windows paths, also in `.m3u` and `.pls`, are looked for in your library and near the playlist.
-- **ReplayGain can be measured** and saved in the tags, for tracks or albums. Right-click on tracks.
-- **MP3 tags keep their kinds when edited.** ID3v2.3, ID3v2.4, ID3v1 and APEv2 stay as they are; before, every edit wrote ID3v2.4 and ID3v1. *Tagging > MP3 tag types* changes them.
-- **Copy, move and rename have saved presets**, which are also in the menu of a track.
+Your Windows components work as before, and can be mixed with these. Active DSPs are easier to drag: a row changes places once it covers half of its neighbour.
 
-## Also new since 0.0.5
+## Internet radio
 
-- **A spectrogram**, in *View > Visualisations* or as a panel.
-- **Certificates of `https://` servers are now checked.** This includes songs from your own Navidrome server: if its certificate is self-made, they will not play until your system trusts it or you turn the check off in *Preferences > Networking*. A proxy can be set there, too.
-- *Preferences > Advanced* has rarer options, such as how much is read ahead and which files are covers.
-- The library window of a component, such as that of [foo_navidrome](https://github.com/santiagorod92/foo_navidrome), opens in dark colours, too.
+*View > Internet radio* searches the stations of [radio-browser.info](https://www.radio-browser.info) by name, country, language and tag, and remembers those you add. What you search for, and which stations you play, goes to that service.
+
+## Closer to what you know
+
+- **Playback follows cursor** in the *Playback* menu, and **Always on top** in *View*. Under Wayland the latter needs KDE Plasma.
+- **More playback options**: go on where you left off after a restart, stop after the current track, and keep the screen on while playing.
+- **The list of components** shows names, versions and modules. Right-click for *About* and *Remove*.
+- **The toolbar can be locked** and reset, by right-click.
+- **The console** says much more about what goes on, which helps when something does not work.
+
+ALSA's own resampler is no longer used for any device; the player converts instead, at better quality.
 
 If you build from source, build the workers again with `tools/build-worker.sh`.
 
