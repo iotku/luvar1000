@@ -3,6 +3,7 @@
 #include "controller.h"
 #include "covers.h"
 
+#include <QDialog>
 #include <QImage>
 #include <QListWidget>
 #include <QPlainTextEdit>
@@ -12,7 +13,11 @@
 
 #include <atomic>
 
+class QCheckBox;
+class QLabel;
+class QLineEdit;
 class QMenu;
+class QPushButton;
 
 namespace lv::ui {
 
@@ -20,6 +25,23 @@ namespace lv::ui {
 void fillPlaylistMenu(QMenu* menu, Controller* controller, uint64_t list, QWidget* parent);
 void renamePlaylist(Controller* controller, uint64_t list, QWidget* parent);
 void savePlaylist(Controller* controller, uint64_t list, QWidget* parent);
+
+class AutoplaylistDialog : public QDialog { // what an autoplaylist looks for, or makes one of a playlist
+    Q_OBJECT
+
+public:
+    AutoplaylistDialog(Controller* controller, uint64_t list, QWidget* parent);
+
+private:
+    void check();
+    bool apply();
+    Controller* c_;
+    const uint64_t list_;
+    QLineEdit* query_;
+    QCheckBox* sorted_;
+    QLabel* note_;
+    QPushButton* ok_;
+};
 
 class PlaylistTabs : public QTabBar {
     Q_OBJECT

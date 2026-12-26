@@ -3,14 +3,23 @@
 #include "dialogs.h"
 #include "playlist_view.h"
 
+#include <QCheckBox>
 #include <QContextMenuEvent>
+#include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QHeaderView>
 #include <QInputDialog>
+#include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPushButton>
 #include <QTimer>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <ctime>
 
 
 namespace lv::ui {
@@ -67,7 +76,84 @@ void fillPlaylistMenu(QMenu* menu, Controller* c, uint64_t list, QWidget* parent
     }
     menu->addAction("Add new playlist", c, [c] { const uint64_t n = c->lists().create("New playlist"); c->edited(); c->setActive(n); });
     menu->addAction("Restore removed playlist", c, [c] { if (const uint64_t n = c->lists().restore()) { c->edited(); c->setActive(n); } });
-    if (list) menu->addAction("Save playlist...", c, [=] { savePlaylist(c, list, parent); });
+    if (!list) return;
+    menu->addAction("Save playlist...", c, [=] { savePlaylist(c, list, parent); });
+    menu->addSeparator();
+    menu->addAction("Duplicate playlist", c, [=] {
+        const auto& all = c->lists().all();
+        const size_t at = size_t(std::find_if(all.begin(), all.end(), [&](auto& p) { return p.id == list; }) - all.begin());
+        if (at >= all.size()) return;
+        std::vector<core::TrackRef> tracks;
+        for (auto& i : all[at].items) tracks.push_back(i.track);
+        const uint64_t copy = c->lists().create(all[at].name + " (copy)", at + 1);
+        c->lists().insert(copy, 0, tracks);
+        c->edited();
+        c->setActive(copy);
+    });
+    const auto* p = c->lists().find(list);
+    const bool automatic = p && p->automatic();
+    menu->addAction(automatic ? "Autoplaylist properties..." : "Convert to autoplaylist...", c, [=] { (new AutoplaylistDialog(c, list, parent))->open(); });
+    if (automatic) menu->addAction("Convert to normal playlist", c, [=] { c->lists().setQuery(list, "", false); c->edited(); }); // with what is in it now
+}
+
+AutoplaylistDialog::AutoplaylistDialog(Controller* controller, uint64_t list, QWidget* parent)
+    : QDialog(parent), c_(controller), list_(list), query_(new QLineEdit), sorted_(new QCheckBox("Always in the order of its SORT BY")), note_(new QLabel) {
+    setAttribute(Qt::WA_DeleteOnClose);
+    setObjectName("autoplaylist");
+    const auto* p = c_->lists().find(list);
+    setWindowTitle(p->automatic() ? "Autoplaylist properties" : "Convert to autoplaylist");
+    query_->setObjectName("query");
+    query_->setText(qt(p->query));
+    query_->setPlaceholderText("such as: genre IS jazz AND date AFTER 1990 SORT BY %date%");
+    connect(query_->addAction(helpIcon(), QLineEdit::TrailingPosition), &QAction::triggered, this, [this] { showQueryHelp(this); });
+    sorted_->setObjectName("keep_sorted");
+    sorted_->setChecked(p->keepSorted);
+    sorted_->setToolTip("Otherwise new tracks are added at the end");
+    note_->setObjectName("query_note");
+    note_->setWordWrap(true);
+    note_->setTextFormat(Qt::PlainText);
+    note_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    note_->setMinimumHeight(2 * note_->fontMetrics().lineSpacing() + 2);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    ok_ = buttons->button(QDialogButtonBox::Ok);
+    connect(buttons, &QDialogButtonBox::accepted, this, [this] { if (apply()) accept(); });
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    auto* layout = new QVBoxLayout(this);
+    layout->addWidget(new QLabel(QString("What “%1” holds is what this search finds in the library:").arg(qt(p->name))));
+    layout->addWidget(query_);
+    layout->addWidget(sorted_);
+    layout->addWidget(note_);
+    layout->addStretch();
+    layout->addWidget(buttons);
+    resize(560, sizeHint().height());
+    auto* wait = new QTimer(this); // for the end of typing
+    wait->setSingleShot(true);
+    wait->setInterval(150);
+    connect(query_, &QLineEdit::textChanged, wait, qOverload<>(&QTimer::start));
+    connect(wait, &QTimer::timeout, this, &AutoplaylistDialog::check);
+    check();
+}
+void AutoplaylistDialog::check() {
+    const std::string text = std8(query_->text().trimmed());
+    const auto* p = c_->lists().find(list_);
+    QString note = p && !p->automatic() && !p->items.empty() ? "They replace what is in the playlist now, for good, and it cannot be edited by hand then." : "The playlist cannot be edited by hand.";
+    bool good = !text.empty(), sorts = false;
+    try {
+        const core::Query query(text);
+        sorts = query.sorted();
+        if (good) note = QString("%1 tracks. ").arg(query.select(*c_->library().tracks(), int64_t(time(nullptr))).size()) + note;
+    } catch (const core::QueryError& e) { note = qt(e.what()); good = false; }
+    note_->setText(note);
+    sorted_->setEnabled(sorts);
+    ok_->setEnabled(good);
+}
+bool AutoplaylistDialog::apply() {
+    check(); // what was typed last
+    if (!ok_->isEnabled() || !c_->lists().find(list_)) return false;
+    c_->lists().setQuery(list_, std8(query_->text().trimmed()), sorted_->isEnabled() && sorted_->isChecked());
+    c_->lists().refresh(c_->library().tracks(), int64_t(time(nullptr)));
+    c_->edited();
+    return true;
 }
 
 PlaylistTabs::PlaylistTabs(Controller* controller, QWidget* parent) : QTabBar(parent), c_(controller) {
@@ -116,6 +202,7 @@ void PlaylistTabs::reload() {
     for (int i = 0; i < count(); ++i) {
         const QString name = qt(lists[size_t(i)].name).replace('&', "&&");
         if (tabText(i) != name) setTabText(i, name);
+        setTabToolTip(i, lists[size_t(i)].automatic() ? "Autoplaylist: " + qt(lists[size_t(i)].query) : "");
         if (lists[size_t(i)].id == c_->active()) setCurrentIndex(i);
     }
 }

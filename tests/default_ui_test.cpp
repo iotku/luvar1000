@@ -530,6 +530,48 @@ static void visuals() {
     CHECK(until([&] { return l->findChildren<Visualisation*>().size() == 4; }));
 }
 
+static void autoplaylists() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.resize(900, 500);
+    w.show();
+    for (auto* name : {"lib/a.wav", "lib/b.wav", "lib/c.wav"}) library::writeTags(wav(name), {{"title", {QFileInfo(name).completeBaseName().toStdString()}}, {"genre", {name[4] == 'c' ? "Rock" : "Jazz"}}});
+    c->library().addFolder(path("lib"));
+    c->rescan();
+    CHECK(until([&] { return c->library().tracks()->size() == 3 && !c->scanning(); }));
+    const uint64_t list = c->active();
+    c->lists().insert(list, 0, someTracks(2));
+    c->edited();
+    const auto press = [&](const char* name) { QMenu m; fillPlaylistMenu(&m, c.get(), c->active(), &w); entry(m, {name})->trigger(); };
+    const auto names = [&] { QStringList out; for (auto& i : c->lists().find(c->active())->items) out.append(qt(i.track->values("title")[0])); return out.join("|"); };
+    press("Duplicate playlist");
+    CHECK(c->active() != list && c->lists().all().size() == 2 && c->lists().all()[1].id == c->active() && c->lists().find(c->active())->name == "Default (copy)" && names() == "Song <0>|Song <1>");
+    press("Convert to autoplaylist...");
+    auto* d = w.findChild<AutoplaylistDialog*>();
+    auto* ok = d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+    auto *query = d->findChild<QLineEdit*>("query");
+    CHECK(d && !ok->isEnabled());
+    query->setText("genre IS");
+    CHECK(until([&] { return !d->findChild<QLabel*>("query_note")->text().contains("by hand"); }) && !ok->isEnabled());
+    query->setText("genre IS jazz SORT DESCENDING BY %title%");
+    CHECK(until([&] { return ok->isEnabled(); }) && d->findChild<QLabel*>("query_note")->text().startsWith("2 tracks"));
+    d->findChild<QCheckBox*>("keep_sorted")->setChecked(true);
+    picture(*d, "autoplaylist");
+    ok->click();
+    CHECK(names() == "b|a" && c->lists().find(c->active())->automatic() && c->lists().find(c->active())->keepSorted);
+    CHECK(w.findChild<PlaylistTabs*>()->tabToolTip(1).contains("genre IS jazz"));
+    CHECK(until([&] { return !w.findChild<AutoplaylistDialog*>(); }));
+    press("Autoplaylist properties...");
+    d = w.findChild<AutoplaylistDialog*>();
+    query = d->findChild<QLineEdit*>("query");
+    CHECK(query->text().startsWith("genre IS jazz") && d->findChild<QCheckBox*>("keep_sorted")->isChecked());
+    query->setText("genre IS rock");
+    d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click(); // at once, before the search was tried
+    CHECK(names() == "c" && !c->lists().find(c->active())->keepSorted);
+    press("Convert to normal playlist");
+    CHECK(names() == "c" && !c->lists().find(c->active())->automatic() && c->lists().erase(c->active(), {0}));
+}
+
 int main(int argc, char** argv) {
     CHECK(argc >= 2);
     for (auto* name : {"XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "KDE_FULL_SESSION", "KDE_SESSION_VERSION", "GNOME_DESKTOP_SESSION_ID", "QT_QPA_PLATFORMTHEME", "QT_STYLE_OVERRIDE"}) qunsetenv(name);
@@ -544,5 +586,6 @@ int main(int argc, char** argv) {
     else if (t == "elements") elements();
     else if (t == "themes") themes();
     else if (t == "visuals") visuals();
+    else if (t == "autoplaylists") autoplaylists();
     else return 2;
 }

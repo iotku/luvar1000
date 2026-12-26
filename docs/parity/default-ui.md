@@ -10,15 +10,22 @@ State: *done*, *partly*, or *missing* with the reason.
 | Playlist: columns from the header menu | done | Ticks for each, alignment, a page with columns of one's own |
 | Playlist: moving columns with the mouse | done | |
 | Playlist: grouping schemes | done | Built in and one's own, in the header menu |
-| Playlist: dimmed and highlighted text in columns | done | `<text>`, `>text<`. Before, these characters were shown as they are |
-| Playlist: columns as wide as the window | done | Off at first |
 | Dropping tracks on playlist tabs and the playlist manager | done | Beside them: a new playlist |
-| Playlist manager: keys, and which one plays | done | F2, Enter, Delete |
 | Properties: Apply, Tools | done | Values of each track, auto track number, filling from file names, copy, paste and remove fields |
+| Playlist menu: autoplaylist properties, converting, duplicating | done | |
+| Playlist manager: keys, and which one plays | done | F2, Enter, Delete |
+| Pictures inside files: adding, replacing and removing them | missing | Shown, but not changed here. Undoing tag changes does not cover pictures yet, and that should come first |
 | Artwork: choice of picture | done | Front, back, disc, artist; for each panel. No icons |
 | Selection properties: editing in place, choice of parts | done | Two parts, Metadata and General, where the original has more |
-| Splitters: locked sizes | done | |
-| Themes: import and export, choosing parts | done | A format of our own. Reading `.fth` is missing: it is binary, undocumented, and names Windows components |
 | Status bar: double-click, length of the selection, volume | done | The last two are off at first |
+| Playlist: columns as wide as the window | done | Off at first |
+| Playlist: dimmed and highlighted text in columns | done | `<text>`, `>text<`. Before, these characters were shown as they are |
+| Themes: import and export, choosing parts | done | A format of our own. Reading `.fth` is missing: it is binary, undocumented, and names Windows components |
 | Preferences page with Quick setup, themes and layout editing | done | |
+| Splitters: locked sizes | done | |
 | Spectrum, oscilloscope, spectrogram: options | done | The most used: bars, range, peaks, duration, speed. The original has more, such as the kind of transform |
+| Properties: ReplayGain on a page of its own | missing | The values are among the details, and the ReplayGain menu scans and removes them |
+| Selection properties and Properties: more sections | missing | Little use: the same facts are there, in fewer groups |
+| Playlist manager: columns of one's choice | missing | Little use: the name says most, and the status bar has the lengths |
+| Toolbars as parts of the layout | missing | A large change for little: toolbars are moved and hidden at the top |
+| Scratchbox | missing | Little use for listening |

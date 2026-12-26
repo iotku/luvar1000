@@ -341,3 +341,17 @@ bypasses the desktop volume.
 - [ ] What feels out of place compared with the original: menus, keys, columns
 - [ ] File > Load playlist... with an `.fpl` saved by the original, best by version 2: the same tracks in the same order,
       and files that have a different path here are found if they are in the library
+
+## The default interface (tags on copies first)
+
+- [ ] Playlist: dragging a column's header moves it, its right-click menu aligns, hides and groups, and all is so after a restart
+- [ ] Dragging tracks, and files from the file manager, onto a playlist tab, beside the tabs, and into the playlist manager;
+      resting on a tab opens its playlist, under Wayland too
+- [ ] Properties: Apply, automatic track numbers and filling from file names on a copied album, then undoing them
+- [ ] The properties panel: a double-click edits a tag, which is written at once
+- [ ] Right-click a playlist's tab > Convert to autoplaylist, and back
+- [ ] A double-click on the status bar shows the playing track; its right-click menu adds the selection's length and the volume
+- [ ] Preferences > Display > Default User Interface: export a theme, change the look and layout, import it again
+- [ ] In layout editing, lock a part of a splitter: it keeps its size when the window changes
+- [ ] The artwork panel with another picture chosen, for files that have a back cover
+- [ ] With music playing: the options in the right-click menus of the spectrum, oscilloscope and spectrogram look right
