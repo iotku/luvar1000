@@ -36,6 +36,7 @@ Shares are mounted outside.
   apart from those of a version built from source.
 - KDE's network shares (kio-fuse) are in a folder with a random name, for which Flatpak has no permission. A file
   chosen in the file dialog plays until you log out; the player says so. Mount the share permanently (`/etc/fstab`).
+  This can be resolved with the next version of kio-fuse, see [the issue](https://github.com/iotku/luvar1000/issues/6).
 - JACK means PipeWire's JACK. A separate JACK server cannot be reached.
 
 ## Releases
