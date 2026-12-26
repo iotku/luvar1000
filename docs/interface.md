@@ -118,8 +118,9 @@ more than once.
 
 ## Files from other programs
 
-*Preferences > Shell Integration* says what happens to files that the file manager opens with the player: they are added to
-the current playlist, or played there instead of what it holds, or played in a playlist of their own. *File types that
+A file opened with the player from the file manager or the command line plays at once, in a playlist of its own, *Opened files*; the
+next one takes its place there. *Preferences > Shell Integration* changes that: they can also replace what is in the
+current playlist, or only be added to it. *File types that
 open with* the player are written to `~/.config/mimeapps.list`, where all desktops look; a type that is turned off
 goes back to the program that had it before. That needs an installed player, and does not work in the Flatpak: there, use the desktop's settings.
 

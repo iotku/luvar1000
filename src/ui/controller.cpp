@@ -214,21 +214,18 @@ bool Controller::openFromOutside(const QStringList& paths) {
     const QString how = settings_->value("shell/open").toString();
     if (paths.isEmpty()) return false;
     if (how == "replace") return openFiles(paths), true;
-    if (how == "playlist") {
-        const QString name = settings_->value("shell/playlist").toString();
-        const uint64_t list = listNamed(name.isEmpty() ? kOpened : name);
-        edited();
-        setActive(list);
-        return openFiles(paths, list), true;
-    }
-    addFiles(paths, active_, SIZE_MAX);
-    return false;
+    if (how == "add") return addFiles(paths, active_, SIZE_MAX), false;
+    const QString name = settings_->value("shell/playlist").toString();
+    return openFiles(paths, name.isEmpty() ? kOpened : name), true;
 }
-void Controller::openFiles(const QStringList& paths, uint64_t list) {
-    find(paths, [this, list](auto& tracks, auto& unread) {
-        if (!lists_.find(list) || tracks.empty()) return; // as with a folder without music
+void Controller::openFiles(const QStringList& paths, const QString& name) {
+    find(paths, [this, name, active = active_](auto& tracks, auto& unread) {
+        if (tracks.empty()) return; // as with a folder without music
+        const uint64_t list = name.isEmpty() ? active : listNamed(name);
+        if (!lists_.find(list)) return;
         if (!lists_.replace(list, tracks)) return report("This playlist fills itself and cannot be changed");
         edited();
+        if (!name.isEmpty()) setActive(list);
         playItem(list, 0);
         read(unread);
     });

@@ -51,8 +51,7 @@ public:
     void setActive(uint64_t list);
     void edited();
     void addFiles(const QStringList& paths, uint64_t list, size_t at); // files, folders and playlist files; read in the background
-    void openFiles(const QStringList& paths) { openFiles(paths, active_); }
-    void openFiles(const QStringList& paths, uint64_t list); // instead of what is in the playlist, and plays them
+    void openFiles(const QStringList& paths, const QString& playlist = {}); // instead of what is in the active playlist, or in the one with this name, and plays them
     bool openFromOutside(const QStringList& paths); // as chosen in the preferences; whether that plays them
     static constexpr char kOpened[] = "Opened files"; // the playlist for them, unless another was chosen
     uint64_t listNamed(const QString& name); // the first one that does not fill itself, or a new one

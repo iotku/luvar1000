@@ -2734,7 +2734,7 @@ static int trayIcon(bool shown) { // shown: on a platform where Qt can show it, 
         w->hide();
         bool taken = false;
         std::thread second([&, file = wav("c.wav", 1)] { taken = startElsewhere({file}, "token"); });
-        CHECK(until([&] { return w->isVisible() && count(*c) == 3; }));
+        CHECK(until([&] { return w->isVisible() && c->track() && c->track()->path == path("c.wav") && count(*c) == 1; })); // in a playlist of its own
         second.join();
         CHECK(taken && qgetenv("XDG_ACTIVATION_TOKEN") == "token");
         qunsetenv("XDG_ACTIVATION_TOKEN");
@@ -3919,15 +3919,20 @@ static void preferences() {
     const QStringList files{wav("x.wav", 3), wav("y.wav", 3)};
     c->setActive(mine);
     const size_t had = count(*c);
-    CHECK(!c->openFromOutside(files) && until([&] { return count(*c) == had + 2; }) && c->state() == State::Stopped);
+    CHECK(QDir().mkpath(qt(path("empty"))));
+    c->openFromOutside({qt(path("empty"))});
+    until([] { return false; }, 200);
+    CHECK(c->active() == mine && !lists_().contains("Opened files"));
     p.showPage("Shell Integration");
-    CHECK(radio("open_add")->isChecked() && p.findChild<QTreeWidget*>("file_types")->isHidden()); // no menu entry
+    CHECK(radio("open_playlist")->isChecked() && p.findChild<QTreeWidget*>("file_types")->isHidden()); // no menu entry
     shot("-shell-none.png");
-    radio("open_playlist")->setChecked(true);
+    radio("open_add")->setChecked(true);
+    apply();
+    CHECK(!c->openFromOutside(files) && until([&] { return count(*c) == had + 2; }) && c->state() == State::Stopped);
+    one->click();
     apply();
     CHECK(c->openFromOutside(files) && until([&] { return c->state() == State::Playing && count(*c) == 2; }) && c->active() != mine && lists_().contains("Opened files=2"));
     CHECK(c->lists().find(mine)->items.size() == had + 2);
-    CHECK(QDir().mkpath(qt(path("empty"))));
     c->openFromOutside({qt(path("empty"))});
     until([] { return false; }, 200);
     CHECK(count(*c) == 2);
@@ -3949,7 +3954,7 @@ static void preferences() {
     answer(QMessageBox::Cancel);
     CHECK(radio("open_replace")->isChecked());
     answer(QMessageBox::Yes);
-    CHECK(radio("open_add")->isChecked() && c->settings().value("window_title") == "%title%"); // not applied yet
+    CHECK(radio("open_playlist")->isChecked() && c->settings().value("window_title") == "%title%"); // not applied yet
     apply();
     now = before();
     for (const auto& [key, value] : usual.asKeyValueRange())

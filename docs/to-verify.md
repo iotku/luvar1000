@@ -118,7 +118,8 @@ bypasses the desktop volume.
       at the bottom of the window. A view added under Album List shows up in the album list's drop-down after Apply; middle clicks
       and double-clicks do what is chosen there
 - [ ] Preferences > Shell Integration, with an installed player (`cmake --install`): turn on FLAC, and a double-click on such a file in Dolphin
-      opens it here. Turned off again, the program from before has it. With "Play them", the file plays at once
+      opens it here. Turned off again, the program from before has it. The file plays at once,
+      in the playlist "Opened files", also if the player was not running
 - [ ] Preferences > Playback: Decoding is the first page, with the pages of components below it. Turning a decoder off or
       dragging it changes what plays the current file, which the status bar names
 - [ ] Preferences > Playback > Output: the buffer size is below the device, and only there for PipeWire

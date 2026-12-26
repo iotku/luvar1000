@@ -223,14 +223,14 @@ ShellPage::ShellPage(Controller* controller, QWidget* parent)
     front_->setObjectName("open_front");
     list_->setPlaceholderText(Controller::kOpened);
     list_->setText(c_->settings().value("shell/playlist").toString());
-    (how == "replace" ? replace_ : how == "playlist" ? send_ : add_)->setChecked(true);
+    (how == "replace" ? replace_ : how == "add" ? add_ : send_)->setChecked(true);
     front_->setChecked(c_->settings().value("shell/front", true).toBool());
-    in->addWidget(add_);
-    in->addWidget(replace_);
     auto* row = new QHBoxLayout;
     row->addWidget(send_);
     row->addWidget(list_, 1);
     in->addLayout(row);
+    in->addWidget(replace_);
+    in->addWidget(add_);
     in->addWidget(front_);
     list_->setEnabled(send_->isChecked());
     connect(send_, &QRadioButton::toggled, list_, &QWidget::setEnabled);
@@ -272,10 +272,10 @@ void ShellPage::showTypes() {
         i->setToolTip(0, t.names.join('\n'));
     }
 }
-void ShellPage::reset() { add_->setChecked(true); list_->clear(); front_->setChecked(true); } // the file types are the desktop's
+void ShellPage::reset() { send_->setChecked(true); list_->clear(); front_->setChecked(true); } // the file types are the desktop's
 void ShellPage::apply() {
     QSettings& s = c_->settings();
-    store(s, "shell/open", replace_->isChecked() ? "replace" : send_->isChecked() ? "playlist" : "", "");
+    store(s, "shell/open", replace_->isChecked() ? "replace" : add_->isChecked() ? "add" : "", "");
     store(s, "shell/playlist", list_->text().trimmed(), "");
     store(s, "shell/front", front_->isChecked(), true);
     QStringList ours, others;
