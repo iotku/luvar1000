@@ -124,6 +124,8 @@ bypasses the desktop volume.
       without, playback works and is not converted twice
 - [ ] After `tools/build-worker.sh`: Preferences > Components shows names, versions and modules as the original does, the
       equalizer and the resampler at the end in grey, and right-click > About the text of each component
+- [ ] DSP Manager: a dragged active DSP follows the mouse, and its neighbours make room once it covers half of them. Escape
+      puts it back
 - [ ] DSP Manager > Crossfader: tracks blend into each other, without a dropout, also from the NAS and with a long
       crossfade. The title changes when the next track begins to be heard
 - [ ] DSP Manager > Skip silence, Advanced limiter and the channel conversions sound as expected

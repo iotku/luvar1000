@@ -2,9 +2,9 @@
 #include "equalizer_window.h"
 #include "steady.h"
 
+#include <QApplication>
 #include <QComboBox>
 #include <QDialogButtonBox>
-#include <QDropEvent>
 #include <QFileDialog>
 #include <QGridLayout>
 #include <QHeaderView>
@@ -16,10 +16,15 @@
 #include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScrollBar>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 namespace lv::ui {
 
@@ -205,26 +210,115 @@ void LibraryViewersPage::choose() {
 
 // DSPs
 
-// Rows in the order audio goes through them. Dragging changes it.
+// Rows in the order audio goes through them. A dragged one follows the mouse, and changes places with a neighbour as
+// soon as it covers more than half of it. Not Qt's dragging, which goes by the cursor and not by what is seen.
 class DspPage::ActiveList : public QTreeWidget {
 public:
-    explicit ActiveList(DspPage* page) : page_(page) {
-        setDragDropMode(InternalMove);
-        setDefaultDropAction(Qt::MoveAction);
+    explicit ActiveList(DspPage* page) : page_(page), floating_(new QLabel(viewport())) {
+        setVerticalScrollMode(ScrollPerPixel);
+        floating_->setObjectName("floating");
+        floating_->setAttribute(Qt::WA_TransparentForMouseEvents);
+        floating_->hide();
+        scroll_.setInterval(30);
+        connect(&scroll_, &QTimer::timeout, this, [this] {
+            const int beyond = mouse_ < 0 ? mouse_ : std::max(0, mouse_ - viewport()->height());
+            if (!beyond) return;
+            verticalScrollBar()->setValue(verticalScrollBar()->value() + std::clamp(beyond / 2, -12, 12));
+            place();
+        });
+    }
+    void drop() { // where it is; nothing changes
+        row_ = -1;
+        dragging_ = false;
+        scroll_.stop();
+        floating_->hide();
+        viewport()->update();
     }
 
 protected:
-    void dropEvent(QDropEvent* e) override {
-        QTreeWidget::dropEvent(e);
+    void mousePressEvent(QMouseEvent* e) override {
+        QTreeWidget::mousePressEvent(e);
+        auto* i = itemAt(e->position().toPoint());
+        row_ = e->button() == Qt::LeftButton && i ? indexOfTopLevelItem(i) : -1;
+        if (row_ < 0) return;
+        pressed_ = e->position().toPoint();
+        within_ = pressed_.y() - visualItemRect(i).top();
+    }
+    void mouseMoveEvent(QMouseEvent* e) override {
+        if (!(e->buttons() & Qt::LeftButton)) { QTreeWidget::mouseMoveEvent(e); return; }
+        if (row_ < 0) return;
+        mouse_ = e->position().toPoint().y();
+        if (!dragging_) {
+            if ((e->position().toPoint() - pressed_).manhattanLength() < QApplication::startDragDistance()) return;
+            const QRect r = rowRect(row_);
+            floating_->setPixmap(viewport()->grab(r));
+            floating_->resize(r.size());
+            dragging_ = true;
+            floating_->show();
+            floating_->raise();
+            scroll_.start();
+        }
+        place();
+    }
+    void mouseReleaseEvent(QMouseEvent* e) override {
+        if (!dragging_) { row_ = -1; QTreeWidget::mouseReleaseEvent(e); return; }
+        drop();
         std::vector<components::Dsp> now;
-        for (int i = 0; i < topLevelItemCount(); ++i) now.push_back(page_->c_->dsps()[topLevelItem(i)->data(0, Qt::UserRole).toUInt()]);
-        // After the drop has finished, as this rebuilds the list
-        if (now.size() == page_->c_->dsps().size()) QMetaObject::invokeMethod(page_, [page = page_, now] { page->change(now); }, Qt::QueuedConnection);
-        else QMetaObject::invokeMethod(page_, [page = page_] { page->reload(); }, Qt::QueuedConnection);
+        bool moved = false;
+        for (int i = 0; i < topLevelItemCount(); ++i) {
+            const size_t n = topLevelItem(i)->data(0, Qt::UserRole).toUInt();
+            now.push_back(page_->c_->dsps().at(n));
+            moved = moved || n != size_t(i);
+        }
+        if (moved) page_->change(std::move(now)); // which makes the rows anew
+    }
+    void keyPressEvent(QKeyEvent* e) override {
+        if (dragging_ && e->key() == Qt::Key_Escape) page_->reload(); // back to how it was
+        else QTreeWidget::keyPressEvent(e);
+    }
+    void hideEvent(QHideEvent* e) override {
+        if (dragging_) page_->reload();
+        QTreeWidget::hideEvent(e);
+    }
+    void drawRow(QPainter* p, const QStyleOptionViewItem& o, const QModelIndex& index) const override {
+        if (!dragging_ || index.row() != row_) QTreeWidget::drawRow(p, o, index); // else a gap, where it will go
     }
 
 private:
+    QRect rowRect(int row) const {
+        const QRect r = visualItemRect(topLevelItem(row));
+        return {0, r.top(), viewport()->width(), r.height()};
+    }
+    void place() {
+        const int height = floating_->height(), last = topLevelItemCount() - 1;
+        const int top = std::clamp(mouse_ - within_, rowRect(0).top(), rowRect(last).top()); // not beyond the rows
+        floating_->move(0, top);
+        const int before = row_;
+        while (row_ > 0) { // how much of the row above is covered
+            const QRect r = rowRect(row_ - 1);
+            if (2 * (r.top() + r.height() - top) <= r.height()) break;
+            swapWith(row_ - 1);
+        }
+        while (row_ < last) {
+            const QRect r = rowRect(row_ + 1);
+            if (2 * (top + height - r.top()) <= r.height()) break;
+            swapWith(row_ + 1);
+        }
+        if (row_ != before) setCurrentItem(topLevelItem(row_));
+        viewport()->update();
+    }
+    void swapWith(int row) {
+        auto* other = takeTopLevelItem(row); // the neighbour moves, by one
+        insertTopLevelItem(row_, other);
+        row_ = row;
+    }
+
     DspPage* page_;
+    QLabel* floating_; // looks like the row that is dragged
+    QTimer scroll_;
+    int row_ = -1, within_ = 0, mouse_ = 0; // that was pressed or is dragged; where in it, and where the mouse is now
+    QPoint pressed_;
+    bool dragging_ = false;
 };
 
 DspPage::DspPage(Controller* controller, QWidget* parent)
@@ -307,6 +401,7 @@ DspPage::DspPage(Controller* controller, QWidget* parent)
 }
 
 void DspPage::reload() {
+    active_->drop();
     active_->clear();
     for (size_t n = 0; n < c_->dsps().size(); ++n) {
         const auto& d = c_->dsps()[n];
@@ -328,7 +423,7 @@ void DspPage::reload() {
             i->setToolTip(1, "Add");
         }
     available_->sortItems(0, Qt::AscendingOrder);
-    note_->setText(offers.size() > 1 ? "Changes are heard at once. Drag to change the order." : "Changes are heard at once. Components, which have a page of their own here, can bring more DSPs.");
+    note_->setText(QString("Changes are heard at once. Drag to change the order.") + (offers.size() > 1 ? "" : " Components, which have a page of their own here, can bring more DSPs."));
 }
 void DspPage::change(std::vector<components::Dsp> dsps) { c_->setDsps(std::move(dsps)); }
 void DspPage::keep() { before_ = Controller::writeDsps(c_->dsps()); }

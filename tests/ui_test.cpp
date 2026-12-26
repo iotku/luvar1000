@@ -722,6 +722,52 @@ static void equalizerWindow() {
         r.reject();
         CHECK(c->dsps()[0].preset == resampler.defaultPreset && until([&] { c->heard(64, rate); return rate == 48000; }));
     }
+    { // Dragged rows change places once half of the neighbour is covered, wherever the cursor is
+        std::vector<components::Dsp> some;
+        for (auto* guid : {"limiter", "mono-to-stereo", "swap-stereo", "stereo-to-mono"}) { const auto o = components::builtIn(guid); some.push_back({components::builtIn().component, o.guid, o.name, o.hasConfig, o.defaultPreset}); }
+        c->setDsps(some);
+        p.showPage("DSP Manager");
+        p.show();
+        QApplication::processEvents();
+        auto* active = p.findChild<QTreeWidget*>("active_dsps");
+        auto* floating = active->findChild<QLabel*>("floating");
+        const int h = active->visualItemRect(active->topLevelItem(0)).height();
+        const auto mouse = [&](QEvent::Type type, int y) {
+            QMouseEvent m(type, QPointF(20, y), active->viewport()->mapToGlobal(QPointF(20, y)), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, {});
+            QApplication::sendEvent(active->viewport(), &m);
+        };
+        const auto order = [&] { QString s; for (int i = 0; i < active->topLevelItemCount(); ++i) s += QString::number(active->topLevelItem(i)->data(0, Qt::UserRole).toUInt()); return s; };
+        const auto chain = [&] { QString s; for (auto& d : c->dsps()) for (size_t i = 0; i < some.size(); ++i) if (some[i].guid == d.guid) s += QString::number(i); return s; };
+        CHECK(h > 10 && order() == "0123");
+        for (const int grip : {1, h - 2}) { // at the top or at the bottom of the row
+            const int from = 2 * h + grip;
+            mouse(QEvent::MouseButtonPress, from);
+            mouse(QEvent::MouseMove, from - h);
+            CHECK(floating->isVisible() && floating->y() == h && order() == "0213");
+            mouse(QEvent::MouseMove, from - h / 2);
+            CHECK(order() == "0213" || h % 2); // half and half: it stays
+            mouse(QEvent::MouseMove, from - h / 2 + 2);
+            CHECK(order() == "0123");
+            mouse(QEvent::MouseMove, from - h / 2 - 1);
+            CHECK(order() == "0213");
+            mouse(QEvent::MouseMove, from - 9 * h); // several at once, and no further than the first
+            CHECK(order() == "2013" && floating->y() == 0);
+            mouse(QEvent::MouseMove, from + 9 * h);
+            CHECK(order() == "0132" && floating->y() == 3 * h && chain() == "0123");
+            QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QApplication::sendEvent(active, &escape);
+            CHECK(order() == "0123" && !floating->isVisible() && p.isVisible());
+            mouse(QEvent::MouseMove, from - h); // it is over, though the button is still held
+            mouse(QEvent::MouseButtonRelease, from - h);
+            CHECK(order() == "0123" && chain() == "0123");
+        }
+        mouse(QEvent::MouseButtonPress, h / 2);
+        mouse(QEvent::MouseMove, h / 2 + 2 * h);
+        if (qEnvironmentVariableIsSet("LUVAR_PICTURES")) p.grab().save(qEnvironmentVariable("LUVAR_PICTURES") + "/dragging.png");
+        mouse(QEvent::MouseButtonRelease, h / 2 + 2 * h);
+        CHECK(chain() == "1203" && order() == "0123" && !floating->isVisible());
+        p.hide();
+    }
     { // One with only values to set, and all of them together: this is what the player offers
         const auto skip = components::builtIn("skip-silence");
         c->setDsps({{components::builtIn().component, skip.guid, skip.name, skip.hasConfig, skip.defaultPreset}});
