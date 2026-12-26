@@ -1,0 +1,111 @@
+# Tested components
+
+What has been tried with real foobar2000 components, and how far. A component that is not here is not known to fail:
+nobody has written down how it went. As of 2026-12-25, with the current source; older releases may do less.
+
+Components are not part of this project and are not distributed with it. Get them from their authors.
+
+## Overview
+
+- **Desktop**: used and heard on somebody's own computer, with real music.
+- **Test machine**: run under Wine with generated files, and the result measured or looked at.
+- **-**: not tried, or not reported.
+
+| Component | Version | Kind | Desktop | Test machine |
+|---|---|---|---|---|
+| [MIDI Player](#midi-player) (`foo_midi`) | 3.3.0 | Decoder | Plays | 64-bit, 32-bit |
+| [DSD Decoder](#dsd-decoder) (`foo_input_dsd`) | 3.0.6 | Decoder | Plays | 64-bit, 32-bit |
+| [Super Audio CD Decoder](#super-audio-cd-decoder) (`foo_input_sacd`) | 2.0.30 | Decoder | - | 64-bit, 32-bit |
+| [USF decoder](#usf-decoder) (`foo_input_usf`) | not noted | Decoder | Plays | - |
+| [Graphic Equalizer](#graphic-equalizer) (`foo_dsp_xgeq`) | 0.4.8 | DSP | Works | 64-bit; 32-bit window only |
+| [Amplify](#amplify) | not noted | DSP | Works | - |
+| [Dehum](#dehum) (`foo_dsp_dehum`) | 1.1.3 | DSP | - | 64-bit, 32-bit |
+| [Declick](#declick) (`foo_dsp_declick`) | 1.1.4 | DSP | - | 64-bit, 32-bit |
+| [Crossmix](#crossmix) (`foo_dsp_crossmix`) | 0.6.1 | DSP | - | 64-bit; 32-bit without mixing |
+| [Navidrome](#navidrome) (`foo_navidrome`) | 1.50.0 | Music server | Works in part, see below | In part, without a real server |
+
+If a component comes with both a 64-bit and a 32-bit version, the player uses the 64-bit one.
+
+## Decoders
+
+### MIDI Player
+
+- Desktop: `.mid` files play with LibADLMIDI, its built-in synthesizer.
+- Test machine: a generated file has the right length, and its information is read. All five settings pages are drawn.
+- Needs a version of the player newer than 0.0.7. Before, every file failed with "Service not found".
+- Not tried: SoundFonts with BASS MIDI or FluidSynth, MT-32 ROMs, VSTi and CLAP plug-ins, and formats other than `.mid`.
+- Its menu commands for single tracks are not available.
+
+### DSD Decoder
+
+- Desktop: `.dsf` files convert to WAV, and play at 88.2 and 176.4 kHz.
+- Test machine, with DSD64 stereo as DSF and DFF:
+  - As DoP, every bit matches the source, also after seeking.
+  - As PCM at 44.1 kHz, test tones have the right level, with noise at least 62 dB below them.
+  - 48, 88.2, 96 and 192 kHz play, too. 48, 96 and 192 kHz need a version of the player newer than 0.0.7.
+  - ID3v2 tags of DSF files are read.
+- Not tried: a DAC that plays DSD, SACD images, DST compression, WavPack DSD, more than two channels, rates above DSD64.
+
+### Super Audio CD Decoder
+
+- Test machine: the same files as for DSD Decoder, with the same results for DoP, 44.1 kHz and tags.
+- Not tried: SACD images, which are its main purpose, other PCM rates, and what is listed for DSD Decoder.
+
+### USF decoder
+
+- Desktop: `.miniusf` files play and convert to WAV.
+- The `.usflib` file that a `.miniusf` names has to be in the same folder. If it is not, the message says which one is missing.
+
+## DSPs
+
+### Graphic Equalizer
+
+- Desktop: it loads, its window opens, and the bands can be set.
+- Test machine: with 1 kHz raised by 12 dB and its automatic volume on, a 100 Hz tone fell by 11.8 dB, and a 1 kHz tone
+  stayed the same.
+- "Enabled" in its window has no effect. Remove it from the active DSPs instead.
+
+### Amplify
+
+- Desktop: it changes the volume, and its settings are heard while music plays.
+
+### Dehum
+
+- Test machine: hum at 50 Hz fell from -20.0 to -70.5 dB, and a tone at 1 kHz did not change. Its window opens, and presets
+  are kept.
+
+### Declick
+
+- Test machine: clicks became about 45 times smaller, and tones did not change. Its window opens, and presets are kept.
+- It holds back up to 7 seconds of sound, so changes to it can take a while to be heard.
+
+### Crossmix
+
+- Test machine: a 20 s fade-out and a 40 s fade-in were mixed, 60 s in all, and became 50.55 s. Its window opens.
+- It only mixes what is quieter than its threshold. Tracks that end louder pass through as they are.
+- With the 32-bit version, only a single track was passed through, which does not mix anything.
+
+## Music servers
+
+### Navidrome
+
+- Desktop: its library window shows the server's music. As a network location in the library, the server's songs are in the
+  album list, and looking through them does not wait for the server.
+- Test machine, without a real server: a library of 20,000 made-up songs loads, and the window follows light and dark colours.
+- Tried only with a test component that makes the same calls: covers, scrobbling, and playing from its window.
+
+## Other components
+
+What to expect:
+
+- **DSPs and decoders** have a good chance. Decoders are preferred over the built-in ones for the same kind of file.
+- **Settings pages** are shown inside Preferences, or in a window of their own.
+- **Panels** for the main window, visualisations and other parts of the user interface do not work.
+- **Tag editing** through a component does not work.
+
+To report how a component went, [open an issue](https://github.com/iotku/luvar1000/issues) with its name and version, what you
+tried, and the messages in *View > Console*. When a component misses something in the player, this names it:
+
+    LUVAR_TRACE_SERVICES=1 build/bridge-cli --worker wine worker/build/x64/luvar-worker64.exe -- decode component.dll song.ext out.wav
+
+How the measurements were made is in `docs/bridge-findings.md`.

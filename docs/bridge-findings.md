@@ -1,5 +1,7 @@
 # Bridge findings (M0)
 
+`docs/components.md` says in short which components work. This has the measurements.
+
 ## Status against the pass criteria, 2026-12-23
 
 "CI" is GitHub's x86-64 Ubuntu 24.04 runner, using Debian 13 with Wine 10.0 in a container.
@@ -57,7 +59,7 @@ Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above 
   `kPlayback`. Part of `kDsd` is a private flag of these two decoders.
 - They stay at the end once they reach it. The worker therefore initialises a decoder again
   before seeking back from the end.
-- Their settings pages, custom filters and tag editing are not available.
+- Custom filters were not tried. Tag editing is not available.
 
 ## Decoders
 
@@ -123,5 +125,4 @@ Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above 
 - Components get no track information, so DSPs that read tags will not work yet.
 - A component cannot add, remove or reorder active DSPs. "Enabled" in Graphic Equalizer's window does
   that, so it has no effect; remove the DSP from the list instead.
-- Component settings stored outside presets are lost when the worker exits.
 - No automated test covers the end-of-track flag; only the manual Crossmix run does.

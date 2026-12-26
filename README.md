@@ -62,7 +62,7 @@ The difference is the components: if you have some that you would miss, this pla
 
 ### What does not work
 
-Not every component works. Those that add panels to the main window do not, and others may not either. If one that you
+Not every component works. [This list](docs/components.md) says which were tried, and how far. Those that add panels to the main window do not, and others may not either. If one that you
 rely on fails, [open an issue](https://github.com/iotku/luvar1000/issues).
 
 It is young and developed quickly. Importing layouts and scripted panels is planned, but not there yet.
@@ -121,7 +121,8 @@ To set it up:
 - `src/convert/` the converter, described in `docs/converter.md`
 - `src/audio/` decoding, gapless playback and output, described in `docs/audio.md`
 - `worker/` the Windows side, a separate CMake project
-- `docs/bridge-protocol.md` wire format, `docs/bridge-findings.md` test results
+- `docs/bridge-protocol.md` wire format, `docs/bridge-findings.md` test results,
+  `docs/components.md` the components that were tried
 
 ## Building on Linux
 

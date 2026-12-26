@@ -205,8 +205,10 @@ bypasses the desktop volume.
       change is heard at once in the track that plays, and is still there after a restart
 - [ ] After `tools/build-worker.sh`: a DSD component set to 48, 96 or 192 kHz plays (it used to stop there). Changing the
       rate while a track plays or is paused opens it again at the same place
-- [ ] After `tools/build-worker.sh`: with foo_midi, `.mid` files play and its five pages are below Playback > Decoding.
-      A SoundFont set under Paths, with BASS MIDI or FluidSynth as the player, has not been tried
+- [ ] After `tools/build-worker.sh`: foo_midi:
+  - [x] `.mid` files play with LibADLMIDI (2026-12-25)
+  - [ ] Its five pages are below Playback > Decoding, and work
+  - [ ] They play with a SoundFont set under Paths, and BASS MIDI or FluidSynth as the player
 - [ ] While a file of that decoder plays, click its name at the bottom right: the same window opens.
       Click the output next to it: the output preferences open. With PipeWire, does the buffer size
       agree with `pw-top` (QUANT)?
