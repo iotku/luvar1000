@@ -42,7 +42,7 @@ struct Value {
     Value(List l) : is(std::move(l)) {}
     Value(Map m) : is(std::move(m)) {}
     Value(Function f) : is(std::move(f)) {}
-    template <class T> requires std::is_base_of_v<HostObject, T> Value(std::shared_ptr<T> o) { if (o) is = Object(std::move(o)); else is = nullptr; }
+    template <class T> requires std::is_base_of_v<HostObject, T> Value(std::shared_ptr<T> o) { if (o) is = Object(std::move(o)); else is = nullptr; } // null for none
 
     bool missing() const { return is.index() < 2; } // undefined or null
     template <class T> const T* get() const { return std::get_if<T>(&is); }

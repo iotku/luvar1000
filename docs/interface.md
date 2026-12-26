@@ -170,6 +170,7 @@ splitters and tabs do. *Done* in the bar or Escape ends it.
 | Equalizer | The player's own, as in *View > DSP > Equalizer*. It changes the first one among the active DSPs. Where it does not fit, it scrolls. |
 | Playlist manager | The playlists, as in *View > Playlist manager*. A click shows one, a double-click renames it, dragging reorders them. |
 | Console | As *View > Console*. Right-click to copy or clear what is shown. |
+| Scripted panel | Drawn and run by a JavaScript program, in the way of the Spider Monkey Panel component. See [scripted panels](scripted-panels.md). |
 | Those of components | Visualisations of installed components, by their names, after ours. |
 
 A double-click shows a visualisation on the whole screen, until another double-click or Escape. The cursor hides there after three seconds without a move. That

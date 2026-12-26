@@ -6,6 +6,7 @@
 #include "facets.h"
 #include "panels.h"
 #include "playlist_view.h"
+#include "script/panel.h"
 #include "visualisation.h"
 #include "waveform.h"
 
@@ -57,6 +58,7 @@ constexpr Type kTypes[] = {
     {"peak_meter", "Peak meter", Type::Panel},
     {"equalizer", "Equalizer", Type::Panel},
     {"console", "Console", Type::Panel},
+    {"script", "Scripted panel", Type::Panel},
     {"empty", "Empty", Type::Panel}};
 
 const Type* typeOf(const QString& id) {
@@ -66,6 +68,7 @@ const Type* typeOf(const QString& id) {
 QString nameOf(const QJsonObject& node) {
     const QString id = node["type"].toString();
     if (id == "component") return node[node["name"].toString().isEmpty() ? "component" : "name"].toString().left(60);
+    if (id == "script" && !node["name"].toString().isEmpty()) return node["name"].toString().left(60);
     const Type* t = typeOf(id);
     return t ? t->name : "Unknown element: " + id.left(60);
 }
@@ -311,6 +314,7 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
     else if (type == "artwork") w = new ArtworkPanel(c_);
     else if (type == "equalizer") w = EqualizerPanel::scrolling(c_);
     else if (type == "console") w = new ConsoleView(c_);
+    else if (type == "script") w = new script::ScriptPanel(c_, node["name"].toString(), node["properties"].toObject());
     else if (type == "waveform") w = new WaveformSeekbar(c_);
     else if (type == "properties") w = new PropertiesPanel(c_);
     else if (auto* v = Visualisation::make(type, c_)) w = v;
@@ -334,6 +338,11 @@ QJsonObject LayoutView::capture(const QJsonObject& node, const Path& path) const
     } else if (auto* t = qobject_cast<QTabWidget*>(w)) out["current"] = t->currentIndex();
     else if (auto* v = qobject_cast<ComponentVisual*>(w); v && !v->settings().empty())
         out["settings"] = QString(QByteArray(reinterpret_cast<const char*>(v->settings().data()), qsizetype(v->settings().size())).toBase64());
+    else if (auto* s = qobject_cast<script::ScriptPanel*>(w)) {
+        const auto keep = [&](const char* key, const QJsonValue& v, bool any) { if (any) out[key] = v; else out.remove(key); };
+        keep("name", s->name(), !s->name().isEmpty());
+        keep("properties", s->properties(), !s->properties().isEmpty());
+    }
     if (holds(node)) {
         QJsonArray children;
         const QJsonArray before = node["children"].toArray();

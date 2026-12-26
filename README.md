@@ -65,7 +65,8 @@ The difference is the components: if you have some that you would miss, this pla
 Not every component works. [This list](docs/components.md) says which were tried, and how far. Those that add panels to the main window do not, and others may not either. If one that you
 rely on fails, [open an issue](https://github.com/iotku/luvar1000/issues).
 
-It is young and developed quickly. Importing layouts and scripted panels is planned, but not there yet.
+It is young and developed quickly. Importing layouts is planned, but not there yet.
+[Scripted panels](docs/scripted-panels.md) are new, need QuickJS when building, and were not tried with scripts by others.
 The music and covers in the pictures are made up.
 
 This project is independent. It is not affiliated with, endorsed by, or derived from

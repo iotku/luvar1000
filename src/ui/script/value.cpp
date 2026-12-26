@@ -38,7 +38,7 @@ Error Args::wrong(size_t i, const char* wanted) const {
     const Value& v = (*this)[i];
     const auto* o = v.get<Object>();
     const QString is = i >= list_.size() || v.get<std::monostate>() ? "missing" : v.missing() ? "null" : o ? QString((*o)->kind()) : v.get<Map>() ? "an object" : v.get<Function>() ? "a function" : "\"" + toText(v).left(40) + "\"";
-    return Error(QString("argument %1 has to be a %2, but is %3").arg(i + 1).arg(wanted, is));
+    return Error(QString("argument %1 has to be %2 %3, but is %4").arg(i + 1).arg(wanted[0] == 'a' ? "an" : "a", wanted, is));
 }
 double Args::number(size_t i) const {
     const Value& v = (*this)[i];

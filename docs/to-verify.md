@@ -341,3 +341,13 @@ bypasses the desktop volume.
 - [ ] What feels out of place compared with the original: menus, keys, columns
 - [ ] File > Load playlist... with an `.fpl` saved by the original, best by version 2: the same tracks in the same order,
       and files that have a different path here are found if they are in the library
+
+## Scripted panels
+
+- [ ] With `libquickjs` installed, the player builds, CMake says "with QuickJS", and `ctest -R script` passes and says
+      "With QuickJS". **This was never tried**
+- [ ] The three samples work with it: cover and text, dragging in the seekbar, buttons with tooltips and the menu for the order
+- [ ] A script with `for (;;);` stops after a few seconds, and one that fills an array without an end is stopped, too; the player goes on
+- [ ] Under Wayland: menus of scripts open at the mouse, and tooltips follow it
+- [ ] Scripts and themes by others, made for Spider Monkey Panel: which run, and what the console says about the rest
+- [ ] With "Let it use the network" on, a script that fetches something gets it
