@@ -27,6 +27,8 @@ constexpr char kAlbumHeader[] = "[%album artist% - ]['['%date%']' ]%album%[ '('%
 // Columns and grouping together, as offered by the quick setup
 struct PlaylistStyle { QString name; std::vector<Column> columns; QString group; };
 const std::vector<PlaylistStyle>& playlistStyles();
+bool artistApart(std::vector<Column> columns); // artist and album have a column each
+std::vector<Column> withArtistApart(std::vector<Column> columns, bool apart); // or share one; the other columns stay
 void setPlaylistStyle(Controller* c, const std::vector<Column>& columns, const QString& group); // in all views, and remembered
 
 // Rows are tracks, headers above groups of tracks, and empty rows where a cover needs the space.
@@ -95,6 +97,7 @@ public:
     TrackModel* model() const { return model_; }
     std::vector<size_t> selection() const; // rows, in order
     std::vector<core::TrackRef> selectedTracks() const;
+    void fillHeaderMenu(QMenu& menu); // of the columns
     void showPlaying();
     void addTrackActions(QMenu* menu); // what applies to the selection, here and in the main menu
 

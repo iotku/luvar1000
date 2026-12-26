@@ -32,12 +32,33 @@ const std::vector<Column>& defaultColumns() {
         {"Duration", "[%length%]", 70, true}};
     return all;
 }
+namespace {
+const std::vector<Column> kApart = {{"Artist", "[%album artist%]", 170}, {"Album", "[%album%]" LV_DISC, 200}}; // instead of the default "Artist/album"
+auto columnLike(std::vector<Column>& columns, const Column& c) { return std::find_if(columns.begin(), columns.end(), [&](auto& x) { return x.format == c.format; }); }
+}
+bool artistApart(std::vector<Column> columns) {
+    return columnLike(columns, kApart[0]) != columns.end() && columnLike(columns, kApart[1]) != columns.end();
+}
+std::vector<Column> withArtistApart(std::vector<Column> columns, bool apart) {
+    const Column& together = defaultColumns()[1];
+    if (apart == artistApart(columns)) return columns;
+    if (apart) {
+        auto at = columnLike(columns, together);
+        at = at == columns.end() ? columns.begin() + (columns.empty() ? 0 : 1) : columns.erase(at);
+        const long place = at - columns.begin();
+        for (const size_t i : {1, 0}) if (columnLike(columns, kApart[i]) == columns.end()) columns.insert(columns.begin() + place, kApart[i]);
+        return columns;
+    }
+    const auto artist = columnLike(columns, kApart[0]);
+    *artist = together;
+    columns.erase(columnLike(columns, kApart[1]));
+    return columns;
+}
 const std::vector<PlaylistStyle>& playlistStyles() {
     static const std::vector<PlaylistStyle> all = [] {
         auto covers = defaultColumns(), apart = defaultColumns();
         covers.push_back({"Album cover", kCover, 200});
-        apart.erase(apart.begin() + 1);
-        apart.insert(apart.begin() + 1, {{"Artist", "[%album artist%]", 170}, {"Album", "[%album%]" LV_DISC, 200}});
+        apart = withArtistApart(apart, true);
         return std::vector<PlaylistStyle>{{"Album art in playlist", covers, kAlbumHeader}, {"Default playlist", defaultColumns(), ""},
                                           {"Group by albums", defaultColumns(), kAlbumHeader}, {"Separate album & artist columns", apart, ""}};
     }();
@@ -376,6 +397,10 @@ int TrackView::coverSize() const { return model_->coverColumn() < 0 ? 0 : std::c
 void TrackView::showStyle() { reload(true); }
 void TrackView::headerMenu(const QPoint& at) {
     QMenu menu(this);
+    fillHeaderMenu(menu);
+    menu.exec(header()->mapToGlobal(at));
+}
+void TrackView::fillHeaderMenu(QMenu& menu) {
     auto columns = loadColumns(c_->settings());
     const QString group = c_->settings().value("playlist_group").toString();
     const int cover = model_->coverColumn();
@@ -389,9 +414,11 @@ void TrackView::headerMenu(const QPoint& at) {
     });
     covers->setCheckable(true);
     covers->setChecked(cover >= 0);
+    const bool apart = artistApart(columns);
+    menu.addAction(apart ? "Combine album && artist columns" : "Separate album && artist columns", this, [=, this] { setPlaylistStyle(c_, withArtistApart(columns, !apart), group); });
     menu.addSeparator();
-    for (auto& style : playlistStyles()) menu.addAction(style.name, this, [this, &style] { setPlaylistStyle(c_, style.columns, style.group); });
-    menu.exec(header()->mapToGlobal(at));
+    for (auto& style : playlistStyles()) // the one with separate columns is the entry above
+        if (!artistApart(style.columns)) menu.addAction(style.name, this, [this, &style] { setPlaylistStyle(c_, style.columns, style.group); });
 }
 void TrackView::drawRow(QPainter* p, const QStyleOptionViewItem& o, const QModelIndex& index) const {
     const auto* group = model_->header(index.row());
