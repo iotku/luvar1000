@@ -3359,6 +3359,7 @@ static void componentPages() {
         const auto picture = [&](const char* name) { if (const auto to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) CHECK(p.grab().save(to + "/" + name + ".png")); };
         picture("component-page");
         CHECK(!pagesOpened().contains("dark"));
+        CHECK(until([&] { return noted("screen32768,32768 "); })); // ours is the only one
         applyLook({"dark", {}, {}}); // which its window follows at once
         CHECK(until([&] { return noted("dark2105376 "); })); // 0x202020
         applyLook({"", {}, {}});
@@ -3379,7 +3380,7 @@ static void componentPages() {
         QFile::remove(qt(path("pages")));
         openPage->click();
         CHECK(!view->isVisible() && p.findChild<QLabel*>("page_text")->text().contains("window of their own"));
-        const auto inWindow = [&] { return pagesOpened().replace("show0 ", ""); }; // the worker for the place may still have had that to do
+        const auto inWindow = [&] { return pagesOpened().replace("show0 ", "").replace("screen32768,32768 ", ""); }; // the worker for the place may still have had the first to do
         CHECK(until([&] { return inWindow() == "0 "; }));
         until([] { return false; }, 100); // so that we know its worker, too
         c->openComponentSettings("foo_fake", 3); // the open window turns to it, on which the fake one closes

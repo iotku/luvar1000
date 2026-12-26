@@ -215,7 +215,7 @@ public:
         if (bar_) { InflateRect(&r, gap / 2, gap / 2); TabCtrl_AdjustRect(bar_, TRUE, &r); }
         r = {0, 0, r.right - r.left + 2 * gap, r.bottom - r.top + 3 * gap + 2 * line};
         AdjustWindowRectEx(&r, DWORD(GetWindowLongPtrW(window, GWL_STYLE)), FALSE, DWORD(GetWindowLongPtrW(window, GWL_EXSTYLE)));
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, &screen, 0);
+        screen = playerScreen();
         const LONG width = std::min(r.right - r.left, screen.right - screen.left), height = std::min(r.bottom - r.top, screen.bottom - screen.top);
         SetWindowPos(window, nullptr, (screen.left + screen.right - width) / 2, (screen.top + screen.bottom - height) / 2, width, height, SWP_NOZORDER);
         arrange();

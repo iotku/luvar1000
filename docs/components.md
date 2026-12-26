@@ -91,7 +91,7 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 
 ### Geiss
 
-- Desktop: it works well.
+- Desktop: it works well, also in its own full screen after a double-click.
 - Automated testing: as a panel it kept drawing for 15 seconds of music, at 17 to 36 pictures a second on two slow cores
   without a graphics card.
 - Needs a version of the player later than 0.0.10. Before, its worker stopped after a few pictures, and the console said
@@ -102,13 +102,13 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 
 ### Matrix
 
-- Desktop: it works well, with a real graphics card.
+- Desktop: it works well with a real graphics card, also in its own full screen after a double-click.
 - Automated testing: it draws as a panel and in its own full screen, which a double-click opens and ends. That was with
   Vulkan done by the processor, on two slow cores, at about 7 pictures a second.
 - It draws with Vulkan, so it needs a Vulkan driver for the graphics card.
 - Needs a version of the player later than 0.0.10. Before, it stayed blank.
 - It gets no covers from the player, so its artwork effects have nothing to show.
-- Not tried: its settings, presets, lyrics and terminal effects.
+- Its *Tuning...* window opens. Not tried: changing something there, presets, lyrics and terminal effects.
 
 ## Music servers
 

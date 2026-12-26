@@ -246,6 +246,7 @@ static void mirroring(const WorkerOptions& opt, const std::string& dll) {
 
 // Visualisations, drawn in several ways, inside a window of the player
 static void visualising(const WorkerOptions& opt, const std::string& dll) {
+    setScreen({49152, 32768}); // the right one of two, if there are
     using I = PageInput;
     const auto all = [&] { WorkerClient w(opt); return w.listVisuals(dll); }();
     const auto named = [&](const std::string& name) { const auto i = std::find_if(all.begin(), all.end(), [&](auto& v) { return v.name == name; }); CHECK(i != all.end()); return *i; };
@@ -330,7 +331,7 @@ static void visualising(const WorkerOptions& opt, const std::string& dll) {
             CHECK(wait([&] { return pictures > before + 5; })); // it goes on meanwhile
             send(I::Choose, 0, 0, 0, -1);
             ask();
-            CHECK(wait([&] { return menus.size() == 2; }) && kept.size() <= 1);
+            CHECK(wait([&] { return menus.size() == 2; }) && kept.size() <= 1 && menus[1].x == 30 && menus[1].y == 20); // it asked where the mouse is
             send(I::Choose, 0, 0, 0, 4);
             CHECK(wait([&] { return kept == Bytes{200}; }));
             CHECK(wait([&] { return (shown[0] >> 16 & 255) == 200; }));

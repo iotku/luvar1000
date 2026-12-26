@@ -114,6 +114,18 @@ void keepDrawing(HWND window, int width, int height, std::vector<uint32_t>&& pix
 uint32_t rgbOf(uint32_t r, uint32_t g, uint32_t b);
 uint32_t fromHalf(uint16_t half);             // 0 to 1, linear, as 0 to 255
 
+bool isForDialog(MSG& m); // and done with, for windows of components without a loop of their own. services.cpp
+
+// Where the player is, and for components in place of what Windows has. screens.cpp
+RECT playerScreen(); // the part that windows may cover
+void useScreen(uint32_t x, uint32_t y, HWND owner); // see lv::bridge::Screen. Dialogs open around their owner
+HMONITOR WINAPI monitorOfWindow(HWND window, DWORD otherwise);
+HMONITOR WINAPI monitorAt(POINT p, DWORD otherwise);
+HMONITOR WINAPI monitorAround(LPCRECT r, DWORD otherwise);
+BOOL WINAPI mousePosition(LPPOINT p);
+bool inMirror(HWND window);   // mirror.cpp
+bool mirrorMouse(POINT& p);   // where the mouse is, if it is in what the player shows
+
 void addComponentFolder(const char* dll); // before it is used. host_files.cpp
 void toFront(HWND window); // also where the desktop ignores a window that merely asks for that. main.cpp
 

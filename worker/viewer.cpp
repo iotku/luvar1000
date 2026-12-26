@@ -58,7 +58,7 @@ public:
         } catch (...) { panel_.release(); DestroyWindow(window); throw; }
 
         RECT screen;
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, &screen, 0);
+        screen = playerScreen();
         const LONG line = lineHeight(), width = std::min(line * 32, screen.right - screen.left), height = std::min(line * 40, screen.bottom - screen.top);
         RECT r = {(screen.left + screen.right - width) / 2, (screen.top + screen.bottom - height) / 2, 0, 0};
         r.right = r.left + width; r.bottom = r.top + height;
@@ -177,7 +177,7 @@ class Progress : public Handler, public threaded_process_status {
         EnableWindow(cancel_, (flags & threaded_process::flag_show_abort) != 0);
         RECT r = {0, 0, width, gap * 4 + line * 4}, screen;
         AdjustWindowRectEx(&r, DWORD(GetWindowLongPtrW(window, GWL_STYLE)), FALSE, 0);
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, &screen, 0);
+        screen = playerScreen();
         SetWindowPos(window, nullptr, (screen.left + screen.right - (r.right - r.left)) / 2, (screen.top + screen.bottom - (r.bottom - r.top)) / 2, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
     }
     void run() {

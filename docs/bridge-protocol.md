@@ -1,4 +1,4 @@
-# Bridge protocol, version 11
+# Bridge protocol, version 12
 
 Framed messages over the worker's stdin (requests) and stdout (replies, events).
 stderr is free-form diagnostics. The single source of truth for constants is
@@ -9,7 +9,8 @@ worker is derived. Later versions are not compatible with it. Version 3 added de
 version 4 the settings of components, version 5 windows that show a library,
 version 6 the places of preferences pages,
 version 7 pages inside the player's own window, version 8 its colours,
-version 9 covers, version 10 names and versions, version 11 visualisations, menus and switching DSPs off.
+version 9 covers, version 10 names and versions, version 11 visualisations, menus and switching DSPs off,
+version 12 the player's screen.
 
 ## Frame
 
@@ -52,6 +53,7 @@ payload gets an `Error` reply and the stream carries on.
 | ApplyPages | | SettingsClosed: u32 1 if something changed. Applies all pages shown so far |
 | ResetPage | | Ok. Sets the page shown to its defaults, not applied yet |
 | SetColours | u32 1 if dark, u32 count, count times: u32 number of a Windows colour (COLOR_...), u32 0xRRGGBB | none. For all windows of components, also those that are open |
+| SetScreen | u32 x, u32 y: the middle of the screen that the player is on, in 65536ths of all screens together | none. Where windows of components open |
 | ListViewers | string component | ViewerList: u32 n, n × string name of a library it can show, string how addresses begin that ListFolder takes (empty if unknown) |
 | ListVisuals | string component | VisualList: u32 n, n × (string id, string name, u32 panel). Those that are no panels open a window themselves |
 | OpenVisual | string component, string id | Ok, once the window closes |

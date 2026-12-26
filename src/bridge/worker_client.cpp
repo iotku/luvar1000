@@ -80,10 +80,11 @@ std::string toWinePath(const std::string& unixPath) {
     return s;
 }
 
-// The colours, and who is to know them
+// The colours, the screen, and who is to know them
 struct Look {
     std::mutex mutex;
     Colours colours;
+    std::optional<Screen> screen;
     std::set<WorkerClient*> workers;
 };
 static Look& look() { static Look l; return l; }
@@ -99,6 +100,19 @@ void WorkerClient::sendColours(const Colours& colours) {
     Writer w;
     put(w, colours);
     if (const std::string problem = write(Msg::SetColours, 0, w.data); !problem.empty()) fail(problem);
+}
+
+void setScreen(const Screen& screen) {
+    std::lock_guard l(look().mutex);
+    if (look().screen == screen) return;
+    look().screen = screen;
+    for (auto* w : look().workers) w->sendScreen(screen);
+}
+void WorkerClient::sendScreen(const Screen& screen) {
+    if (!alive()) return;
+    Writer w;
+    put(w, screen);
+    if (const std::string problem = write(Msg::SetScreen, 0, w.data); !problem.empty()) fail(problem);
 }
 
 WorkerClient::WorkerClient(WorkerOptions options, PresetCallback cb, CommandCallback onCommand, PageCallbacks pages, SwitchCallback onSwitched)
@@ -128,6 +142,7 @@ WorkerClient::WorkerClient(WorkerOptions options, PresetCallback cb, CommandCall
     std::lock_guard l(look().mutex);
     look().workers.insert(this);
     if (!look().colours.system.empty()) sendColours(look().colours);
+    if (look().screen) sendScreen(*look().screen);
 }
 
 WorkerClient::~WorkerClient() {

@@ -218,7 +218,7 @@ class Instance : public ui_element_instance {
     HWND window_;
     std::unique_ptr<Painter> painter_;
     visualisation_stream_v3::ptr stream_;
-    unsigned pictures_ = 0;
+    unsigned pictures_ = 0, menus_ = 0;
     uint8_t choice_ = 0; // the setting, which makes it as red as that
     bool failed_ = false;
 
@@ -255,7 +255,12 @@ class Instance : public ui_element_instance {
         if (m == WM_COMMAND && self) { self->choice_ = uint8_t(LOWORD(wp) == 1 ? 0 : LOWORD(wp)); return 0; }
         if (m == WM_CONTEXTMENU && self) {
             const HMENU all = menu();
-            TrackPopupMenu(all, TPM_RIGHTBUTTON, LOWORD(lp) | (lp & 0x8000 ? ~0xFFFF : 0), short(HIWORD(lp)), 0, w, nullptr);
+            POINT p = {LOWORD(lp), HIWORD(lp)}; // without their sign, as some do
+            if (self->kind_ == 0 && self->menus_++) GetCursorPos(&p); // or so
+            MONITORINFO info = {sizeof info};
+            if (!GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &info)) return 0;
+            fprintf(stderr, "its screen begins at %ld,%ld\n", info.rcMonitor.left, info.rcMonitor.top);
+            TrackPopupMenu(all, TPM_RIGHTBUTTON, p.x, p.y, 0, w, nullptr);
             DestroyMenu(all);
             return 0;
         }

@@ -280,13 +280,14 @@ bypasses the desktop volume.
 - [x] DSP Manager: add one while music plays. It is heard within a moment; `…` opens its window, and
       changes there are heard while it is open (2026-12-24)
 - [x] Geiss and foo_vis_matrix draw and work well (2026-12-26)
-- [ ] After building the player and `tools/build-worker.sh`:
-  - [ ] Geiss: a double-click fills the right screen, in front of the player, and Escape or another double-click ends it.
-        Music plays on meanwhile
-  - [ ] Geiss: right-click > Configure opens in front of the player, not behind it. So do Preferences > Components > Settings...
-        in a window and library windows, without much flicker
+- [x] Geiss and foo_vis_matrix: a double-click fills a screen (2026-12-26)
+- [ ] After building the player and `tools/build-worker.sh`, with two monitors and the player on the one that is not the first:
+  - [ ] Geiss and foo_vis_matrix: the right-click menu opens where you clicked, not at the right edge of the player
+  - [ ] A double-click fills the monitor that the player is on, in front of it, and Escape or another double-click ends it
+  - [ ] Geiss: right-click > Configure, and foo_vis_matrix: right-click > Tuning... (which stopped it before) open on that monitor,
+        in front of the player. So do the settings of components in a window, and library windows
+  - [ ] The same after moving the player to the other monitor
   - [ ] Geiss can save a preset, and still has it after a restart
-  - [ ] foo_vis_matrix: the same in full screen
 - [ ] After `tools/build-worker.sh`: a component with a visualisation. So far tried with test components, and Geiss as a panel:
   - [ ] It is in View > Visualisations, and moves smoothly and in time with the music
   - [ ] As a panel (View > Layout > Enable layout editing mode, right-click > Replace UI element): it fills its place, also after moving a

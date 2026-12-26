@@ -232,6 +232,7 @@ int main(int argc, char** argv) {
                 for (auto& [which, colour] : c.system) if (which == 15 && c.dark) noteInput("dark" + std::to_string(colour));
                 break;
             }
+            case Msg::SetScreen: { Screen s; get(r, s); noteInput("screen" + std::to_string(s.x) + "," + std::to_string(s.y)); break; }
             case Msg::ListViewers:
                 if (r.str().find("plain") != std::string::npos) { w.u32(0); w.str(""); send(Msg::ViewerList, h.id, w.data); break; }
                 w.u32(1); w.str("Fake library"); w.str("fake://"); send(Msg::ViewerList, h.id, w.data); break;

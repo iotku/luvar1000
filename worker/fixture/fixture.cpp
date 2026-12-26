@@ -18,6 +18,7 @@
 #include <SDK/http_client.h>
 #include <SDK/initquit.h>
 #include <SDK/metadb.h>
+#include <SDK/modeless_dialog.h>
 #include <SDK/metadb_index.h>
 #include <SDK/play_callback.h>
 #include <SDK/playback_control.h>
@@ -488,6 +489,9 @@ bool asks() {
     if (!config_object::g_get_data_bool_simple(Settings::bool_ui_always_on_top, false)) return false;
     config_object::g_set_data_bool(Settings::bool_ui_always_on_top, false);
     if (now_playing_album_art_notify_manager::get()->current().is_valid()) return false;
+    modeless_dialog_manager::g_add(GetDesktopWindow());
+    modeless_dialog_manager::g_remove(GetDesktopWindow());
+    if (!ui_control::get()->is_visible()) return false;
     metadb_handle_list none;
     pfc::list_t<GUID> kinds;
     kinds.add_item(album_art_ids::cover_front);

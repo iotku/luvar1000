@@ -130,6 +130,11 @@ Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above 
   player did not notice. The worker now ends at once.
 - A window that a component opens can stay behind the player, as desktops may ignore a window that asks to be in front. The
   worker minimises and restores it, which they do not ignore.
+- A mirrored panel is far outside of all screens, so components took the first screen for theirs, and the mouse for being
+  elsewhere: full screen was on the wrong monitor, and menus at the edge of the player. The worker now answers for Windows
+  (`worker/screens.cpp`). The player says which screen it is on as a place among all of them, as Wine may count pixels
+  differently. Checked with Geiss, Matrix and two screens of 1280 x 800 side by side, without a window manager.
+- Matrix's *Tuning...* needs the service that gives keys to windows without a loop of their own (`modeless_dialog_manager`).
 - Titles are formatted by the player's own code, `src/core/titleformat.cpp`, which the worker contains. Without that service
   a component that shows the title of what is played stops the worker: exception `0xAA67913C` is "service not found".
 

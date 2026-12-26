@@ -92,6 +92,7 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     findProxyPassword();
     qApp->installEventFilter(this);
     showColours();
+    connect(qApp, &QGuiApplication::focusWindowChanged, this, &Controller::showScreen);
     loadComponents();
     connect(&tick_, &QTimer::timeout, this, &Controller::tick);
     moved_.setSingleShot(true);

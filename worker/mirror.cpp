@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <map>
 #include <memory>
+#include <set>
 
 namespace {
 
@@ -48,6 +49,8 @@ class Mirror : public Handler {
     bool panel_ = false, wanted_ = true; // wanted_: the player has drawn the last picture
     bool asked_ = false;  // the player shows a menu
     std::optional<int> answer_;
+    POINT mouse_ = {}; // in the page
+    std::set<HWND> known_; // windows that it has opened
     bool running_ = false; // the timer
     DWORD looked_ = 0;
 
@@ -114,18 +117,30 @@ class Mirror : public Handler {
         sendEvent(Msg::Picture, w.data);
     }
 
-    // What a page opens is placed around it, so where nobody sees it
-    void fetchWindows() const {
-        EnumThreadWindows(GetCurrentThreadId(), [](HWND w, LPARAM self) -> BOOL {
-            RECT r, screen;
-            if (w == HWND(self) || !IsWindowVisible(w) || !(GetWindowLongPtrW(w, GWL_STYLE) & WS_CAPTION) || IsIconic(w)) return TRUE;
-            GetWindowRect(w, &r);
-            if (r.right <= r.left || MonitorFromRect(&r, MONITOR_DEFAULTTONULL)) return TRUE;
-            SystemParametersInfoW(SPI_GETWORKAREA, 0, &screen, 0);
+    // What a page opens is placed around it, so where nobody sees it, or in the middle of the first screen
+    void fetchWindows() {
+        std::set<HWND> open;
+        const std::pair<Mirror*, std::set<HWND>*> with{this, &open};
+        EnumThreadWindows(GetCurrentThreadId(), [](HWND w, LPARAM p) -> BOOL {
+            auto& [self, open] = *reinterpret_cast<const std::pair<Mirror*, std::set<HWND>*>*>(p);
+            if (w == self->window || !IsWindowVisible(w) || !(GetWindowLongPtrW(w, GWL_STYLE) & WS_CAPTION)) return TRUE;
+            open->insert(w);
+            RECT r;
+            if (IsIconic(w) || !GetWindowRect(w, &r) || r.right <= r.left) return TRUE;
+            const HMONITOR on = MonitorFromRect(&r, MONITOR_DEFAULTTONULL);
+            if (on) {
+                MONITORINFO info = {sizeof info};
+                if (self->known_.count(w) || on == monitorOfWindow(self->window, 0) || !GetMonitorInfoW(on, &info)) return TRUE;
+                const auto middle = [&](const RECT& all) { return std::abs(r.left + r.right - all.left - all.right) < 8 && std::abs(r.top + r.bottom - all.top - all.bottom) < 8; };
+                if (!middle(info.rcWork) && !middle(info.rcMonitor)) return TRUE; // where it was left, perhaps
+            }
+            const RECT screen = playerScreen();
             SetWindowPos(w, HWND_TOP, std::max(screen.left, (screen.left + screen.right - r.right + r.left) / 2), std::max(screen.top, (screen.top + screen.bottom - r.bottom + r.top) / 2), 0, 0, SWP_NOSIZE);
             toFront(w);
             return TRUE;
-        }, LPARAM(window));
+        }, LPARAM(&with));
+        for (const HWND w : open) if (!known_.count(w) && GetForegroundWindow() != w) toFront(w);
+        known_ = std::move(open);
     }
 
     HWND at(HWND w, POINT p, LRESULT& part) const { // the window there, and which part of it
@@ -336,7 +351,10 @@ public:
             }
             return out;
         };
-        PageMenu m{uint32_t(shown_), at.x - kAway, at.y - kAway, read(what, 1)};
+        // Some lose the sign of such far coordinates
+        POINT place = {at.x - kAway, at.y - kAway};
+        if (place.x < 0 || place.y < 0 || place.x > size_.cx || place.y > size_.cy) place = mouse_;
+        PageMenu m{uint32_t(shown_), place.x, place.y, read(what, 1)};
         const HWND captured = GetCapture();
         if (captured) ReleaseCapture();
         Writer w;
@@ -417,6 +435,7 @@ public:
             return;
         }
         hold(i.held);
+        if (i.kind <= PageInput::Wheel) mouse_ = {i.x, i.y};
         if (i.kind <= PageInput::Wheel) mouse(i); else key(i);
     }
     void apply() {
@@ -428,6 +447,15 @@ public:
                 for (MSG m; PeekMessageW(&m, window, from, to, PM_REMOVE); more = true) { TranslateMessage(&m); DispatchMessageW(&m); }
         }
         for (auto& [i, t] : tabs_) t.apply();
+    }
+    bool contains(HWND w) const { return w == window || IsChild(window, w); }
+    bool mouse(POINT& p) const { // not while a window that it has opened is used
+        const HWND front = GetForegroundWindow();
+        DWORD process = 0;
+        if (front) GetWindowThreadProcessId(front, &process);
+        if (!IsWindowVisible(window) || (process == GetCurrentProcessId() && !contains(front))) return false;
+        p = {mouse_.x + kAway, mouse_.y + kAway};
+        return true;
     }
     void reset() { if (tabs_.count(shown_)) tabs_[shown_].reset(); }
 
@@ -458,3 +486,5 @@ std::optional<int> mirrorMenu(HMENU menu, UINT flags, POINT at, HWND owner) { re
 void mirrorInput(const PageInput& input) { if (g_mirror) g_mirror->input(input); }
 void applyMirror() { if (g_mirror) g_mirror->apply(); }
 void resetMirror() { if (g_mirror) g_mirror->reset(); }
+bool inMirror(HWND w) { return g_mirror && w && g_mirror->contains(w); }
+bool mirrorMouse(POINT& p) { return g_mirror && g_mirror->mouse(p); }

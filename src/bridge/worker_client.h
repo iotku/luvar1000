@@ -89,6 +89,7 @@ struct WorkerOptions {
 
 // For the windows of all workers, those that run and those that start later. May wait for them, but not for long
 void setColours(const Colours& colours);
+void setScreen(const Screen& screen); // likewise
 
 // Thread-safe. Any number of threads may have requests in flight.
 class WorkerClient : public Processor {
@@ -165,7 +166,9 @@ private:
     struct Pending { std::condition_variable cv; std::unique_ptr<Reply> reply; };
 
     friend void setColours(const Colours& colours);
+    friend void setScreen(const Screen& screen);
     void sendColours(const Colours& colours);
+    void sendScreen(const Screen& screen);
     void spawn();
     void readLoop();
     void fail(const std::string& why);

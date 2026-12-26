@@ -36,6 +36,10 @@ const Ours kOurs[] = {
     {"kernel32.dll", "GetProcAddress", reinterpret_cast<void*>(&findFunction)},
     {"gdi32.dll", "SwapBuffers", reinterpret_cast<void*>(&swapBuffers)},
     {"opengl32.dll", "wglSwapBuffers", reinterpret_cast<void*>(&swapBuffers)},
+    {"user32.dll", "MonitorFromWindow", reinterpret_cast<void*>(&monitorOfWindow)},
+    {"user32.dll", "MonitorFromPoint", reinterpret_cast<void*>(&monitorAt)},
+    {"user32.dll", "MonitorFromRect", reinterpret_cast<void*>(&monitorAround)},
+    {"user32.dll", "GetCursorPos", reinterpret_cast<void*>(&mousePosition)},
     {"user32.dll", "TrackPopupMenu", reinterpret_cast<void*>(&trackMenuOld)},
     {"user32.dll", "TrackPopupMenuEx", reinterpret_cast<void*>(&trackMenu)},
 #ifdef _WIN64

@@ -1,6 +1,7 @@
 // Bridge protocol. Compiled by both the native client and the Wine worker,
 // so it must stay plain C++17 with no platform headers. See docs/bridge-protocol.md.
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -17,7 +18,7 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 11;
+constexpr uint32_t kVersion = 12;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
@@ -27,7 +28,7 @@ enum class Msg : uint32_t {
     ListInputs = 20, OpenInput, ReadInput, SeekInput, CloseInput,
     ListSettings = 30, OpenSettings, RaiseWindow,
     ListViewers = 40, OpenViewer, SetPlayer, Plays, CloseWindow, Listens, Listen, ListFolder, FindArtwork, ListVersions,
-    ShowPage = 60, PageInput, ApplyPages, ResetPage, SetColours,
+    ShowPage = 60, PageInput, ApplyPages, ResetPage, SetColours, SetScreen,
     ListVisuals = 70, OpenVisual, ShowPanel, Sound,
     Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed, ViewerList, FolderList, PageShown, Artwork, VersionList, VisualList,
     PresetChanged = 200, Command, Picture, Choices, Copied, Menu, PanelChanged, StageSwitched,
@@ -199,6 +200,14 @@ inline void get(Reader& r, Colours& c) {
     c.system.resize(r.count(8));
     for (auto& [which, colour] : c.system) { which = r.u32(); colour = r.u32(); }
 }
+
+// Which screen the player is on: where the middle of it is, in 65536ths of the width and height of all screens together
+struct Screen {
+    uint32_t x = 0, y = 0;
+    bool operator==(const Screen& o) const { return x == o.x && y == o.y; }
+};
+inline void put(Writer& w, const Screen& s) { w.u32(s.x); w.u32(s.y); }
+inline void get(Reader& r, Screen& s) { s.x = std::min(r.u32(), 65536u); s.y = std::min(r.u32(), 65536u); }
 
 // What a component's window and the player tell each other. The worker keeps a copy of the playlists,
 // as components expect answers at once. Playlists go by keys: the player chooses small ones, the

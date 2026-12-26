@@ -498,6 +498,7 @@ LRESULT CALLBACK fixSliders(int code, WPARAM w, LPARAM l) {
 // The loop of the dialog opened last takes keys such as Tab and Escape for itself only. The others get theirs here.
 LRESULT CALLBACK shareKeys(int code, WPARAM removed, LPARAM l) {
     auto& m = *reinterpret_cast<MSG*>(l);
+    if (code == HC_ACTION && removed == PM_REMOVE && m.message >= WM_KEYFIRST && m.message <= WM_KEYLAST && isForDialog(m)) m.message = WM_NULL;
     if (code == HC_ACTION && removed == PM_REMOVE && g_dialogs.size() > 1 && m.message >= WM_KEYFIRST && m.message <= WM_KEYLAST) {
         const HWND window = GetAncestor(m.hwnd, GA_ROOT);
         wchar_t name[8] = {};
@@ -718,6 +719,13 @@ void handleOnMain(const Request& q) {
         r.end();
         useColours(colours);
         recolourPanel(colours.dark);
+        return; // no reply
+    }
+    case Msg::SetScreen: {
+        Screen screen;
+        get(r, screen);
+        r.end();
+        useScreen(screen.x, screen.y, g_window);
         return; // no reply
     }
     case Msg::ListViewers: {

@@ -3,6 +3,10 @@
 
 #include <SDK/album_art.h>
 #include <SDK/config_object.h>
+#include <SDK/modeless_dialog.h>
+#include <SDK/ui.h>
+
+#include <algorithm>
 
 namespace {
 
@@ -54,7 +58,37 @@ public:
     album_art_extractor_instance_v2::ptr open_v3(metadb_handle_list_cref, pfc::list_base_const_t<GUID> const&, album_art_manager_config::ptr, abort_callback&) override { return new service_impl_t<NoCovers>(); }
     album_art_extractor_instance_v2::ptr open_stub(abort_callback&) override { return new service_impl_t<NoCovers>(); }
 };
+
+// Windows that wait for the player's message loop to give them Tab, Escape and the like
+std::vector<HWND> g_waiting;
+class Dialogs : public modeless_dialog_manager {
+public:
+    void add(HWND w) override { remove(w); g_waiting.push_back(w); }
+    void remove(HWND w) override { g_waiting.erase(std::remove(g_waiting.begin(), g_waiting.end(), w), g_waiting.end()); }
+};
+service_factory_single_t<Dialogs> g_dialogs;
+
+// The player's window is another program's, so there is little to do
+class NoWindow : public ui_control_v2 {
+public:
+    bool is_visible() override { return true; }
+    void activate() override {}
+    void hide() override {}
+    fb2k::hicon_t get_main_icon() override { return LoadIconW(nullptr, IDI_APPLICATION); }
+    fb2k::hicon_t load_main_icon(unsigned width, unsigned height) override { return HICON(CopyImage(LoadIconW(nullptr, IDI_APPLICATION), IMAGE_ICON, int(width), int(height), 0)); }
+    void show_preferences(const GUID&) override { console::print("Its preferences are under Preferences > Components"); }
+    bool override_status_text_create(service_ptr_t<ui_status_text_override>&) override { return false; }
+    void register_status_host(fb2k::hwnd_t, ui_status_host::ptr) override {}
+    void unregister_status_host(fb2k::hwnd_t) override {}
+};
+service_factory_single_t<NoWindow> g_control;
+
 service_factory_single_t<PlayingCover> g_playingCover;
 service_factory_single_t<Covers> g_covers;
 
 } // namespace
+
+bool isForDialog(MSG& m) {
+    const auto all = g_waiting; // it may close
+    return std::any_of(all.begin(), all.end(), [&](HWND w) { return (w == m.hwnd || IsChild(w, m.hwnd)) && IsDialogMessageW(w, &m); });
+}

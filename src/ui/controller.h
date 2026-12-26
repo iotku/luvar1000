@@ -237,6 +237,8 @@ private:
     void tick();
     void hear(); // brings heard_ up to date
     void showColours(); // to components
+    void showScreen();  // the same for which one we are on
+    QMetaObject::Connection screenChanges_;
     void chooseNext();
     void listen(double heard, double sure = 0); // counts the track as played once enough was heard. sure: seconds that will be, too
     void keep(const core::Statistics::Entries& changed) const;

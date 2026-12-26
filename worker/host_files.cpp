@@ -388,6 +388,7 @@ std::string takeMissingFile() {
 }
 
 void addComponentFolder(const char* dll) {
+    if (!isPlain(dll)) return; // the player gives whole paths
     std::wstring folder = nativePath(dll);
     folder.resize(folder.rfind(L'\\') + 1); // with the backslash
     const std::wstring above = folder.substr(0, folder.rfind(L'\\', folder.size() - 2) + 1);
