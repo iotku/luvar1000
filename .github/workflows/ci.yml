@@ -48,7 +48,7 @@ jobs:
           - { platform: Win32, other: x64, target: wine32 }
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: worker, path: worker/build }
       - run: docker build --target ${{ matrix.target }} -t wine-env -f docker/wine.Dockerfile docker
       - run: |
@@ -86,7 +86,7 @@ jobs:
       ID: io.github.iotku.luvar1000
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: worker, path: worker/build }
       - run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils appstream-compose librsvg2-common dbus-user-session xvfb xauth
@@ -118,7 +118,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: grep -qF "project(player VERSION ${GITHUB_REF_NAME#v} " CMakeLists.txt || { echo "The tag is not the version in CMakeLists.txt" >&2; exit 1; }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: flatpak, path: out }
       - run: |
           (cd out && sha256sum -- *.flatpak > SHA256SUMS)
