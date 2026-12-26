@@ -223,6 +223,7 @@ signals:
     void artworkChanged(); // where it is looked for
     void proxyChanged(); // its password is known, or where that is kept
     void styleChanged(); // how playlists look, or what the viewers follow
+    void preferencesWanted(const QString& page);
     void stateChanged();
     void positionChanged();
     void optionsChanged();   // order, volume, stop after current

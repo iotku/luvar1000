@@ -1,0 +1,132 @@
+#include "playlist_columns.h"
+#include "visualisation.h"
+
+#include <QApplication>
+#include <QPainter>
+#include <QStyle>
+#include <QTextLayout>
+
+#include <algorithm>
+
+namespace lv::ui {
+
+namespace {
+constexpr char16_t kDim = 0xE0F0, kBright = 0xE0F1; // of the private use area
+constexpr int kStrongest = 3;
+}
+
+std::vector<Column> readColumns(QSettings& s, const QString& key) {
+    std::vector<Column> out;
+    const int n = s.beginReadArray(key);
+    for (int i = 0; i < n; ++i) {
+        s.setArrayIndex(i);
+        out.push_back({s.value("title").toString(), s.value("format").toString(), std::max(20, s.value("width", 100).toInt()), s.value("right").toBool(), s.value("centre").toBool()});
+    }
+    s.endArray();
+    return out;
+}
+void writeColumns(QSettings& s, const QString& key, const std::vector<Column>& columns) {
+    s.remove(key);
+    if (columns.empty()) return;
+    s.beginWriteArray(key, int(columns.size()));
+    for (size_t i = 0; i < columns.size(); ++i) {
+        s.setArrayIndex(int(i));
+        s.setValue("title", columns[i].title);
+        s.setValue("format", columns[i].format);
+        s.setValue("width", columns[i].width);
+        s.setValue("right", columns[i].right);
+        if (columns[i].centre) s.setValue("centre", true);
+    }
+    s.endArray();
+}
+const std::vector<Column>& builtInColumns() {
+    static const std::vector<Column> all = [] {
+        std::vector<Column> out = defaultColumns();
+        for (auto& c : withArtistApart(out, true)) if (std::none_of(out.begin(), out.end(), [&](auto& x) { return x.format == c.format; })) out.push_back(c);
+        for (auto& c : std::initializer_list<Column>{{"Title", "%title%", 250}, {"Track artist", "[%artist%]", 170}, {"Date", "[%date%]", 80}, {"Genre", "[%genre%]", 110},
+                 {"Rating", "%rating_stars%", 90}, {"Play count", "%play_count%", 70, true}, {"Last played", "[%last_played%]", 140}, {"Added", "[%added%]", 140},
+                 {"Codec", "%codec%[ / %codec_profile%]", 80}, {"Bitrate", "[%bitrate% kbps]", 80, true}, {"Sample rate", "[%samplerate% Hz]", 80, true},
+                 {"File name", "%filename_ext%", 220}, {"Folder", "%directoryname%", 170}, {"File size", "[%filesize_natural%]", 80, true}}) out.push_back(c);
+        return out;
+    }();
+    return all;
+}
+bool isBuiltIn(const Column& c) { return c.format == kCover || std::any_of(builtInColumns().begin(), builtInColumns().end(), [&](auto& b) { return b.format == c.format; }); }
+bool sameColumn(const Column& a, const Column& b) { return a.format == b.format && (a.title == b.title || isBuiltIn(a)); }
+std::vector<Column> ownColumns(QSettings& s) { return readColumns(s, "own_columns"); }
+void storeOwnColumns(QSettings& s, const std::vector<Column>& columns) { writeColumns(s, "own_columns", columns); }
+
+const std::vector<Pattern>& builtInGroupings() {
+    static const std::vector<Pattern> all{{"None", ""}, {"By album", kAlbumHeader}, {"By artist", "%album artist%"}, {"By folder", "$directory(%path%)"}};
+    return all;
+}
+std::vector<Pattern> ownGroupings(const QSettings& s) { return loadPatterns(s, "own_groupings", {}, 100); }
+void storeOwnGroupings(QSettings& s, const std::vector<Pattern>& groupings) { storePatterns(s, "own_groupings", groupings, {}); }
+
+// Marks
+
+QString marked(const QString& pattern) {
+    QString out = pattern;
+    bool quoted = false;
+    for (QChar& c : out) {
+        if (c == '\'') quoted = !quoted;
+        else if (!quoted && c == '<') c = QChar(kDim);
+        else if (!quoted && c == '>') c = QChar(kBright);
+    }
+    return out;
+}
+QString unmarked(QString text) { return text.remove(QChar(kDim)).remove(QChar(kBright)); }
+Marked readMarks(const QString& text) {
+    Marked out;
+    int level = 0;
+    for (const QChar c : text) {
+        if (c == QChar(kDim)) --level;
+        else if (c == QChar(kBright)) ++level;
+        else { out.text.append(c); out.levels.push_back(std::clamp(level, -kStrongest, kStrongest)); }
+    }
+    return out;
+}
+
+void MarkedDelegate::paint(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index) const {
+    const QString text = index.data(kRole).toString();
+    if (text.isEmpty()) return QStyledItemDelegate::paint(p, option, index);
+    QStyleOptionViewItem o = option;
+    initStyleOption(&o, index);
+    o.text.clear();
+    const QStyle* style = o.widget ? o.widget->style() : QApplication::style();
+    style->drawControl(QStyle::CE_ItemViewItem, &o, p, o.widget);
+    const int margin = style->pixelMetric(QStyle::PM_FocusFrameHMargin, nullptr, o.widget) + 1;
+    const QRect room = o.rect.adjusted(margin, 0, -margin, 0);
+    if (room.width() <= 0) return;
+    const Marked all = readMarks(text);
+    const QString shown = o.fontMetrics.elidedText(all.text, Qt::ElideRight, room.width());
+    const bool selected = o.state & QStyle::State_Selected;
+    const auto group = o.state & QStyle::State_Active ? QPalette::Active : QPalette::Inactive;
+    const QColor front = o.palette.color(group, selected ? QPalette::HighlightedText : QPalette::Text), back = o.palette.color(group, selected ? QPalette::Highlight : QPalette::Base);
+    const QColor bright = selected ? front : accentColour(o.palette);
+    const auto mix = [](const QColor& a, const QColor& b, double part) { return QColor::fromRgbF(float(a.redF() + (b.redF() - a.redF()) * part), float(a.greenF() + (b.greenF() - a.greenF()) * part), float(a.blueF() + (b.blueF() - a.blueF()) * part)); };
+    QTextLayout layout(shown, o.font);
+    QList<QTextLayout::FormatRange> parts;
+    for (int i = 0; i < shown.size(); ++i) { // the last level goes on for the dots
+        const int level = all.levels.empty() ? 0 : all.levels[std::min(size_t(i), all.levels.size() - 1)];
+        QTextCharFormat f;
+        f.setForeground(level < 0 ? mix(front, back, -level * 0.25) : level ? mix(front, bright, 0.25 + level * 0.25) : front);
+        if (!parts.isEmpty() && parts.back().format == f) ++parts.back().length;
+        else parts.append({i, 1, f});
+    }
+    layout.setFormats(parts);
+    layout.beginLayout();
+    QTextLine line = layout.createLine();
+    if (line.isValid()) line.setLineWidth(1e6);
+    layout.endLayout();
+    if (!line.isValid()) return;
+    const double width = line.naturalTextWidth();
+    const double x = o.displayAlignment & Qt::AlignRight ? room.right() + 1 - width : o.displayAlignment & Qt::AlignHCenter ? room.x() + (room.width() - width) / 2 : room.x();
+    p->save();
+    p->setClipRect(o.rect, Qt::IntersectClip);
+    p->setPen(front);
+    layout.draw(p, {x, o.rect.y() + (o.rect.height() - line.height()) / 2});
+    p->restore();
+}
+
+} // namespace lv::ui

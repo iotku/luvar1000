@@ -188,6 +188,7 @@ MainWindow::MainWindow(Controller* controller)
     connect(c_, &Controller::stateChanged, this, &MainWindow::showPosition);
     connect(c_, &Controller::positionChanged, this, &MainWindow::showPosition);
     connect(c_, &Controller::optionsChanged, this, &MainWindow::showOptions);
+    connect(c_, &Controller::preferencesWanted, this, &MainWindow::showPreferences);
     connect(c_, &Controller::outputFailed, this, &MainWindow::showOutputFailure);
     connect(c_, &Controller::stateChanged, this, [this] { if (failure_ && c_->state() != Controller::State::Paused) failure_->close(); }); // tried again, or stopped
     connect(c_, &Controller::message, this, [this](const QString& text) { say(text); });

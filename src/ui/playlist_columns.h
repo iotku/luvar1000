@@ -1,0 +1,39 @@
+// What a playlist can show: columns and album headers to choose from, ours and those the user made, and dimmed or
+// highlighted parts of columns.
+#pragma once
+#include "library_actions.h"
+#include "playlist_view.h"
+
+#include <QStyledItemDelegate>
+
+namespace lv::ui {
+
+std::vector<Column> readColumns(QSettings& settings, const QString& key);
+void writeColumns(QSettings& settings, const QString& key, const std::vector<Column>& columns);
+const std::vector<Column>& builtInColumns();   // without covers, which have an entry of their own
+bool isBuiltIn(const Column& column);          // whatever its title
+bool sameColumn(const Column& a, const Column& b); // but for width and side
+std::vector<Column> ownColumns(QSettings& settings); // also while they are hidden
+void storeOwnColumns(QSettings& settings, const std::vector<Column>& columns);
+
+const std::vector<Pattern>& builtInGroupings();
+std::vector<Pattern> ownGroupings(const QSettings& settings);
+void storeOwnGroupings(QSettings& settings, const std::vector<Pattern>& groupings);
+
+// In the pattern of a column, <text> is dimmed and >text< highlighted; up to three of them make it stronger. Inside
+// quotes these are ordinary characters, as they are in tags.
+QString marked(const QString& pattern);  // with marks in their place, which no tag has
+QString unmarked(QString text);          // what a pattern gave, without them
+struct Marked { QString text; std::vector<int> levels; }; // of each character: below 0 dimmed, above highlighted
+Marked readMarks(const QString& text);
+
+class MarkedDelegate : public QStyledItemDelegate { // draws them
+    Q_OBJECT
+
+public:
+    static constexpr int kRole = Qt::UserRole + 40; // of the model: the text with marks, if it has any
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index) const override;
+};
+
+} // namespace lv::ui

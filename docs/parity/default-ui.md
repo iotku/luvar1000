@@ -1,0 +1,14 @@
+# The default interface, compared with foobar2000's
+
+What its Default User Interface offers and this one lacked on 2026-12-26, first what an everyday user would notice. From its
+wiki and from memory, not from a comparison side by side, so details are UNCONFIRMED.
+
+State: *done*, *partly*, or *missing* with the reason.
+
+| Element | State | Note |
+|---|---|---|
+| Playlist: columns from the header menu | done | Ticks for each, alignment, a page with columns of one's own |
+| Playlist: moving columns with the mouse | done | |
+| Playlist: grouping schemes | done | Built in and one's own, in the header menu |
+| Playlist: dimmed and highlighted text in columns | done | `<text>`, `>text<`. Before, these characters were shown as they are |
+| Playlist: columns as wide as the window | done | Off at first |

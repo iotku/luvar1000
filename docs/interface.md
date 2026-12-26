@@ -10,7 +10,7 @@ active playlist. `cmake -DUI=OFF` builds without it, and then without Qt.
 | Album list | The library as a tree, in one of six views. View and filter are below it. The filter takes the same queries as the search. Double-click a track to add it; right-click or drag anything. The numbers count files, however many tracks a cue sheet makes of one. |
 | Facets | The library as columns of values, such as genre, album artist and album. Each column shows what is left by those before it; Ctrl and Shift choose several values. What is chosen appears in the playlist "Library selection", which is replaced each time; other playlists stay as they are. Double-click or Enter plays it. Right-click a column's header to change, add or remove columns, also with a pattern of your own, or to do without that playlist: a double-click then adds to the active one. A file with several genres or artists counts for each. In the *Library* menu, in *Quick setup*, or as a panel. |
 | Tabs | One per playlist. Drag to reorder, double-click to rename, right-click for the rest. |
-| Playlist | Double-click plays. Drag to reorder, or drop files on it. Clicking a column's header sorts the playlist, which Undo reverts. Right-click the headers for album headers and covers. |
+| Playlist | Double-click plays. Drag to reorder, or drop files on it. Clicking a column's header sorts the playlist, which Undo reverts. Drag a header to move the column. Right-click the headers to choose columns, their alignment, album headers and covers. |
 | Status bar | The track, its decoder, and the output: sound server, device, "exclusive" or "direct" if no other program shares it, and "bit-perfect" whenever it is. The tooltip has what the device is given, the buffer size PipeWire uses, and why it is not bit-perfect. Clicking the decoder opens its settings, or the list of decoders for the built-in one. Clicking the output opens its preferences. |
 
 *File > Open...* puts the files in place of what is in the active playlist and plays them at once; Undo brings the
@@ -106,7 +106,17 @@ The plain list is the default. Quick setup, or a right-click on the column heade
   Albums without one take no extra room.
   In the column settings its pattern is `%album_cover%`.
 
-Both only show the playlist's order and never change it, so an album whose tracks are apart appears
+Right-click the column headers for more:
+
+- *Columns* has a tick for each column that is shown. The one clicked can be aligned to the left, the centre or the right under *Alignment*.
+- *Grouping* chooses what the headers go by. Under *More...* one can add columns and groupings with patterns of one's own; they are
+  listed with the others, and stay when they are hidden.
+- *Fit columns to the window* keeps the columns together as wide as the playlist. Widening one takes the room from those to its right.
+
+In the pattern of a column, `<text>` is dimmed and `>text<` is highlighted; `<<` and `<<<`, or `>>` and `>>>`, make it stronger. Put
+these characters in quotes, `'<'`, to show them. In tags they are only text.
+
+Headers and covers only show the playlist's order and never change it, so an album whose tracks are apart appears
 more than once.
 
 ## Album list and Facets

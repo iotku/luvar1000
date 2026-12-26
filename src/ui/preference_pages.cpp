@@ -3,7 +3,7 @@
 #include "facets.h"
 #include "file_types.h"
 #include "library_actions.h"
-#include "playlist_view.h"
+#include "playlist_columns.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -17,6 +17,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSignalBlocker>
+#include <QStyledItemDelegate>
 #include <QTableWidget>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -26,15 +27,22 @@
 namespace lv::ui {
 
 namespace {
-struct Grouping { const char *name, *pattern; };
-constexpr Grouping kGroupings[] = {{"None", ""}, {"By album", kAlbumHeader}, {"By artist", "%album artist%"}, {"By folder", "$directory(%path%)"}};
+constexpr const char* kSides[] = {"Left", "Centre", "Right"};
+struct SideDelegate : QStyledItemDelegate { // a list of those three
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QWidget* createEditor(QWidget* parent, const QStyleOptionViewItem&, const QModelIndex&) const override {
+        auto* box = new QComboBox(parent);
+        for (auto* s : kSides) box->addItem(s);
+        return box;
+    }
+};
 
 void store(QSettings& s, const QString& key, const QVariant& value, const QVariant& usual) { if (value == usual) s.remove(key); else s.setValue(key, value); }
 QLabel* note(const QString& text) { auto* l = new QLabel(text); l->setWordWrap(true); return l; }
 
 std::vector<PatternTable::Row> rowsOf(const std::vector<Column>& columns) {
     std::vector<PatternTable::Row> out;
-    for (auto& c : columns) out.push_back({c.title, c.format, c.width, c.right});
+    for (auto& c : columns) out.push_back({c.title, c.format, c.width, c.right, c.centre});
     return out;
 }
 std::vector<PatternTable::Row> rowsOf(const std::vector<Pattern>& patterns) {
@@ -46,17 +54,20 @@ std::vector<PatternTable::Row> rowsOf(const std::vector<Pattern>& patterns) {
 
 // A table of patterns
 
-PatternTable::PatternTable(const char* name, bool columns, int most, QWidget* parent) : QWidget(parent), table_(new QTableWidget(0, columns ? 4 : 2)), columns_(columns) {
+PatternTable::PatternTable(const char* name, bool columns, int most, int least, QWidget* parent) : QWidget(parent), table_(new QTableWidget(0, columns ? 4 : 2)), columns_(columns) {
     table_->setObjectName(name);
-    table_->setHorizontalHeaderLabels({"Name", "Pattern", "Width", "Align right"});
+    table_->setHorizontalHeaderLabels({"Name", "Pattern", "Width", "Alignment"});
     table_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     table_->setColumnWidth(0, 150);
     table_->verticalHeader()->hide();
+    table_->verticalHeader()->setDefaultSectionSize(fontMetrics().height() + 8);
+    if (columns) table_->setItemDelegateForColumn(3, new SideDelegate(table_));
+    connect(table_, &QTableWidget::itemChanged, this, &PatternTable::changed);
     auto* row = new QHBoxLayout;
     std::vector<QPushButton*> all;
     const auto button = [&](const QString& text, auto action) { auto* b = new QPushButton(text); connect(b, &QPushButton::clicked, this, action); row->addWidget(b); all.push_back(b); };
-    button("Add", [this] { add({columns_ ? "New column" : "New", columns_ ? "%title%" : "%genre%"}); table_->setCurrentCell(table_->rowCount() - 1, 0); table_->editItem(table_->currentItem()); });
-    button("Remove", [this] { table_->removeRow(table_->currentRow()); });
+    button("Add", [this] { add({columns_ ? "New column" : "New", columns_ ? "%title%" : "%genre%"}); emit changed(); table_->setCurrentCell(table_->rowCount() - 1, 0); table_->editItem(table_->currentItem()); });
+    button("Remove", [this] { table_->removeRow(table_->currentRow()); emit changed(); });
     button("Up", [this] { move(-1); });
     button("Down", [this] { move(1); });
     row->addStretch();
@@ -64,25 +75,27 @@ PatternTable::PatternTable(const char* name, bool columns, int most, QWidget* pa
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(table_, 1);
     layout->addLayout(row);
-    const auto usable = [this, all, most] { all[0]->setEnabled(table_->rowCount() < most); all[1]->setEnabled(table_->rowCount() > 1); };
+    const auto usable = [this, all, most, least] { all[0]->setEnabled(table_->rowCount() < most); all[1]->setEnabled(table_->rowCount() > least); };
+    usable();
     connect(table_->model(), &QAbstractItemModel::rowsInserted, this, usable);
     connect(table_->model(), &QAbstractItemModel::rowsRemoved, this, usable);
 }
 void PatternTable::add(const Row& row) {
+    const QSignalBlocker quiet(table_); // until the row is whole
     const int r = table_->rowCount();
     table_->insertRow(r);
-    table_->setItem(r, 0, new QTableWidgetItem(row.name));
+    auto* name = new QTableWidgetItem(row.name);
+    if (columns_) name->setCheckState(row.shown ? Qt::Checked : Qt::Unchecked);
+    table_->setItem(r, 0, name);
     table_->setItem(r, 1, new QTableWidgetItem(row.pattern));
     if (!columns_) return;
     table_->setItem(r, 2, new QTableWidgetItem(QString::number(row.width)));
-    auto* right = new QTableWidgetItem;
-    right->setFlags(Qt::ItemIsUserCheckable | Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-    right->setCheckState(row.right ? Qt::Checked : Qt::Unchecked);
-    table_->setItem(r, 3, right);
+    table_->setItem(r, 3, new QTableWidgetItem(kSides[row.right ? 2 : row.centre ? 1 : 0]));
 }
 void PatternTable::move(int by) {
     const int r = table_->currentRow(), to = r + by;
     if (r < 0 || to < 0 || to >= table_->rowCount()) return;
+    const QSignalBlocker quiet(table_);
     for (int c = 0; c < table_->columnCount(); ++c) { auto *a = table_->takeItem(r, c), *b = table_->takeItem(to, c); table_->setItem(r, c, b); table_->setItem(to, c, a); }
     table_->setCurrentCell(to, table_->currentColumn());
 }
@@ -91,7 +104,7 @@ std::vector<PatternTable::Row> PatternTable::rows() const {
     std::vector<Row> out;
     for (int r = 0; r < table_->rowCount(); ++r) {
         Row row{table_->item(r, 0)->text(), table_->item(r, 1)->text()};
-        if (columns_) { row.width = std::max(20, table_->item(r, 2)->text().toInt()); row.right = table_->item(r, 3)->checkState() == Qt::Checked; }
+        if (columns_) { row.width = std::max(20, table_->item(r, 2)->text().toInt()); row.right = table_->item(r, 3)->text() == kSides[2]; row.centre = table_->item(r, 3)->text() == kSides[1]; row.shown = table_->item(r, 0)->checkState() == Qt::Checked; }
         if (columns_ || !row.pattern.trimmed().isEmpty()) out.push_back(row);
     }
     return out;
@@ -99,37 +112,64 @@ std::vector<PatternTable::Row> PatternTable::rows() const {
 
 // Playlist View
 
-PlaylistViewPage::PlaylistViewPage(Controller* controller, QWidget* parent) : QWidget(parent), c_(controller), columns_(new PatternTable("columns", true)), grouping_(new QComboBox), group_(new QLineEdit) {
+PlaylistViewPage::PlaylistViewPage(Controller* controller, QWidget* parent)
+    : QWidget(parent), c_(controller), columns_(new PatternTable("columns", true)), schemes_(new PatternTable("schemes", false, 100, 0)), grouping_(new QComboBox), group_(new QLineEdit) {
     grouping_->setObjectName("grouping");
-    for (auto& g : kGroupings) grouping_->addItem(g.name, g.pattern);
-    grouping_->addItem("Custom");
     group_->setObjectName("group");
     group_->setPlaceholderText("no headers");
-    const int custom = int(std::size(kGroupings));
-    connect(group_, &QLineEdit::textChanged, this, [this, custom](const QString& text) {
-        const QSignalBlocker quiet(grouping_);
-        const int at = grouping_->findData(text);
-        grouping_->setCurrentIndex(at < 0 ? custom : at);
-    });
-    connect(grouping_, &QComboBox::activated, this, [this, custom](int i) { if (i < custom) group_->setText(grouping_->itemData(i).toString()); else group_->setFocus(); });
+    connect(group_, &QLineEdit::textChanged, this, &PlaylistViewPage::showGroupings);
+    connect(schemes_, &PatternTable::changed, this, &PlaylistViewPage::showGroupings);
+    connect(grouping_, &QComboBox::activated, this, [this](int i) { if (i < grouping_->count() - 1) group_->setText(grouping_->itemData(i).toString()); else group_->setFocus(); });
     auto* columns = new QGroupBox("Columns");
-    (new QVBoxLayout(columns))->addWidget(columns_);
+    auto* in = new QVBoxLayout(columns);
+    in->addWidget(columns_);
+    in->addWidget(note("Those with a tick are shown. <b>&lt;</b>text<b>&gt;</b> in a pattern is dimmed and <b>&gt;</b>text<b>&lt;</b> highlighted, more so with two or three of them. " + QString(kCover) + " shows album covers."));
     auto* headers = new QGroupBox("Grouping");
     auto* form = new QFormLayout(headers);
     form->addRow("Headers", grouping_);
     form->addRow("Pattern", group_);
+    auto* own = new QGroupBox("Your own groupings");
+    auto* below = new QVBoxLayout(own);
+    below->addWidget(schemes_);
+    below->addWidget(note("They can be chosen above, and with a right-click on the headers of a playlist."));
     auto* layout = new QVBoxLayout(this);
-    layout->addWidget(columns, 1);
+    layout->addWidget(columns, 5);
     layout->addWidget(headers);
-    layout->addWidget(note("Patterns are title formatting. A column with the pattern " + QString(kCover) + " shows album covers."));
-    columns_->setRows(rowsOf(loadColumns(c_->settings())));
+    layout->addWidget(own, 2);
+    auto rows = rowsOf(loadColumns(c_->settings()));
+    for (auto& c : ownColumns(c_->settings()))
+        if (std::none_of(rows.begin(), rows.end(), [&](auto& r) { return r.name == c.title && r.pattern == c.format; })) rows.push_back({c.title, c.format, c.width, c.right, c.centre, false});
+    columns_->setRows(rows);
+    schemes_->setRows(rowsOf(ownGroupings(c_->settings())));
     group_->setText(c_->settings().value("playlist_group").toString());
+    showGroupings();
 }
-void PlaylistViewPage::reset() { columns_->setRows(rowsOf(defaultColumns())); group_->clear(); }
+void PlaylistViewPage::showGroupings() {
+    grouping_->clear();
+    for (auto& g : builtInGroupings()) grouping_->addItem(g.title, g.format);
+    for (auto& g : schemes_->rows()) grouping_->addItem(g.name, g.pattern);
+    grouping_->addItem("Custom");
+    const int at = grouping_->findData(group_->text());
+    grouping_->setCurrentIndex(at < 0 ? grouping_->count() - 1 : at);
+}
+void PlaylistViewPage::reset() { // what the user made stays, hidden
+    auto rows = rowsOf(defaultColumns());
+    for (auto& r : columns_->rows()) if (!isBuiltIn({r.name, r.pattern, r.width})) { rows.push_back(r); rows.back().shown = false; }
+    columns_->setRows(rows);
+    group_->clear();
+}
 void PlaylistViewPage::apply() {
-    std::vector<Column> columns;
-    for (auto& r : columns_->rows()) columns.push_back({r.name, r.pattern, r.width, r.right});
+    std::vector<Column> columns, own;
+    for (auto& r : columns_->rows()) {
+        const Column c{r.name, r.pattern, r.width, r.right, r.centre};
+        if (r.shown) columns.push_back(c);
+        if (!isBuiltIn(c)) own.push_back(c);
+    }
     saveColumns(c_->settings(), columns);
+    storeOwnColumns(c_->settings(), own);
+    std::vector<Pattern> schemes;
+    for (auto& r : schemes_->rows()) schemes.push_back({r.name.trimmed().isEmpty() ? r.pattern : r.name, r.pattern});
+    storeOwnGroupings(c_->settings(), schemes);
     c_->settings().setValue("playlist_group", group_->text());
 }
 
