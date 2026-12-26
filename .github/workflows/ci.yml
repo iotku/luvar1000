@@ -34,7 +34,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dbus pkg-config libavformat-dev libavcodec-dev libavutil-dev libasound2-dev libdbus-1-dev libsoxr-dev libsqlite3-dev libtag1-dev zlib1g-dev qt6-base-dev ffmpeg libpipewire-0.3-dev libjack-jackd2-dev xvfb xauth
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo ${{ matrix.options }}
-      - run: cmake --build build -j
+      - run: cmake --build build -j4 # more at once need more memory than there is
       - run: ctest --test-dir build --output-on-failure -j4
 
   wine:
@@ -74,8 +74,9 @@ jobs:
             cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release &&
             cmake --build build &&
             ctest --test-dir build --output-on-failure -j4'
-      - run: nix develop --command timeout 300 xvfb-run -a build/wine-test worker/build/x64 worker/build/Win32
-      - run: nix develop --command timeout 300 xvfb-run -a build/wine-test worker/build/Win32 worker/build/x64
+      # Wine from Nix finds no graphics driver outside NixOS. The other jobs test Direct3D and OpenGL.
+      - run: LUVAR_ONLY_GDI=1 nix develop --command timeout 300 xvfb-run -a build/wine-test worker/build/x64 worker/build/Win32
+      - run: LUVAR_ONLY_GDI=1 nix develop --command timeout 300 xvfb-run -a build/wine-test worker/build/Win32 worker/build/x64
 
   # Takes long, so not for every push.
   flatpak:

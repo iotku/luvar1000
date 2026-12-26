@@ -408,7 +408,11 @@ public:
         place(true);
         size_t found = 0, last = 0;
         bool sorted = true;
-        for (const size_t n : which) if (n != SIZE_MAX) { ++found; if (!off[size_t(&n - which.data())]) { sorted &= n >= last; last = n; } }
+        for (size_t i = 0; i < which.size(); ++i) {
+            if (which[i] == SIZE_MAX) continue;
+            ++found;
+            if (!off[i]) { sorted &= which[i] >= last; last = which[i]; }
+        }
         if (found != wanted.get_count() || !sorted) { fprintf(stderr, "a component tried to add or reorder DSPs\n"); return; }
         for (size_t i = 0; i < now.size(); ++i) {
             if (const bool gone = which[i] == SIZE_MAX; gone != off[i]) {

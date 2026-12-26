@@ -253,7 +253,7 @@ static void visualising(const WorkerOptions& opt, const std::string& dll) {
     int kind = -1;
     std::vector<std::string> failed;
     for (const char* name : {"Fixture GDI", "Fixture Direct2D", "Fixture Direct3D 11", "Fixture Direct3D 9", "Fixture OpenGL"}) {
-        ++kind;
+        if (++kind && std::getenv("LUVAR_ONLY_GDI")) { std::fprintf(stderr, "%s: skipped, as LUVAR_ONLY_GDI is set\n", name); continue; } // where Wine finds no graphics driver
         std::mutex mutex;
         std::condition_variable changed;
         std::vector<uint32_t> shown;
@@ -410,6 +410,9 @@ static void viewing(const WorkerOptions& opt, const std::string& dll) {
     s.index = 1;
     s.on = s.canSeek = true;
     s.track.path = "/tmp/b.lvt";
+    s.track.known = true;
+    s.track.length = 7;
+    s.track.tags = {{"TITLE", "Played"}, {"Artist", "Someone"}};
     s.commands = 7;
     w.setPlayer(s); // from before the last one, so to be ignored
     std::this_thread::sleep_for(500ms);
