@@ -104,6 +104,7 @@ bool Player::setNext(const std::optional<Track>& next) {
     queue_.resize(status_.decoding + 1);
     if (next) queue_.push_back(*next);
     more_ = next.has_value();
+    status_.waiting = false; // at once: who asks again before the decoder wakes would answer for the track after
     changed_.notify_all();
     return true;
 }

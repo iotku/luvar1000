@@ -927,7 +927,7 @@ static void crossfader() {
         bool given = !later;
         while (p.status().state != Player::State::Stopped) {
             const auto s = p.status();
-            if (!given && s.waiting) { given = p.setNext(queue[1]); }
+            if (!given && s.waiting) { given = p.setNext(queue[1]); CHECK(!p.status().waiting); }
             else if (later && given && s.waiting) p.setNext(std::nullopt);
             if (s.track == 0) last = std::max(last, s.position);
             std::this_thread::sleep_for(1ms);
