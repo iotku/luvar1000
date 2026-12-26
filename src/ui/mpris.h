@@ -108,7 +108,7 @@ public slots:
     void Play() { if (c_->state() != Controller::State::Playing) c_->play(); }
     void Seek(qlonglong by);
     void SetPosition(const QDBusObjectPath& track, qlonglong to);
-    void OpenUri(const QString& address) { c_->addFiles({address}, c_->active(), SIZE_MAX); }
+    void OpenUri(const QString& address) { c_->openFromOutside({address}); }
 
 signals:
     void Seeked(qlonglong position);

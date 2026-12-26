@@ -34,6 +34,7 @@ class ContextMenuPage : public QWidget {
 public:
     explicit ContextMenuPage(Controller* controller, QWidget* parent = nullptr);
     void apply();
+    void reset();
 
 private:
     void show(const std::function<bool(const QString& id, bool usual)>& on);

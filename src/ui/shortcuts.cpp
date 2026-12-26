@@ -55,12 +55,12 @@ ShortcutsPage::ShortcutsPage(Controller* controller, QWidget* window, GlobalKeys
     filter->setPlaceholderText("Filter");
     filter->setClearButtonEnabled(true);
     auto* key = new QKeySequenceEdit;
-    auto *set = new QPushButton("Assign"), *clear = new QPushButton("Remove"), *standard = new QPushButton("Reset all");
+    auto *set = new QPushButton("Assign"), *clear = new QPushButton("Remove");
     auto* taken = new QLabel;
     auto* row = new QHBoxLayout;
     row->addWidget(new QLabel("Key"));
     row->addWidget(key, 1);
-    for (auto* b : {set, clear, standard}) row->addWidget(b);
+    for (auto* b : {set, clear}) row->addWidget(b);
     auto* layout = new QVBoxLayout(this);
     layout->addWidget(filter);
     layout->addWidget(list_, 1);
@@ -85,7 +85,6 @@ ShortcutsPage::ShortcutsPage(Controller* controller, QWidget* window, GlobalKeys
     });
     connect(set, &QPushButton::clicked, this, [this, key] { if (auto* i = list_->currentItem()) assign(i->text(0), key->keySequence()); });
     connect(clear, &QPushButton::clicked, this, [this, key] { key->clear(); if (auto* i = list_->currentItem()) assign(i->text(0), {}); });
-    connect(standard, &QPushButton::clicked, this, [this] { for (auto& i : commands(window_)) keys_[i.name] = i.standard; reload(); });
     for (auto& [name, k] : keys_) new QTreeWidgetItem(list_, {name, ""});
     const QStringList everywhere = GlobalKeys::wanted(c_->settings());
     for (int i = 0; global_ && i < list_->topLevelItemCount(); ++i) list_->topLevelItem(i)->setCheckState(2, everywhere.contains(list_->topLevelItem(i)->text(0)) ? Qt::Checked : Qt::Unchecked);
@@ -93,6 +92,11 @@ ShortcutsPage::ShortcutsPage(Controller* controller, QWidget* window, GlobalKeys
     else connect(global_, &GlobalKeys::changed, this, &ShortcutsPage::showGlobal);
     reload();
     showGlobal();
+}
+void ShortcutsPage::reset() {
+    for (auto& i : commands(window_)) keys_[i.name] = i.standard;
+    if (global_) for (int i = 0; i < list_->topLevelItemCount(); ++i) list_->topLevelItem(i)->setCheckState(2, Qt::Unchecked);
+    reload();
 }
 void ShortcutsPage::reload() {
     for (int i = 0; i < list_->topLevelItemCount(); ++i) {

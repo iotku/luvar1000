@@ -11,6 +11,7 @@
 #include "steady.h"
 #include "tray.h"
 #include "places.h"
+#include "preference_pages.h"
 
 #include <QThreadPool>
 #include <QPointer>
@@ -367,17 +368,23 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
     auto* display = add("Display", displayPage());
     auto* context = new ContextMenuPage(c_);
     add("Context Menu", context, display);
-    apply_.push_back([context] { context->apply(); });
-    auto* about = new QLabel("What the window is made of is chosen under View > Layout. The pages below this one have the rest.");
-    about->setWordWrap(true);
-    about->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-    auto* standard = add("Default User Interface", about, display);
+    const auto known = [this](auto* p) { apply_.push_back([p] { p->apply(); }); reset_[p] = [p] { p->reset(); }; };
+    known(context);
+    auto* standard = add("Default User Interface", standardPage(), display);
     add("Background and Notifications", backgroundPage(), standard);
     add("Colours and fonts", lookPage(), standard);
+    auto* playlist = new PlaylistViewPage(c_);
+    add("Playlist View", playlist, standard);
+    known(playlist);
     auto* keys = new ShortcutsPage(c_, parent ? parent : this, parent ? parent->findChild<GlobalKeys*>() : nullptr);
     add("Keyboard Shortcuts", keys);
-    apply_.push_back([keys] { keys->apply(); });
+    known(keys);
     auto* library = add("Media Library", libraryPage());
+    for (auto& [name, kind] : {std::pair{"Album List", LibraryViewPage::Kind::AlbumList}, {"Facets", LibraryViewPage::Kind::Facets}}) {
+        auto* view = new LibraryViewPage(c_, kind);
+        add(name, view, library);
+        known(view);
+    }
     auto* viewers = new LibraryViewersPage(c_);
     add("Library viewers", viewers, library);
     connect(viewers, &LibraryViewersPage::albumListWanted, this, &PreferencesDialog::albumListWanted);
@@ -393,7 +400,7 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
     auto* playback = add("Playback", playbackPage());
     auto* decoding = new DecodingPage(c_); // the pages of decoders go below it
     add("Decoding", decoding, playback);
-    apply_.push_back([decoding] { decoding->apply(); });
+    known(decoding);
     connect(decoding, &DecodingPage::settingsWanted, this, [this](const QString& component) {
         for (QTreeWidgetItemIterator i(pages_); *i; ++i) if ((*i)->data(0, kComponent).toString() == component) return pages_->setCurrentItem(*i);
         c_->openComponentSettings(component);
@@ -401,18 +408,23 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
     auto* dsp = new DspPage(c_);
     add("DSP Manager", dsp, playback);
     connect(this, &QDialog::rejected, dsp, &DspPage::revert);
+    reset_[dsp] = [dsp] { dsp->reset(); };
     std::vector<audio::Device> found;
     try { found = c_->devices(audio::listDevices()); } catch (const std::exception&) {}
     found_ = found;
     auto* devices = devices_ = new DevicesPage(c_, found);
-    apply_.push_back([devices] { devices->apply(); });
+    known(devices);
     add("Devices", devices, add("Output", outputPage(found, devices), playback));
     apply_.push_back([dsp] { dsp->keep(); }); // with those that came with the device
+    auto* shell = new ShellPage(c_);
+    add("Shell Integration", shell);
+    known(shell);
     auto* advanced = new AdvancedPage(c_);
     add("Advanced", advanced); // last, see showComponentPages()
-    apply_.push_back([advanced] { advanced->apply(); });
+    known(advanced);
     stack_->addWidget(componentPage_);
     apply_.push_back([this] { componentPage_->apply(); });
+    reset_[componentPage_] = [this] { componentPage_->reset(); };
     branch_ = new QLabel("Its pages are below it.");
     branch_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     stack_->addWidget(branch_);
@@ -424,6 +436,15 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
     });
     connect(c_, &Controller::componentsChanged, this, &PreferencesDialog::showComponentPages);
     connect(&look_, &QTimer::timeout, this, &PreferencesDialog::lookForDevices);
+    auto *all = new QPushButton("Reset all"), *one = new QPushButton("Reset page");
+    all->setObjectName("reset_all");
+    one->setObjectName("reset_page");
+    one->setToolTip("Back to how this page was at first. It counts once you press Apply or OK");
+    connect(all, &QPushButton::clicked, this, &PreferencesDialog::resetAll);
+    connect(one, &QPushButton::clicked, this, [this] { if (const auto r = reset_.find(stack_->currentWidget()); r != reset_.end()) r->second(); });
+    const auto usable = [this, one] { one->setEnabled(reset_.count(stack_->currentWidget())); };
+    connect(stack_, &QStackedWidget::currentChanged, this, usable);
+    usable();
     pages_->setCurrentItem(pages_->topLevelItem(0));
     const auto apply = [this] { for (auto& f : apply_) f(); emit displayChanged(); };
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::Apply);
@@ -435,7 +456,18 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
     row->addWidget(stack_, 1);
     auto* layout = new QVBoxLayout(this);
     layout->addLayout(row, 1);
-    layout->addWidget(buttons);
+    auto* bottom = new QHBoxLayout;
+    for (auto* b : {all, one}) { b->setAutoDefault(false); bottom->addWidget(b); }
+    bottom->addWidget(buttons, 1);
+    layout->addLayout(bottom);
+}
+
+void PreferencesDialog::resetAll() {
+    QMessageBox ask(QMessageBox::Question, "Reset all", "Set all pages back to how they were at first?", QMessageBox::Yes | QMessageBox::Cancel, this);
+    ask.setObjectName("ask_reset");
+    ask.setInformativeText("Music folders, playlists, saved presets, components and their own settings stay. The new settings count once you press Apply or OK; Cancel brings back the old ones.");
+    if (ask.exec() != QMessageBox::Yes) return;
+    for (auto& [page, reset] : reset_) if (page != componentPage_) reset();
 }
 
 void PreferencesDialog::showEvent(QShowEvent* e) {
@@ -517,64 +549,42 @@ void PreferencesDialog::showComponentPages() {
 QWidget* PreferencesDialog::displayPage() {
     auto* page = new QWidget;
     auto* layout = new QVBoxLayout(page);
-    layout->addWidget(new QLabel("Playlist columns (title formatting)"));
-    auto* table = new QTableWidget(0, 4);
-    table->setObjectName("columns");
-    table->setHorizontalHeaderLabels({"Name", "Pattern", "Width", "Align right"});
-    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-    const auto row = [table](const Column& c) {
-        const int r = table->rowCount();
-        table->insertRow(r);
-        table->setItem(r, 0, new QTableWidgetItem(c.title));
-        table->setItem(r, 1, new QTableWidgetItem(c.format));
-        table->setItem(r, 2, new QTableWidgetItem(QString::number(c.width)));
-        auto* right = new QTableWidgetItem;
-        right->setFlags(Qt::ItemIsUserCheckable | Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-        right->setCheckState(c.right ? Qt::Checked : Qt::Unchecked);
-        table->setItem(r, 3, right);
-    };
-    const auto fill = [table, row](const std::vector<Column>& columns) { table->setRowCount(0); for (auto& c : columns) row(c); };
-    fill(loadColumns(c_->settings()));
-    layout->addWidget(table, 1);
-    auto* buttons = new QHBoxLayout;
-    const auto button = [&](const QString& name, auto action) { auto* b = new QPushButton(name); connect(b, &QPushButton::clicked, page, action); buttons->addWidget(b); };
-    button("Add", [row] { row({"New column", "%title%", 100, false}); });
-    button("Remove", [table] { table->removeRow(table->currentRow()); });
-    const auto move = [table](int by) {
-        const int r = table->currentRow(), to = r + by;
-        if (r < 0 || to < 0 || to >= table->rowCount()) return;
-        for (int c = 0; c < 4; ++c) { auto *a = table->takeItem(r, c), *b = table->takeItem(to, c); table->setItem(r, c, b); table->setItem(to, c, a); }
-        table->setCurrentCell(to, table->currentColumn());
-    };
-    button("Up", [move] { move(-1); });
-    button("Down", [move] { move(1); });
-    button("Defaults", [fill] { fill(defaultColumns()); });
-    layout->addLayout(buttons);
-    auto* form = new QFormLayout;
-    auto* title = new QLineEdit(c_->settings().value("window_title").toString()), *status = new QLineEdit(c_->settings().value("status_bar").toString());
-    title->setPlaceholderText("built in");
-    status->setPlaceholderText("built in");
-    form->addRow("Window title", title);
-    form->addRow("Status bar", status);
-    auto* group = new QLineEdit(c_->settings().value("playlist_group").toString());
-    group->setObjectName("group");
-    group->setPlaceholderText("no headers");
-    form->addRow("Playlist headers", group);
-    auto* viewers = new QComboBox;
-    viewers->addItems({"Prefer current selection", "Prefer currently playing track"});
-    viewers->setCurrentIndex(c_->settings().value("viewers_follow_playback", false).toBool());
-    form->addRow("Artwork and properties", viewers);
-    layout->addLayout(form);
-    apply_.push_back([this, table, title, status, group, viewers] {
-        c_->settings().setValue("playlist_group", group->text());
-        c_->settings().setValue("viewers_follow_playback", viewers->currentIndex() == 1);
-        std::vector<Column> columns;
-        for (int r = 0; r < table->rowCount(); ++r)
-            columns.push_back({table->item(r, 0)->text(), table->item(r, 1)->text(), std::max(20, table->item(r, 2)->text().toInt()), table->item(r, 3)->checkState() == Qt::Checked});
-        saveColumns(c_->settings(), columns);
-        c_->settings().setValue("window_title", title->text());
-        c_->settings().setValue("status_bar", status->text());
-    });
+    auto* box = new QGroupBox("Selection viewers");
+    auto* in = new QVBoxLayout(box);
+    auto* text = new QLabel("Panels such as Artwork and Selection properties show:");
+    auto *selection = new QRadioButton("What is selected, else the playing track"), *playing = new QRadioButton("The playing track, else what is selected");
+    selection->setObjectName("viewers_selection");
+    playing->setObjectName("viewers_playing");
+    (c_->settings().value("viewers_follow_playback", false).toBool() ? playing : selection)->setChecked(true);
+    for (QWidget* w : std::initializer_list<QWidget*>{text, selection, playing}) in->addWidget(w);
+    layout->addWidget(box);
+    layout->addStretch();
+    reset_[page] = [selection] { selection->setChecked(true); };
+    apply_.push_back([this, playing] { c_->settings().setValue("viewers_follow_playback", playing->isChecked()); });
+    return page;
+}
+
+QWidget* PreferencesDialog::standardPage() {
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+    auto* texts = new QGroupBox("Texts (title formatting)");
+    auto* form = new QFormLayout(texts);
+    std::vector<QLineEdit*> all;
+    for (auto& [label, key] : {std::pair{"Window title", "window_title"}, {"Status bar", "status_bar"}}) {
+        auto* e = new QLineEdit(c_->settings().value(key).toString());
+        e->setObjectName(key);
+        e->setPlaceholderText("built in");
+        e->setClearButtonEnabled(true);
+        form->addRow(label, e);
+        all.push_back(e);
+    }
+    auto* about = new QLabel("What the window is made of is chosen under View > Layout. The pages below this one have the rest.");
+    about->setWordWrap(true);
+    layout->addWidget(texts);
+    layout->addWidget(about);
+    layout->addStretch();
+    reset_[page] = [all] { for (auto* e : all) e->clear(); };
+    apply_.push_back([this, all] { for (auto* e : all) c_->settings().setValue(e->objectName(), e->text()); });
     return page;
 }
 
@@ -619,6 +629,7 @@ QWidget* PreferencesDialog::networkPage() {
     note->setWordWrap(true);
     layout->addWidget(note);
     layout->addStretch();
+    reset_[page] = [system, server, port, check] { system->setChecked(true); server->clear(); port->setValue(8080); check->setChecked(true); };
     apply_.push_back([this, system, none, server, port, check] {
         auto& s = c_->settings();
         s.setValue("proxy", system->isChecked() ? "" : none->isChecked() ? "none" : "http");
@@ -639,7 +650,7 @@ QWidget* PreferencesDialog::backgroundPage() {
 
     auto* window = box("Window minimize and close");
     const QString hiding = Tray::hiding(c_->settings());
-    option(window, new QRadioButton("Default: close exits " APP_NAME), "hide_never", hiding.isEmpty());
+    auto* never = option(window, new QRadioButton("Default: close exits " APP_NAME), "hide_never", hiding.isEmpty());
     auto* minimize = option(window, new QRadioButton("Minimize hides, close exits"), "hide_minimize", hiding == "minimize");
     auto* close = option(window, new QRadioButton("Close hides"), "hide_close", hiding == "close");
     if (QGuiApplication::platformName().startsWith("wayland")) {
@@ -671,6 +682,11 @@ QWidget* PreferencesDialog::backgroundPage() {
     auto* songs = option(messages, new QCheckBox("Show on song change"), "notify_song", Notifications::songs(c_->settings()));
     auto* controls = option(messages, new QCheckBox("Show on playback control (pause, stop and volume)"), "notify_controls", Notifications::controls(c_->settings()));
     layout->addStretch();
+    reset_[page] = [never, always, icon, songs, controls] {
+        for (auto* b : {never, always}) b->setChecked(true);
+        icon->clear();
+        for (auto* b : {songs, controls}) b->setChecked(false);
+    };
     apply_.push_back([this, minimize, close, always, icon, songs, controls] {
         auto& s = c_->settings();
         s.setValue("hide_on", close->isChecked() ? "close" : minimize->isChecked() ? "minimize" : "");
@@ -750,6 +766,7 @@ QWidget* PreferencesDialog::lookPage() {
     layout->addWidget(colours);
     layout->addWidget(fonts);
     layout->addStretch();
+    reset_[page] = [theme, now, show] { *now = Look{}; theme->setCurrentIndex(0); for (auto& f : *show) f(); };
     apply_.push_back([this, before, now, show] {
         if (*now == *before) return; // Quick setup may have chosen something else meanwhile
         saveLook(c_->settings(), *now);
@@ -844,6 +861,7 @@ QWidget* PreferencesDialog::libraryPage() {
         note->setText(done && !total ? QString("Looking for files, %1 so far").arg(done) : total ? QString("Reading %1 of %2 files").arg(done).arg(total) : QString("%1 files").arg(library::countFiles(*c_->library().tracks())));
     });
     connect(c_, &Controller::libraryChanged, note, [this, note] { note->setText(QString("%1 files").arg(library::countFiles(*c_->library().tracks()))); });
+    reset_[page] = [automatic, restrict, exclude] { automatic->setChecked(true); restrict->clear(); exclude->clear(); }; // the folders stay
     apply_.push_back([this, list, automatic, restrict, exclude] {
         std::vector<std::string> now;
         for (int i = 0; i < list->count(); ++i) now.push_back(std8(list->item(i)->text()));
@@ -917,6 +935,12 @@ QWidget* PreferencesDialog::playbackPage() {
     column->addLayout(below);
     column->addWidget(awake);
     form->addRow(others);
+    reset_[page] = [=] {
+        mode->setCurrentIndex(0);
+        for (auto* b : {with, without}) b->setValue(0);
+        for (auto* b : {clipping, follow, reset}) b->setChecked(true);
+        for (auto* b : {playbackFollows, resume, stop, awake}) b->setChecked(false);
+    };
     apply_.push_back([this, mode, with, without, clipping, playbackFollows, follow, resume, stop, reset, awake] {
         for (auto* b : {resume, reset, awake}) if (c_->settings().value(b->objectName(), b == reset).toBool() != b->isChecked()) c_->setOption(b->objectName(), b->isChecked());
         if (stop->isChecked() != c_->stopAfter()) c_->setStopAfter(stop->isChecked());
@@ -1040,12 +1064,9 @@ DevicesPage::DevicesPage(Controller* controller, const std::vector<audio::Device
                             "DSP is a chain preset, saved on the page DSP Manager, that becomes active when you switch to the device.\n"
                             "Bits limits what is sent to the device. Only for ALSA: PipeWire and JACK choose it themselves.");
     note->setWordWrap(true);
-    auto* reset = new QPushButton("Reset page");
-    connect(reset, &QPushButton::clicked, this, [this] { show({}); });
     auto* layout = new QVBoxLayout(this);
     layout->addWidget(list_, 1);
     layout->addWidget(note);
-    layout->addWidget(reset, 0, Qt::AlignLeft);
     fill(devices, c_->deviceOptions());
 }
 void DevicesPage::setDevices(std::vector<audio::Device> devices) { fill(std::move(devices), chosen()); }
@@ -1246,6 +1267,15 @@ QWidget* PreferencesDialog::outputPage(const std::vector<audio::Device>& found, 
     layout->addStretch(1);
     fading->setDisabled(exact->isChecked());
     connect(exact, &QCheckBox::toggled, fading, &QWidget::setDisabled);
+    reset_[page] = [=] {
+        device->choose("");
+        buffer->setCurrentIndex(0);
+        for (auto* b : {dop, exact}) b->setChecked(false);
+        enabled->setChecked(true);
+        for (int i = 0; i < events->topLevelItemCount(); ++i) for (int column : {1, 2}) show(events->topLevelItem(i), column, kFades[i].usual);
+        events->setCurrentItem(events->topLevelItem(1));
+        events->setCurrentItem(events->topLevelItem(0)); // so that the sliders follow
+    };
     apply_.push_back([this, enabled, events] {
         c_->settings().setValue("fading/enabled", enabled->isChecked());
         for (int i = 0; i < events->topLevelItemCount(); ++i) {

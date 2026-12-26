@@ -10,6 +10,7 @@
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QKeyEvent>
+#include <QMouseEvent>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMimeData>
@@ -31,17 +32,6 @@ const std::vector<Facets::Field> kFields = {
     {"Composer", "%composer%"}, {"Performer", "%performer%"}, {"Codec", "%codec%"}, {"Folder", "$directory(%path%)"}};
 const std::vector<Facets::Field> kUsual = {kFields[0], kFields[1], kFields[3]};
 constexpr char kOrder[] = "%album artist%\x01%date%\x01%album%\x01%discnumber%\x01%tracknumber%\x01%title%";
-constexpr char kList[] = "Library selection";
-constexpr size_t kMost = 12;
-
-std::vector<Facets::Field> stored(QSettings& s) {
-    const QStringList l = s.value("facets/columns").toStringList();
-    std::vector<Facets::Field> out;
-    for (int i = 0; i + 1 < l.size() && out.size() < kMost; i += 2) out.push_back({l[i], l[i + 1]});
-    return out.empty() ? kUsual : out;
-}
-bool inPlaylist(QSettings& s) { return s.value("facets/playlist", true).toBool(); }
-
 // Sorts texts as names. Those that differ only in case or accents get the same rank.
 std::pair<std::vector<uint32_t>, std::vector<uint32_t>> sorted(const std::vector<std::string>& texts) {
     std::vector<std::string> folded;
@@ -54,6 +44,13 @@ std::pair<std::vector<uint32_t>, std::vector<uint32_t>> sorted(const std::vector
     return {std::move(order), std::move(rank)};
 }
 } // namespace
+
+const std::vector<Facets::Field>& Facets::usual() { return kUsual; }
+std::vector<Facets::Field> Facets::stored(const QSettings& s) { return loadPatterns(s, "facets/columns", kUsual, kMost); }
+void Facets::store(QSettings& s, const std::vector<Field>& fields) {
+    if (fields.size() != stored(s).size()) s.remove("facets/widths");
+    storePatterns(s, "facets/columns", fields, kUsual);
+}
 
 class Facets::Model : public QAbstractListModel {
 public:
@@ -136,6 +133,15 @@ protected:
         fillLibraryMenu(&menu, owner_->c_, owner_->selectedTracks(), owner_->title(), window());
         menu.exec(e->globalPos());
     }
+    void mousePressEvent(QMouseEvent* e) override {
+        if (e->button() != Qt::MiddleButton) return QTreeView::mousePressEvent(e);
+        const QModelIndex at = indexAt(e->position().toPoint());
+        const QString action = owner_->c_->settings().value("facets/middle_click").toString();
+        if (!at.isValid() || action.isEmpty()) return;
+        if (!selectionModel()->isSelected(at)) selectionModel()->setCurrentIndex(at, QItemSelectionModel::ClearAndSelect);
+        if (owner_->send_.isActive()) owner_->send();
+        act(owner_->c_, action, owner_->selectedTracks(), owner_->title());
+    }
     void keyPressEvent(QKeyEvent* e) override {
         if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) owner_->activate();
         else QTreeView::keyPressEvent(e);
@@ -146,7 +152,7 @@ private:
     const size_t column_;
 };
 
-Facets::Facets(Controller* controller, QWidget* parent) : QWidget(parent), c_(controller), fields_(stored(controller->settings())), filter_(new QLineEdit), splitter_(new QSplitter) {
+Facets::Facets(Controller* controller, QWidget* parent) : QWidget(parent), c_(controller), fields_(stored(controller->settings())), stored_(fields_), filter_(new QLineEdit), splitter_(new QSplitter) {
     filter_->setObjectName("facets_filter");
     filter_->setPlaceholderText("Filter");
     filter_->setClearButtonEnabled(true);
@@ -164,6 +170,7 @@ Facets::Facets(Controller* controller, QWidget* parent) : QWidget(parent), c_(co
     layout->addWidget(splitter_, 1);
     const auto font = [this] { for (auto* v : views_) v->setFont(lookFont("album_list")); };
     connect(c_, &Controller::styleChanged, splitter_, font);
+    connect(c_, &Controller::styleChanged, this, [this] { if (auto now = stored(c_->settings()); now != stored_) { stored_ = now; setFields(std::move(now)); } });
     wait_.setSingleShot(true);
     wait_.setInterval(100);
     send_.setSingleShot(true);
@@ -196,11 +203,8 @@ void Facets::makeColumns() {
 
 void Facets::setFields(std::vector<Field> fields) {
     if (fields.empty() || fields.size() > kMost || fields == fields_) return;
-    QStringList l;
-    for (auto& f : fields) l << f.title << f.format;
-    c_->settings().setValue("facets/columns", l);
-    if (fields.size() != fields_.size()) c_->settings().remove("facets/widths");
-    fields_ = std::move(fields);
+    store(c_->settings(), fields);
+    fields_ = stored_ = std::move(fields);
     built_ = Built{built_.common, built_.columns, nullptr}; // what stays is of use; its columns are found by format
     left_.clear();
     makeColumns();
@@ -235,9 +239,9 @@ void Facets::fillColumnMenu(QMenu* menu, size_t column) {
     menu->addAction("Remove column", this, [this, column] { auto now = fields_; now.erase(now.begin() + long(column)); setFields(std::move(now)); })->setEnabled(fields_.size() > 1);
     menu->addAction("Reset columns", this, [this] { setFields(kUsual); });
     menu->addSeparator();
-    auto* list = menu->addAction(QString("Show what is selected in the playlist \"%1\"").arg(kList), this, [this](bool on) { c_->settings().setValue("facets/playlist", on); });
+    auto* list = menu->addAction(QString("Show what is selected in the playlist \"%1\"").arg(selectionPlaylist(true).name(c_->settings())), this, [this](bool on) { c_->settings().setValue("facets/playlist", on); });
     list->setCheckable(true);
-    list->setChecked(inPlaylist(c_->settings()));
+    list->setChecked(selectionPlaylist(true).on(c_->settings()));
 }
 
 void Facets::rebuild() {
@@ -377,21 +381,19 @@ QString Facets::title() const { // what was chosen last in the row
 void Facets::send() {
     send_.stop();
     auto tracks = selectedTracks();
-    if (inPlaylist(c_->settings())) {
-        auto& all = c_->lists().all();
-        const auto at = std::find_if(all.begin(), all.end(), [](auto& p) { return p.name == kList && !p.automatic(); });
-        const uint64_t list = at != all.end() ? at->id : c_->lists().create(kList);
-        c_->lists().replace(list, tracks);
-        c_->edited();
-        c_->setActive(list);
-    }
+    if (selectionPlaylist(true).on(c_->settings())) selectionPlaylist(true).send(c_, tracks);
     if (!tracks.empty()) c_->setSelection(std::move(tracks));
 }
 
 void Facets::activate() {
-    if (!inPlaylist(c_->settings())) return addToCurrent(c_, selectedTracks(), title());
-    send();
-    if (!c_->lists().find(c_->active())->items.empty()) c_->playItem(c_->active(), 0);
+    const QString action = c_->settings().value("facets/double_click").toString();
+    const auto& playlist = selectionPlaylist(true);
+    if (!action.isEmpty() || !playlist.on(c_->settings())) {
+        if (send_.isActive()) send(); // first what the click chose
+        return act(c_, action.isEmpty() ? "add" : action, selectedTracks(), title());
+    }
+    send_.stop();
+    if (const auto tracks = selectedTracks(); !tracks.empty()) c_->playItem(playlist.send(c_, tracks), 0);
 }
 
 } // namespace lv::ui

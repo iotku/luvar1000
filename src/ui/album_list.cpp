@@ -7,9 +7,11 @@
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QGridLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -20,15 +22,29 @@
 namespace lv::ui {
 
 namespace {
-struct View { const char *name, *format; }; // | separates the levels
-constexpr View kViews[] = {
+// | separates the levels
+const std::vector<Pattern> kViews = {
     {"by artist/album", "%album artist% - ['['%date%']' ]%album%|[[%discnumber%.]%tracknumber%. ][%track artist% - ]%title%"},
     {"by artist", "%album artist%|[%album% - ][[%discnumber%.]%tracknumber%. ]%title%"},
     {"by album", "%album%[ '['%album artist%']']|[[%discnumber%.]%tracknumber%. ][%track artist% - ]%title%"},
     {"by genre", "%genre%|%album artist%|%album%|[[%discnumber%.]%tracknumber%. ][%track artist% - ]%title%"},
     {"by year", "%date%|%album artist%|%album%|[[%discnumber%.]%tracknumber%. ][%track artist% - ]%title%"},
-    {"by folder structure", ""}}; // from the path
+    {"by folder structure", AlbumList::kFolders}};
+constexpr char kStored[] = "album_list/views", kView[] = "album_list/view";
 } // namespace
+
+const std::vector<Pattern>& AlbumList::usualViews() { return kViews; }
+std::vector<Pattern> AlbumList::views(const QSettings& s) { return loadPatterns(s, kStored, kViews, 100); }
+void AlbumList::storeViews(QSettings& s, const std::vector<Pattern>& now) {
+    const auto before = views(s);
+    if (now.empty() || now == before) return;
+    const auto& chosen = before[size_t(std::clamp(s.value(kView, 0).toInt(), 0, int(before.size()) - 1))];
+    auto at = std::find(now.begin(), now.end(), chosen);
+    if (at == now.end()) at = std::find_if(now.begin(), now.end(), [&](auto& v) { return v.title == chosen.title; });
+    if (at == now.end()) at = std::find_if(now.begin(), now.end(), [&](auto& v) { return v.format == chosen.format; });
+    s.setValue(kView, at == now.end() ? 0 : int(at - now.begin()));
+    storePatterns(s, kStored, now, kViews);
+}
 
 class AlbumList::Tree : public QTreeWidget {
 public:
@@ -46,13 +62,25 @@ protected:
         menu.exec(e->globalPos());
     }
 
+    void mousePressEvent(QMouseEvent* e) override {
+        if (e->button() != Qt::MiddleButton) return QTreeWidget::mousePressEvent(e);
+        auto* at = itemAt(e->position().toPoint());
+        if (!at || owner_->c_->settings().value("album_list/middle_click").toString().isEmpty()) return;
+        if (!at->isSelected()) setCurrentItem(at, 0, QItemSelectionModel::ClearAndSelect);
+        owner_->click("middle_click");
+    }
+    void keyPressEvent(QKeyEvent* e) override {
+        auto* at = currentItem();
+        if ((e->key() != Qt::Key_Return && e->key() != Qt::Key_Enter) || !at) return QTreeWidget::keyPressEvent(e);
+        if (expandsOnDoubleClick() && at->childIndicatorPolicy() == QTreeWidgetItem::ShowIndicator) at->setExpanded(!at->isExpanded());
+        else owner_->click("double_click");
+    }
+
 private:
     AlbumList* owner_;
 };
 
 AlbumList::AlbumList(Controller* controller, QWidget* parent) : QWidget(parent), c_(controller), view_(new QComboBox), filter_(new QLineEdit), tree_(new Tree(this)) {
-    for (auto& v : kViews) view_->addItem(v.name);
-    view_->setCurrentIndex(std::clamp(c_->settings().value("album_list/view", 0).toInt(), 0, int(std::size(kViews)) - 1));
     connect(filter_->addAction(helpIcon(), QLineEdit::TrailingPosition), &QAction::triggered, this, [this] { showQueryHelp(this); });
     filter_->setClearButtonEnabled(true);
     tree_->setObjectName("album_list");
@@ -64,6 +92,7 @@ AlbumList::AlbumList(Controller* controller, QWidget* parent) : QWidget(parent),
     tree_->setSelectionMode(QAbstractItemView::ExtendedSelection);
     tree_->setDragEnabled(true);
     tree_->setDragDropMode(QAbstractItemView::DragOnly);
+    loadOptions();
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(2);
@@ -80,7 +109,12 @@ AlbumList::AlbumList(Controller* controller, QWidget* parent) : QWidget(parent),
     below->setColumnStretch(1, 1);
     for (auto* w : std::initializer_list<QWidget*>{view_, filter_}) { w->setMinimumWidth(40); w->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed); }
     layout->addLayout(below);
-    connect(view_, &QComboBox::currentIndexChanged, this, [this](int i) { c_->settings().setValue("album_list/view", i); rebuild(); });
+    connect(view_, &QComboBox::currentIndexChanged, this, [this](int i) { c_->settings().setValue(kView, i); rebuild(); });
+    connect(c_, &Controller::styleChanged, this, [this] {
+        const auto before = std::pair(format(), counts_);
+        loadOptions();
+        if (before != std::pair(format(), counts_)) rebuild();
+    });
     filter_->setObjectName("album_filter");
     wait_.setSingleShot(true);
     wait_.setInterval(100);
@@ -94,10 +128,51 @@ AlbumList::AlbumList(Controller* controller, QWidget* parent) : QWidget(parent),
         if (!item->childCount()) fill(item, item->data(0, Qt::UserRole).toUInt());
     });
     connect(tree_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) {
-        if (item->childIndicatorPolicy() != QTreeWidgetItem::ShowIndicator) addToCurrent(c_, selectedTracks(), title()); // folders open and close
+        if (!tree_->expandsOnDoubleClick() || item->childIndicatorPolicy() != QTreeWidgetItem::ShowIndicator) click("double_click"); // else it opens or closes
     });
-    connect(tree_, &QTreeWidget::itemSelectionChanged, this, [this] { if (auto t = selectedTracks(); !t.empty()) c_->setSelection(std::move(t)); });
+    send_.setSingleShot(true);
+    send_.setInterval(100);
+    connect(&send_, &QTimer::timeout, this, &AlbumList::send);
+    connect(tree_, &QTreeWidget::itemSelectionChanged, this, [this] {
+        auto t = selectedTracks();
+        if (t.empty()) return send_.stop();
+        c_->setSelection(std::move(t));
+        if (selectionPlaylist(false).on(c_->settings())) send_.start();
+    });
     rebuild();
+}
+
+void AlbumList::loadOptions() {
+    QSettings& s = c_->settings();
+    if (auto now = views(s); now != views_) {
+        // What this one shows stays, as another may show something else
+        const auto same = views_.empty() ? now.end() : std::find(now.begin(), now.end(), views_[size_t(view_->currentIndex())]);
+        const int at = same != now.end() ? int(same - now.begin()) : std::clamp(s.value(kView, 0).toInt(), 0, int(now.size()) - 1);
+        const QSignalBlocker quiet(view_);
+        views_ = std::move(now);
+        view_->clear();
+        for (auto& v : views_) view_->addItem(v.title);
+        view_->setCurrentIndex(at);
+    }
+    counts_ = s.value("album_list/counts", true).toBool();
+    tree_->setExpandsOnDoubleClick(s.value("album_list/double_click").toString().isEmpty());
+}
+void AlbumList::send() {
+    send_.stop();
+    if (const auto t = selectedTracks(); !t.empty()) selectionPlaylist(false).send(c_, t);
+}
+void AlbumList::click(const char* setting) {
+    const auto tracks = selectedTracks();
+    const QString action = c_->settings().value(QString("album_list/") + setting).toString();
+    if (tracks.empty()) return;
+    const auto& playlist = selectionPlaylist(false);
+    if (!action.isEmpty()) {
+        if (send_.isActive()) send(); // first what the click chose
+        act(c_, action, tracks, title());
+    } else if (playlist.on(c_->settings())) {
+        send_.stop();
+        c_->playItem(playlist.send(c_, tracks), 0);
+    } else addToCurrent(c_, tracks, title());
 }
 
 void AlbumList::rebuild() {
@@ -105,7 +180,7 @@ void AlbumList::rebuild() {
     if (stop_) *stop_ = true;
     stop_ = std::make_shared<std::atomic<bool>>(false);
     const auto library = c_->library().tracks();
-    const auto work = [library, last = all_, stop = stop_, filter = std8(filter_->text().trimmed()), format = std::string(kViews[view_->currentIndex()].format), folders = c_->library().folders()] {
+    const auto work = [library, last = all_, stop = stop_, filter = std8(filter_->text().trimmed()), format = format(), folders = c_->library().folders()] {
         BuiltRef all = last;
         if (!all || all->library != library || all->format != format || all->folders != folders) all = build(library, format, folders);
         return std::pair(all, filter.empty() ? all : filtered(*all, filter, *stop));
@@ -113,7 +188,7 @@ void AlbumList::rebuild() {
     const auto done = [this, version](std::pair<BuiltRef, BuiltRef> built) {
         if (version == version_) return show(std::move(built.first), std::move(built.second));
         // Something else is typed by now, for which this is still of use
-        if (built.first->library == c_->library().tracks() && built.first->format == kViews[view_->currentIndex()].format) all_ = std::move(built.first);
+        if (built.first->library == c_->library().tracks() && built.first->format == format()) all_ = std::move(built.first);
     };
     if (library->size() < 3000) return done(work()); // takes a moment only
     pool_.clear();
@@ -122,7 +197,8 @@ void AlbumList::rebuild() {
     });
 }
 
-AlbumList::BuiltRef AlbumList::build(std::shared_ptr<const std::vector<core::Track>> library, const std::string& source, const std::vector<std::string>& folders) {
+AlbumList::BuiltRef AlbumList::build(std::shared_ptr<const std::vector<core::Track>> library, const std::string& pattern, const std::vector<std::string>& folders) {
+    const std::string source = pattern == kFolders ? "" : pattern; // from the path
     const core::TitleFormat format(source), title("%filename_ext%");
     // Each name once, then sorted, so that rows compare as numbers.
     std::unordered_map<std::string, uint32_t> ids;
@@ -171,7 +247,7 @@ AlbumList::BuiltRef AlbumList::build(std::shared_ptr<const std::vector<core::Tra
     });
 
     Built out;
-    out.format = source;
+    out.format = pattern;
     out.folders = folders;
     std::vector<char> text;
     out.files = std::make_shared<const std::vector<uint32_t>>(library::fileNumbers(*library));
@@ -274,7 +350,7 @@ QTreeWidgetItem* AlbumList::item(uint32_t n) const {
     for (uint32_t i = node.track; i < node.track + node.tracks; ++i) inside.push_back((*built_->files)[built_->tracks[i]]);
     std::sort(inside.begin(), inside.end());
     const auto count = std::unique(inside.begin(), inside.end()) - inside.begin();
-    auto* i = new QTreeWidgetItem({node.children || count > 1 ? name + QString(" (%1)").arg(count) : name});
+    auto* i = new QTreeWidgetItem({counts_ && (node.children || count > 1) ? name + QString(" (%1)").arg(count) : name});
     i->setData(0, Qt::UserRole, n);
     i->setData(0, Qt::UserRole + 1, name);
     if (node.children) i->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);

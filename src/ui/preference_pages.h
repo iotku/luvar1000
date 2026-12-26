@@ -1,0 +1,87 @@
+// Pages of the preferences that have no better place.
+#pragma once
+#include "controller.h"
+
+#include <QWidget>
+
+class QCheckBox;
+class QComboBox;
+class QLineEdit;
+class QRadioButton;
+class QTableWidget;
+class QTreeWidget;
+
+namespace lv::ui {
+
+// Names with their patterns, in an order. For the columns of a playlist also their widths and sides.
+class PatternTable : public QWidget {
+    Q_OBJECT
+
+public:
+    struct Row { QString name, pattern; int width = 100; bool right = false; };
+    PatternTable(const char* name, bool columns, int most = 100, QWidget* parent = nullptr);
+    void setRows(const std::vector<Row>& rows);
+    std::vector<Row> rows() const; // without empty ones
+
+private:
+    void add(const Row& row);
+    void move(int by);
+    QTableWidget* table_;
+    const bool columns_;
+};
+
+class PlaylistViewPage : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit PlaylistViewPage(Controller* controller, QWidget* parent = nullptr);
+    void apply();
+    void reset();
+
+private:
+    Controller* c_;
+    PatternTable* columns_;
+    QComboBox* grouping_;
+    QLineEdit* group_;
+};
+
+// Of the album list or of Facets: what it shows, what clicks do, and the playlist for what is selected
+class LibraryViewPage : public QWidget {
+    Q_OBJECT
+
+public:
+    enum class Kind { AlbumList, Facets };
+    LibraryViewPage(Controller* controller, Kind kind, QWidget* parent = nullptr);
+    void apply();
+    void reset();
+
+private:
+    QString key(const char* name) const;
+    Controller* c_;
+    const Kind kind_;
+    PatternTable* patterns_;
+    QComboBox *double_, *middle_;
+    QCheckBox *send_, *activate_, *counts_ = nullptr;
+    QLineEdit* list_;
+};
+
+// What other programs, above all the file manager, do with this one
+class ShellPage : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit ShellPage(Controller* controller, QWidget* parent = nullptr);
+    void apply();
+    void reset();
+
+private:
+    void showTypes();
+    Controller* c_;
+    QRadioButton *add_, *replace_, *send_;
+    QLineEdit* list_;
+    QCheckBox* front_;
+    QTreeWidget* types_;
+    bool canChange_ = false; // which files open with the program
+};
+
+} // namespace lv::ui

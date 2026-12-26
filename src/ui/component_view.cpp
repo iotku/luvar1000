@@ -188,7 +188,7 @@ void PageView::choose(const bridge::PageChoices& choices) {
 // ComponentPage
 
 ComponentPage::ComponentPage(Controller* controller, QWidget* parent)
-    : QWidget(parent), c_(controller), text_(new QLabel), area_(new QScrollArea), view_(new PageView), reset_(new QPushButton("Reset page")), open_(new QPushButton("Open in a window...")), again_(new QPushButton("Try again")) {
+    : QWidget(parent), c_(controller), text_(new QLabel), area_(new QScrollArea), view_(new PageView), open_(new QPushButton("Open in a window...")), again_(new QPushButton("Try again")) {
     text_->setTextFormat(Qt::PlainText);
     text_->setWordWrap(true);
     text_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
@@ -199,7 +199,7 @@ ComponentPage::ComponentPage(Controller* controller, QWidget* parent)
     open_->setToolTip("The component's own window, if something does not work here. What was changed here and not applied is lost");
     again_->setObjectName("page_again");
     auto* row = new QHBoxLayout;
-    for (auto* b : {reset_, open_, again_}) row->addWidget(b);
+    for (auto* b : {open_, again_}) row->addWidget(b);
     row->addStretch();
     auto* layout = new QVBoxLayout(this);
     layout->addWidget(text_, 1);
@@ -212,9 +212,6 @@ ComponentPage::ComponentPage(Controller* controller, QWidget* parent)
         present();
     });
     connect(again_, &QPushButton::clicked, this, [this] { if (const auto s = sessions_.find(component_); s != sessions_.end()) close(s); present(); });
-    connect(reset_, &QPushButton::clicked, this, [this] {
-        if (const auto s = current()) s->work->start([host = s->host] { try { host->resetPage(); } catch (const std::exception&) {} });
-    });
     connect(c_, &Controller::componentsChanged, this, [this] { // some may be gone
         for (auto i = sessions_.begin(); i != sessions_.end();) {
             const auto next = std::next(i);
@@ -242,6 +239,10 @@ ComponentPage::ComponentPage(Controller* controller, QWidget* parent)
 }
 ComponentPage::~ComponentPage() { while (!sessions_.empty()) close(sessions_.begin()); }
 
+void ComponentPage::reset() {
+    if (const auto s = current()) s->work->start([host = s->host] { try { host->resetPage(); } catch (const std::exception&) {} });
+}
+
 void ComponentPage::close(Sessions::iterator i) {
     const auto s = i->second;
     sessions_.erase(i);
@@ -255,7 +256,6 @@ void ComponentPage::say(const QString& text) {
     text_->setText(text);
     text_->setVisible(!text.isEmpty());
     area_->setVisible(text.isEmpty());
-    reset_->setVisible(text.isEmpty());
     again_->hide();
 }
 void ComponentPage::send(const PageInput& input) {

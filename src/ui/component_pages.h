@@ -96,6 +96,7 @@ public:
     ~ComponentPage() override;
     void show(const QString& component, uint32_t page);
     void apply(); // all pages that were shown
+    void reset(); // the one that is shown
 
 protected:
     void showEvent(QShowEvent*) override;
@@ -122,7 +123,7 @@ private:
     QLabel* text_;
     QScrollArea* area_;
     PageView* view_;
-    QPushButton *reset_, *open_, *again_;
+    QPushButton *open_, *again_;
     QTimer resized_, watch_;
     bool window_ = false; // it is open in the component's own
 };
@@ -157,6 +158,7 @@ class DecodingPage : public QWidget {
 public:
     explicit DecodingPage(Controller* controller, QWidget* parent = nullptr);
     void apply();
+    void reset();
 
 signals:
     void settingsWanted(const QString& component);
@@ -174,6 +176,7 @@ class DspPage : public QWidget {
 public:
     explicit DspPage(Controller* controller, QWidget* parent = nullptr);
     void revert();
+    void reset() { change({}); } // no DSPs
     void keep(); // from here on, revert() comes back to this
 
 private:

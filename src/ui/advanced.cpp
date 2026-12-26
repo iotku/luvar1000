@@ -6,7 +6,6 @@
 #include <QDoubleSpinBox>
 #include <QHeaderView>
 #include <QLineEdit>
-#include <QPushButton>
 #include <QSpinBox>
 #include <QStyledItemDelegate>
 #include <QTreeWidget>
@@ -152,17 +151,14 @@ AdvancedPage::AdvancedPage(Controller* controller, QWidget* parent) : QWidget(pa
         };
         for (int k = 0; k < tree_->topLevelItemCount(); ++k) show(tree_->topLevelItem(k), false);
     });
-    auto* defaults = new QPushButton("Defaults");
-    defaults->setObjectName("advanced_defaults");
-    connect(defaults, &QPushButton::clicked, this, [this] {
-        for (QTreeWidgetItemIterator i(tree_); *i; ++i) if (const QVariant n = (*i)->data(0, kIndex); n.isValid()) (*i)->setData(1, kValue, advancedOptions()[n.toUInt()].standard);
-    });
     auto* layout = new QVBoxLayout(this);
     layout->addWidget(filter);
     layout->addWidget(tree_, 1);
-    layout->addWidget(defaults, 0, Qt::AlignLeft);
 }
 
+void AdvancedPage::reset() {
+    for (QTreeWidgetItemIterator i(tree_); *i; ++i) if (const QVariant n = (*i)->data(0, kIndex); n.isValid()) (*i)->setData(1, kValue, advancedOptions()[n.toUInt()].standard);
+}
 void AdvancedPage::apply() {
     for (auto* open : tree_->viewport()->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly)) { // what is still being edited
         emit tree_->itemDelegate()->commitData(open);

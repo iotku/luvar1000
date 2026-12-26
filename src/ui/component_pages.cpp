@@ -269,11 +269,9 @@ DecodingPage::DecodingPage(Controller* controller, QWidget* parent) : QWidget(pa
     list_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     auto* note = new QLabel("The first one that is on and knows a kind of file plays it. If it fails, the others may try. Drag items to change their precedence.");
     note->setWordWrap(true);
-    auto* reset = new QPushButton("Reset page");
     auto* layout = new QVBoxLayout(this);
     layout->addWidget(note);
     layout->addWidget(list_, 1);
-    layout->addWidget(reset, 0, Qt::AlignLeft);
     list_->moved = [this] {
         order_.clear();
         for (int i = 0; i < list_->topLevelItemCount(); ++i) order_.append(list_->topLevelItem(i)->data(0, kDecoderId).toString());
@@ -285,11 +283,11 @@ DecodingPage::DecodingPage(Controller* controller, QWidget* parent) : QWidget(pa
         if (i->checkState(0) != Qt::Checked) off_.append(id);
     });
     connect(list_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* i, int column) { if (column == 1 && !i->text(1).isEmpty()) emit settingsWanted(i->data(0, kDecoderComponent).toString()); });
-    connect(reset, &QPushButton::clicked, this, [this] { order_.clear(); off_.clear(); show(); });
     connect(c_, &Controller::componentsChanged, this, &DecodingPage::show);
     for (auto& d : c_->decoding()) { order_.append(d.id); if (!d.on) off_.append(d.id); }
     show();
 }
+void DecodingPage::reset() { order_.clear(); off_.clear(); show(); }
 void DecodingPage::show() {
     const auto all = c_->decoding(order_, off_);
     const QSignalBlocker quiet(list_);

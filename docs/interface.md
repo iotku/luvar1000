@@ -99,13 +99,34 @@ stays, with a message in the console. It is read again when it is played, as its
 The plain list is the default. Quick setup, or a right-click on the column headers, offers:
 
 - **Group by album**: a header above each run of tracks from one album. The pattern can be changed
-  under *Preferences > Display > Playlist headers*. Clicking a header selects its tracks.
+  under *Preferences > Display > Default User Interface > Playlist View*, which also has the columns. Clicking a header selects its tracks.
 - **Album cover**: a column with the cover beside each album. It is as large as the column is wide.
   Albums without one take no extra room.
   In the column settings its pattern is `%album_cover%`.
 
 Both only show the playlist's order and never change it, so an album whose tracks are apart appears
 more than once.
+
+## Album list and Facets
+
+*Preferences > Media Library > Album List* and *Facets* change what these show and do:
+
+- The views of the album list, and the columns of Facets, as names with patterns. In a view, `|` separates the levels of
+  the tree, and `%folder_structure%` as the whole pattern stands for the folders on the disk.
+- What a double-click (or *Enter*) and a middle click do: add to the current playlist, replace it, replace and play it, or make a new one.
+- A playlist that always holds what is selected, *Library selection* for Facets. The album list has one too, off at first.
+
+## Files from other programs
+
+*Preferences > Shell Integration* says what happens to files that the file manager opens with the player: they are added to
+the current playlist, or played there instead of what it holds, or played in a playlist of their own. *File types that
+open with* the player are written to `~/.config/mimeapps.list`, where all desktops look; a type that is turned off
+goes back to the program that had it before. That needs an installed player, and does not work in the Flatpak: there, use the desktop's settings.
+
+## Reset
+
+*Reset page*, at the bottom of *Preferences*, sets the page that is shown back to how it was at first, and *Reset all* does so with all
+of them. It counts after *Apply* or *OK*. Music folders, playlists, presets, components and their settings, and the desktop's file types stay.
 
 ## Colours and fonts
 
@@ -342,7 +363,7 @@ Menus are compared with `parity/menus.yaml` by a test. Published screenshots con
 menus, button order, default columns, window title and status bar. The entries inside the menus and
 most shortcuts are **not** confirmed yet.
 
-Missing: some visualisations and some preferences pages.
+Missing: some visualisations, and in the preferences saved passwords, UPnP and a page of our own under Tools.
 
 ## Structure
 

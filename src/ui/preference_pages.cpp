@@ -1,0 +1,292 @@
+#include "preference_pages.h"
+#include "album_list.h"
+#include "facets.h"
+#include "file_types.h"
+#include "library_actions.h"
+#include "playlist_view.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QHeaderView>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QRadioButton>
+#include <QSignalBlocker>
+#include <QTableWidget>
+#include <QTreeWidget>
+#include <QVBoxLayout>
+
+#include <algorithm>
+
+namespace lv::ui {
+
+namespace {
+struct Grouping { const char *name, *pattern; };
+constexpr Grouping kGroupings[] = {{"None", ""}, {"By album", kAlbumHeader}, {"By artist", "%album artist%"}, {"By folder", "$directory(%path%)"}};
+
+void store(QSettings& s, const QString& key, const QVariant& value, const QVariant& usual) { if (value == usual) s.remove(key); else s.setValue(key, value); }
+QLabel* note(const QString& text) { auto* l = new QLabel(text); l->setWordWrap(true); return l; }
+
+std::vector<PatternTable::Row> rowsOf(const std::vector<Column>& columns) {
+    std::vector<PatternTable::Row> out;
+    for (auto& c : columns) out.push_back({c.title, c.format, c.width, c.right});
+    return out;
+}
+std::vector<PatternTable::Row> rowsOf(const std::vector<Pattern>& patterns) {
+    std::vector<PatternTable::Row> out;
+    for (auto& p : patterns) out.push_back({p.title, p.format});
+    return out;
+}
+} // namespace
+
+// A table of patterns
+
+PatternTable::PatternTable(const char* name, bool columns, int most, QWidget* parent) : QWidget(parent), table_(new QTableWidget(0, columns ? 4 : 2)), columns_(columns) {
+    table_->setObjectName(name);
+    table_->setHorizontalHeaderLabels({"Name", "Pattern", "Width", "Align right"});
+    table_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    table_->setColumnWidth(0, 150);
+    table_->verticalHeader()->hide();
+    auto* row = new QHBoxLayout;
+    std::vector<QPushButton*> all;
+    const auto button = [&](const QString& text, auto action) { auto* b = new QPushButton(text); connect(b, &QPushButton::clicked, this, action); row->addWidget(b); all.push_back(b); };
+    button("Add", [this] { add({columns_ ? "New column" : "New", columns_ ? "%title%" : "%genre%"}); table_->setCurrentCell(table_->rowCount() - 1, 0); table_->editItem(table_->currentItem()); });
+    button("Remove", [this] { table_->removeRow(table_->currentRow()); });
+    button("Up", [this] { move(-1); });
+    button("Down", [this] { move(1); });
+    row->addStretch();
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(table_, 1);
+    layout->addLayout(row);
+    const auto usable = [this, all, most] { all[0]->setEnabled(table_->rowCount() < most); all[1]->setEnabled(table_->rowCount() > 1); };
+    connect(table_->model(), &QAbstractItemModel::rowsInserted, this, usable);
+    connect(table_->model(), &QAbstractItemModel::rowsRemoved, this, usable);
+}
+void PatternTable::add(const Row& row) {
+    const int r = table_->rowCount();
+    table_->insertRow(r);
+    table_->setItem(r, 0, new QTableWidgetItem(row.name));
+    table_->setItem(r, 1, new QTableWidgetItem(row.pattern));
+    if (!columns_) return;
+    table_->setItem(r, 2, new QTableWidgetItem(QString::number(row.width)));
+    auto* right = new QTableWidgetItem;
+    right->setFlags(Qt::ItemIsUserCheckable | Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+    right->setCheckState(row.right ? Qt::Checked : Qt::Unchecked);
+    table_->setItem(r, 3, right);
+}
+void PatternTable::move(int by) {
+    const int r = table_->currentRow(), to = r + by;
+    if (r < 0 || to < 0 || to >= table_->rowCount()) return;
+    for (int c = 0; c < table_->columnCount(); ++c) { auto *a = table_->takeItem(r, c), *b = table_->takeItem(to, c); table_->setItem(r, c, b); table_->setItem(to, c, a); }
+    table_->setCurrentCell(to, table_->currentColumn());
+}
+void PatternTable::setRows(const std::vector<Row>& rows) { table_->setRowCount(0); for (auto& r : rows) add(r); }
+std::vector<PatternTable::Row> PatternTable::rows() const {
+    std::vector<Row> out;
+    for (int r = 0; r < table_->rowCount(); ++r) {
+        Row row{table_->item(r, 0)->text(), table_->item(r, 1)->text()};
+        if (columns_) { row.width = std::max(20, table_->item(r, 2)->text().toInt()); row.right = table_->item(r, 3)->checkState() == Qt::Checked; }
+        if (columns_ || !row.pattern.trimmed().isEmpty()) out.push_back(row);
+    }
+    return out;
+}
+
+// Playlist View
+
+PlaylistViewPage::PlaylistViewPage(Controller* controller, QWidget* parent) : QWidget(parent), c_(controller), columns_(new PatternTable("columns", true)), grouping_(new QComboBox), group_(new QLineEdit) {
+    grouping_->setObjectName("grouping");
+    for (auto& g : kGroupings) grouping_->addItem(g.name, g.pattern);
+    grouping_->addItem("Custom");
+    group_->setObjectName("group");
+    group_->setPlaceholderText("no headers");
+    const int custom = int(std::size(kGroupings));
+    connect(group_, &QLineEdit::textChanged, this, [this, custom](const QString& text) {
+        const QSignalBlocker quiet(grouping_);
+        const int at = grouping_->findData(text);
+        grouping_->setCurrentIndex(at < 0 ? custom : at);
+    });
+    connect(grouping_, &QComboBox::activated, this, [this, custom](int i) { if (i < custom) group_->setText(grouping_->itemData(i).toString()); else group_->setFocus(); });
+    auto* columns = new QGroupBox("Columns");
+    (new QVBoxLayout(columns))->addWidget(columns_);
+    auto* headers = new QGroupBox("Grouping");
+    auto* form = new QFormLayout(headers);
+    form->addRow("Headers", grouping_);
+    form->addRow("Pattern", group_);
+    auto* layout = new QVBoxLayout(this);
+    layout->addWidget(columns, 1);
+    layout->addWidget(headers);
+    layout->addWidget(note("Patterns are title formatting. A column with the pattern " + QString(kCover) + " shows album covers."));
+    columns_->setRows(rowsOf(loadColumns(c_->settings())));
+    group_->setText(c_->settings().value("playlist_group").toString());
+}
+void PlaylistViewPage::reset() { columns_->setRows(rowsOf(defaultColumns())); group_->clear(); }
+void PlaylistViewPage::apply() {
+    std::vector<Column> columns;
+    for (auto& r : columns_->rows()) columns.push_back({r.name, r.pattern, r.width, r.right});
+    saveColumns(c_->settings(), columns);
+    c_->settings().setValue("playlist_group", group_->text());
+}
+
+// Album List and Facets
+
+LibraryViewPage::LibraryViewPage(Controller* controller, Kind kind, QWidget* parent)
+    : QWidget(parent), c_(controller), kind_(kind), patterns_(new PatternTable(kind == Kind::Facets ? "facet_columns" : "album_views", false, kind == Kind::Facets ? int(Facets::kMost) : 100)),
+      double_(new QComboBox), middle_(new QComboBox), send_(new QCheckBox("Send what is selected to the playlist")), activate_(new QCheckBox("Switch to that playlist")), list_(new QLineEdit) {
+    const bool facets = kind == Kind::Facets;
+    QSettings& s = c_->settings();
+    auto* what = new QGroupBox(facets ? "Columns" : "Views");
+    auto* in = new QVBoxLayout(what);
+    in->addWidget(patterns_);
+    in->addWidget(note(facets ? "A pattern that is only a field, such as %genre%, gives each of its values a row."
+                              : "| separates the levels of the tree. The pattern " + QString(AlbumList::kFolders) + " stands for the folders on the disk."));
+    if (!facets) {
+        counts_ = new QCheckBox("Show how many files are inside");
+        counts_->setObjectName("album_counts");
+        counts_->setChecked(s.value(key("counts"), true).toBool());
+        in->addWidget(counts_);
+    }
+    auto* clicks = new QGroupBox("Actions");
+    auto* form = new QFormLayout(clicks);
+    const auto choices = [&](QComboBox* box, const char* name, const QString& first, const QString& label) {
+        box->setObjectName(key(name));
+        box->addItem(first, "");
+        for (auto& a : libraryActions()) box->addItem(a.title, a.id);
+        box->setCurrentIndex(std::max(0, box->findData(s.value(key(name)).toString())));
+        form->addRow(label, box);
+    };
+    choices(double_, "double_click", facets ? "Play" : "Open and close, or add a track to the current playlist", "Double-click, Enter");
+    choices(middle_, "middle_click", "Nothing", "Middle click");
+    double_->setItemData(0, "Plays the playlist below. Without it, tracks are added to the current playlist", Qt::ToolTipRole);
+    auto* selection = new QGroupBox("Selection");
+    auto* below = new QVBoxLayout(selection);
+    auto* row = new QHBoxLayout;
+    row->addWidget(send_);
+    row->addWidget(list_, 1);
+    below->addLayout(row);
+    below->addWidget(activate_);
+    send_->setObjectName(key("playlist"));
+    list_->setObjectName(key("playlist_name"));
+    activate_->setObjectName(key("playlist_show"));
+    list_->setPlaceholderText(selectionPlaylist(facets).standard);
+    send_->setChecked(s.value(key("playlist"), facets).toBool());
+    list_->setText(s.value(key("playlist_name")).toString());
+    activate_->setChecked(s.value(key("playlist_show"), true).toBool());
+    for (QWidget* w : std::initializer_list<QWidget*>{list_, activate_}) { w->setEnabled(send_->isChecked()); connect(send_, &QCheckBox::toggled, w, &QWidget::setEnabled); }
+    auto* layout = new QVBoxLayout(this);
+    layout->addWidget(what, 1);
+    layout->addWidget(clicks);
+    layout->addWidget(selection);
+    patterns_->setRows(rowsOf(facets ? Facets::stored(s) : AlbumList::views(s)));
+}
+QString LibraryViewPage::key(const char* name) const { return QString(kind_ == Kind::Facets ? "facets/" : "album_list/") + name; }
+void LibraryViewPage::reset() {
+    const bool facets = kind_ == Kind::Facets;
+    patterns_->setRows(rowsOf(facets ? Facets::usual() : AlbumList::usualViews()));
+    double_->setCurrentIndex(0);
+    middle_->setCurrentIndex(0);
+    send_->setChecked(facets);
+    list_->clear();
+    activate_->setChecked(true);
+    if (counts_) counts_->setChecked(true);
+}
+void LibraryViewPage::apply() {
+    QSettings& s = c_->settings();
+    std::vector<Pattern> patterns;
+    for (auto& r : patterns_->rows()) patterns.push_back({r.name.trimmed().isEmpty() ? r.pattern : r.name, r.pattern});
+    if (kind_ == Kind::Facets) Facets::store(s, patterns);
+    else AlbumList::storeViews(s, patterns);
+    store(s, key("double_click"), double_->currentData().toString(), "");
+    store(s, key("middle_click"), middle_->currentData().toString(), "");
+    store(s, key("playlist"), send_->isChecked(), kind_ == Kind::Facets);
+    store(s, key("playlist_name"), list_->text().trimmed(), "");
+    store(s, key("playlist_show"), activate_->isChecked(), true);
+    if (counts_) store(s, key("counts"), counts_->isChecked(), true);
+}
+
+// Shell Integration
+
+ShellPage::ShellPage(Controller* controller, QWidget* parent)
+    : QWidget(parent), c_(controller), add_(new QRadioButton("Add them to the current playlist")), replace_(new QRadioButton("Play them, instead of what is in the current playlist")),
+      send_(new QRadioButton("Play them in the playlist")), list_(new QLineEdit), front_(new QCheckBox("Bring the window to the front")), types_(new QTreeWidget) {
+    auto* open = new QGroupBox("When files are opened from the file manager or another program");
+    auto* in = new QVBoxLayout(open);
+    const QString how = c_->settings().value("shell/open").toString();
+    add_->setObjectName("open_add");
+    replace_->setObjectName("open_replace");
+    send_->setObjectName("open_playlist");
+    list_->setObjectName("open_name");
+    front_->setObjectName("open_front");
+    list_->setPlaceholderText(Controller::kOpened);
+    list_->setText(c_->settings().value("shell/playlist").toString());
+    (how == "replace" ? replace_ : how == "playlist" ? send_ : add_)->setChecked(true);
+    front_->setChecked(c_->settings().value("shell/front", true).toBool());
+    in->addWidget(add_);
+    in->addWidget(replace_);
+    auto* row = new QHBoxLayout;
+    row->addWidget(send_);
+    row->addWidget(list_, 1);
+    in->addLayout(row);
+    in->addWidget(front_);
+    list_->setEnabled(send_->isChecked());
+    connect(send_, &QRadioButton::toggled, list_, &QWidget::setEnabled);
+    auto* kinds = new QGroupBox("File types that open with " APP_NAME);
+    auto* below = new QVBoxLayout(kinds);
+    types_->setObjectName("file_types");
+    types_->setHeaderHidden(true);
+    types_->setRootIsDecorated(false);
+    types_->setAlternatingRowColors(true);
+    const QString why = whyNoFileTypes();
+    canChange_ = why.isEmpty();
+    if (!canChange_) below->addWidget(note(why));
+    below->addWidget(types_, 1);
+    if (!canChange_) types_->hide();
+    auto* buttons = new QHBoxLayout;
+    for (const bool on : {true, false}) {
+        auto* b = new QPushButton(on ? "All" : "None");
+                connect(b, &QPushButton::clicked, this, [this, on] { for (int i = 0; i < types_->topLevelItemCount(); ++i) types_->topLevelItem(i)->setCheckState(0, on ? Qt::Checked : Qt::Unchecked); });
+        buttons->addWidget(b);
+        if (!canChange_) b->hide();
+    }
+    buttons->addStretch();
+    below->addLayout(buttons);
+    auto* layout = new QVBoxLayout(this);
+    layout->addWidget(open);
+    layout->addWidget(kinds, canChange_ ? 1 : 0);
+    if (!canChange_) layout->addStretch();
+    showTypes();
+}
+void ShellPage::showTypes() {
+    types_->clear();
+    if (!canChange_) return;
+    for (auto& t : fileTypes()) {
+        auto* i = new QTreeWidgetItem(types_, {t.title});
+        i->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
+        i->setCheckState(0, t.ours ? Qt::Checked : Qt::Unchecked);
+        i->setData(0, Qt::UserRole, t.names);
+        i->setData(0, Qt::UserRole + 1, t.ours);
+        i->setToolTip(0, t.names.join('\n'));
+    }
+}
+void ShellPage::reset() { add_->setChecked(true); list_->clear(); front_->setChecked(true); } // the file types are the desktop's
+void ShellPage::apply() {
+    QSettings& s = c_->settings();
+    store(s, "shell/open", replace_->isChecked() ? "replace" : send_->isChecked() ? "playlist" : "", "");
+    store(s, "shell/playlist", list_->text().trimmed(), "");
+    store(s, "shell/front", front_->isChecked(), true);
+    QStringList ours, others;
+    for (int n = 0; n < types_->topLevelItemCount(); ++n) {
+        auto* i = types_->topLevelItem(n);
+        const bool on = i->checkState(0) == Qt::Checked;
+        if (on != i->data(0, Qt::UserRole + 1).toBool()) (on ? ours : others) += i->data(0, Qt::UserRole).toStringList();
+    }
+    if (ours.isEmpty() && others.isEmpty()) return;
+    try { setFileTypes(ours, others); } catch (const std::exception& e) { QMessageBox::warning(this, "Shell Integration", qt(e.what())); }
+    showTypes(); // as it is now
+}
+
+} // namespace lv::ui

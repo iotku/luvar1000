@@ -105,6 +105,7 @@ public:
     DevicesPage(Controller* controller, const std::vector<audio::Device>& devices, QWidget* parent = nullptr);
     void setDevices(std::vector<audio::Device> devices); // what is set stays so
     void apply();
+    void reset() { show({}); }
 
 signals:
     void hidden(const QStringList& names); // of those that are, after apply()
@@ -157,6 +158,7 @@ private:
     bool looking_ = false;
     void showComponentPages(); // in the tree, where each component puts its own
     QWidget* displayPage();
+    QWidget* standardPage(); // Default User Interface
     QWidget* lookPage();
     QWidget* networkPage();
     QWidget* backgroundPage();
@@ -169,6 +171,8 @@ private:
     ComponentPage* componentPage_; // whichever is selected
     QLabel* branch_ = nullptr;     // for what only holds others
     std::vector<std::function<void()>> apply_; // one per page
+    std::map<QWidget*, std::function<void()>> reset_; // by page, for those that can go back to how they were at first
+    void resetAll();
 };
 
 QIcon helpIcon(); // a question mark

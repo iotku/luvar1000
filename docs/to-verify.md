@@ -114,6 +114,11 @@ bypasses the desktop volume.
 - [ ] Right-click on tracks: the order is that of the original. Cut, copy and paste work between playlists (also Ctrl+X, C, V),
       and pasting files copied in the file manager adds them. Preferences > Display > Context Menu chooses what is there
 - [ ] Notification area > Now Playing: the arrow no longer covers the end of a long title
+- [ ] Preferences: Playlist View is below Default User Interface, Album List and Facets below Media Library, and Reset all and Reset page
+      at the bottom of the window. A view added under Album List shows up in the album list's drop-down after Apply; middle clicks
+      and double-clicks do what is chosen there
+- [ ] Preferences > Shell Integration, with an installed player (`cmake --install`): turn on FLAC, and a double-click on such a file in Dolphin
+      opens it here. Turned off again, the program from before has it. With "Play them", the file plays at once
 - [ ] Preferences > Playback: Decoding is the first page, with the pages of components below it. Turning a decoder off or
       dragging it changes what plays the current file, which the status bar names
 - [ ] Preferences > Playback > Output: the buffer size is below the device, and only there for PipeWire

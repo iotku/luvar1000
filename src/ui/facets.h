@@ -1,6 +1,6 @@
 // The library as columns of values, such as genres, artists and albums. Each shows what is left by those before it.
 #pragma once
-#include "controller.h"
+#include "library_actions.h"
 
 #include <QTimer>
 #include <QTreeView>
@@ -18,10 +18,11 @@ class Facets : public QWidget {
     Q_OBJECT
 
 public:
-    struct Field {
-        QString title, format; // a format that is only a field, such as %genre%, gives a row to each of its values
-        bool operator==(const Field&) const = default;
-    };
+    using Field = Pattern; // a format that is only a field, such as %genre%, gives a row to each of its values
+    static constexpr size_t kMost = 12;
+    static const std::vector<Field>& usual();
+    static std::vector<Field> stored(const QSettings& s);
+    static void store(QSettings& s, const std::vector<Field>& fields);
     explicit Facets(Controller* controller, QWidget* parent = nullptr);
     std::vector<core::TrackRef> selectedTracks() const; // by artist, date and album; all if nothing is chosen
     const std::vector<Field>& fields() const { return fields_; }
@@ -60,11 +61,11 @@ private:
     void narrow(size_t from); // fills this column and those after it
     void chosen(size_t column);
     void send(); // to the playlist for it
-    void activate();
+    void activate(); // a double-click, or Enter
     QString title() const;
 
     Controller* c_;
-    std::vector<Field> fields_;
+    std::vector<Field> fields_, stored_; // stored_: as last seen in the settings
     QLineEdit* filter_;
     QSplitter* splitter_;
     std::vector<View*> views_;

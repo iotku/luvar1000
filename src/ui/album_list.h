@@ -1,14 +1,14 @@
 // The library as a tree.
 #pragma once
-#include "controller.h"
+#include "library_actions.h"
 
+#include <QComboBox>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QWidget>
 
 #include <atomic>
 
-class QComboBox;
 class QLineEdit;
 
 namespace lv::ui {
@@ -21,6 +21,10 @@ public:
     QTreeWidget* tree() const { return tree_; }
     std::vector<core::TrackRef> selectedTracks() const; // each once, in the tree's order
     void rebuild(); // in the background if there is much
+    static constexpr char kFolders[] = "%folder_structure%"; // as a whole pattern
+    static const std::vector<Pattern>& usualViews();
+    static std::vector<Pattern> views(const QSettings& s);
+    static void storeViews(QSettings& s, const std::vector<Pattern>& views); // the chosen one stays so
     bool busy() const { return shown_ != version_ || wait_.isActive(); } // what is shown is not what was asked for last
 
 private:
@@ -31,6 +35,10 @@ private:
     };
     class Tree;
     QString title() const; // of what is selected
+    void loadOptions(); // which the preferences may have changed
+    std::string format() const { return std8(views_[size_t(view_->currentIndex())].format); }
+    void send(); // to the playlist for it
+    void click(const char* setting); // what the preferences have for it
     QTreeWidgetItem* item(uint32_t node) const;
     void fill(QTreeWidgetItem* parent, uint32_t node);
     struct Built {
@@ -49,12 +57,14 @@ private:
     void show(BuiltRef all, BuiltRef built);
 
     Controller* c_;
+    std::vector<Pattern> views_;
+    bool counts_ = true;
     QComboBox* view_;
     QLineEdit* filter_;
     QTreeWidget* tree_;
     BuiltRef all_, built_; // without the filter, which only takes away from it, and what is shown
     Stop stop_;            // of the work under way
-    QTimer wait_;          // while something is typed
+    QTimer wait_, send_;   // while something is typed, or the selection changes
     uint64_t version_ = 0, shown_ = 0; // of what was asked for last, and of what is there
     QThreadPool pool_;     // last, so that it is waited for first
 };

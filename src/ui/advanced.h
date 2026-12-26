@@ -31,6 +31,7 @@ class AdvancedPage : public QWidget {
 public:
     explicit AdvancedPage(Controller* controller, QWidget* parent = nullptr);
     void apply();
+    void reset();
 
 private:
     Controller* c_;

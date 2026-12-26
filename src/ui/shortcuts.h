@@ -29,6 +29,7 @@ public:
     ShortcutsPage(Controller* controller, QWidget* window, GlobalKeys* global = nullptr, QWidget* parent = nullptr);
     void assign(const QString& command, const QKeySequence& key); // taken away from whatever has it
     void apply();
+    void reset();
 
 private:
     void reload();

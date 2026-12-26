@@ -103,12 +103,9 @@ ContextMenuPage::ContextMenuPage(Controller* controller, QWidget* parent) : QWid
     auto* note = new QLabel("What a right-click on tracks offers, also for the playing one in the notification area's menu. "
                             "Hold Shift while right-clicking to see all of it.");
     note->setWordWrap(true);
-    auto* reset = new QPushButton("Reset page");
-    connect(reset, &QPushButton::clicked, this, [this] { show([](const QString&, bool usual) { return usual; }); });
     auto* layout = new QVBoxLayout(this);
     layout->addWidget(note);
     layout->addWidget(tree_, 1);
-    layout->addWidget(reset, 0, Qt::AlignLeft);
 }
 void ContextMenuPage::show(const std::function<bool(const QString&, bool)>& on) {
     for (QTreeWidgetItemIterator i(tree_); *i; ++i) {
@@ -117,6 +114,7 @@ void ContextMenuPage::show(const std::function<bool(const QString&, bool)>& on) 
         (*i)->setCheckState(0, on(id, usual(id)) ? Qt::Checked : Qt::Unchecked);
     }
 }
+void ContextMenuPage::reset() { show([](const QString&, bool usual) { return usual; }); }
 void ContextMenuPage::apply() {
     QStringList other;
     for (QTreeWidgetItemIterator i(tree_); *i; ++i) {

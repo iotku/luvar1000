@@ -4,6 +4,7 @@
 #include "ui/file_history.h"
 #include "ui/advanced.h"
 #include "ui/album_list.h"
+#include "ui/file_types.h"
 #include "ui/facets.h"
 #include "ui/library_actions.h"
 #include "ui/covers.h"
@@ -453,7 +454,7 @@ static void advancedPage() {
         filter->clear();
         CHECK(!item("Files")->isHidden());
 
-        p.findChild<QPushButton*>("advanced_defaults")->click();
+        p.findChild<QPushButton*>("reset_page")->click();
         CHECK(item("Wait")->text(1) == "15 s" && item("Prefer picture")->checkState(0) == Qt::Unchecked && advanced(c->settings(), "patience") == 33);
         apply();
         c->settings().beginGroup("advanced");
@@ -1904,7 +1905,7 @@ static void deviceOptions() {
     p.showPage("Devices");
     p.show();
     CHECK(box(gone, 1)->currentText() == "Loud (deleted)");
-    for (auto* b : list->parentWidget()->findChildren<QPushButton*>()) if (b->text() == "Reset page") b->click();
+    p.findChild<QPushButton*>("reset_page")->click();
     apply();
     CHECK(!c->settings().contains("devices"));
     p.reject();
@@ -2070,7 +2071,7 @@ static void decoding() {
     c->playItem(c->active(), 0);
     CHECK(until([&] { return c->messages().join("").contains("no decoder for .wav files is on"); }) && count(*c) >= 1);
     c->stop();
-    for (auto* b : list->parentWidget()->findChildren<QPushButton*>()) if (b->text() == "Reset page") b->click();
+    p.findChild<QPushButton*>("reset_page")->click();
     CHECK(row("foo_fake") == 0 && list->topLevelItem(0)->checkState(0) == Qt::Checked);
     apply();
     CHECK(!c->settings().contains("decoding/order") && !c->settings().contains("decoding/off"));
@@ -3724,11 +3725,268 @@ static void contextMenu() {
         const auto now = names(*w.tray()->menu()->actions().at(2)->menu());
         CHECK(!now.contains("Play") && now.contains("Copy names") && !now.contains("ReplayGain") && now.contains("Properties"));
         c->stop();
-        for (auto* b : p.findChildren<QPushButton*>()) if (b->text() == "Reset page" && b->isVisible()) b->click();
+        p.findChild<QPushButton*>("reset_page")->click();
         CHECK(item("Play")->checkState(0) == Qt::Checked && item("ReplayGain")->checkState(0) == Qt::Checked && item("Copy names")->checkState(0) == Qt::Unchecked);
         apply();
         CHECK(!c->settings().contains("context_menu") && entries().contains("ReplayGain"));
     }
+}
+
+namespace {
+void mouse(QWidget* w, QEvent::Type type, Qt::MouseButton button, QPoint at) { QMouseEvent e(type, at, w->mapToGlobal(at), button, type == QEvent::MouseButtonRelease ? Qt::NoButton : button, {}); QApplication::sendEvent(w, &e); }
+void click(QWidget* w, Qt::MouseButton button, QPoint at) { mouse(w, QEvent::MouseButtonPress, button, at); mouse(w, QEvent::MouseButtonRelease, button, at); }
+void doubleClick(QWidget* w, QPoint at) { click(w, Qt::LeftButton, at); mouse(w, QEvent::MouseButtonDblClick, Qt::LeftButton, at); mouse(w, QEvent::MouseButtonRelease, Qt::LeftButton, at); }
+void enter(QWidget* w) { for (auto type : {QEvent::KeyPress, QEvent::KeyRelease}) { QKeyEvent e(type, Qt::Key_Return, {}, "\r"); QApplication::sendEvent(w, &e); } }
+} // namespace
+
+// The pages that change what lists of the library show and do, what other programs open, and going back to how it was
+static void preferences() {
+    const auto write = [](const QString& file, const QByteArray& text) { CHECK(QDir().mkpath(QFileInfo(file).path())); QFile f(file); CHECK(f.open(QIODevice::WriteOnly) && f.write(text) == text.size()); };
+    const auto read = [](const QString& file) { QFile f(file); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+    for (auto& [name, folder] : {std::pair{"XDG_CONFIG_HOME", "config"}, {"XDG_DATA_HOME", "data"}, {"XDG_CONFIG_DIRS", "etc"}, {"XDG_DATA_DIRS", "share"}}) qputenv(name, QByteArray::fromStdString(path(folder)));
+    qputenv("XDG_DATA_DIRS", qgetenv("XDG_DATA_DIRS") + ":/usr/local/share:/usr/share"); // what Qt knows of file types may be there
+    qputenv("XDG_CURRENT_DESKTOP", "KDE");
+    QGuiApplication::setDesktopFileName("org.example.player");
+    const QString lists = qt(path("config/mimeapps.list"));
+
+    auto c = open();
+    MainWindow w(c.get());
+    w.resize(900, 600);
+    w.show();
+    library::ScanOptions options;
+    options.list = [](const std::string&, const auto&) {
+        std::vector<core::Track> tracks;
+        for (int i = 0; i < 4; ++i) {
+            core::Track t;
+            t.tags = core::Fields{{"artist", i < 3 ? "Abe" : "Zed"}, {"album", i < 2 ? "One" : "Two"}, {"title", std::string(1, char('a' + i))}, {"genre", "Pop"}};
+            t.path = "fake://few/" + std::to_string(i) + ".flac";
+            t.modified = 1;
+            t.length = 1;
+            tracks.push_back(t);
+        }
+        return tracks;
+    };
+    c->library().addFolder("fake://few");
+    c->library().scan([](const std::string&) { return std::vector<core::Track>{}; }, {}, nullptr, options);
+    emit c->libraryChanged();
+    w.layout()->setLayout(QJsonObject{{"type", "horizontal"}, {"children", QJsonArray{QJsonObject{{"type", "album_list"}}, QJsonObject{{"type", "facets"}}, QJsonObject{{"type", "playlist"}}}}});
+    QApplication::processEvents();
+    AlbumList* a = albums(w);
+    auto* f = w.layout()->findChild<Facets*>();
+    const auto entries = [&] {
+        CHECK(until([&] { return !a->busy(); }));
+        QStringList out;
+        auto* top = a->tree()->topLevelItem(0);
+        for (int i = 0; i < top->childCount(); ++i) out.append(top->child(i)->text(0));
+        return top->text(0) + ": " + out.join("|");
+    };
+    const uint64_t mine = c->active();
+    const auto lists_ = [&] { QStringList out; for (auto& p : c->lists().all()) out.append(qt(p.name) + "=" + QString::number(p.items.size())); return out.join("|"); };
+    const QString first = lists_().section('=', 0, 0);
+
+    PreferencesDialog p(c.get(), &w);
+    p.setAttribute(Qt::WA_DeleteOnClose, false);
+    QObject::connect(&p, &PreferencesDialog::displayChanged, [&] { emit c->styleChanged(); });
+    p.resize(960, 700);
+    p.show();
+    const auto apply = [&] { p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click(); };
+    auto* one = p.findChild<QPushButton*>("reset_page");
+    const auto table = [&](const char* name) { auto* t = p.findChild<QTableWidget*>(name); CHECK(t); return t; };
+    const auto press = [&](const char* list, const QString& text) { for (auto* b : table(list)->parentWidget()->findChildren<QPushButton*>()) if (b->text() == text) return b->click(); CHECK(!"a button"); };
+    const auto pick = [&](const char* name, const QString& id) { auto* b = p.findChild<QComboBox*>(name); CHECK(b && b->findData(id) >= 0); b->setCurrentIndex(b->findData(id)); };
+    const auto box = [&](const char* name) { auto* b = p.findChild<QCheckBox*>(name); CHECK(b); return b; };
+    const auto radio = [&](const char* name) { auto* b = p.findChild<QRadioButton*>(name); CHECK(b); return b; };
+    const auto shot = [&](const char* name) { if (const QString s = qEnvironmentVariable("LV_SHOT"); !s.isEmpty()) p.grab().save(s + name); };
+    const auto before = [&] { QMap<QString, QVariant> all; for (auto& k : c->settings().allKeys()) all[k] = c->settings().value(k); return all; };
+
+    // Applying pages that nobody changed changes nothing that shows
+    apply();
+    CHECK(entries() == "All Music (4): Abe - One (2)|Abe - Two (1)|Zed - Two (1)" && a->tree()->expandsOnDoubleClick() && f->fields() == Facets::usual());
+    const auto usual = before();
+    CHECK(!usual.contains("album_list/views") && !usual.contains("facets/columns") && !usual.contains("shell/open"));
+    p.showPage("Components");
+    CHECK(!one->isEnabled());
+
+    // The album list
+    p.showPage("Album List");
+    CHECK(one->isEnabled() && table("album_views")->rowCount() == 6 && table("album_views")->item(5, 1)->text() == AlbumList::kFolders);
+    c->settings().setValue("album_list/view", 0);
+    press("album_views", "Add");
+    table("album_views")->item(6, 0)->setText("by letter");
+    table("album_views")->item(6, 1)->setText("$left(%artist%,1)|%title%");
+    table("album_views")->setCurrentCell(6, 0);
+    for (int i = 0; i < 6; ++i) press("album_views", "Up");
+    box("album_counts")->setChecked(false);
+    shot("-album.png");
+    apply();
+    auto* view = a->findChild<QComboBox*>();
+    CHECK(view->count() == 7 && view->itemText(0) == "by letter" && view->currentText() == "by artist/album"); // what it showed
+    CHECK(entries() == "All Music: Abe - One|Abe - Two|Zed - Two" && c->settings().value("album_list/view").toInt() == 1);
+    view->setCurrentIndex(0);
+    CHECK(entries() == "All Music: A|Z");
+    // Clicks
+    const auto select = [&](int i) { a->tree()->setCurrentItem(a->tree()->topLevelItem(0)->child(i)); };
+    const auto at = [&](int i) { return a->tree()->visualItemRect(a->tree()->topLevelItem(0)->child(i)).center(); };
+    pick("album_list/double_click", "send");
+    pick("album_list/middle_click", "new");
+    apply();
+    select(0);
+    emit a->tree()->itemDoubleClicked(a->tree()->currentItem(), 0);
+    CHECK(lists_() == first + "=3" && !a->tree()->expandsOnDoubleClick());
+    click(a->tree()->viewport(), Qt::MiddleButton, at(1));
+    CHECK(lists_() == first + "=3|Z=1" && c->active() != mine);
+    c->setActive(mine);
+    doubleClick(a->tree()->viewport(), at(1));
+    CHECK(lists_() == first + "=1|Z=1");
+    select(0);
+    enter(a->tree());
+    CHECK(lists_() == first + "=3|Z=1");
+    // The playlist for what is selected
+    box("album_list/playlist")->setChecked(true);
+    box("album_list/playlist_show")->setChecked(false);
+    pick("album_list/double_click", "");
+    apply();
+    select(1);
+    CHECK(until([&] { return lists_() == first + "=3|Z=1|Library view=1"; }) && c->active() == mine);
+    p.findChild<QLineEdit*>("album_list/playlist_name")->setText("Z");
+    box("album_list/playlist_show")->setChecked(true);
+    apply();
+    select(0);
+    CHECK(until([&] { return lists_() == first + "=3|Z=3|Library view=1" && c->active() != mine; }));
+    enter(a->tree()); // opens it
+    CHECK(a->tree()->currentItem()->isExpanded());
+    one->click();
+    apply();
+    CHECK(entries() == "All Music (4): Abe - One (2)|Abe - Two (1)|Zed - Two (1)" && view->count() == 6);
+    auto now = before();
+    now.remove("playlist");
+    auto then = usual;
+    then.remove("playlist");
+    then["album_list/view"] = 0;
+    CHECK(now == then);
+
+    // Facets
+    c->setActive(mine);
+    p.showPage("Facets");
+    CHECK(table("facet_columns")->rowCount() == 3 && box("facets/playlist")->isChecked());
+    table("facet_columns")->setCurrentCell(0, 0);
+    press("facet_columns", "Remove");
+    p.findChild<QLineEdit*>("facets/playlist_name")->setText("Chosen");
+    pick("facets/middle_click", "add");
+    shot("-facets.png");
+    apply();
+    CHECK(f->fields().size() == 2 && f->fields()[0].title == "Album artist" && until([&] { return !f->busy() && f->column(0)->model()->rowCount() == 3; }));
+    box("facets/playlist")->setChecked(false);
+    pick("facets/double_click", "send");
+    apply();
+    const auto spot = [&](int row) { return f->column(0)->visualRect(f->column(0)->model()->index(row, 0)).center(); };
+    click(f->column(0)->viewport(), Qt::MiddleButton, spot(2)); // Zed
+    CHECK(count(*c) == 4);
+    doubleClick(f->column(0)->viewport(), spot(1));
+    CHECK(until([&] { return count(*c) == 3; }) && !lists_().contains("Chosen"));
+    box("facets/playlist")->setChecked(true);
+    pick("facets/double_click", "");
+    apply();
+    f->column(0)->setCurrentIndex(f->column(0)->model()->index(2, 0));
+    CHECK(until([&] { return lists_().contains("Chosen=1"); }));
+    f->setFields({{"Genre", "%genre%"}}); // by its own menu
+    emit c->styleChanged();
+    CHECK(f->fields().size() == 1);
+    one->click();
+    apply();
+    CHECK(f->fields() == Facets::usual());
+
+    // The playlist
+    p.showPage("Playlist View");
+    auto *group = p.findChild<QLineEdit*>("group");
+    auto* grouping = p.findChild<QComboBox*>("grouping");
+    CHECK(grouping->currentText() == "None" && table("columns")->rowCount() == 5);
+    grouping->setCurrentIndex(1);
+    emit grouping->activated(1);
+    CHECK(group->text() == kAlbumHeader);
+    group->setText("%genre%");
+    CHECK(grouping->currentText() == "Custom");
+    table("columns")->setCurrentCell(0, 0);
+    press("columns", "Remove");
+    shot("-playlist.png");
+    apply();
+    CHECK(c->settings().value("playlist_group") == "%genre%" && loadColumns(c->settings()).size() == 4);
+    one->click();
+    CHECK(grouping->currentText() == "None" && table("columns")->rowCount() == 5);
+    apply();
+
+    // Files from other programs
+    const QStringList files{wav("x.wav", 3), wav("y.wav", 3)};
+    c->setActive(mine);
+    const size_t had = count(*c);
+    CHECK(!c->openFromOutside(files) && until([&] { return count(*c) == had + 2; }) && c->state() == State::Stopped);
+    p.showPage("Shell Integration");
+    CHECK(radio("open_add")->isChecked() && p.findChild<QTreeWidget*>("file_types")->isHidden()); // no menu entry
+    shot("-shell-none.png");
+    radio("open_playlist")->setChecked(true);
+    apply();
+    CHECK(c->openFromOutside(files) && until([&] { return c->state() == State::Playing && count(*c) == 2; }) && c->active() != mine && lists_().contains("Opened files=2"));
+    CHECK(c->lists().find(mine)->items.size() == had + 2);
+    CHECK(QDir().mkpath(qt(path("empty"))));
+    c->openFromOutside({qt(path("empty"))});
+    until([] { return false; }, 200);
+    CHECK(count(*c) == 2);
+    c->setActive(mine);
+    radio("open_replace")->setChecked(true);
+    apply();
+    CHECK(c->openFromOutside({files[1]}) && until([&] { return count(*c) == 1 && c->active() == mine && c->track() && c->track()->path == std8(files[1]); }));
+    c->stop();
+
+    // Everything at once
+    p.findChild<QCheckBox*>("keep_awake")->setChecked(true);
+    p.findChild<QLineEdit*>("window_title")->setText("%title%");
+    radio("viewers_playing")->setChecked(true);
+    box("check_certificates")->setChecked(false);
+    p.findChild<QLineEdit*>("exclude")->setText("*.cue");
+    apply();
+    CHECK(c->settings().value("window_title") == "%title%");
+    const auto answer = [&](QMessageBox::StandardButton b) { QTimer::singleShot(50, &p, [&p, b] { auto* ask = p.findChild<QMessageBox*>("ask_reset"); CHECK(ask); ask->button(b)->click(); }); p.findChild<QPushButton*>("reset_all")->click(); };
+    answer(QMessageBox::Cancel);
+    CHECK(radio("open_replace")->isChecked());
+    answer(QMessageBox::Yes);
+    CHECK(radio("open_add")->isChecked() && c->settings().value("window_title") == "%title%"); // not applied yet
+    apply();
+    now = before();
+    for (const auto& [key, value] : usual.asKeyValueRange())
+        if (key != "playlist" && key != "device" && now.value(key) != value) { std::fprintf(stderr, "%s: %s, was %s\n", qPrintable(key), qPrintable(now.value(key).toString()), qPrintable(value.toString())); CHECK(!"as it was"); }
+    CHECK(c->library().folders().size() == 1);
+    p.reject();
+
+    // Which files open with the player
+    write(qt(path("data/applications/org.example.player.desktop")), "[Desktop Entry]\nMimeType=inode/directory;audio/flac;audio/x-flac;audio/mpeg;audio/x-wav;audio/wav;\n");
+    write(qt(path("share/applications/other.desktop")), "[Desktop Entry]\n");
+    write(qt(path("share/applications/mimeapps.list")), "[Default Applications]\naudio/flac=other.desktop\n");
+    const QByteArray mineOnly = "# mine\n[Added Associations]\naudio/mpeg=gone.desktop;\n\n[Default Applications]\ntext/plain=kate.desktop\naudio/mpeg=gone.desktop;other.desktop;\n\n[Removed Associations]\nimage/png=x.desktop;\n";
+    write(lists, mineOnly);
+    PreferencesDialog q(c.get(), &w);
+    q.setAttribute(Qt::WA_DeleteOnClose, false);
+    q.resize(960, 700);
+    q.showPage("Shell Integration");
+    q.show();
+    auto* types = q.findChild<QTreeWidget*>("file_types");
+    const auto confirm = [&] { q.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click(); };
+    CHECK(types->isVisible() && types->topLevelItemCount() == 3); // no folders, and each once
+    const auto checked = [&] { int n = 0; for (int i = 0; i < 3; ++i) n += types->topLevelItem(i)->checkState(0) == Qt::Checked; return n; };
+    confirm();
+    CHECK(checked() == 0 && read(lists) == mineOnly);
+    const auto all = [&](const QString& text) { for (auto* b : q.findChildren<QPushButton*>()) if (b->text() == text && b->isVisible()) b->click(); };
+    all("All");
+    if (const QString s = qEnvironmentVariable("LV_SHOT"); !s.isEmpty()) q.grab().save(s + "-shell.png");
+    confirm();
+    const QByteArray ours = read(lists);
+    CHECK(checked() == 3 && ours.contains("\naudio/mpeg=org.example.player.desktop;gone.desktop;other.desktop;\n") && ours.contains("\naudio/flac=org.example.player.desktop;\n") && ours.contains("\naudio/wav=org.example.player.desktop;\n"));
+    CHECK(ours.startsWith("# mine\n[Added Associations]\naudio/mpeg=gone.desktop;\n\n[Default Applications]\n") && ours.endsWith("\n[Removed Associations]\nimage/png=x.desktop;\n") && ours.contains("\ntext/plain=kate.desktop\n"));
+    all("None");
+    confirm();
+    CHECK(checked() == 0 && read(lists) == mineOnly); // as it was before
+    CHECK(QFile::remove(lists));
+    setFileTypes({"audio/flac"}, {});
+    CHECK(read(lists) == "[Default Applications]\naudio/flac=org.example.player.desktop;\n");
 }
 
 static void files() {
@@ -4661,6 +4919,7 @@ int main(int argc, char** argv) {
     else if (t == "waveform") waveform();
     else if (t == "shares") shares();
     else if (t == "context_menu") contextMenu();
+    else if (t == "preferences") preferences();
     else if (t == "gain") gain();
     else if (t == "shortcuts") shortcuts();
     else if (t == "places") places();
@@ -4737,7 +4996,7 @@ int main(int argc, char** argv) {
         p.setAttribute(Qt::WA_DeleteOnClose, false);
         p.show();
         CHECK(p.grab().save(QString(argv[2]) + "/preferences.png"));
-        for (auto* name : {"Components", "DSP Manager", "Keyboard Shortcuts", "Media Library", "Networking", "Advanced", "Background and Notifications", "Colours and fonts"}) {
+        for (auto* name : {"Components", "DSP Manager", "Keyboard Shortcuts", "Media Library", "Networking", "Advanced", "Background and Notifications", "Colours and fonts", "Default User Interface", "Playlist View", "Album List", "Facets", "Shell Integration"}) {
             p.showPage(name);
             CHECK(p.grab().save(QString(argv[2]) + "/" + QString(name).section(' ', 0, 0).toLower() + ".png"));
         }

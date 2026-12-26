@@ -22,9 +22,11 @@ void MprisRoot::Raise() { window_->present(); }
 void MprisRoot::Quit() { QMetaObject::invokeMethod(window_, &MainWindow::quit, Qt::QueuedConnection); } // after the answer
 
 void RemoteStart::Start(const QStringList& files, const QString& token) {
-    if (!token.isEmpty()) qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8()); // where Qt looks for it
-    window_->present();
-    if (!files.isEmpty()) c_->addFiles(files, c_->active(), SIZE_MAX);
+    if (files.isEmpty() || c_->settings().value("shell/front", true).toBool()) {
+        if (!token.isEmpty()) qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8()); // where Qt looks for it
+        window_->present();
+    }
+    c_->openFromOutside(files);
 }
 bool startElsewhere(const QStringList& files, const QString& token) {
     auto bus = QDBusConnection::sessionBus();

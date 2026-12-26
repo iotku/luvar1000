@@ -43,7 +43,7 @@ int main(int argc, char** argv) {
     QStringList files;
     for (auto& a : QApplication::arguments().mid(1)) files.append(a.contains("://") ? a : QFileInfo(a).absoluteFilePath());
     if (ui::startElsewhere(files, token)) {
-        std::puts(APP_NAME " is running already, and was brought to the front.");
+        std::puts(APP_NAME " is running already.");
         return 0;
     }
     try {
@@ -59,8 +59,7 @@ int main(int argc, char** argv) {
         new ui::Awake(&controller, &window);
         if (!controller.settings().contains("layout")) window.showQuickSetup(); // the first start
         if (controller.automatic() && !controller.library().folders().empty()) controller.rescan();
-        if (!files.isEmpty()) controller.addFiles(files, controller.active(), SIZE_MAX);
-        controller.resume();
+        if (!controller.openFromOutside(files)) controller.resume();
         return QApplication::exec();
     } catch (const std::exception& e) {
         QMessageBox::critical(nullptr, APP_NAME, ui::qt(e.what()));
