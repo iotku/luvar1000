@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <optional>
+#include <strings.h>
 #include <thread>
 
 namespace lv::audio {
@@ -135,7 +136,7 @@ public:
 
 std::unique_ptr<Source> openStream(const Track& track) { return std::make_unique<StreamSource>(track); }
 
-bool isStream(const std::string& path) { return path.rfind("http://", 0) == 0 || path.rfind("https://", 0) == 0; }
+bool isStream(const std::string& path) { return !strncasecmp(path.c_str(), "http://", 7) || !strncasecmp(path.c_str(), "https://", 8); }
 bool isAddress(const std::string& path) {
     const size_t end = path.find("://");
     return end && end != path.npos && std::all_of(path.begin(), path.begin() + long(end), [](unsigned char c) { return std::isalnum(c) || c == '+' || c == '-' || c == '.' || c == '_'; });

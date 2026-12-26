@@ -18,6 +18,9 @@ std::string lower(std::string_view s);
 std::string withoutAccents(std::string_view s); // "Café" -> "Cafe"; other characters stay
 std::string fold(std::string_view s);           // for searching: no case, no accents
 
+// The scheme of an address in lower case; icy:// and shout:// are http://. The rest, and what is no address, stays as it is
+std::string normalAddress(std::string s);
+
 long long toInteger(std::string_view s); // leading number, 0 if none; saturates
 
 } // namespace lv::core

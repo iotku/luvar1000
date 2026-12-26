@@ -169,6 +169,8 @@ static void text() {
     CHECK(decode("\xC0\x80\xED\xA0\x80\xF5\xE4\xB8") == std::u32string(8, U'\uFFFD'));
     CHECK(fold("\u00c9TUDE \u0141\u00f3d\u017a \u00c6on e\u0301") == "etude lodz aeon e");
     CHECK(lower("\u0416\u03a9\u00c9") == "\u0436\u03c9\u00e9");
+    CHECK(normalAddress("Https://Me:Pw@Host/A?u=HTTP://b") == "https://Me:Pw@Host/A?u=HTTP://b" && normalAddress("ICY://h/") == "http://h/" && normalAddress("shout://h") == "http://h");
+    for (const char* same : {"/M/HTTP://x", "://x", "C:\\Music", "", "M/Http://x", "C://Music"}) CHECK(normalAddress(same) == same);
     CHECK(toInteger(" -12x") == -12 && toInteger("x") == 0 && toInteger("99999999999999999999") == 9223372036854775807LL);
 }
 
@@ -373,7 +375,10 @@ static void playlistFiles() {
     CHECK(t.size() == 2 && t[0].path == d + "/a.mp3" && t[0].values("title")[0] == "First" && t[0].length == 9 && t[1].path == d + "/b.mp3");
     CHECK_THROWS(readPlaylistFile(d + "/none.m3u"), std::runtime_error);
     t = readWebPlaylist("#EXTM3U\n#EXTINF:-1,One\none.mp3\n/two\r\nHTTPS://c.d/x\nfile:///etc/passwd\nsmb://nas/x\n", "http://a.b/r/list.m3u?x=/y");
-    CHECK(t.size() == 3 && t[0].path == "http://a.b/r/one.mp3" && t[0].values("title")[0] == "One" && t[1].path == "http://a.b/two" && t[2].path == "HTTPS://c.d/x");
+    CHECK(t.size() == 3 && t[0].path == "http://a.b/r/one.mp3" && t[0].values("title")[0] == "One" && t[1].path == "http://a.b/two" && t[2].path == "https://c.d/x");
+    std::ofstream(d + "/b.m3u") << "HTTP://Host/X\nICY://host:80/\nFILE:///a%20b.mp3\n";
+    t = readPlaylistFile(d + "/b.m3u");
+    CHECK(t.size() == 3 && t[0].path == "http://Host/X" && t[1].path == "http://host:80/" && t[2].path == "/a b.mp3");
 
     std::vector<Item> items;
     const std::string paths[] = {d + "/sub/w.mp3", d + "/#odd.mp3", d + "/ends in space ", "/else/where.flac", d + "x/near.mp3"};

@@ -1,5 +1,6 @@
 #include "radio_window.h"
 #include "steady.h"
+#include "core/text.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -76,6 +77,7 @@ std::vector<Station> readStations(const QByteArray& json) {
         const QString path = QUrl(s.address).path().toLower();
         for (auto* end : {".m3u", ".pls", ".asx", ".xspf"}) if (path.endsWith(end) && onWeb(text("url_resolved"))) s.address = text("url_resolved");
         if (!onWeb(s.address)) continue;
+        s.address = qt(core::normalAddress(std8(s.address)));
         if (s.name.isEmpty()) s.name = s.address;
         if (s.codec == "UNKNOWN") s.codec.clear();
         if (!onWeb(s.homepage)) s.homepage.clear();

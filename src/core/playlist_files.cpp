@@ -19,7 +19,7 @@ std::string trimmed(std::string s) {
     return s;
 }
 
-// Addresses stay as they are. Windows separators are turned round if that finds the file.
+// Windows separators are turned round if that finds the file.
 std::string resolve(std::string entry, const fs::path& folder) {
     if (lower(entry.substr(0, 7)) == "file://") {
         std::string out;
@@ -32,7 +32,7 @@ std::string resolve(std::string entry, const fs::path& folder) {
         if (out.size() > 1 && out[0] == '/' && isWindowsPath(std::string_view(out).substr(1))) out.erase(0, 1); // file:///C:/
         return out;
     }
-    if (entry.find("://") != entry.npos) return entry;
+    if (entry.find("://") != entry.npos) return normalAddress(entry);
     if (isWindowsPath(entry)) return entry;
     const auto full = [&](const std::string& p) { return (folder / p).lexically_normal().string(); };
     std::error_code error;
@@ -108,9 +108,9 @@ std::vector<Track> readWebPlaylist(const std::string& text, const std::string& a
     const size_t host = address.find("://") + 3, slash = address.find('/', host);
     const std::string root = address.substr(0, slash), path = address.substr(0, address.find_first_of("?#")), folder = path.substr(0, slash == path.npos ? path.npos : path.rfind('/'));
     return parse(in, lower(text).find("[playlist]") != text.npos, [&](const std::string& whole) -> std::string {
-        const std::string entry = trimmed(whole), small = lower(entry.substr(0, 8));
-        if (small.rfind("http://", 0) == 0 || small.rfind("https://", 0) == 0) return entry;
-        if (entry.empty() || entry.find("://") != entry.npos || small.rfind("file:", 0) == 0) return ""; // nothing of this computer
+        const std::string entry = normalAddress(trimmed(whole));
+        if (entry.rfind("http://", 0) == 0 || entry.rfind("https://", 0) == 0) return entry;
+        if (entry.empty() || entry.find("://") != entry.npos || lower(entry.substr(0, 5)) == "file:") return ""; // nothing of this computer
         return entry[0] == '/' ? root + entry : folder + "/" + entry;
     });
 }

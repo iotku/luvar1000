@@ -45,7 +45,7 @@ static void put(const std::string& path, const std::string& text, time_t when = 
 // A folder that only a component knows
 static void addresses() {
     Library l(":memory:");
-    l.addFolder("afar://box//");
+    l.addFolder("Afar://box//");
     CHECK(l.folders() == std::vector<std::string>{"afar://box"});
     for (const char* bad : {"http://host/x", "HTTPS://host", "afar", "a/b://c"}) try { l.addFolder(bad); CHECK(false); } catch (const Error&) {}
     std::vector<core::Track> there(2);

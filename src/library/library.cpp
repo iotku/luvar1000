@@ -317,7 +317,7 @@ static std::string normal(const std::string& path) {
 }
 
 void Library::addFolder(const std::string& path) {
-    const std::string folder = normal(path);
+    const std::string folder = normal(core::normalAddress(path));
     if (!isAddress(folder) && !fs::is_directory(folder)) throw Error(folder + " is not a folder");
     std::lock_guard lock(database_);
     Statement(db_, "INSERT OR IGNORE INTO folders VALUES (?)").run(folder);

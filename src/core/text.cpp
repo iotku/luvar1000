@@ -109,6 +109,13 @@ std::string fold(std::string_view s) {
     return plain ? out : lower(withoutAccents(s)); // which takes ten times as long
 }
 
+std::string normalAddress(std::string s) {
+    const size_t end = s.find("://");
+    if (end < 2 || end == s.npos || s.find('/') < end) return s;
+    const std::string scheme = lower(std::string_view(s).substr(0, end));
+    return s.replace(0, end, scheme == "icy" || scheme == "shout" ? "http" : scheme);
+}
+
 long long toInteger(std::string_view s) {
     size_t i = s.find_first_not_of(" \t");
     if (i == std::string_view::npos) return 0;

@@ -374,10 +374,15 @@ std::unique_ptr<Source> openNative(const Track& track) {
     return std::make_unique<NativeSource>(track, Stop());
 }
 std::unique_ptr<Source> openFfmpeg(const Track& track) { return isStream(track.path) ? openStream(track) : std::make_unique<NativeSource>(track, Stop()); }
-std::unique_ptr<Connection> connectTo(const Track& track, Stop stop) { return std::make_unique<NativeSource>(track, std::move(stop)); }
+std::unique_ptr<Connection> connectTo(const Track& track, Stop stop) {
+    Track t = track;
+    t.path = core::normalAddress(t.path); // FFmpeg knows no HTTP://
+    return std::make_unique<NativeSource>(t, std::move(stop));
+}
 
 struct CloseText { void operator()(AVIOContext* c) const { avio_closep(&c); } };
-static std::unique_ptr<AVIOContext, CloseText> openText(const std::string& address, const AVIOInterruptCB& interrupt) {
+static std::unique_ptr<AVIOContext, CloseText> openText(const std::string& given, const AVIOInterruptCB& interrupt) {
+    const std::string address = core::normalAddress(given);
     av_log_set_level(AV_LOG_FATAL);
     AVIOContext* raw = nullptr;
     AVDictionary* options = webOptions();

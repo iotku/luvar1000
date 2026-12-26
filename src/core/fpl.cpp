@@ -78,7 +78,7 @@ std::vector<Track> parseFpl(std::string_view data) {
         for (uint32_t left = r.word(); left; --left) {
             const uint32_t flags = r.word();
             Track t;
-            std::string path = text(texts, r.word());
+            std::string path = normalAddress(std::string(text(texts, r.word())));
             if (path.rfind("file://", 0) == 0) { // the rest is the path as it is, without %20 and the like
                 path.erase(0, 7);
                 if (!path.empty() && path[0] != '/' && !isWindowsPath(path)) path = "\\\\" + path; // server\share\...

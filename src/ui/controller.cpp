@@ -256,10 +256,8 @@ void Controller::find(const QStringList& paths, std::function<void(const std::ve
     std::vector<std::string> files;
     bool slow = false; // waits for servers
     for (auto& p : paths) {
-        std::string f = std8(p);
-        for (const char* other : {"icy://", "shout://"}) if (core::lower(f).rfind(other, 0) == 0) f = "http" + f.substr(f.find("://"));
-        files.push_back(f);
-        slow |= audio::isAddress(f);
+        files.push_back(core::normalAddress(std8(p)));
+        slow |= audio::isAddress(files.back());
     }
     (slow ? readPool_ : pool_).start([this, files, found = std::move(found)] {
         // Known tracks need no reading, and the others are read after they are shown.

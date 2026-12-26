@@ -631,6 +631,10 @@ static void radio() {
     CHECK(count(*c) == 2);
     c->stop();
     CHECK(cell(3) == "Test Radio" && c->messages().isEmpty());
+    c->addFiles({"HTTP" + station.address.mid(4) + "list.pls"}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 4 && !c->unread(); }) && item(0)->path == std8(station.address + "live") && c->messages().isEmpty());
+    CHECK(audio::isStream("Https://host") && !audio::isStream("/HTTP://host"));
+    CHECK(audio::openNative({"HTTP" + std8(station.address).substr(4) + "live"})->info().format.rate == 44100); // from an older playlist
     c->addFiles({station.address + "nothing"}, c->active(), 0);
     CHECK(until([&] { return c->messages().size() == 1; }) && c->messages()[0].contains("404"));
 }
