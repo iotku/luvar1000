@@ -61,6 +61,7 @@ protected:
 
 private:
     size_t waiting() const { return size_t(written_ - std::max(read_.load(), skipTo_.load())); }
+    void settle(); // until a fade to silence got there: the server may fetch audio late, and cutting it off then would click
     void await(size_t most); // until no more than that many frames are waiting
 
     std::vector<float> ring_;

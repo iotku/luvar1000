@@ -61,14 +61,20 @@ void RingOutput::drain() {
     drop();
 }
 
+void RingOutput::settle() {
+    for (int i = 0; i < 100 && running_ && !failed_ && waiting() && fadeTo_ == 0 && level_ > 0; ++i) std::this_thread::sleep_for(2ms);
+}
+
 // The stream goes on with silence: when one is stopped and started again, the server may lose the beginning.
 void RingOutput::drop() {
+    settle();
     running_ = draining_ = false;
     skipTo_.store(written_.load(), std::memory_order_release);
 }
 
 bool RingOutput::pause(bool on) {
     // The stream stays active and gets silence: stopping it would lose what the server holds.
+    if (on) settle();
     running_ = !on && waiting();
     return true;
 }

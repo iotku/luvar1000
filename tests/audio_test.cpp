@@ -9,6 +9,7 @@
 #include "check.h"
 #include "registry.h"
 
+#include <source_location>
 #include <fstream>
 namespace lv::native { DecoderPlugin decoder_template(); }
 
@@ -89,8 +90,9 @@ public:
     std::string description() const override { return "recorder"; }
 };
 
-template <class F> static void eventually(F f) {
+template <class F> static void eventually(F f, std::source_location from = std::source_location::current()) {
     for (int i = 0; i < 1000; ++i) { if (f()) return; std::this_thread::sleep_for(10ms); }
+    std::fprintf(stderr, "waited in line %u\n", unsigned(from.line()));
     CHECK(!"timed out");
 }
 
