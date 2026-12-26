@@ -47,6 +47,16 @@ std::string formatDate(int64_t seconds) {
     return text;
 }
 
+std::string formatSize(int64_t bytes) {
+    const char* units[] = {"B", "KB", "MB", "GB", "TB"};
+    double v = double(bytes);
+    size_t u = 0;
+    for (; v >= 1024 && u + 1 < std::size(units); ++u) v /= 1024;
+    char text[32];
+    std::snprintf(text, sizeof text, u == 0 ? "%.0f %s" : v < 10 ? "%.2f %s" : v < 100 ? "%.1f %s" : "%.0f %s", v, units[u]);
+    return text;
+}
+
 namespace {
 
 const Value kMissing{"?", false};
@@ -72,16 +82,6 @@ Value first(const Track& t, std::initializer_list<const char*> names) {
 Value information(const Track& t, std::string_view name) {
     const auto s = t.information(name);
     return s ? yes(std::string(*s)) : kMissing;
-}
-
-std::string natural(int64_t bytes) {
-    const char* units[] = {"B", "KB", "MB", "GB", "TB"};
-    double v = double(bytes);
-    size_t u = 0;
-    for (; v >= 1024 && u + 1 < std::size(units); ++u) v /= 1024;
-    char text[32];
-    std::snprintf(text, sizeof text, u == 0 ? "%.0f %s" : v < 10 ? "%.2f %s" : v < 100 ? "%.1f %s" : "%.0f %s", v, units[u]);
-    return text;
 }
 
 // "3/12" holds both a number and a total.
@@ -151,7 +151,7 @@ Value trackField(const Track& t, std::string_view name) {
     if (name == "path" || name == "_path_raw") return yes(t.path);
     if (name == "subsong") return yes(std::to_string(t.subsong));
     if (name == "filesize") return t.size >= 0 ? yes(std::to_string(t.size)) : kMissing;
-    if (name == "filesize_natural") return t.size >= 0 ? yes(natural(t.size)) : kMissing;
+    if (name == "filesize_natural") return t.size >= 0 ? yes(formatSize(t.size)) : kMissing;
     if (name == "last_modified") return t.modified ? yes(formatDate(t.modified)) : kMissing;
     if (name == "added") return t.added ? yes(formatDate(t.added)) : kMissing;
     if (name == "play_count") return yes(std::to_string(statistics().get(t).plays));

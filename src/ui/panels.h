@@ -84,6 +84,7 @@ class PlaylistManager : public Calm<QListWidget> {
 
 public:
     explicit PlaylistManager(Controller* controller, QWidget* parent = nullptr);
+    void fillColumns(QMenu* menu); // what stands beside the names
 
 protected:
     void contextMenuEvent(QContextMenuEvent* e) override;
@@ -93,6 +94,8 @@ protected:
     void dropEvent(QDropEvent* e) override; // as on tabs
 
 private:
+    class Delegate;
+    std::vector<int> widths_; // of the columns
     uint64_t list(const QListWidgetItem* i) const { return i ? i->data(Qt::UserRole).toULongLong() : 0; }
     void reload();
     Controller* c_;

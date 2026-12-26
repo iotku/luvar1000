@@ -16,7 +16,9 @@ class PicturesPage;
 
 struct Property { QString name, value; bool mixed = false; };
 std::vector<Property> metadata(const std::vector<core::TrackRef>& tracks); // the common fields, also if empty, then the others
-std::vector<Property> details(const std::vector<core::TrackRef>& tracks);  // files and audio
+struct Section { const char* name; std::vector<Property> all; };
+constexpr const char* kSections[] = {"Location", "General", "ReplayGain", "Playback Statistics"};
+std::vector<Section> details(const std::vector<core::TrackRef>& tracks); // of those, the ones that have something to say
 
 std::vector<std::string> splitValues(const std::string& name, const QString& text); // of a field, as they are written: separated by ;
 

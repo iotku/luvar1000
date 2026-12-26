@@ -473,6 +473,44 @@ static void dropping() {
     m->setCurrentRow(0);
     key(Qt::Key_Return);
     CHECK(c->lists().playing().list == first);
+
+    // Columns beside the names
+    const auto column = [&](const char* name) { QMenu menu; m->fillColumns(&menu); entry(menu, {name})->trigger(); };
+    const auto figures = [&](int row) { return m->item(row)->data(Qt::UserRole + 1).toStringList(); };
+    const QString name = m->item(0)->text();
+    CHECK(name.endsWith(QString(" (%1)").arg(size(first))) && figures(0).isEmpty());
+    column("Size");
+    column("Tracks");
+    CHECK(figures(0).size() == 2 && figures(0)[0] == QString::number(size(first)) && figures(0)[1].endsWith("B") && name.startsWith(m->item(0)->text() + " ("));
+    column("Duration");
+    CHECK(figures(0).size() == 3 && figures(0)[1].contains(':'));
+    picture(w, "playlist-manager-columns");
+    for (auto* n : {"Tracks", "Duration", "Size"}) column(n);
+    CHECK(m->item(0)->text() == name && figures(0).isEmpty() && !c->settings().contains("playlist_manager/figures"));
+}
+
+static void sections() { // what Properties say of one track, and of several
+    const auto track = [](const char* path, const char* gain, const char* codec) {
+        core::Track t;
+        t.path = path;
+        t.length = 60;
+        t.size = 2048;
+        t.tags = {{"title", path}, {"replaygain_track_gain", gain}};
+        t.info = {{"codec", codec}, {"samplerate", "44100"}};
+        return std::make_shared<const core::Track>(t);
+    };
+    const auto say = [](const std::vector<core::TrackRef>& tracks) {
+        QStringList out;
+        for (auto& s : details(tracks)) { out.append(QString("[%1]").arg(s.name)); for (auto& p : s.all) out.append(p.name + "=" + (p.mixed ? "*" : p.value)); }
+        return out;
+    };
+    const auto a = track("/m/x/a.flac", "-1.00 dB", "FLAC"), b = track("/m/x/b.flac", "-2.00 dB", "FLAC"), other = track("/m/y/c.mp3", "-2.00 dB", "MP3");
+    const auto one = say({a}), two = say({a, b}), three = say({a, b, other, a});
+    CHECK(one.contains("File name=a.flac") && one.contains("codec=FLAC") && one.contains("Track gain=-1.00 dB") && !one.contains("[Playback Statistics]") && !one.contains("Tracks=1"));
+    CHECK(one.indexOf("[Location]") == 0 && one.indexOf("[General]") < one.indexOf("codec=FLAC") && one.indexOf("[ReplayGain]") > one.indexOf("codec=FLAC"));
+    CHECK(two.contains("Folder=/m/x") && !two.contains("Path=*") && two.contains("Tracks=2") && two.contains("Duration=2:00") && two.contains("codec=FLAC") && two.contains("Track gain=*"));
+    CHECK(three.contains("Folder=*") && three.contains("codec=*") && three.contains("samplerate=44100") && three.contains("Tracks=4") && !three.filter("(6144 bytes)").isEmpty()); // a file counts once
+    CHECK(details({}).empty());
 }
 
 static void properties() {
@@ -640,7 +678,10 @@ static void elements() {
     part("Show general");
     CHECK(!cell("Duration") && cell("title"));
     part("Show metadata");
+    CHECK(cell("Location") && cell("File name") && !cell("Metadata"));
+    part("Show location");
     CHECK(info->rowCount() == 0);
+    part("Show location");
     part("Show general");
     part("Show metadata");
     CHECK(cell("Duration") && cell("title") && c->settings().value("properties_hidden").toStringList().isEmpty());
@@ -1043,6 +1084,7 @@ int main(int argc, char** argv) {
     if (t == "columns") columns();
     else if (t == "dropping") dropping();
     else if (t == "properties") properties();
+    else if (t == "sections") sections();
     else if (t == "elements") elements();
     else if (t == "themes") themes();
     else if (t == "visuals") visuals();

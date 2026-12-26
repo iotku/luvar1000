@@ -397,6 +397,8 @@ bypasses the desktop volume.
       track, without a large empty space below it. Scrolling past albums that were not seen yet does not jump
 - [ ] The artwork panel with another picture chosen, for files that have a back cover
 - [ ] With music playing: the options in the right-click menus of the spectrum, oscilloscope and spectrogram look right
+- [ ] Playlist manager: right-click > Columns; the figures line up at the right, also in a narrow panel and in dark colours
+- [ ] Selection properties: the new parts (Location, ReplayGain, Playback Statistics), and selecting a very long playlist stays quick
 
 ## Scripted panels
 

@@ -4365,7 +4365,7 @@ static void statisticsOfTracks() {
     const QString four(4, QChar(0x2605));
     CHECK(!run(item(1), four) && until([&] { return size(rated) == 1; }) && run(item(1), four));
     CHECK(field(*item(1), "%rating%|%rating_stars%") == "4|\u2605\u2605\u2605\u2605\u2606");
-    const auto lines = [&](const core::TrackRef& t) { QStringList out; for (auto& p : details({t})) out.append(p.name + "=" + p.value); return out; };
+    const auto lines = [&](const core::TrackRef& t) { QStringList out; for (auto& s : details({t})) for (auto& p : s.all) out.append(p.name + "=" + p.value); return out; };
     CHECK(lines(item(1)).contains("Played=once") && lines(item(1)).contains("Rating=" + four + QChar(0x2606)));
     // An album list by them follows
     {

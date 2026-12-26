@@ -38,6 +38,7 @@ private:
 Value trackField(const Track& track, std::string_view name);
 
 std::string formatTime(double seconds, bool milliseconds = false); // 3:07, 1:02:03, 3:07.250
+std::string formatSize(int64_t bytes); // as %filesize_natural%
 std::string formatDate(int64_t seconds);                           // local time, 2026-12-24 18:30:00
 
 } // namespace lv::core

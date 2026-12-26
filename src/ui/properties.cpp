@@ -49,25 +49,65 @@ std::vector<Property> metadata(const std::vector<core::TrackRef>& tracks) {
     return out;
 }
 
-std::vector<Property> details(const std::vector<core::TrackRef>& tracks) {
-    std::vector<Property> out;
+std::vector<Section> details(const std::vector<core::TrackRef>& tracks) {
+    if (tracks.empty()) return {};
+    const core::Track& first = *tracks[0];
+    const bool several = tracks.size() > 1;
+    std::vector<Section> out;
+    // What all have in common. Looks no further than to the first that differs
+    const auto add = [&](const QString& name, auto value, bool alsoMixed) {
+        const auto is = value(first);
+        if (!several && is == "?") return; // unknown
+        const bool mixed = std::any_of(tracks.begin() + 1, tracks.end(), [&](auto& t) { return value(*t) != is; });
+        if (!mixed && !is.empty()) out.back().all.push_back({name, qt(is)});
+        else if (mixed && alsoMixed) out.back().all.push_back({name, kMixed, true});
+    };
+    const auto field = [&](const char* name, const char* format, bool alsoMixed = false) { add(name, [f = core::TitleFormat(format)](const core::Track& t) { return f(t); }, alsoMixed); };
+    const auto put = [&](const QString& name, const QString& value) { out.back().all.push_back({name, value}); };
+
+    out.push_back({"Location", {}});
+    field("File name", "%filename_ext%");
+    field("Folder", "$directory_path(%path%)", true);
+    field("Path", "%path%");
+    if (!several) field("Subsong", "%subsong%");
+    add("Cue sheet", [](const core::Track& t) { return std::string(t.sheet); }, false);
+    if (several) {
+        std::set<std::string> files; // tracks may share one
+        int64_t size = 0;
+        for (auto& t : tracks) if (files.emplace(t->path).second) size += std::max<int64_t>(0, t->size);
+        put("Size", QString("%1 (%2 bytes)").arg(qt(core::formatSize(size))).arg(size));
+    } else field("Size", "%filesize_natural% (%filesize% bytes)");
+    field("Modified", "%last_modified%");
+    field("Added", "%added%");
+
+    out.push_back({"General", {}});
     double length = 0;
-    int64_t size = 0;
-    for (auto& t : tracks) { length += t->length; size += std::max<int64_t>(0, t->size); }
-    if (tracks.size() > 1) return {{"Tracks", QString::number(tracks.size())}, {"Duration", qt(core::formatTime(length))}, {"Size", QString::number(size) + " bytes"}};
-    const core::Track& t = *tracks[0];
-    for (auto& [name, format] : std::initializer_list<std::pair<const char*, const char*>>{{"File name", "%filename_ext%"}, {"Folder", "$directory_path(%path%)"}, {"Path", "%path%"},
-                                {"Subsong", "%subsong%"}, {"Size", "%filesize_natural% (%filesize% bytes)"}, {"Modified", "%last_modified%"}, {"Added", "%added%"}})
-        out.push_back({name, qt(core::TitleFormat(format)(t))});
-    if (const auto s = core::statistics().get(t); s.plays) {
-        out.push_back({"Played", s.plays == 1 ? "once" : QString("%1 times").arg(s.plays)});
-        out.push_back({"First played", qt(core::formatDate(s.first))});
-        out.push_back({"Last played", qt(core::formatDate(s.last))});
+    for (auto& t : tracks) length += t->length;
+    if (several) put("Tracks", QString::number(tracks.size()));
+    put("Duration", qt(core::formatTime(length, !several)));
+    std::vector<std::string> names;
+    for (auto& t : tracks) for (auto& [name, value] : t->info) if (std::find(names.begin(), names.end(), std::string_view(name)) == names.end()) names.emplace_back(name);
+    for (auto& n : names) add(qt(n), [&](const core::Track& t) { return std::string(t.information(n).value_or("")); }, true);
+
+    out.push_back({"ReplayGain", {}});
+    for (auto& [name, tag] : std::initializer_list<std::pair<const char*, const char*>>{{"Track gain", "replaygain_track_gain"}, {"Album gain", "replaygain_album_gain"}, {"Track peak", "replaygain_track_peak"}, {"Album peak", "replaygain_album_peak"}})
+        add(name, [tag = tag](const core::Track& t) { const auto v = t.values(tag); return v.empty() ? std::string() : v[0]; }, true);
+
+    out.push_back({"Playback Statistics", {}});
+    int64_t plays = 0, earliest = 0, latest = 0;
+    for (auto& t : tracks)
+        if (const auto s = core::statistics().get(*t); s.plays) {
+            plays += s.plays;
+            if (!earliest || s.first < earliest) earliest = s.first;
+            latest = std::max<int64_t>(latest, s.last);
+        }
+    if (plays) {
+        put("Played", plays == 1 ? "once" : QString("%1 times").arg(plays));
+        put("First played", qt(core::formatDate(earliest)));
+        put("Last played", qt(core::formatDate(latest)));
     }
-    if (const auto stars = core::trackField(t, "rating_stars"); stars.truth) out.push_back({"Rating", qt(stars.text)});
-    if (!t.sheet.empty()) out.push_back({"Cue sheet", qt(t.sheet)});
-    out.push_back({"Duration", qt(core::formatTime(t.length, true))});
-    for (auto& [name, value] : t.info) out.push_back({qt(name), qt(value)});
+    add("Rating", [](const core::Track& t) { const auto stars = core::trackField(t, "rating_stars"); return stars.truth ? stars.text : std::string(); }, true);
+    std::erase_if(out, [](auto& s) { return s.all.empty(); });
     return out;
 }
 
@@ -154,11 +194,21 @@ PropertiesDialog::PropertiesDialog(Controller* controller, std::vector<core::Tra
     details->setColumnWidth(0, 160);
     details->verticalHeader()->hide();
     details->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    for (auto& p : ui::details(tracks_)) {
+    details->setObjectName("details");
+    const auto line = [details](const QString& name, const QString& value) {
         const int r = details->rowCount();
         details->insertRow(r);
-        details->setItem(r, 0, new QTableWidgetItem(p.name));
-        details->setItem(r, 1, new QTableWidgetItem(p.value));
+        details->setItem(r, 0, new QTableWidgetItem(name));
+        details->setItem(r, 1, new QTableWidgetItem(value));
+        return details->item(r, 0);
+    };
+    for (auto& s : ui::details(tracks_)) {
+        if (QString(s.name) == "ReplayGain") continue; // has its own tab
+        auto* heading = line(s.name, "");
+        QFont f = details->font();
+        f.setBold(true);
+        heading->setFont(f);
+        for (auto& p : s.all) line(p.name, p.value);
     }
 
     auto* metadata = new QWidget;

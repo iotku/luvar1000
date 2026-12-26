@@ -16,7 +16,7 @@ State: *done*, *partly*, or *missing* with the reason.
 | Playlist manager: keys, and which one plays | done | F2, Enter, Delete |
 | Pictures inside files: adding, replacing and removing them | done | *Tagging* in the menu of tracks, and *Artwork* in Properties. Front, back, disc and artist. Can be undone |
 | Artwork: choice of picture | done | Front, back, disc, artist; for each panel. No icons |
-| Selection properties: editing in place, choice of parts | done | Two parts, Metadata and General, where the original has more |
+| Selection properties: editing in place, choice of parts | done | |
 | Status bar: double-click, length of the selection, volume | done | The last two are off at first |
 | Playlist: columns as wide as the window | done | Off at first |
 | Playlist: dimmed and highlighted text in columns | done | `<text>`, `>text<`. Before, these characters were shown as they are |
@@ -25,7 +25,7 @@ State: *done*, *partly*, or *missing* with the reason.
 | Splitters: locked sizes | done | |
 | Spectrum, oscilloscope, spectrogram: options | done | The most used: bars, range, peaks, duration, speed. The original has more, such as the kind of transform |
 | Properties: ReplayGain on a page of its own | done | The values of each track, which can be changed and removed. Scanning is in the ReplayGain menu |
-| Selection properties and Properties: more sections | missing | Little use: the same facts are there, in fewer groups |
-| Playlist manager: columns of one's choice | missing | Little use: the name says most, and the status bar has the lengths |
+| Selection properties and Properties: more sections | done | Metadata, Location, General, ReplayGain, Playback Statistics |
+| Playlist manager: columns of one's choice | done | Tracks, duration and size, off at first. No patterns of one's own |
 | Toolbars as parts of the layout | missing | A large change for little: toolbars are moved and hidden at the top |
 | Scratchbox | missing | Little use for listening |

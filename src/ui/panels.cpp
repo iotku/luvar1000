@@ -1,7 +1,10 @@
 #include "panels.h"
 #include "covers.h"
+#include "convert/gain_scan.h"
+#include "core/titleformat.h"
 #include "dialogs.h"
 #include "playlist_view.h"
+#include "properties.h"
 
 #include <QCheckBox>
 #include <QContextMenuEvent>
@@ -15,6 +18,7 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QPushButton>
+#include <QStyledItemDelegate>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -213,9 +217,44 @@ void PlaylistTabs::contextMenuEvent(QContextMenuEvent* e) {
     menu.exec(e->globalPos());
 }
 
+static constexpr std::pair<const char*, const char*> kFigures[] = {{"tracks", "Tracks"}, {"duration", "Duration"}, {"size", "Size"}}; // that can stand beside names
+static constexpr int kFigureTexts = Qt::UserRole + 1;
+
+// Figures at the right, one below the other, and names in what is left
+class PlaylistManager::Delegate : public QStyledItemDelegate {
+    PlaylistManager* m_;
+
+public:
+    explicit Delegate(PlaylistManager* m) : QStyledItemDelegate(m), m_(m) {}
+    void paint(QPainter* p, const QStyleOptionViewItem& given, const QModelIndex& i) const override {
+        const QStringList figures = i.data(kFigureTexts).toStringList();
+        if (figures.isEmpty()) return QStyledItemDelegate::paint(p, given, i);
+        QStyleOptionViewItem o = given;
+        initStyleOption(&o, i);
+        const int gap = m_->fontMetrics().averageCharWidth() * 2; // the same in bold rows
+        int right = o.rect.right() - gap / 2;
+        std::vector<QRect> places(size_t(figures.size()));
+        for (size_t n = places.size(); n--;) {
+            const int width = n < m_->widths_.size() ? m_->widths_[n] : 0;
+            places[n] = QRect(right - width, o.rect.top(), width, o.rect.height());
+            right -= width + gap;
+        }
+        o.text = o.fontMetrics.elidedText(o.text, Qt::ElideRight, std::max(0, right - o.rect.left()));
+        m_->style()->drawControl(QStyle::CE_ItemViewItem, &o, p, m_);
+        const auto group = !(o.state & QStyle::State_Active) ? QPalette::Inactive : QPalette::Active;
+        p->save();
+        p->setFont(o.font);
+        p->setPen(o.palette.color(group, o.state & QStyle::State_Selected ? QPalette::HighlightedText : QPalette::Text));
+        for (size_t n = 0; n < places.size(); ++n) p->drawText(places[n], Qt::AlignRight | Qt::AlignVCenter, figures[qsizetype(n)]);
+        p->restore();
+    }
+};
+
 PlaylistManager::PlaylistManager(Controller* controller, QWidget* parent) : Calm(parent), c_(controller) {
     setObjectName("playlist_manager");
     setDragDropMode(InternalMove);
+    setItemDelegate(new Delegate(this));
+    connect(c_, &Controller::styleChanged, this, &PlaylistManager::reload);
     connect(this, &QListWidget::currentRowChanged, this, [this](int i) { if (i >= 0) c_->setActive(item(i)->data(Qt::UserRole).toULongLong()); });
     connect(this, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* i) { renamePlaylist(c_, i->data(Qt::UserRole).toULongLong(), window()); });
     // Once the list has finished moving its own item
@@ -255,9 +294,25 @@ void PlaylistManager::reload() {
     const auto& lists = c_->lists().all();
     while (count() > int(lists.size())) delete takeItem(count() - 1);
     while (count() < int(lists.size())) addItem("");
+    const QStringList chosen = c_->settings().value("playlist_manager/figures").toStringList();
+    QFont bold = font();
+    bold.setBold(true);
+    const QFontMetrics metrics(bold);
+    widths_.assign(size_t(chosen.size()), 0);
     for (int i = 0; i < count(); ++i) {
         const auto& p = lists[size_t(i)];
-        item(i)->setText(QString("%1 (%2)").arg(qt(p.name)).arg(p.items.size()));
+        item(i)->setText(chosen.contains("tracks") ? qt(p.name) : QString("%1 (%2)").arg(qt(p.name)).arg(p.items.size()));
+        QStringList figures;
+        for (auto& f : chosen) {
+            double seconds = 0;
+            int64_t size = 0;
+            if (f == "duration") for (auto& t : p.items) seconds += t.track->length;
+            if (f == "size") for (auto& t : p.items) size += std::max<int64_t>(0, t.track->size);
+            figures.append(f == "tracks" ? QString::number(p.items.size()) : qt(f == "size" ? core::formatSize(size) : core::formatTime(seconds)));
+            auto& width = widths_[size_t(figures.size() - 1)];
+            width = std::max(width, metrics.horizontalAdvance(figures.back()));
+        }
+        item(i)->setData(kFigureTexts, figures);
         item(i)->setData(Qt::UserRole, qulonglong(p.id));
         QFont f = font();
         f.setBold(c_->state() != Controller::State::Stopped && c_->lists().playing().list == p.id); // as the playing track in a playlist
@@ -269,7 +324,23 @@ void PlaylistManager::contextMenuEvent(QContextMenuEvent* e) {
     const auto* i = itemAt(viewport()->mapFromGlobal(e->globalPos()));
     QMenu menu;
     fillPlaylistMenu(&menu, c_, i ? i->data(Qt::UserRole).toULongLong() : 0, window());
+    menu.addSeparator();
+    fillColumns(menu.addMenu("Columns"));
     menu.exec(e->globalPos());
+}
+void PlaylistManager::fillColumns(QMenu* menu) {
+    for (auto& [id, name] : kFigures) {
+        auto* a = menu->addAction(name, c_, [this, id = QString(id)] {
+            const QStringList before = c_->settings().value("playlist_manager/figures").toStringList();
+            QStringList now; // always in the same order
+            for (auto& [f, name] : kFigures) if (before.contains(f) != (id == f)) now.append(f);
+            if (now.isEmpty()) c_->settings().remove("playlist_manager/figures");
+            else c_->settings().setValue("playlist_manager/figures", now);
+            emit c_->styleChanged();
+        });
+        a->setCheckable(true);
+        a->setChecked(c_->settings().value("playlist_manager/figures").toStringList().contains(id));
+    }
 }
 
 // Artwork
@@ -405,8 +476,10 @@ void PropertiesPanel::reload() {
         row(title, "", true);
         for (auto& p : all) if (!p.value.isEmpty()) row(p.name, p.value, false);
     };
-    if (shows(c_, "Metadata")) section("Metadata", metadata(tracks), files);
-    if (shows(c_, "General")) section("General", details(tracks), false);
+    auto tags = metadata(tracks);
+    std::erase_if(tags, [](auto& p) { return convert::isGainTag(std8(p.name)); }); // have a part of their own
+    if (shows(c_, "Metadata")) section("Metadata", tags, files);
+    for (auto& s : details(tracks)) if (shows(c_, s.name)) section(s.name, s.all, false);
 }
 void PropertiesPanel::edited(QTableWidgetItem* i) {
     if (i->column() != 1 || i->text() == i->data(Qt::UserRole).toString()) return;
@@ -422,8 +495,11 @@ void PropertiesPanel::closeEditor(QWidget* editor, QAbstractItemDelegate::EndEdi
     if (std::exchange(late_, false)) QTimer::singleShot(0, this, &PropertiesPanel::reload);
 }
 void PropertiesPanel::fillMenu(QMenu* menu) {
-    for (const char* section : {"Metadata", "General"}) {
-        auto* a = menu->addAction(QString("Show %1").arg(QString(section).toLower()), c_, [this, section] {
+    std::vector<const char*> sections{"Metadata"};
+    sections.insert(sections.end(), std::begin(kSections), std::end(kSections));
+    for (const char* section : sections) {
+        const QString name = section;
+        auto* a = menu->addAction("Show " + (name == "ReplayGain" ? name : name.toLower()), c_, [this, section] {
             auto hidden = c_->settings().value("properties_hidden").toStringList();
             if (!hidden.removeOne(section)) hidden.append(section);
             c_->settings().setValue("properties_hidden", hidden);

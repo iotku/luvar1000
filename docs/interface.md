@@ -198,7 +198,7 @@ splitters and tabs do. *Done* in the bar or Escape ends it.
 | Library search | The same as *Library > Search*. It keeps what was found, also in another layout, and follows changes of the library. |
 | Artwork | Embedded pictures, else front, cover, folder or album (.jpg, .png, .gif, .bmp) next to the file; *Preferences > Advanced* changes names and order. For tracks of a music server, what its component provides. A right-click chooses the front, the back, the disc or the artist instead; each panel remembers its own. |
 | Item details | A text about the same track, by a pattern of your own with fonts and colours. Right-click to edit or align it. |
-| Selection properties | Tags and details. Double-click a tag, or press F2, to change it in the files at once; *Library > Undo file changes...* takes it back. A right-click hides one part or the other. This and artwork prefer the selection, or the playing track if so set; right-click them. |
+| Selection properties | Tags and details. Double-click a tag, or press F2, to change it in the files at once; *Library > Undo file changes...* takes it back. The parts are *Metadata*, *Location*, *General*, *ReplayGain* and *Playback Statistics*; a right-click hides or shows each. For several tracks they say what these have in common, and sums. This and artwork prefer the selection, or the playing track if so set; right-click them. |
 | Waveform seekbar | The whole playing track: how far its samples reach, and darker how loud it is. Click, or drag and let go, to go there; the right button calls it off. The panel reads each track once when it is first played, and keeps the result in `~/.cache` (in a Flatpak, its own) until the file changes. For a track from a server it fills in as the track arrives, without asking the server for it again; radio stations have none. |
 | Spectrum | What is being heard, 50 Hz to 20 kHz, 0 to -60 dB, with falling peaks. |
 | Spectrogram | The same notes over time, low ones at the bottom, the brighter the louder (down to -90 dB). It moves to the left, and stands still while nothing plays. |
@@ -206,7 +206,7 @@ splitters and tabs do. *Done* in the bar or Escape ends it.
 | VU meter | Loudness of each channel over 300 ms, and the highest sample as a line that falls slowly. A full-scale sine is 0 dB in both. |
 | Peak meter | The highest sample of each channel, at once. A line stays at the highest of the last second, then falls. |
 | Equalizer | The player's own, as in *View > DSP > Equalizer*. It changes the first one among the active DSPs. Where it does not fit, it scrolls. |
-| Playlist manager | The playlists, as in *View > Playlist manager*. A click shows one, a double-click or F2 renames it, Enter plays it, Delete removes it, dragging reorders them. The one that plays is bold. Tracks and files can be dropped on it as on the tabs. |
+| Playlist manager | The playlists, as in *View > Playlist manager*. A click shows one, a double-click or F2 renames it, Enter plays it, Delete removes it, dragging reorders them. The one that plays is bold. *Columns* in its right-click menu puts the number of tracks, the duration and the size beside the names. Tracks and files can be dropped on it as on the tabs. |
 | Console | As *View > Console*. Right-click to copy or clear what is shown. |
 | Scripted panel | Drawn and run by a JavaScript program, in the way of the Spider Monkey Panel component. See [scripted panels](scripted-panels.md). |
 | Those of components | Visualisations of installed components, by their names, after ours. |
