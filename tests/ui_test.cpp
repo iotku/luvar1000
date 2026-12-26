@@ -5703,7 +5703,12 @@ static void realVisuals() {
     QFile f(file);
     CHECK(f.open(QIODevice::ReadWrite) && f.seek(44));
     QByteArray b;
-    for (int i = 0; i < 20 * 8000; ++i) { const int v = i / 8000 % 4 < 2 ? 8192 : 16384; b.append(char(v & 255)).append(char(v >> 8)); } // another every 2 s
+    const bool fixture = qEnvironmentVariable("LV_COMPONENT").contains("fixture");
+    for (int i = 0; i < 20 * 8000; ++i) { // another level every 2 s, or a beat with some tones, as most draw nothing without a wave
+        const double t = i / 8000.0, beat = std::exp(-8 * std::fmod(t, 0.5));
+        const int v = fixture ? (i / 8000 % 4 < 2 ? 8192 : 16384) : int(9000 * beat * std::sin(440 * t) + 5000 * std::sin(2764 * t) + 3000 * std::sin(6000 * t + 3 * std::sin(5 * t)));
+        b.append(char(v & 255)).append(char(v >> 8));
+    }
     CHECK(f.write(b) == b.size() && f.flush());
     auto c = open();
     MainWindow w(c.get());
@@ -5736,6 +5741,12 @@ static void realVisuals() {
                 until([] { return false; }, 1000);
                 std::printf(" %d", pictures - before);
                 if (n % 7 == 0) save(QString("-%1").arg(n));
+                if (const QStringList sizes = qEnvironmentVariable("LV_SIZES").split(' ', Qt::SkipEmptyParts); n >= 2 && n - 2 < sizes.size()) { // as if dragged there
+                    const QStringList wanted = sizes[n - 2].split('x');
+                    const QSize from = w.size(), by = QSize(wanted[0].toInt(), wanted[1].toInt()) - from;
+                    for (int i = 1; i <= 20; ++i) { w.resize(from + by * i / 20); until([] { return false; }, 15); }
+                    std::printf(" [%dx%d]", panel->view()->width(), panel->view()->height());
+                }
                 if (n == 4 && qEnvironmentVariableIsSet("LV_DOUBLE")) {
                     const QPointF at(panel->view()->rect().center());
                     for (const auto kind : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease, QEvent::MouseButtonDblClick, QEvent::MouseButtonRelease}) {

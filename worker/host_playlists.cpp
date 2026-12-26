@@ -26,6 +26,9 @@ struct List {
     std::string name;
     std::vector<metadb_handle_ptr> items; // null for files, which the player does not tell about
     size_t focus = SIZE_MAX;
+    // What components noted about it. The player does not keep these, so they last until the worker ends.
+    std::vector<std::pair<GUID, std::vector<uint8_t>>> notes;
+    std::vector<std::pair<GUID, service_ptr>> objects;
 };
 std::vector<List> g_lists;
 size_t g_active = SIZE_MAX, g_start = SIZE_MAX; // start: where Play begins, if a component chose
@@ -44,6 +47,22 @@ size_t indexOf(uint32_t key) {
     return SIZE_MAX;
 }
 List* at(size_t i) { return i < g_lists.size() ? &g_lists[i] : nullptr; }
+template <class T> T* find(std::vector<std::pair<GUID, T>>& all, const GUID& id) {
+    for (auto& [key, value] : all) if (key == id) return &value;
+    return nullptr;
+}
+template <class T> void put(std::vector<std::pair<GUID, T>>& all, const GUID& id, T value) {
+    if (T* there = find(all, id)) *there = std::move(value);
+    else all.emplace_back(id, std::move(value));
+}
+template <class T> bool drop(std::vector<std::pair<GUID, T>>& all, const GUID& id) {
+    const auto gone = std::remove_if(all.begin(), all.end(), [&](auto& e) { return e.first == id; });
+    const bool any = gone != all.end();
+    all.erase(gone, all.end());
+    return any;
+}
+// A playlist's id for components: its key is the first part. Good for as long as the player runs.
+GUID idOf(uint32_t key) { return {key, 0x5b1e, 0x4c7a, {0x9d, 0x42, 0x61, 0x0f, 0xe3, 0x8b, 0x27, 0xc4}}; }
 void play(size_t list, size_t index) {
     g_start = SIZE_MAX;
     g_now.on = false; // until the player says what became of it
@@ -55,7 +74,7 @@ template <class T> void keep(std::vector<T>& items, const bit_array& remove) {
     items.resize(to);
 }
 
-class PlaylistManager : public playlist_manager {
+class PlaylistManager : public playlist_manager_v6 {
     using Script = service_ptr_t<titleformat_object>;
     using Lock = service_ptr_t<playlist_lock>;
     using Paths = pfc::list_base_const_t<const char*>;
@@ -203,6 +222,54 @@ public:
         play(i, n);
         return true;
     }
+
+    // Version 2: notes of components about a playlist
+    void playlist_set_property(t_size i, const GUID& id, stream_reader* in, t_size, abort_callback& abort) override {
+        if (!at(i)) return;
+        std::vector<uint8_t> data;
+        uint8_t part[4096];
+        while (const size_t got = in->read(part, sizeof part, abort)) data.insert(data.end(), part, part + got);
+        if (at(i)) put(at(i)->notes, id, std::move(data));
+    }
+    bool playlist_get_property(t_size i, const GUID& id, stream_writer* out, abort_callback& abort) override {
+        const auto* there = at(i) ? find(at(i)->notes, id) : nullptr;
+        if (!there) return false;
+        const auto data = *there;
+        out->write_object(data.data(), data.size(), abort);
+        return true;
+    }
+    bool playlist_have_property(t_size i, const GUID& id) override { return at(i) && find(at(i)->notes, id); }
+    bool playlist_remove_property(t_size i, const GUID& id) override { return at(i) && drop(at(i)->notes, id); }
+    void playlist_set_runtime_property(t_size i, const GUID& id, service_ptr object) override { if (at(i)) put(at(i)->objects, id, std::move(object)); }
+    bool playlist_get_runtime_property(t_size i, const GUID& id, service_ptr& out) override {
+        const auto* there = at(i) ? find(at(i)->objects, id) : nullptr;
+        if (there) out = *there;
+        return there != nullptr;
+    }
+    bool playlist_have_runtime_property(t_size i, const GUID& id) override { return at(i) && find(at(i)->objects, id); }
+    bool playlist_remove_runtime_property(t_size i, const GUID& id) override { return at(i) && drop(at(i)->objects, id); }
+
+    // Version 3: removed playlists, which the player keeps to itself
+    t_size recycler_get_count() override { return 0; }
+    void recycler_get_content(t_size, metadb_handle_list_ref out) override { out.remove_all(); }
+    void recycler_get_name(t_size, pfc::string_base& out) override { out.reset(); }
+    t_uint32 recycler_get_id(t_size) override { return 0; }
+    void recycler_purge(const bit_array&) override {}
+    void recycler_restore(t_size) override {}
+
+    // Version 4: moving a playlist elsewhere together with its notes, which are left out
+    void playlist_get_sideinfo(t_size, stream_writer*, abort_callback&) override {}
+    t_size create_playlist_ex(const char* name, t_size length, t_size index, metadb_handle_list_cref content, stream_reader*, abort_callback&) override {
+        index = create_playlist(name, length, index);
+        playlist_insert_items(index, 0, content, pfc::bit_array_false());
+        return index;
+    }
+
+    // Versions 5 and 6
+    GUID playlist_get_guid(size_t i) override { return at(i) ? idOf(at(i)->key) : pfc::guid_null; }
+    size_t find_playlist_by_guid(const GUID& id) override { return id == idOf(id.Data1) ? indexOf(id.Data1) : SIZE_MAX; }
+    void set_callback_merit(playlist_callback*, fb2k::callback_merit_t) override {}
+    void set_callback_merit(playlist_callback_single*, fb2k::callback_merit_t) override {}
 };
 
 class Playback : public playback_control_v3 {

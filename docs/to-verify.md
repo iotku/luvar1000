@@ -289,6 +289,10 @@ bypasses the desktop volume.
         in front of the player. So do the settings of components in a window, and library windows
   - [ ] The same after moving the player to the other monitor
   - [ ] Geiss can save a preset, and still has it after a restart
+- [ ] After `tools/build-worker.sh`:
+  - [ ] Geiss goes on for some minutes in a panel that is much higher than wide, and while a splitter is dragged
+  - [ ] foo_vis_milk2 starts and draws; with some presets in the folder that its list names, it shows them; its settings open;
+        a double-click fills the screen
 - [ ] After `tools/build-worker.sh`: a component with a visualisation. So far tried with test components, and Geiss as a panel:
   - [ ] It is in View > Visualisations, and moves smoothly and in time with the music
   - [ ] As a panel (View > Layout > Enable layout editing mode, right-click > Replace UI element): it fills its place, also after moving a

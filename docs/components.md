@@ -25,6 +25,7 @@ Components are not part of this project and are not distributed with it. Get the
 | [Crossmix](#crossmix) (`foo_dsp_crossmix`) | 0.6.1 | DSP | - | 64-bit; 32-bit without mixing |
 | [Geiss](#geiss) (`foo_vis_geiss`) | 0.0.6 | Visualisation | Works | 64-bit |
 | [Matrix](#matrix) (`foo_vis_matrix`) | 0.0.7 | Visualisation | Works | 64-bit |
+| [MilkDrop 2](#milkdrop-2) (`foo_vis_milk2`) | 0.10.5 | Visualisation | - | 64-bit |
 | [Navidrome](#navidrome) (`foo_navidrome`) | 1.50.0 | Music server | Works very well | In part, without a real server |
 
 If a component comes with both a 64-bit and a 32-bit version, the player uses the 64-bit one.
@@ -98,6 +99,9 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
   "presets_first_run failed: Invalid path".
 - Automated testing: a double-click opens its full screen, Escape ends it, and the panel goes on.
 - Its settings are in its own right-click menu, under *Configure*.
+- Up to 0.0.10 of the player it can freeze in a panel that is much higher than wide. This is a fault of Geiss: one of its movements
+  never ends then. The player now gives it a wider place and shows the middle of its picture. Automated testing: it went
+  on in each of the runs with panels up to 1738 pixels high, where it froze in some of them before.
 - Not tried: changing its settings, and saving and loading presets.
 
 ### Matrix
@@ -109,6 +113,15 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 - Needs a version of the player later than 0.0.10. Before, it stayed blank.
 - It gets no covers from the player, so its artwork effects have nothing to show.
 - Its *Tuning...* window opens. Not tried: changing something there, presets, lyrics and terminal effects.
+
+### MilkDrop 2
+
+- Automated testing: as a panel it kept drawing, also while the window changed its size, at about 20 to 30 pictures a second on
+  two slow cores without a graphics card.
+- Needs a version of the player later than 0.0.10. Before, it could not be loaded.
+- It brings no presets. Until there are some it shows a plain wave and its list of presets, whose first line says in which
+  folder it looks.
+- Not tried: presets, its settings and its own full screen.
 
 ## Music servers
 

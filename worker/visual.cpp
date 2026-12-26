@@ -39,6 +39,14 @@ public:
     t_size notify(ui_element_instance*, const GUID&, t_size, const void*, t_size) override { return 0; }
 };
 
+// Geiss 0.0.6 never returns from one of its movements ("terra") when its picture is more than 1.4 times as high as wide:
+// it takes the root of a negative number, and waits for the result to become positive. Its pictures may be smaller than
+// the panel, and their centre is up to 15 of their pixels off.
+int widthFor(int width, int height) {
+    static const bool geiss = GetModuleHandleW(L"foo_vis_geiss.dll");
+    return geiss ? std::max(width, (height + 120) * 10 / 14) : width;
+}
+
 // Around the panel, as some take their parent for a window of the player
 class Panel : public Handler {
     const GUID id_;
@@ -78,7 +86,11 @@ public:
     }
     void recolour() { panel_->notify(ui_element_notify_colors_changed, 0, nullptr, 0); }
     LRESULT on(UINT m, WPARAM w, LPARAM l) override {
-        if (m == WM_SIZE && panel_.is_valid()) { SetWindowPos(HWND(panel_->get_wnd()), nullptr, 0, 0, LOWORD(l), HIWORD(l), SWP_NOZORDER | SWP_NOACTIVATE); return 0; }
+        if (m == WM_SIZE && panel_.is_valid()) {
+            const int width = LOWORD(l), height = HIWORD(l), wide = widthFor(width, height);
+            SetWindowPos(HWND(panel_->get_wnd()), nullptr, (width - wide) / 2, 0, wide, height, SWP_NOZORDER | SWP_NOACTIVATE); // its middle is seen
+            return 0;
+        }
         if (m == WM_SETFOCUS && panel_.is_valid()) { panel_->set_default_focus(); return 0; }
         return Handler::on(m, w, l);
     }

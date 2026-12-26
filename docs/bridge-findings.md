@@ -139,6 +139,14 @@ Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above 
   it moves the window, and KWin does not move a full screen window. The worker now moves the panel before it is shown. Checked
   with the player in KWin 6.8 (Wayland), Wine 11 and both orders of the screens, also with different scales.
 - Matrix's *Tuning...* needs the service that gives keys to windows without a loop of their own (`modeless_dialog_manager`).
+- MilkDrop asks for the newest version of the playlists (`playlist_manager_v6`) while it is loaded, and gives up without it: exception
+  `0xAA67913C` again, with "forced cast failure" for the debugger. The worker has all versions now. What components note about a
+  playlist lasts until the worker ends, and removed playlists are not offered. The worker also names the calls that led to a crash,
+  as `file.dll+offset`.
+- Geiss freezes in panels that are more than 1.4 times as high as wide: its movement "terra" takes `sqrt(y + 1.4)`, where y is counted
+  in halves of the width, and then waits in a loop for "not a number" to become positive. It holds the lock that its window needs
+  for the next size, so that worker answers no more. `worker/visual.cpp` keeps its panel wide enough.
+- Panels that are higher than the whole screen of Wine stay black. That is only so in tests with a small virtual screen.
 - Titles are formatted by the player's own code, `src/core/titleformat.cpp`, which the worker contains. Without that service
   a component that shows the title of what is played stops the worker: exception `0xAA67913C` is "service not found".
 

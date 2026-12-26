@@ -563,6 +563,12 @@ class Library : public ui_element_instance {
             if (!tracks[0]->get_info(back) || strcmp(back.meta_get("title", 0), "Title of fixture://web/a")) return;
             if (!formats(tracks[0]) || !keepsFiles() || !asks()) return;
             const t_size list = lists->create_playlist("Old", SIZE_MAX, SIZE_MAX);
+            playlist_manager_v6::ptr newest; // MilkDrop asks for this one when it is loaded
+            if (!(newest &= lists)) return;
+            int noted = 0;
+            newest->playlist_set_property_int(list, id(1), 42);
+            if (!newest->playlist_get_property_int(list, id(1), noted) || noted != 42 || newest->playlist_have_property(1, id(1)) || !newest->playlist_remove_property(list, id(1)) || newest->playlist_have_property(list, id(1))) return;
+            if (newest->find_playlist_by_guid(newest->playlist_get_guid(list)) != list || newest->find_playlist_by_guid(id(1)) != SIZE_MAX) return;
             lists->playlist_add_items(list, tracks, pfc::bit_array_false());
             lists->playlist_clear(list);
             lists->playlist_add_items(list, tracks, pfc::bit_array_false());

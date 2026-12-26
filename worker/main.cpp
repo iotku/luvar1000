@@ -1184,8 +1184,41 @@ void __cdecl onAbort(int) {
     TerminateProcess(GetCurrentProcess(), 71);
 }
 
+std::string placeOf(const void* address) { // as "file.dll+1234"
+    HMODULE m = nullptr;
+    char name[MAX_PATH] = {};
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<const char*>(address), &m) || !GetModuleFileNameA(m, name, MAX_PATH)) return "?";
+    const char* file = strrchr(name, '\\');
+    char offset[32];
+    snprintf(offset, sizeof offset, "+%zx", size_t(static_cast<const char*>(address) - reinterpret_cast<const char*>(m)));
+    return (file ? file + 1 : name) + std::string(offset);
+}
+// The calls that led there, for the console: components do not come with more than that
+void tellCalls(const CONTEXT& at) {
+#ifdef _WIN64
+    CONTEXT c = at;
+    std::string all;
+    for (int i = 0; i < 16 && c.Rip; ++i) {
+        all += (i ? " < " : "") + placeOf(reinterpret_cast<const void*>(c.Rip));
+        DWORD64 base = 0, frame = 0;
+        void* data = nullptr;
+        if (auto* f = RtlLookupFunctionEntry(c.Rip, &base, nullptr)) RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, f, &c, &data, &frame, nullptr);
+        else { c.Rip = *reinterpret_cast<const DWORD64*>(c.Rsp); c.Rsp += 8; }
+    }
+    fprintf(stderr, "worker: called by %s\n", all.c_str());
+#else
+    fprintf(stderr, "worker: in %s\n", placeOf(reinterpret_cast<const void*>(at.Eip)).c_str());
+#endif
+}
+// How the SDK ends a component that finds something wrong. It handles that itself, so this is told before
+LONG CALLBACK onGivingUp(EXCEPTION_POINTERS* e) {
+    if (e->ExceptionRecord->ExceptionCode == 0xAA67913C) tellCalls(*e->ContextRecord);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
 LONG WINAPI onCrash(EXCEPTION_POINTERS* e) {
     fprintf(stderr, "worker crashed: 0x%08lX at %p\n", e->ExceptionRecord->ExceptionCode, e->ExceptionRecord->ExceptionAddress);
+    if (e->ExceptionRecord->ExceptionCode != 0xAA67913C && e->ExceptionRecord->ExceptionCode != EXCEPTION_STACK_OVERFLOW) tellCalls(*e->ContextRecord);
     TerminateProcess(GetCurrentProcess(), 70); // skip the Wine debugger, which would delay recovery
     return EXCEPTION_EXECUTE_HANDLER;
 }
@@ -1216,6 +1249,7 @@ int main() {
     setvbuf(stderr, nullptr, _IONBF, 0);
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     SetUnhandledExceptionFilter(onCrash);
+    AddVectoredExceptionHandler(1, onGivingUp);
     // A component that gives up would end the process in an orderly way, which waits forever for its other threads
     signal(SIGABRT, onAbort);
     if (const HMODULE theirs = LoadLibraryW(L"ucrtbase.dll")) // which has a list of its own
