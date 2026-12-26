@@ -366,7 +366,7 @@ static void objects() {
     CHECK(number(call("GdiGraphics", "CalcTextWidth", {"abc", font}, gr)) > 10 && call("GdiGraphics", "EstimateLineWrap", {"a b", font, 1000}, gr).get<List>()->size() == 2);
     CHECK(refusal([&] { call("GdiGraphics", "FillPolygon", {0, 0, List{1, 2}}, gr); }).contains("pairs"));
     CHECK(refusal([&] { call("GdiGraphics", "GdiDrawText", {"abc", nullptr, 0, 0, 0, 10, 10}, gr); }).contains("argument 2 has to be a GdiFont, but is null"));
-    CHECK(refusal([&] { call("GdiGraphics", "FillSolidRect", {0, 0, 40}, gr); }).contains("argument 4 has to be a number, but is missing"));
+    CHECK(refusal([&] { call("GdiGraphics", "FillSolidRect", {0, 0, 40, 30}, gr); }).contains("argument 5 has to be a number, but is missing"));
     call("GdiBitmap", "ReleaseGraphics", {gr}, image);
     CHECK(text(call("GdiBitmap", "GetColourSchemeJSON", {1}, image)).contains("\"col\":42949"));
     call("GdiBitmap", "SaveAs", {".\\data\\red.png"}, image);
@@ -736,7 +736,7 @@ static void limits() {
             if (!stopped) std::fprintf(stderr, "%s: %s\n", qPrintable(source), qPrintable(r.why));
             return stopped;
         };
-        CHECK(stops("const all = []; for (;;) all.push(new Array(1000).fill(1.5));", "too much memory"));
+        CHECK(stops("const all = []; for (;;) all.push(new Uint8Array(1e7));", "too much memory"));
         CHECK(stops("let s = 'abcdefgh'; for (;;) s = s + s + 'x';", ""));
         CHECK(stops("const m = new Map(); for (let i = 0;; ++i) try { m.set(i, new Uint8Array(1e6)); } catch (e) {}", "too"));
         CHECK(stops("function f() { return f() + 1; } f();", "stack") && r.start("function f() { return f() + 1; } try { f(); } catch (e) {}"));

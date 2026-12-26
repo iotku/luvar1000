@@ -16,7 +16,7 @@ and kept, and the panels say that they cannot run. `-DSCRIPTS=OFF` leaves it out
 QuickJS was chosen because it can limit the memory of each script and stop one that does not end, in the player's own thread, and
 knows current JavaScript. The engine that comes with Qt has no limit for memory.
 
-The tests use QuickJS (tried: 2025-04-26, on ARM64), else `gjs`, GNOME's JavaScript, as a separate program, which tries everything
+The tests use QuickJS (tried: 2025-04-26 on ARM64, 2026-06-04 on x86-64), else `gjs`, GNOME's JavaScript, as a separate program, which tries everything
 but the engine. Without both they are skipped, as in CI for now. The Flatpak does not contain QuickJS yet.
 
 ## Using one

@@ -37,9 +37,13 @@
 
 #include <fstream>
 #include <numeric>
+#include <type_traits>
 
 using namespace lv;
 using namespace lv::ui;
+
+// What events of dragging take: later versions of Qt want QPointF
+using Point = std::conditional_t<std::is_constructible_v<QDragMoveEvent, QPointF, Qt::DropActions, const QMimeData*, Qt::MouseButtons, Qt::KeyboardModifiers>, QPointF, QPoint>;
 
 static QTemporaryDir* g_dir;
 static std::string path(const std::string& name) { return std8(g_dir->path()) + "/" + name; }
@@ -205,9 +209,9 @@ static void dropping() {
     const auto size = [&](uint64_t list) { return c->lists().find(list)->items.size(); };
     // As the mouse would: over the widget, then let go
     const auto drop = [](QWidget* on, QPoint at, const QMimeData* data) {
-        QDragEnterEvent enter(at, Qt::MoveAction | Qt::CopyAction, data, Qt::LeftButton, Qt::NoModifier);
+        QDragEnterEvent enter(Point(at), Qt::MoveAction | Qt::CopyAction, data, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(on, &enter);
-        QDragMoveEvent move(at, Qt::MoveAction | Qt::CopyAction, data, Qt::LeftButton, Qt::NoModifier);
+        QDragMoveEvent move(Point(at), Qt::MoveAction | Qt::CopyAction, data, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(on, &move);
         QDropEvent e(at, Qt::MoveAction | Qt::CopyAction, data, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(on, &e);
@@ -226,9 +230,9 @@ static void dropping() {
     other.setText("only words");
     CHECK(!drop(tabs, tabs->tabRect(1).center(), &other) && size(second) == 2);
     // Resting on a tab shows it, so that one can drop at a place in it
-    QDragEnterEvent enter(tabs->tabRect(1).center(), Qt::CopyAction, two.get(), Qt::LeftButton, Qt::NoModifier);
+    QDragEnterEvent enter(Point(tabs->tabRect(1).center()), Qt::CopyAction, two.get(), Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(tabs, &enter);
-    QDragMoveEvent move(tabs->tabRect(1).center(), Qt::CopyAction, two.get(), Qt::LeftButton, Qt::NoModifier);
+    QDragMoveEvent move(Point(tabs->tabRect(1).center()), Qt::CopyAction, two.get(), Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(tabs, &move);
     CHECK(c->active() != second && until([&] { return c->active() == second; }));
 
