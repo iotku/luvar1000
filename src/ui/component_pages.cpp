@@ -119,9 +119,10 @@ void ComponentsPage::reload() {
         for (auto& d : o.dsps) what.append("DSP: " + qt(d.name));
         for (auto& d : o.decoders) what.append("Decoder: " + qt(d));
         for (auto& v : o.viewers) what.append("Library viewer: " + qt(v));
+        for (auto& v : o.visuals) what.append("Visualisation: " + qt(v.name));
         if (o.listens) what.append("Is told what is played");
         if (!o.problem.empty()) what = {"Cannot be used: " + qt(o.problem).simplified()};
-        else if (what.isEmpty()) what = {"Nothing that is supported (DSPs, decoders and library viewers are)"};
+        else if (what.isEmpty()) what = {"Nothing that is supported (DSPs, decoders, library viewers and visualisations are)"};
         QStringList files;
         for (auto& e : o.extensions) files.append(qt(e));
         const QString kind = o.component.wide ? "64-bit" : "32-bit", name = qt(o.component.name);

@@ -101,7 +101,8 @@ What to expect:
 
 - **DSPs and decoders** have a good chance. Decoders are preferred over the built-in ones for the same kind of file.
 - **Settings pages** are shown inside Preferences, or in a window of their own.
-- **Panels** for the main window, visualisations and other parts of the user interface do not work.
+- **Visualisations** are supported as panels, in windows and on the whole screen. How well one works depends on what it needs.
+- **Other panels** for the main window and other parts of the user interface do not work.
 - **Tag editing** through a component does not work.
 
 To report how a component went, [open an issue](https://github.com/iotku/luvar1000/issues) with its name and version, what you

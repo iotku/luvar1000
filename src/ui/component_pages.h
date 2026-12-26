@@ -12,6 +12,7 @@
 #include <optional>
 
 class QComboBox;
+class QMenu;
 class QPushButton;
 class QScrollArea;
 class QThreadPool;
@@ -46,20 +47,23 @@ private:
     QPushButton* settings_; // of the selected one
 };
 
-// Changes are heard at once; revert() takes them back.
-// Shows pictures of a page and tells what the user does there
+// Shows pictures of a page or panel, and tells what the user does there. A page has its own size, a panel that of this
 class PageView : public QWidget {
     Q_OBJECT
 
 public:
-    explicit PageView(QWidget* parent = nullptr);
+    explicit PageView(bool panel = false, QWidget* parent = nullptr);
     void clear();
     void draw(const bridge::PagePicture& picture);
     void choose(const bridge::PageChoices& choices); // shows them as a menu
+    void choose(const bridge::PageMenu& menu);
     const QImage& picture() const { return picture_; }
+    static double scale(QSize panel); // how much larger than its picture a panel of this size is, as pictures have a limit
 
 signals:
     void input(const bridge::PageInput& input);
+    void drawn();              // the last picture is on the screen
+    void opening(QMenu* menu); // of the component, for more entries
 
 protected:
     void paintEvent(QPaintEvent*) override;
@@ -80,6 +84,11 @@ private:
     void button(QMouseEvent* e, uint32_t kind);
     void key(QKeyEvent* e, bool down);
     void sendMove();
+    void answer(int choice);
+    QPoint point(const QPointF& at) const; // of the picture
+    double scale() const { return panel_ ? scale(size()) : 1; }
+    const bool panel_;
+    bool fresh_ = false; // the picture was not painted yet
     void sendText(const QString& text);
     QImage picture_;
     std::optional<bridge::PageInput> move_; // not sent yet, as there are more than are of use
@@ -170,6 +179,7 @@ private:
     QStringList order_, off_; // by id; none in order_: as usual
 };
 
+// Changes are heard at once; revert() takes them back.
 class DspPage : public QWidget {
     Q_OBJECT
 

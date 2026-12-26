@@ -277,6 +277,14 @@ bypasses the desktop volume.
 - [ ] Settings... on a second component opens that one's window beside the first
 - [x] DSP Manager: add one while music plays. It is heard within a moment; `…` opens its window, and
       changes there are heard while it is open (2026-12-24)
+- [ ] After `tools/build-worker.sh`: a component with a visualisation. So far only tried with a stand-in for the worker:
+  - [ ] It is in View > Visualisations, and moves smoothly and in time with the music
+  - [ ] As a panel (View > Layout > Enable layout editing mode, right-click > Replace UI element): it fills its place, also after moving a
+        splitter, without flicker
+  - [ ] Its right-click menu opens where you clicked, submenus work, and what you choose there is kept after a restart; two panels can differ
+  - [ ] F11 fills the right screen, Escape or F11 ends it
+  - [ ] Space, Ctrl+P and other shortcuts of the player after a click on the panel
+  - [ ] It rests behind another tab (`top` shows its worker idle), and goes on when it is shown
 - [ ] After `tools/build-worker.sh`: drop-down lists in Graphic Equalizer's window show all their
       lines, and the windows of other components still look right
 - [ ] Cancel in Preferences brings the old sound back; OK keeps it after a restart

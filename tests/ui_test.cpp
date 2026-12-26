@@ -4,6 +4,7 @@
 #include "ui/file_history.h"
 #include "ui/advanced.h"
 #include "ui/album_list.h"
+#include "ui/component_visual.h"
 #include "ui/context_menu.h"
 #include "ui/file_types.h"
 #include "ui/facets.h"
@@ -93,7 +94,9 @@
 
 #include <arpa/inet.h>
 #include <cmath>
+#include <csignal>
 #include <filesystem>
+#include <set>
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
@@ -3825,6 +3828,232 @@ void doubleClick(QWidget* w, QPoint at) { click(w, Qt::LeftButton, at); mouse(w,
 void enter(QWidget* w) { for (auto type : {QEvent::KeyPress, QEvent::KeyRelease}) { QKeyEvent e(type, Qt::Key_Return, {}, "\r"); QApplication::sendEvent(w, &e); } }
 } // namespace
 
+// Workers that run
+static std::set<int> workers() {
+    std::set<int> out;
+    for (auto& e : std::filesystem::directory_iterator("/proc")) {
+        std::ifstream f(e.path() / "stat");
+        std::string pid, name, state, parent;
+        if (f >> pid >> name >> state >> parent && parent == std::to_string(getpid()) && name == "(fake-worker)" && state != "Z") out.insert(std::stoi(pid));
+    }
+    return out;
+}
+
+// Visualisations of components: in the layout, in windows of ours, and in one of the component
+static void componentVisuals() {
+    constexpr char kPanel[] = "0123456789abcdef0123456789abcdef";
+    writeDll("foo_fake.dll");
+    const QString dll = qt(path("foo_fake.dll"));
+    setenv("LUVAR_FAKE_PAGE", path("notes").c_str(), 1);
+    const auto notes = [] { QFile f(qt(path("notes"))); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+    const auto noted = [&](const char* what) { return notes().contains(what); };
+    const auto pause = [](int ms) { until([] { return false; }, ms); };
+    const QJsonObject node{{"type", "component"}, {"component", "foo_fake"}, {"id", kPanel}, {"name", "Fake visualisation"}};
+    const auto all = [](QWidget& in) { return in.findChildren<ComponentVisual*>(); };
+    const auto text = [](ComponentVisual* v) { return v->findChild<QLabel*>("visual_text")->isHidden() ? QString() : v->findChild<QLabel*>("visual_text")->text(); };
+    const auto shown = [&](ComponentVisual* v) { return text(v).isEmpty() && v->view()->isVisible() && v->view()->picture().size() == v->size() && v->view()->picture().pixel(20, 20) == 0xFF00FF00; };
+    const auto key = [](QWidget* on, int k) { QKeyEvent e(QEvent::KeyPress, k, Qt::NoModifier); QApplication::sendEvent(on, &e); };
+    const auto open_menu = [&](ComponentVisual* v) {
+        click(v->view(), Qt::RightButton, {7, 9});
+        QMenu* m = nullptr;
+        CHECK(until([&] { return (m = v->view()->findChild<QMenu*>("page_menu")) && m->isVisible(); }));
+        return m;
+    };
+    const auto visualisations = [](MainWindow& w) { return action(w, "View", "Visualisations")->menu(); };
+    const auto entry = [&](MainWindow& w, const QString& name) -> QAction* { for (auto* a : visualisations(w)->actions()) if (a->text() == name) return a; return nullptr; };
+    const auto picture = [&](QWidget& w, const char* name) { if (const auto to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) CHECK(w.grab().save(to + "/" + name + ".png")); };
+    {
+        auto c = open();
+        MainWindow w(c.get());
+        w.show();
+        LayoutView* l = w.layout();
+        const auto usual = visualisations(w)->actions().size();
+        // The component comes later
+        l->setLayout(node);
+        CHECK(all(*l).size() == 1 && until([&] { return text(all(*l)[0]).contains("foo_fake, which is not installed"); }) && l->layout() == node);
+        picture(w, "visual-missing");
+        c->installComponents({dll});
+        CHECK(until([&] { return shown(all(*l)[0]); }) && noted("panel ") && l->layout() == node);
+        CHECK(visualisations(w)->actions().size() == usual + 3 && entry(w, "Fake visualisation") && entry(w, "Fake window"));
+        auto* first = all(*l)[0];
+        w.resize(900, 600);
+        CHECK(until([&] { return shown(first); }) && noted(qPrintable(QString("size%1x%2 ").arg(first->width()).arg(first->height()))));
+
+        // Another beside it, from the menu. The first goes on meanwhile
+        const auto before = workers();
+        l->setLayout({{"type", "horizontal"}, {"children", QJsonArray{node, QJsonObject{{"type", "empty"}}}}});
+        CHECK(all(*l).size() == 1 && all(*l)[0] == first && workers() == before);
+        {
+            QMenu m;
+            l->fillMenu(&m, {1});
+            QAction* it = nullptr;
+            for (auto* a : m.actions()) if (a->text() == "Replace UI element") for (auto* b : a->menu()->actions()) { CHECK(b->text() != "Fake window"); if (b->text() == "Fake visualisation") it = b; }
+            CHECK(it);
+            it->trigger();
+        }
+        CHECK(all(*l).size() == 2 && until([&] { return shown(all(*l)[0]) && shown(all(*l)[1]); }) && workers().size() == before.size() + 1);
+        auto* second = all(*l)[all(*l)[0] == first];
+        CHECK(notes().count("panel ") == 2);
+
+        // Its menu, with ours after it
+        auto* m = open_menu(first);
+        CHECK(m->actions().size() == 6 && m->actions()[0]->text() == "&Bars" && m->actions()[0]->isChecked() && m->actions()[1]->isSeparator() && !m->actions()[3]->isEnabled());
+        auto* colours = m->actions()[2]->menu();
+        CHECK(colours && colours->actions()[0]->isChecked() && colours->actions()[0]->actionGroup() && !colours->actions()[1]->isChecked());
+        picture(*m, "visual-menu");
+        m->close();
+        CHECK(until([&] { return noted("choice-1 "); }) && first->settings().empty());
+        m = open_menu(first);
+        m->setActiveAction(m->actions()[0]);
+        key(m, Qt::Key_Return);
+        CHECK(until([&] { return first->settings() == bridge::Bytes{0}; }) && notes().count("choice") == 2);
+        m = open_menu(first);
+        m->actions()[2]->menu()->actions()[1]->trigger();
+        m->close();
+        CHECK(until([&] { return first->settings() == bridge::Bytes{4}; }) && second->settings().empty());
+        pause(50);
+        CHECK(notes().count("choice") == 3);
+
+        // All of the sound arrives, and each picture is followed by another once it was seen
+        c->addFiles({wav("long.wav", 60)}, c->active(), 0);
+        CHECK(until([&] { return count(*c) == 1; }));
+        c->playItem(c->active(), 0);
+        CHECK(until([&] { return notes().count("sound ") == 2; }));
+        const auto corner = [&] { return first->view()->picture().pixel(1, 1); };
+        const auto moves = [&] { const QRgb was = corner(); return until([&] { return corner() != was; }, 2000); };
+        CHECK(moves() && moves());
+        pause(1000);
+        const auto settle = [&] { // right after a piece of sound, long before the next: they are 256 ms
+            const auto end = [&] { const auto s = c->soundAfter(0); return s.from + double(s.sound.samples.size()) / 8000; };
+            const double was = end();
+            CHECK(until([&] { return end() > was; }));
+            pause(60);
+        };
+        settle();
+        c->seek(30);
+        pause(500);
+        CHECK(!noted("gap ")); // unlike with a pause below: this output cannot do that, so what it had is dropped unheard
+        c->playOrPause();
+        pause(300);
+        const QRgb still = corner();
+        pause(200);
+        CHECK(corner() == still);
+        c->playOrPause();
+        CHECK(moves());
+        // Double-clicks are for the component
+        doubleClick(first->view(), {30, 30});
+        CHECK(!first->findChild<QWidget*>("visual_full") && until([&] { return noted("press30,30 "); }));
+
+        // The whole screen
+        const QSize inside = first->size();
+        key(first->view(), Qt::Key_F11);
+        QPointer<QWidget> full = first->findChild<QWidget*>("visual_full");
+        CHECK(full && full->isFullScreen() && until([&] { return first->view()->picture().size() == full->size(); }) && moves());
+        key(first->view(), Qt::Key_Escape);
+        CHECK(until([&] { return !full && shown(first); }) && first->size() == inside && w.isVisible());
+
+        // Hidden behind another tab it rests, and then goes on
+        const auto settings = first->settings();
+        l->setLayout({{"type", "tabs"}, {"children", QJsonArray{l->element({0}), QJsonObject{{"type", "empty"}}}}});
+        CHECK(until([&] { return all(*l) == QList<ComponentVisual*>{first}; }) && first->settings() == settings && moves());
+        CHECK(until([&] { return workers().size() == before.size() + 1; })); // the one of the second is gone, and one hears what is played
+        auto* tabs = l->findChild<QTabWidget*>();
+        tabs->setCurrentIndex(1);
+        pause(100);
+        const QRgb hidden = corner();
+        pause(400);
+        CHECK(corner() == hidden && !first->isVisible());
+        tabs->setCurrentIndex(0);
+        CHECK(moves());
+
+        // While the layout is edited, the right button is not for the component
+        l->setEditing(true);
+        const auto menus = notes().count("choice");
+        click(first->view(), Qt::RightButton, {7, 9});
+        pause(100);
+        CHECK(!first->view()->findChild<QMenu*>("page_menu") && notes().count("choice") == menus);
+        l->setEditing(false);
+
+        // A crash is told, and it is only started again when asked to
+        for (const int pid : workers()) kill(pid, SIGKILL);
+        auto* again = first->findChild<QPushButton*>("visual_again");
+        CHECK(until([&] { return again->isVisible(); }) && text(first).contains("its worker stopped") && !first->view()->isVisible());
+        picture(w, "visual-crashed");
+        const auto started = notes().count("panel");
+        pause(700);
+        CHECK(again->isVisible() && notes().count("panel") == started);
+        again->click();
+        CHECK(until([&] { return shown(first); }) && !again->isVisible() && noted("panel4 ") && moves());
+        // One that cannot even start
+        const QByteArray worker = qgetenv("LUVAR_WORKER");
+        kill(*workers().rbegin(), SIGKILL);
+        CHECK(until([&] { return again->isVisible(); }));
+        qputenv("LUVAR_WORKER", QByteArray(worker).replace(" gain", " exit"));
+        again->click();
+        CHECK(until([&] { return !again->isVisible(); }) && until([&] { return again->isVisible(); }));
+        qputenv("LUVAR_WORKER", worker);
+        again->click();
+        CHECK(until([&] { return shown(first); }));
+
+        // Other settings of the component are for new workers
+        const auto shows = notes().count("panel4 ");
+        c->openComponentSettings("foo_fake");
+        CHECK(until([&] { return notes().count("panel4 ") == shows + 1 && !c->examining() && shown(first); }));
+        c->stop();
+        w.close();
+    }
+    CHECK(until([&] { return workers().empty(); }));
+    QFile::remove(qt(path("notes")));
+    {
+        auto c = open();
+        MainWindow w(c.get());
+        w.show();
+        CHECK(!c->examining()); // it is remembered
+        auto* panel = all(*w.layout()).value(0);
+        CHECK(panel && panel->settings() == bridge::Bytes{4} && until([&] { return shown(panel); }) && noted("panel4 "));
+
+        // A window of ours, with settings of its own
+        const auto window = [&]() -> QDialog* { for (auto* d : w.findChildren<QDialog*>()) if (d->windowTitle() == "Fake visualisation") return d; return nullptr; };
+        entry(w, "Fake visualisation")->trigger();
+        CHECK(window() && until([&] { return shown(all(*window())[0]); }) && noted("panel "));
+        auto* m = open_menu(all(*window())[0]);
+        m->actions()[0]->trigger();
+        m->close();
+        CHECK(until([&] { return all(*window())[0]->settings() == bridge::Bytes{0}; }));
+        picture(*window(), "visual-window");
+        window()->close();
+        CHECK(until([&] { return !window(); }));
+        entry(w, "Fake visualisation")->trigger();
+        CHECK(until([&] { return shown(all(*window())[0]); }) && noted("panel0 ") && panel->settings() == bridge::Bytes{4});
+
+        // One that opens a window itself. Asked for again it comes to the front, on which the fake one closes
+        entry(w, "Fake window")->trigger();
+        CHECK(until([&] { return noted("visual-fedc "); }) && c->openWindows() == 1);
+        entry(w, "Fake window")->trigger();
+        CHECK(until([&] { return !c->openWindows(); }) && c->messages().isEmpty());
+        entry(w, "Fake window")->trigger();
+        CHECK(until([&] { return notes().count("visual-fedc ") == 2; }));
+
+        // A newer version replaces all of them, and without the component they are gone. The layout keeps its place
+        const auto shows = notes().count("panel");
+        QFile f(dll);
+        CHECK(f.open(QIODevice::ReadWrite) && f.setFileTime(QDateTime::currentDateTime().addSecs(5), QFileDevice::FileModificationTime));
+        f.close();
+        c->installComponents({dll});
+        CHECK(until([&] { return !c->examining() && notes().count("panel") == shows + 2 && notes().count("visual-fedc ") == 3 && shown(panel) && shown(all(*window())[0]); }));
+        c->removeComponent("foo_fake");
+        CHECK(until([&] { return !window() && !c->openWindows() && workers().empty(); }) && text(panel).contains("not installed") && !entry(w, "Fake visualisation"));
+        CHECK(w.layout()->layout()["id"].isString() || w.layout()->element({0})["settings"] == "BA==");
+        c->installComponents({dll});
+        CHECK(until([&] { return shown(panel); }) && entry(w, "Fake visualisation"));
+        entry(w, "Fake window")->trigger();
+        CHECK(until([&] { return notes().count("visual-fedc ") == 4; }));
+        w.close(); // with all of them open
+    }
+    CHECK(until([&] { return workers().empty(); }));
+    unsetenv("LUVAR_FAKE_PAGE");
+}
+
 // The pages that change what lists of the library show and do, what other programs open, and going back to how it was
 // How often tracks were played, and their ratings
 static void statisticsOfTracks() {
@@ -5280,7 +5509,7 @@ int main(int argc, char** argv) {
     QTemporaryDir dir;
     g_dir = &dir;
     const std::string t = argv[1];
-    if (argc == 4 && (t == "components" || t == "quiet_decoder" || t == "decoding" || t == "waveform")) { // the stand-in for Wine and its worker
+    if (argc == 4 && (t == "components" || t == "quiet_decoder" || t == "decoding" || t == "waveform" || t == "component_visuals")) { // the stand-in for Wine and its worker
         qputenv("LUVAR_WORKER", QByteArray(argv[3]) + " gain");
         qputenv("LUVAR_WINEPREFIX", QByteArray::fromStdString(path("wine")));
     }
@@ -5358,6 +5587,7 @@ int main(int argc, char** argv) {
     else if (t == "tray_watcher") return trayWatcher();
     else if (t == "groups") { discs(); groups(); }
     else if (t == "components") componentPages();
+    else if (t == "component_visuals") componentVisuals();
     else if (t == "files") { files(); quitWhileMoving(); }
     else if (t == "undo_files") undoFilesTest();
     else if (t == "device_options") deviceOptions();

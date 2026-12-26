@@ -2,6 +2,7 @@
 // under Wayland, so a worker sends pictures of the page and is told what the user does to them.
 #include "component_pages.h"
 
+#include <QActionGroup>
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QHBoxLayout>
@@ -58,7 +59,7 @@ static int windowsKey(int key) { // 0: none that a page would use
 
 // PageView
 
-PageView::PageView(QWidget* parent) : QWidget(parent) {
+PageView::PageView(bool panel, QWidget* parent) : QWidget(parent), panel_(panel) {
     setObjectName("page_view");
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
@@ -70,6 +71,7 @@ PageView::PageView(QWidget* parent) : QWidget(parent) {
 
 void PageView::clear() {
     picture_ = {};
+    fresh_ = false;
     move_.reset();
     update();
 }
@@ -78,16 +80,23 @@ void PageView::draw(const bridge::PagePicture& p) {
     if (picture_.size() != size) {
         if (p.w != p.width || p.h != p.height) return; // a part of what we do not have
         picture_ = QImage(size, QImage::Format_RGB32);
-        resize(size);
+        if (!panel_) resize(size);
+        update();
     }
     for (uint32_t y = 0; y < p.h; ++y) std::memcpy(picture_.scanLine(int(p.y + y)) + p.x * 4, p.pixels.data() + size_t(y) * p.w * 4, size_t(p.w) * 4);
-    update(int(p.x), int(p.y), int(p.w), int(p.h));
+    fresh_ = true;
+    if (scale() == 1) update(int(p.x), int(p.y), int(p.w), int(p.h));
+    else update();
 }
+double PageView::scale(QSize panel) { return std::max(1.0, std::max(panel.width(), panel.height()) / double(bridge::kMaxPage)); }
+QPoint PageView::point(const QPointF& at) const { return (at / scale()).toPoint(); }
 void PageView::paintEvent(QPaintEvent*) {
     if (picture_.isNull()) return;
     QPainter painter(this);
     painter.setRenderHint(QPainter::SmoothPixmapTransform); // for screens with a scale
+    painter.scale(scale(), scale());
     painter.drawImage(0, 0, picture_);
+    if (isVisible() && std::exchange(fresh_, false)) emit drawn();
 }
 
 void PageView::sendMove() { if (move_) emit input(*std::exchange(move_, std::nullopt)); }
@@ -96,16 +105,16 @@ void PageView::button(QMouseEvent* e, uint32_t kind) {
     sendMove();
     PageInput i;
     i.kind = kind;
-    i.x = e->position().toPoint().x();
-    i.y = e->position().toPoint().y();
+    i.x = point(e->position()).x();
+    i.y = point(e->position()).y();
     i.held = held(e->modifiers(), e->buttons());
     i.code = int32_t(e->button() == Qt::LeftButton ? PageInput::Left : e->button() == Qt::RightButton ? PageInput::Right : PageInput::Middle);
     emit input(i);
 }
 void PageView::mouseMoveEvent(QMouseEvent* e) {
     PageInput i;
-    i.x = e->position().toPoint().x();
-    i.y = e->position().toPoint().y();
+    i.x = point(e->position()).x();
+    i.y = point(e->position()).y();
     i.held = held(e->modifiers(), e->buttons());
     move_ = i;
     if (!moves_.isActive()) moves_.start();
@@ -115,8 +124,8 @@ void PageView::wheelEvent(QWheelEvent* e) {
     if (!e->angleDelta().y() || (area && area->verticalScrollBar()->maximum() > 0)) return e->ignore(); // the page is what scrolls
     PageInput i;
     i.kind = PageInput::Wheel;
-    i.x = e->position().toPoint().x();
-    i.y = e->position().toPoint().y();
+    i.x = point(e->position()).x();
+    i.y = point(e->position()).y();
     i.held = held(e->modifiers(), e->buttons());
     i.code = e->angleDelta().y();
     emit input(i);
@@ -132,6 +141,7 @@ void PageView::sendText(const QString& text) {
 void PageView::key(QKeyEvent* e, bool down) {
     const bool control = e->modifiers() & Qt::ControlModifier, alt = e->modifiers() & Qt::AltModifier;
     if (e->key() == Qt::Key_Escape) return e->ignore(); // closes the preferences
+    if (panel_ && e->key() == Qt::Key_F11) return e->ignore(); // fills the screen
     if (control && (e->key() == Qt::Key_Tab || e->key() == Qt::Key_Backtab)) { if (down) QWidget::focusNextPrevChild(e->key() == Qt::Key_Tab); return; }
     if (e->matches(QKeySequence::Paste)) { if (down) sendText(QGuiApplication::clipboard()->text()); return; } // what Wine has may be old
     const QString text = e->text();
@@ -145,7 +155,7 @@ void PageView::key(QKeyEvent* e, bool down) {
     emit input(i);
 }
 bool PageView::event(QEvent* e) {
-    if (e->type() == QEvent::ShortcutOverride && static_cast<QKeyEvent*>(e)->key() != Qt::Key_Escape) { e->accept(); return true; } // keys are for the page
+    if (!panel_ && e->type() == QEvent::ShortcutOverride && static_cast<QKeyEvent*>(e)->key() != Qt::Key_Escape) { e->accept(); return true; } // keys are for the page. Panels leave shortcuts to the player
     return QWidget::event(e);
 }
 void PageView::inputMethodEvent(QInputMethodEvent* e) { sendText(e->commitString()); }
@@ -162,27 +172,60 @@ void PageView::focusOutEvent(QFocusEvent* e) {
     emit input(i);
 }
 
+void PageView::answer(int choice) {
+    PageInput i;
+    i.kind = PageInput::Choose;
+    i.code = choice;
+    emit input(i);
+}
 void PageView::choose(const bridge::PageChoices& choices) {
+    if (choices.names.empty() || !isVisible()) return answer(-1); // the component waits for it
     auto* menu = new QMenu(this);
     menu->setObjectName("page_choices");
     menu->setAttribute(Qt::WA_DeleteOnClose);
     menu->setMinimumWidth(choices.width);
-    const auto answer = [this](int which) {
-        PageInput i;
-        i.kind = PageInput::Choose;
-        i.code = which;
-        emit input(i);
-    };
     const auto chosen = std::make_shared<bool>(false);
     for (size_t n = 0; n < choices.names.size(); ++n) {
         auto* a = menu->addAction(qt(choices.names[n]).replace("&", "&&"));
         a->setCheckable(true);
         a->setChecked(int32_t(n) == choices.current);
         if (a->isChecked()) menu->setActiveAction(a);
-        connect(a, &QAction::triggered, this, [answer, chosen, n] { *chosen = true; answer(int(n)); });
+        connect(a, &QAction::triggered, this, [this, chosen, n] { *chosen = true; answer(int(n)); });
     }
-    connect(menu, &QMenu::aboutToHide, this, [this, answer, chosen] { QTimer::singleShot(0, this, [answer, chosen] { if (!*chosen) answer(-1); }); }); // comes before the choice
-    menu->popup(mapToGlobal(QPoint(choices.x, choices.y)));
+    connect(menu, &QMenu::aboutToHide, this, [this, chosen] { QTimer::singleShot(0, this, [this, chosen] { if (!*chosen) answer(-1); }); }); // comes before the choice
+    menu->popup(mapToGlobal(QPoint(choices.x, choices.y) * scale()));
+}
+void PageView::choose(const bridge::PageMenu& sent) {
+    if (sent.entries.empty() || !isVisible()) return answer(-1);
+    auto* menu = new QMenu(this);
+    menu->setObjectName("page_menu");
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    const auto chosen = std::make_shared<bool>(false);
+    int count = 0;
+    const std::function<void(QMenu*, const std::vector<bridge::MenuEntry>&)> fill = [&](QMenu* to, const std::vector<bridge::MenuEntry>& entries) {
+        for (auto& e : entries) {
+            const int n = count++;
+            QAction* a;
+            if (e.flags & bridge::MenuEntry::Separator) a = to->addSeparator();
+            else if (!e.entries.empty()) {
+                auto* more = to->addMenu(qt(e.text));
+                fill(more, e.entries);
+                a = more->menuAction();
+            } else {
+                a = to->addAction(qt(e.text));
+                connect(a, &QAction::triggered, this, [this, chosen, n] { *chosen = true; answer(n); });
+            }
+            a->setEnabled(!(e.flags & bridge::MenuEntry::Off));
+            if (!(e.flags & bridge::MenuEntry::Checked)) continue;
+            a->setCheckable(true);
+            if (e.flags & bridge::MenuEntry::Radio) (new QActionGroup(a))->addAction(a); // for its mark
+            a->setChecked(true);
+        }
+    };
+    fill(menu, sent.entries);
+    emit opening(menu);
+    connect(menu, &QMenu::aboutToHide, this, [this, chosen] { QTimer::singleShot(0, this, [this, chosen] { if (!*chosen) answer(-1); }); });
+    menu->popup(mapToGlobal(QPoint(sent.x, sent.y) * scale()));
 }
 
 // ComponentPage
@@ -297,6 +340,14 @@ void ComponentPage::present() {
         bridge::PageCallbacks calls;
         calls.picture = [this, ours](const bridge::PagePicture& p) { if (ours() && p.page == page_) { view_->draw(p); if (!text_->isHidden()) { say(""); resized_.start(); } } }; // only now it has its room
         calls.choices = [this, ours](const bridge::PageChoices& c) { if (ours() && c.page == page_ && isVisible()) view_->choose(c); };
+        calls.menu = [this, ours](const bridge::PageMenu& m) {
+            if (!ours()) return;
+            if (m.page == page_) return view_->choose(m);
+            PageInput none;
+            none.kind = PageInput::Choose;
+            none.code = -1;
+            send(none);
+        };
         calls.copied = [ours](const std::string& text) { if (ours()) QGuiApplication::clipboard()->setText(qt(text)); };
         c_->openPages(offer->component, std::move(calls), [this, c = c_, weak](Controller::HostRef host, const QString& problem) {
             const auto s = weak.lock();

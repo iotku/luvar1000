@@ -707,7 +707,8 @@ void Controller::loadComponents() {
             offer.decoders = strings(o["decoders"]);
             offer.extensions = strings(o["extensions"]);
             for (auto v : o["versions"].toArray()) offer.versions.push_back({std8(v.toObject()["name"].toString()), std8(v.toObject()["version"].toString()), std8(v.toObject()["about"].toString())});
-            if (!o.contains("versions")) continue; // from an older version, which did not ask
+            for (auto v : o["visuals"].toArray()) offer.visuals.push_back({std8(v.toObject()["id"].toString()), std8(v.toObject()["name"].toString()), v.toObject()["panel"].toBool()});
+            if (!o.contains("versions") || !o.contains("visuals")) continue; // from an older version, which did not ask
             for (auto p : o["settings"].toArray()) offer.settings.push_back(strings(p));
             offer.folder = std8(o["folder"].toString());
             offer.viewers = strings(o["viewers"]);
@@ -733,14 +734,16 @@ void Controller::examineComponents() {
             QJsonArray all;
             for (auto& o : offers) {
                 if (!o.problem.empty()) { report("Component " + qt(o.component.name) + ": " + qt(o.problem)); continue; } // tried again next time
-                log(QString("Component %1 (%2-bit): %3 DSPs, %4 decoders, %5 pages of settings, %6 library viewers").arg(qt(o.component.name)).arg(o.component.wide ? 64 : 32).arg(o.dsps.size()).arg(o.decoders.size()).arg(o.settings.size()).arg(o.viewers.size()));
+                log(QString("Component %1 (%2-bit): %3 DSPs, %4 decoders, %5 pages of settings, %6 library viewers, %7 visualisations").arg(qt(o.component.name)).arg(o.component.wide ? 64 : 32).arg(o.dsps.size()).arg(o.decoders.size()).arg(o.settings.size()).arg(o.viewers.size()).arg(o.visuals.size()));
                 QJsonArray dsps;
                 for (auto& d : o.dsps) dsps.append(QJsonObject{{"guid", qt(d.guid)}, {"name", qt(d.name)}, {"config", d.hasConfig}, {"preset", QString(base64(d.defaultPreset))}});
                 QJsonArray versions;
                 for (auto& v : o.versions) versions.append(QJsonObject{{"name", qt(v.name)}, {"version", qt(v.version)}, {"about", qt(v.about)}});
+                QJsonArray visuals;
+                for (auto& v : o.visuals) visuals.append(QJsonObject{{"id", qt(v.id)}, {"name", qt(v.name)}, {"panel", v.panel}});
                 QJsonArray pages;
                 for (auto& p : o.settings) pages.append(strings(p));
-                all.append(QJsonObject{{"path", qt(o.component.path)}, {"changed", double(stamp(o.component))}, {"versions", versions}, {"dsps", dsps}, {"decoders", strings(o.decoders)}, {"extensions", strings(o.extensions)}, {"settings", pages}, {"folder", qt(o.folder)}, {"viewers", strings(o.viewers)}, {"listens", o.listens}});
+                all.append(QJsonObject{{"path", qt(o.component.path)}, {"changed", double(stamp(o.component))}, {"versions", versions}, {"dsps", dsps}, {"decoders", strings(o.decoders)}, {"extensions", strings(o.extensions)}, {"settings", pages}, {"folder", qt(o.folder)}, {"viewers", strings(o.viewers)}, {"visuals", visuals}, {"listens", o.listens}});
             }
             settings_->setValue("components", QJsonDocument(all).toJson(QJsonDocument::Compact));
             useOffers(offers);
@@ -845,6 +848,7 @@ void Controller::useOffers(std::vector<components::Offer> offers) {
         }
     startChain();
     listenAll();
+    closeVisuals([this](auto& path) { return std::none_of(offers_.begin(), offers_.end(), [&](auto& o) { return o.component.path == path; }); }, false);
     emit componentsChanged();
     emit dspsChanged();
     const bool more = std::any_of(offers_.begin(), offers_.end(), [&](auto& o) { return !o.decoders.empty() && std::find(had.begin(), had.end(), o.component.path) == had.end(); });
@@ -858,11 +862,13 @@ void Controller::installComponents(const QStringList& files) {
     emit componentsChanged();
     componentPool_.start([this, files] {
         QStringList problems;
-        for (auto& f : files) try { componentStore_.install(std8(f)); } catch (const std::exception& e) { problems.append(qt(e.what())); }
-        QMetaObject::invokeMethod(this, [this, problems] {
+        std::set<std::string> fresh;
+        for (auto& f : files) try { fresh.insert(componentStore_.install(std8(f)).path); } catch (const std::exception& e) { problems.append(qt(e.what())); }
+        QMetaObject::invokeMethod(this, [this, problems, fresh] {
             for (auto& p : problems) report(p);
             --examining_;
             restartListeners(); // they may be older versions
+            closeVisuals([&](auto& path) { return fresh.count(path) > 0; }, true);
             examineComponents();
         });
     });

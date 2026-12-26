@@ -39,6 +39,8 @@ inline constexpr FadeKind kFades[] = {{"pause", "Pause and stop", &audio::Player
 inline constexpr int kLongestFade = 5000;
 audio::Player::Fades fades(const QSettings& settings); // zeros if it is turned off
 
+class SoundFeed;
+
 class Controller : public QObject {
     Q_OBJECT
 
@@ -124,6 +126,7 @@ public:
     void closePages(HostRef host, std::shared_ptr<QThreadPool> work, bool patient); // once that work is done, which is not waited for long unless patient
     void settingsApplied(const std::string& path, bool changed, const QString& problem);
     void openViewer(const QString& component, const QString& viewer); // a library that the component shows. What is chosen there goes into playlists
+    void openVisual(const QString& component, const QString& id); // a visualisation that opens a window itself
     std::vector<components::Dsp> readDsps(const QJsonArray& saved) const;
     static QJsonArray writeDsps(const std::vector<components::Dsp>& dsps);
 
@@ -133,6 +136,7 @@ public:
     const audio::Player::Status& status() const { return status_; }
     core::TrackRef track() const { return heard_ ? heard_ : track_; } // being played, or null; a radio station has the tags of its song
     bool isPlaying(uint64_t list, uint64_t item) const { const auto p = lists_.playing(); return playing_ && p.list == list && p.item == item; }
+    audio::Player::Stretch soundAfter(double time) const { return player_ ? player_->soundAfter(time) : audio::Player::Stretch{}; } // see Player
     audio::Player::Sound sound(size_t frames) const { return player_ ? player_->sound(frames) : audio::Player::Sound{}; } // each channel
     std::vector<float> heard(size_t frames, uint32_t& rate) const { rate = 0; return player_ ? player_->heard(frames, rate) : std::vector<float>(frames); }
     core::TrackRef viewed() const; // what artwork and properties show: the selection or the playing track, as set
@@ -212,6 +216,7 @@ signals:
     void songChanged(); // what track() says, though it is the same radio station
     void selectionChanged();
     void componentsChanged();
+    void componentSettingsChanged(const QString& path); // of its .dll. Workers that run have the old ones
     void dspsChanged();
     void dspPresetChanged(size_t index); // by setDspPreset()
     void statisticsChanged(); // some time after changeStatistics(), once for many
@@ -252,10 +257,15 @@ private:
     void useOffers(std::vector<components::Offer> offers);
     void startChain();
     // Windows of components, and those that listen to playback: component_windows.cpp
-    using WindowKey = std::pair<std::string, std::string>; // path of the component, name of the library; that is empty for preferences
+    struct WindowKey {
+        std::string path;           // of the component
+        std::string viewer, visual; // name of the library, or id of the visualisation. Both are empty for preferences
+        auto operator<=>(const WindowKey&) const = default;
+    };
     struct ComponentWindow {
         std::weak_ptr<components::Host> host; // null until it has a worker
         bool again = false;                   // opens anew once it is closed
+        std::shared_ptr<SoundFeed> sound;     // for visualisations
     };
     // What the worker of a library or listener knows of us
     struct Follower {
@@ -282,7 +292,8 @@ private:
     HostRef makeHost(const components::Component& component, bridge::PageCallbacks pages = {}); // in another thread; null if we are quitting
     void follow(uint64_t id, const HostRef& host, uint32_t skip, const std::string& listensFor = "");
     void openWindow(const components::Component& component, const std::string& viewer, uint32_t page = bridge::kEnd); // page: of the preferences
-    void openWindow(const components::Component& component, const std::string& viewer, HostRef in, uint32_t page = 0); // null: in a worker of its own
+    void openWindow(const components::Component& component, const WindowKey& key, HostRef in, uint32_t page = 0); // null: in a worker of its own
+    void closeVisuals(const std::function<bool(const std::string& path)>& which, bool again); // those with windows of their own
     void listen(const components::Component& component);
     void listenAll();                                // those that are missing, once track_ is known
     void restartListeners(const std::string& path = ""); // of this component, or all

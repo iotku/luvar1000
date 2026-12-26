@@ -186,6 +186,7 @@ static void decoders() {
     CHECK(cover("fake://shelf/Artist/2.mp3") == "a picture" && d.read("fake://x").size() == 1);
     const auto listeners = examine({{"foo_fake", "/c/foo_fake.dll", true}});
     CHECK(!offers[0].listens && listeners[0].listens);
+    CHECK(offers[0].visuals.empty() && listeners[0].visuals.size() == 2 && listeners[0].visuals[0].panel && listeners[0].visuals[1].name == "Fake window");
     // One that listens has a single worker for all of that, also when the decoders are made again
     std::vector<std::shared_ptr<Host>> started;
     const auto start = [&](const Component& c) { started.push_back(std::make_shared<Host>(c)); return started.back(); };

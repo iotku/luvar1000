@@ -49,6 +49,7 @@ struct Offer {
     std::vector<std::string> decoders;   // names
     std::vector<bridge::SettingsPage> settings; // its preferences
     std::vector<std::string> viewers;    // names of the libraries it can show
+    std::vector<bridge::VisualInfo> visuals; // visualisations
     std::string folder;                  // how addresses of its own folders begin, for the library; empty if unknown
     bool listens = false;                // wants to know what is played
     std::vector<std::string> extensions; // that these play, in lower case
@@ -66,6 +67,9 @@ public:
     bool applyPages() { return worker_.applyPages(); }
     void resetPage() { worker_.resetPage(); }
     void openViewer(const std::string& viewer);   // a library, until its window is closed
+    void openVisual(const std::string& id);       // a visualisation with a window of its own, until that is closed
+    void showPanel(const std::string& id, const bridge::Bytes& settings, uint32_t width, uint32_t height); // any other, inside a window of ours
+    void sound(const bridge::SoundData& sound) { worker_.sound(sound); }
     // The tracks in a folder that only this component knows; none if it does not. May take minutes
     std::optional<std::vector<core::Track>> listFolder(const std::string& address, const std::function<void(size_t)>& progress);
     void listen();                                // what tell() says of playback goes to the component from now on

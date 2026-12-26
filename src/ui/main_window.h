@@ -62,6 +62,7 @@ private:
     std::vector<QToolBar*> bars_; // the parts, in the order that they have at first
     void drawIcons();
     void showOptions();  // order, volume and so on, as they are
+    void showVisual(const QString& component, const QString& id, const QString& name); // of a component
     void showView(QWidget* view, const QString& title, QSize size);
     void showAlbumList();
     void showFacets();
@@ -94,7 +95,7 @@ private:
     QToolButton *decoder_, *output_; // in the status bar
     QPointer<PreferencesDialog> preferences_; // while it is open
     std::vector<QAction*> orders_, buttons_;
-    QList<QAction*> viewers_; // libraries that components show
+    QList<QAction*> viewers_, visuals_; // libraries and visualisations that components show
     QAction *alwaysOnTop_, *stopAfter_, *followCursor_, *follow_, *undo_, *redo_, *editLayout_;
     core::TitleFormat titleFormat_, statusFormat_;
     void loadFormats();

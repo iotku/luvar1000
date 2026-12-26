@@ -1,6 +1,7 @@
 #include "main_window.h"
 #include "menus.h"
 #include "album_list.h"
+#include "component_visual.h"
 #include "facets.h"
 #include "dialogs.h"
 #include "layout.h"
@@ -351,6 +352,21 @@ void MainWindow::makeMenus() {
             l->addWidget(Visualisation::make(kind.id, c_));
             d->show();
         });
+    const auto showVisuals = [this, visualisations] { // those of components
+        qDeleteAll(visuals_);
+        visuals_.clear();
+        for (auto& o : c_->offers())
+            for (auto& v : o.visuals) {
+                if (visuals_.isEmpty()) visuals_.append(visualisations->addSeparator());
+                visuals_.append(visualisations->addAction(qt(v.name).replace("&", "&&")));
+                connect(visuals_.back(), &QAction::triggered, this, [this, component = qt(o.component.name), id = qt(v.id), name = qt(v.name), panel = v.panel] {
+                    if (panel) showVisual(component, id, name);
+                    else c_->openVisual(component, id);
+                });
+            }
+    };
+    connect(c_, &Controller::componentsChanged, visualisations, showVisuals);
+    showVisuals();
     add(view->addMenu("&DSP"), "&Equalizer", "", [this] { EqualizerWindow::open(c_, this); });
     add(view, "&Console", "", &MainWindow::showConsole);
     add(view, "&Internet radio", "", [this] {
@@ -644,6 +660,23 @@ TrackView* MainWindow::playlist() const {
     return first ? first : hidden_;
 }
 
+void MainWindow::showVisual(const QString& component, const QString& id, const QString& name) {
+    const QString key = "visualisations/" + component + "/" + id;
+    const QByteArray kept = c_->settings().value(key).toByteArray();
+    auto* v = new ComponentVisual(c_, component, id, name, {kept.begin(), kept.end()});
+    auto* d = new QDialog(this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->setWindowTitle(name);
+    d->resize(560, 320);
+    auto* l = new QVBoxLayout(d);
+    l->setContentsMargins(0, 0, 0, 0);
+    l->addWidget(v);
+    connect(v, &ComponentVisual::settingsChanged, d, [this, key, v] { c_->settings().setValue(key, QByteArray(reinterpret_cast<const char*>(v->settings().data()), qsizetype(v->settings().size()))); });
+    connect(c_, &Controller::componentsChanged, d, [this, component, d] {
+        if (std::none_of(c_->offers().begin(), c_->offers().end(), [&](auto& o) { return qt(o.component.name) == component; })) d->close(); // it was removed
+    });
+    d->show();
+}
 void MainWindow::showView(QWidget* view, const QString& title, QSize size) {
     auto* d = new QDialog(this);
     d->setAttribute(Qt::WA_DeleteOnClose);

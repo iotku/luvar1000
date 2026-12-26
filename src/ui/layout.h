@@ -15,6 +15,8 @@ class QMenu;
 
 namespace lv::ui {
 
+class ComponentVisual;
+
 struct Preset { QString name; QJsonObject layout; };
 const std::vector<Preset>& presets(); // the first is the default
 bool sameLayout(QJsonObject a, QJsonObject b); // but for sizes, and which tab is shown
@@ -36,6 +38,7 @@ public:
     void replace(const Path& at, const QString& type); // a container takes in what was there
     void paste(const Path& at, const QJsonObject& element);
     void add(const Path& container, const QString& type);
+    void add(const Path& container, const QJsonObject& element);
     void remove(const Path& at);
     void move(const Path& at, int by);
     void renameTab(const Path& at, const QString& title);
@@ -66,6 +69,7 @@ private:
     std::vector<QJsonObject> undo_;
     QJsonObject copied_;
     QWidget* content_ = nullptr;
+    std::vector<ComponentVisual*> visuals_; // of the layout before, while the next one is built: they go on in it
     std::vector<QPointer<QWidget>> old_; // replaced, but perhaps still handling an event
     std::map<QString, std::vector<QWidget*>> spare_; // views of the library by type, hidden, for the next layout that has one
     QWidget* outline_ = nullptr;

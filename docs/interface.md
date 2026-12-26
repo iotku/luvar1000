@@ -168,10 +168,21 @@ meanwhile; splitters and tabs do. *Undo layout change* takes back any of it.
 | Equalizer | The player's own, as in *View > DSP > Equalizer*. It changes the first one among the active DSPs. Where it does not fit, it scrolls. |
 | Playlist manager | The playlists, as in *View > Playlist manager*. A click shows one, a double-click renames it, dragging reorders them. |
 | Console | As *View > Console*. Right-click to copy or clear what is shown. |
+| Those of components | Visualisations of installed components, by their names, after ours. |
 
 A double-click shows a visualisation on the whole screen, until another double-click or Escape. The cursor hides there after three seconds without a move. That
 also works in the toolbar and in the windows from *View > Visualisations*. All show the sound
 before the volume slider, and nothing for DSD sent as DoP.
+
+### Visualisations of components
+
+They are in *View > Visualisations*, below ours, and among the elements of a layout. Each panel or window has a worker of its
+own, which draws where nobody sees it and sends pictures, so this works under Wayland, too. While a panel cannot be seen, its worker rests.
+Mouse and keys go to the component, but the player's shortcuts stay the player's. F11 shows it on the whole screen, as does
+the last entry of the component's own menu; F11 or Escape leaves it.
+Each panel keeps its own settings, in the layout; windows keep theirs apart from those. If a worker stops, the panel says so and offers to try
+again. A panel whose component is not installed keeps its place and says what is missing. Some components
+open a window themselves instead; those are only in the menu.
 
 *Export layout* writes JSON. Each element has a `type`, containers have `children`, and `sizes` or
 `titles` for them. Elements this version does not know are kept and shown by name:
@@ -183,7 +194,7 @@ before the volume slider, and nothing for DSD sent as DoP.
 ## Components
 
 *Preferences > Components* installs Windows components (`.fb2k-component`, `.zip` or `.dll`) into
-`~/.local/share/luvar1000/components/`. DSPs, decoders and library viewers work; others are listed as unsupported.
+`~/.local/share/luvar1000/components/`. DSPs, decoders, library viewers and visualisations are supported; others are listed as unsupported.
 This needs Wine and the workers from `tools/build-worker.sh`, which are looked for in
 `$LUVAR_WORKERS`, then `../lib/luvar1000/worker`, then `../worker/build`, from the program's folder.
 A component's 64-bit version is used if it has one, else its 32-bit one. Both kinds can be mixed.

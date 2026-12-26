@@ -168,6 +168,8 @@ std::vector<Offer> examine(const std::vector<Component>& which) {
             catch (const bridge::WorkerError&) {} // the rest works without
             try { auto v = worker->listViewers(path); o.viewers = std::move(v.names); o.folder = std::move(v.folder); }
             catch (const bridge::WorkerError&) {}
+            try { o.visuals = worker->listVisuals(path); }
+            catch (const bridge::WorkerError&) {}
             o.listens = worker->listens(path);
             for (auto& i : inputs.inputs) o.decoders.push_back(i.name);
             for (auto& mask : inputs.masks)
@@ -192,6 +194,8 @@ Host::Host(const Component& c, bridge::WorkerClient::CommandCallback onCommand, 
 void Host::showPage(uint32_t page, uint32_t width, uint32_t height) { worker_.showPage(bridge::toWinePath(component_.path), page, width, height); }
 bool Host::openSettings(uint32_t page) { return worker_.openSettings(bridge::toWinePath(component_.path), component_.name + " settings", page); }
 void Host::openViewer(const std::string& viewer) { worker_.openViewer(bridge::toWinePath(component_.path), viewer, viewer); }
+void Host::openVisual(const std::string& id) { worker_.openVisual(bridge::toWinePath(component_.path), id); }
+void Host::showPanel(const std::string& id, const bridge::Bytes& settings, uint32_t width, uint32_t height) { worker_.showPanel(bridge::toWinePath(component_.path), id, settings, width, height); }
 std::optional<std::vector<core::Track>> Host::listFolder(const std::string& address, const std::function<void(size_t)>& progress) {
     const auto found = worker_.listFolder(bridge::toWinePath(component_.path), address, progress);
     if (!found) return {};

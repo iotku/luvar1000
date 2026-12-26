@@ -1,6 +1,6 @@
 // Windows that components open: their preferences, and libraries that they show. Each has a worker of
 // its own, which gets a copy of what the playlists and the player do, and sends commands for them.
-#include "controller.h"
+#include "component_visual.h"
 
 #include <QApplication>
 #include <QEvent>
@@ -25,17 +25,17 @@ void Controller::openViewer(const QString& component, const QString& viewer) {
 }
 
 void Controller::openWindow(const components::Component& component, const std::string& viewer, uint32_t page) {
-    const WindowKey key{component.path, viewer};
+    const WindowKey key{component.path, viewer, ""};
     if (const auto open = windows_.find(key); open != windows_.end()) { // it may be hidden behind others
         if (const auto host = open->second.host.lock()) componentPool_.start([host, page] { try { host->raise(page); } catch (const std::exception&) {} }); // gone just now
         return; // otherwise it is about to appear
     }
     const bool listens = !viewer.empty() && std::any_of(offers_.begin(), offers_.end(), [&](auto& o) { return o.listens && o.component.path == component.path; });
     // Each worker shows one library
-    const bool busy = std::any_of(windows_.begin(), windows_.end(), [&](auto& w) { return w.first.first == component.path && !w.first.second.empty(); });
-    if (!listens || busy) return openWindow(component, viewer, nullptr, page == bridge::kEnd ? 0 : page);
+    const bool busy = std::any_of(windows_.begin(), windows_.end(), [&](auto& w) { return w.first.path == component.path && !w.first.viewer.empty(); });
+    if (!listens || busy) return openWindow(component, key, nullptr, page == bridge::kEnd ? 0 : page);
     Listener& l = listeners_[component.path];
-    if (l.host && l.host->alive()) return openWindow(component, viewer, l.host);
+    if (l.host && l.host->alive()) return openWindow(component, key, l.host);
     l.host.reset();
     if (std::find(l.waiting.begin(), l.waiting.end(), viewer) == l.waiting.end()) l.waiting.push_back(viewer);
     listen(component);
@@ -55,10 +55,31 @@ Controller::HostRef Controller::makeHost(const components::Component& component,
     return host;
 }
 
-void Controller::openWindow(const components::Component& component, const std::string& viewer, HostRef in, uint32_t page) {
-    const WindowKey key{component.path, viewer};
+void Controller::openVisual(const QString& component, const QString& id) {
+    for (auto& o : offers_) {
+        if (o.component.name != std8(component) || std::none_of(o.visuals.begin(), o.visuals.end(), [&](auto& v) { return v.id == std8(id) && !v.panel; })) continue;
+        const WindowKey key{o.component.path, "", std8(id)};
+        const auto open = windows_.find(key);
+        if (open == windows_.end()) return openWindow(o.component, key, nullptr);
+        if (const auto host = open->second.host.lock()) componentPool_.start([host] { try { host->raise(bridge::kEnd); } catch (const std::exception&) {} });
+        return;
+    }
+    report(component + " has no such visualisation");
+}
+
+void Controller::closeVisuals(const std::function<bool(const std::string& path)>& which, bool again) {
+    for (auto& [key, w] : windows_) {
+        if (key.visual.empty() || !which(key.path)) continue;
+        const auto host = w.host.lock();
+        if (!host) continue;
+        w.again = again;
+        componentPool_.start([host] { try { host->close(); } catch (const std::exception&) {} });
+    }
+}
+
+void Controller::openWindow(const components::Component& component, const WindowKey& key, HostRef in, uint32_t page) {
     windows_[key].host = in;
-    windowPool_.start([this, key, component, viewer, page, host = std::move(in)]() mutable {
+    windowPool_.start([this, key, component, page, host = std::move(in)]() mutable {
         bool changed = false;
         QString problem;
         try {
@@ -66,18 +87,23 @@ void Controller::openWindow(const components::Component& component, const std::s
                 if (!(host = makeHost(component))) return;
                 QMetaObject::invokeMethod(this, [this, key, id = host->id, w = std::weak_ptr(host)] {
                     windows_[key].host = w;
-                    if (const auto host = w.lock()) follow(id, host, 0); // pages of preferences can show a library, too
+                    const auto host = w.lock();
+                    if (!host) return;
+                    follow(id, host, 0); // pages of preferences can show a library, too
+                    if (!key.visual.empty()) (windows_[key].sound = std::make_shared<SoundFeed>(this, host, std::make_shared<QThreadPool>()))->start();
                 });
             }
-            if (viewer.empty()) changed = host->openSettings(page);
-            else host->openViewer(viewer);
+            if (!key.visual.empty()) host->openVisual(key.visual);
+            else if (key.viewer.empty()) changed = host->openSettings(page);
+            else host->openViewer(key.viewer);
         } catch (const std::exception& e) { problem = qt(e.what()); }
         host.reset(); // before what follows, so that its commands have all come
-        QMetaObject::invokeMethod(this, [this, key, component, viewer, changed, problem] {
+        QMetaObject::invokeMethod(this, [this, key, component, changed, problem] {
             const bool again = windows_[key].again;
             windows_.erase(key);
-            if (!problem.isEmpty()) report((viewer.empty() ? "Component settings: " : qt(viewer) + ": ") + problem);
-            if (again) openWindow(component, viewer);
+            if (!problem.isEmpty()) report((!key.visual.empty() ? "Visualisation: " : key.viewer.empty() ? "Component settings: " : qt(key.viewer) + ": ") + problem);
+            if (again && !key.visual.empty()) openVisual(qt(component.name), qt(key.visual));
+            else if (again) openWindow(component, key.viewer);
             settingsApplied(component.path, changed, "");
         });
     });
@@ -89,12 +115,13 @@ void Controller::settingsApplied(const std::string& path, bool changed, const QS
     // Its other workers have the old settings
     restartListeners(path);
     for (auto& [other, w] : windows_) {
-        if (other.first != path) continue;
+        if (other.path != path) continue;
         const auto host = w.host.lock();
         if (!host) continue;
         w.again = true;
         componentPool_.start([host] { try { host->close(); } catch (const std::exception&) {} });
     }
+    emit componentSettingsChanged(qt(path));
     reload_ = path;
     examineComponents(); // it may play other files now. This also replaces the workers for that
     if (automatic()) rescanAddresses();
@@ -104,7 +131,7 @@ void Controller::settingsApplied(const std::string& path, bool changed, const QS
 
 bool Controller::settingsOpen(const QString& component) const {
     return std::any_of(windows_.begin(), windows_.end(), [&](auto& w) {
-        return w.first.second.empty() && std::any_of(offers_.begin(), offers_.end(), [&](auto& o) { return o.component.path == w.first.first && qt(o.component.name) == component; });
+        return w.first.viewer.empty() && w.first.visual.empty() && std::any_of(offers_.begin(), offers_.end(), [&](auto& o) { return o.component.path == w.first.path && qt(o.component.name) == component; });
     });
 }
 
@@ -115,6 +142,8 @@ void Controller::openPages(const components::Component& component, bridge::PageC
     here.picture = [this, shared](bridge::PagePicture p) { QMetaObject::invokeMethod(this, [shared, p = std::move(p)] { shared->picture(p); }); };
     here.choices = [this, shared](bridge::PageChoices c) { QMetaObject::invokeMethod(this, [shared, c = std::move(c)] { shared->choices(c); }); };
     here.copied = [this, shared](std::string s) { QMetaObject::invokeMethod(this, [shared, s = std::move(s)] { shared->copied(s); }); };
+    if (shared->menu) here.menu = [this, shared](bridge::PageMenu m) { QMetaObject::invokeMethod(this, [shared, m = std::move(m)] { shared->menu(m); }); };
+    if (shared->changed) here.changed = [this, shared](bridge::Bytes b) { QMetaObject::invokeMethod(this, [shared, b = std::move(b)] { shared->changed(b); }); };
     componentPool_.start([this, component, here = std::move(here), ready = std::move(ready)] {
         HostRef host;
         QString problem;
@@ -185,7 +214,7 @@ void Controller::listen(const components::Component& component) {
                 l.failures = 3; // it would be no better with the next track
                 report(qt(component.name) + " cannot be told what is played: " + problem);
             }
-            for (size_t i = 0; i < waiting.size(); ++i) openWindow(component, waiting[i], i ? nullptr : l.host); // a worker shows one
+            for (size_t i = 0; i < waiting.size(); ++i) openWindow(component, {component.path, waiting[i], ""}, i ? nullptr : l.host); // a worker shows one
         });
     });
 }
@@ -217,7 +246,7 @@ void Controller::closeWindows() {
     tellPool_.waitForDone();
     for (auto& [key, w] : windows_)
         if (const auto host = w.host.lock()) {
-            if (key.second.empty()) host->kill();
+            if (key.viewer.empty() && key.visual.empty()) host->kill();
             else componentPool_.start([host] { try { host->close(); } catch (const std::exception&) {} });
         }
     if (!windows_.empty() && !windowPool_.waitForDone(3000)) for (auto& h : all) h->kill();

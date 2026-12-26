@@ -1,5 +1,6 @@
 #include "layout.h"
 #include "album_list.h"
+#include "component_visual.h"
 #include "dialogs.h"
 #include "equalizer_window.h"
 #include "facets.h"
@@ -63,6 +64,7 @@ const Type* typeOf(const QString& id) {
 }
 QString nameOf(const QJsonObject& node) {
     const QString id = node["type"].toString();
+    if (id == "component") return node[node["name"].toString().isEmpty() ? "component" : "name"].toString().left(60);
     const Type* t = typeOf(id);
     return t ? t->name : "Unknown element: " + id.left(60);
 }
@@ -81,6 +83,10 @@ QJsonObject fresh(const QString& type, const QJsonObject& inside = {}) {
     if (t->kind == Type::Single) return make(type, {first});
     return make(type, {first, make("empty")});
 }
+
+// A panel of a component
+QJsonObject panelOf(const components::Offer& offer, const bridge::VisualInfo& v) { return {{"type", "component"}, {"component", qt(offer.component.name)}, {"id", qt(v.id)}, {"name", qt(v.name)}}; }
+bridge::Bytes settingsOf(const QJsonObject& node) { const QByteArray b = QByteArray::fromBase64(node["settings"].toString().toLatin1()); return {b.begin(), b.end()}; }
 
 // Only what build() can deal with. Elements of an unknown type keep their settings.
 QJsonObject checked(QJsonObject node, int depth = 0) {
@@ -226,9 +232,16 @@ void LayoutView::rebuild() {
     keep("album_list", static_cast<AlbumList*>(nullptr));
     keep("facets", static_cast<Facets*>(nullptr));
     keep("search", static_cast<SearchView*>(nullptr));
+    if (content_) { // starting Wine again takes a while, too
+        const auto all = content_->findChildren<ComponentVisual*>();
+        visuals_ = {all.begin(), all.end()};
+        if (auto* v = qobject_cast<ComponentVisual*>(content_)) { visuals_.push_back(v); content_ = nullptr; }
+        for (auto* v : visuals_) { v->hide(); v->setParent(this); }
+    }
     if (content_) { content_->hide(); content_->setParent(nullptr); content_->deleteLater(); std::erase(old_, nullptr); old_.push_back(content_); }
     widgets_.clear();
     content_ = build(root_, {});
+    for (auto* v : std::exchange(visuals_, {})) v->deleteLater();
     static_cast<QVBoxLayout*>(QWidget::layout())->addWidget(content_);
     for (auto& [type, views] : spare_)
         while (views.size() > 1) { // perhaps still handling an event
@@ -282,6 +295,18 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
             w->setAttribute(Qt::WA_WState_ExplicitShowHide, false); // so that what it is put into shows it
         }
     }
+    else if (type == "component") {
+        const QString component = node["component"].toString(), id = node["id"].toString();
+        const auto settings = settingsOf(node);
+        const auto same = std::find_if(visuals_.begin(), visuals_.end(), [&](auto* v) { return v->component() == component && v->id() == id && v->settings() == settings; });
+        if (same == visuals_.end()) w = new ComponentVisual(c_, component, id, nameOf(node), settings);
+        else {
+            w = *same;
+            visuals_.erase(same);
+            w->setParent(nullptr);
+            w->setAttribute(Qt::WA_WState_ExplicitShowHide, false);
+        }
+    }
     else if (type == "artwork") w = new ArtworkPanel(c_);
     else if (type == "equalizer") w = EqualizerPanel::scrolling(c_);
     else if (type == "console") w = new ConsoleView(c_);
@@ -306,6 +331,8 @@ QJsonObject LayoutView::capture(const QJsonObject& node, const Path& path) const
             out["sizes"] = a;
         }
     } else if (auto* t = qobject_cast<QTabWidget*>(w)) out["current"] = t->currentIndex();
+    else if (auto* v = qobject_cast<ComponentVisual*>(w); v && !v->settings().empty())
+        out["settings"] = QString(QByteArray(reinterpret_cast<const char*>(v->settings().data()), qsizetype(v->settings().size())).toBase64());
     if (holds(node)) {
         QJsonArray children;
         const QJsonArray before = node["children"].toArray();
@@ -350,12 +377,13 @@ void LayoutView::replace(const Path& at, const QString& type) {
     });
 }
 void LayoutView::paste(const Path& at, const QJsonObject& element) { if (!element.isEmpty()) change(at, [&](const QJsonObject&) { return element; }); }
-void LayoutView::add(const Path& container, const QString& type) {
+void LayoutView::add(const Path& container, const QString& type) { add(container, fresh(type)); }
+void LayoutView::add(const Path& container, const QJsonObject& element) {
     change(container, [&](QJsonObject o) {
         const Type* t = typeOf(o["type"].toString());
         if (!t || t->kind != Type::Container) return o;
         QJsonArray children = o["children"].toArray(), sizes = o["sizes"].toArray(), titles = o["titles"].toArray();
-        children.append(fresh(type));
+        children.append(element);
         if (!sizes.isEmpty()) {
             int total = 0;
             for (auto s : sizes) total += s.toInt();
@@ -441,12 +469,17 @@ void LayoutView::fillMenu(QMenu* menu, const Path& at) {
     const Type* type = typeOf(node["type"].toString());
     menu->addAction(nameOf(node))->setEnabled(false);
     menu->addSeparator();
-    const auto types = [&](const QString& name, auto action) {
+    const auto types = [&](const QString& name, auto action, auto theirs) {
         QMenu* m = menu->addMenu(name);
-        for (auto& t : kTypes) m->addAction(t.name, this, [action, id = QString(t.id)] { action(id); });
+        for (auto& t : kTypes) {
+            m->addAction(t.name, this, [action, id = QString(t.id)] { action(id); });
+            if (QString(t.id) != Visualisation::kinds().back().id) continue;
+            for (auto& o : c_->offers()) // those of components come after ours
+                for (auto& v : o.visuals) if (v.panel) m->addAction(qt(v.name).replace('&', "&&"), this, [theirs, node = panelOf(o, v)] { theirs(node); });
+        }
     };
-    types("Replace UI element", [this, at](const QString& id) { replace(at, id); });
-    if (type && type->kind == Type::Container) types("Add UI element", [this, at](const QString& id) { add(at, id); });
+    types("Replace UI element", [this, at](const QString& id) { replace(at, id); }, [this, at](const QJsonObject& node) { paste(at, node); });
+    if (type && type->kind == Type::Container) types("Add UI element", [this, at](const QString& id) { add(at, id); }, [this, at](const QJsonObject& node) { add(at, node); });
     menu->addAction("Cut", this, [this, at] { copied_ = element(at); remove(at); });
     menu->addAction("Copy", this, [this, at] { copied_ = element(at); });
     menu->addAction("Paste", this, [this, at] { paste(at, copied_); })->setEnabled(!copied_.isEmpty());
