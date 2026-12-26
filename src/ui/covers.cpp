@@ -30,6 +30,17 @@ QImage beside(const core::Track& track, const ArtworkFiles& wanted) { // whateve
                 if (const QImage i(qt(f->second)); !i.isNull()) return i;
     return {};
 }
+// Not the front: only pictures that are said to be it
+QImage otherArtwork(const core::Track& track, ArtworkKind kind) {
+    static const ArtworkFiles names[] = {*readNames("back;%album% back;back cover", false), *readNames("disc;cd;media;%album% disc", false), *readNames("artist;%album artist%;%artist%", false)};
+    if (audio::isAddress(track.path)) return {}; // components only know of one
+    try {
+        for (auto& p : library::readPictures(track.path))
+            if (kind == ArtworkKind::Back ? p.type == 4 : kind == ArtworkKind::Disc ? p.type == 6 : p.type >= 7 && p.type <= 10)
+                if (const QImage i = QImage::fromData(QByteArray::fromRawData(p.bytes.data(), qsizetype(p.bytes.size()))); !i.isNull()) return i;
+    } catch (const std::exception&) {} // no tags to read
+    return beside(track, names[int(kind) - 1]);
+}
 } // namespace
 
 bool setArtworkFiles(const QString& names, bool first) {
@@ -41,7 +52,8 @@ bool setArtworkFiles(const QString& names, bool first) {
     return true;
 }
 
-QImage findArtwork(const core::Track& track, const components::Decoders* components, const std::function<bool()>& unwanted) {
+QImage findArtwork(const core::Track& track, const components::Decoders* components, const std::function<bool()>& unwanted, ArtworkKind kind) {
+    if (kind != ArtworkKind::Front) return otherArtwork(track, kind);
     if (audio::isAddress(track.path)) {
         const auto bytes = components ? components->artwork(track.path, unwanted) : bridge::Bytes{};
         return QImage::fromData(bytes.data(), int(bytes.size()));

@@ -1,6 +1,7 @@
 // The smaller panels of the main window.
 #pragma once
 #include "controller.h"
+#include "covers.h"
 
 #include <QImage>
 #include <QListWidget>
@@ -81,6 +82,9 @@ public:
     explicit ArtworkPanel(Controller* controller, QWidget* parent = nullptr);
     ~ArtworkPanel() override { gone_ = true; }
     const QImage& image() const { return image_; }
+    QString kind() const; // as in layouts; empty for the front
+    void setKind(const QString& kind);
+    void fillMenu(QMenu* menu);
 
 protected:
     void paintEvent(QPaintEvent* e) override;
@@ -89,6 +93,7 @@ protected:
 private:
     void load();
     Controller* c_;
+    ArtworkKind kind_ = ArtworkKind::Front;
     std::string path_;   // of the track shown
     QImage image_;       // no larger than there was room for
     QSize room_;
@@ -104,11 +109,16 @@ class PropertiesPanel : public QTableWidget {
 
 public:
     explicit PropertiesPanel(Controller* controller, QWidget* parent = nullptr);
+    void fillMenu(QMenu* menu);
 
 protected:
     void contextMenuEvent(QContextMenuEvent* e) override;
+    void closeEditor(QWidget* editor, QAbstractItemDelegate::EndEditHint hint) override;
 
 private:
+    void edited(QTableWidgetItem* item); // is written at once
+    std::vector<core::TrackRef> shown_;
+    bool late_ = false; // something changed while a value was being typed
     void reload();
     Controller* c_;
 };

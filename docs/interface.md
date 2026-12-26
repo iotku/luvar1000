@@ -176,13 +176,13 @@ splitters and tabs do. *Done* in the bar or Escape ends it.
 
 | Element | |
 |---|---|
-| Splitter, left/right or top/bottom | Holds any number of others. Replacing a panel with one keeps the panel as its first part. |
+| Splitter, left/right or top/bottom | Holds any number of others. Replacing a panel with one keeps the panel as its first part. *Lock width* or *Lock height*, for a part of it, keeps that size when the window changes, and its edge from being dragged. |
 | Tabs | Holds any number of others, one shown at a time. |
 | Playlist tabs | One tab per playlist, around one other element. |
 | Playlist view, playlist manager, album list, Facets | |
 | Library search | The same as *Library > Search*. It keeps what was found, also in another layout, and follows changes of the library. |
-| Artwork | Embedded pictures, else front, cover, folder or album (.jpg, .png, .gif, .bmp) next to the file; *Preferences > Advanced* changes names and order. For tracks of a music server, what its component provides. |
-| Selection properties | Tags and details. This and artwork prefer the selection, or the playing track if so set; right-click them. |
+| Artwork | Embedded pictures, else front, cover, folder or album (.jpg, .png, .gif, .bmp) next to the file; *Preferences > Advanced* changes names and order. For tracks of a music server, what its component provides. A right-click chooses the front, the back, the disc or the artist instead; each panel remembers its own. |
+| Selection properties | Tags and details. Double-click a tag, or press F2, to change it in the files at once; *Library > Undo file changes...* takes it back. A right-click hides one part or the other. This and artwork prefer the selection, or the playing track if so set; right-click them. |
 | Waveform seekbar | The whole playing track: how far its samples reach, and darker how loud it is. Click, or drag and let go, to go there; the right button calls it off. The panel reads each track once when it is first played, and keeps the result in `~/.cache` (in a Flatpak, its own) until the file changes. For a track from a server it fills in as the track arrives, without asking the server for it again; radio stations have none. |
 | Spectrum | What is being heard, 50 Hz to 20 kHz, 0 to -60 dB, with falling peaks. |
 | Spectrogram | The same notes over time, low ones at the bottom, the brighter the louder (down to -90 dB). It moves to the left, and stands still while nothing plays. |
@@ -208,8 +208,8 @@ Each panel keeps its own settings, in the layout; windows keep theirs apart from
 again. A panel whose component is not installed keeps its place and says what is missing. Some components
 open a window themselves instead; those are only in the menu.
 
-*Export layout* writes JSON. Each element has a `type`, containers have `children`, and `sizes` or
-`titles` for them. Elements this version does not know are kept and shown by name:
+*Export layout* writes JSON. Each element has a `type`, containers have `children`, and `sizes`,
+`titles` or `locked` for them. Elements this version does not know are kept and shown by name:
 
     {"version": 1, "layout": {"type": "horizontal", "sizes": [280, 820], "children": [
         {"type": "album_list"},

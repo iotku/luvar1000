@@ -209,8 +209,8 @@ void ArtworkPanel::load() {
     path_ = path;
     if (path.empty()) { image_ = {}; scaled_ = {}; return update(); }
     pool_.clear(); // those not begun are no longer wanted
-    pool_.start([this, path, t, room, mine = ++wanted_, components = c_->decoders()] {
-        QImage image = findArtwork(*t, components.get(), [this] { return bool(gone_); });
+    pool_.start([this, path, t, room, mine = ++wanted_, kind = kind_, components = c_->decoders()] {
+        QImage image = findArtwork(*t, components.get(), [this] { return bool(gone_); }, kind);
         const bool reduced = image.width() > room.width() || image.height() > room.height(); // large ones take tens of megabytes
         if (reduced) image = image.scaled(room, Qt::KeepAspectRatio, Qt::SmoothTransformation);
         QMetaObject::invokeMethod(this, [this, path, image, reduced, mine] {
@@ -235,8 +235,7 @@ void ArtworkPanel::paintEvent(QPaintEvent*) {
     const QSizeF shown = scaled_.deviceIndependentSize();
     QPainter(this).drawPixmap(QPointF((width() - shown.width()) / 2, (height() - shown.height()) / 2), scaled_);
 }
-static void followMenu(const QPoint& at, Controller* c) {
-    QMenu menu;
+static void addFollowing(QMenu& menu, Controller* c) {
     for (const bool playing : {false, true}) {
         QAction* a = menu.addAction(playing ? "Prefer currently playing track" : "Prefer current selection", c, [=] {
             c->settings().setValue("viewers_follow_playback", playing);
@@ -245,9 +244,31 @@ static void followMenu(const QPoint& at, Controller* c) {
         a->setCheckable(true);
         a->setChecked(c->settings().value("viewers_follow_playback", false).toBool() == playing);
     }
-    menu.exec(at);
 }
-void ArtworkPanel::contextMenuEvent(QContextMenuEvent* e) { followMenu(e->globalPos(), c_); }
+constexpr struct { const char *id, *name; } kKinds[] = {{"", "Front cover"}, {"back", "Back cover"}, {"disc", "Disc"}, {"artist", "Artist"}}; // as ArtworkKind
+QString ArtworkPanel::kind() const { return kKinds[int(kind_)].id; }
+void ArtworkPanel::setKind(const QString& kind) {
+    int now = 0;
+    for (int i = 0; i < int(std::size(kKinds)); ++i) if (kind == kKinds[i].id) now = i;
+    if (now == int(kind_)) return;
+    kind_ = ArtworkKind(now);
+    path_.clear();
+    load();
+}
+void ArtworkPanel::fillMenu(QMenu* menu) {
+    for (auto& k : kKinds) {
+        auto* a = menu->addAction(k.name, this, [this, id = QString(k.id)] { setKind(id); });
+        a->setCheckable(true);
+        a->setChecked(kind() == k.id);
+    }
+    menu->addSeparator();
+    addFollowing(*menu, c_);
+}
+void ArtworkPanel::contextMenuEvent(QContextMenuEvent* e) {
+    QMenu menu;
+    fillMenu(&menu);
+    menu.exec(e->globalPos());
+}
 
 // Properties
 
@@ -258,7 +279,8 @@ PropertiesPanel::PropertiesPanel(Controller* controller, QWidget* parent) : QTab
     setColumnWidth(0, 110);
     verticalHeader()->hide();
     verticalHeader()->setDefaultSectionSize(fontMetrics().height() + 6);
-    setEditTriggers(NoEditTriggers);
+    setEditTriggers(DoubleClicked | EditKeyPressed);
+    connect(this, &QTableWidget::itemChanged, this, &PropertiesPanel::edited);
     setShowGrid(false);
     setWordWrap(false);
     connect(c_, &Controller::trackChanged, this, &PropertiesPanel::reload);
@@ -269,28 +291,68 @@ PropertiesPanel::PropertiesPanel(Controller* controller, QWidget* parent) : QTab
     connect(c_, &Controller::listsChanged, this, &PropertiesPanel::reload); // tags may have been edited
     reload();
 }
+static bool shows(Controller* c, const char* section) { return !c->settings().value("properties_hidden").toStringList().contains(section); }
 void PropertiesPanel::reload() {
+    late_ = state() == EditingState;
+    if (late_) return; // see closeEditor()
+    const QSignalBlocker quiet(this);
     std::vector<core::TrackRef> tracks = c_->selection();
     if (const auto t = c_->viewed(); t && (tracks.empty() || t != tracks[0])) tracks = {t}; // the playing one
     setRowCount(0);
+    shown_ = tracks;
     if (tracks.empty()) return;
-    const auto section = [this](const QString& title, const std::vector<Property>& all) {
-        const auto row = [this](const QString& name, const QString& value, bool heading) {
+    const bool files = std::none_of(tracks.begin(), tracks.end(), [](auto& t) { return audio::isAddress(t->path); });
+    const auto section = [&, this](const QString& title, const std::vector<Property>& all, bool editable) {
+        const auto row = [this, editable](const QString& name, const QString& value, bool heading) {
             const int r = rowCount();
             insertRow(r);
             auto *n = new QTableWidgetItem(name), *v = new QTableWidgetItem(value);
             if (heading) { QFont f = font(); f.setBold(true); n->setFont(f); }
             v->setToolTip(value);
+            n->setFlags(n->flags() & ~Qt::ItemIsEditable);
+            if (heading || !editable) v->setFlags(v->flags() & ~Qt::ItemIsEditable);
+            v->setData(Qt::UserRole, value); // as it was
             setItem(r, 0, n);
             setItem(r, 1, v);
         };
         row(title, "", true);
         for (auto& p : all) if (!p.value.isEmpty()) row(p.name, p.value, false);
     };
-    section("Metadata", metadata(tracks));
-    section("General", details(tracks));
+    if (shows(c_, "Metadata")) section("Metadata", metadata(tracks), files);
+    if (shows(c_, "General")) section("General", details(tracks), false);
 }
-void PropertiesPanel::contextMenuEvent(QContextMenuEvent* e) { followMenu(e->globalPos(), c_); }
+void PropertiesPanel::edited(QTableWidgetItem* i) {
+    if (i->column() != 1 || i->text() == i->data(Qt::UserRole).toString()) return;
+    const std::string name = std8(item(i->row(), 0)->text());
+    std::vector<core::Track> tracks;
+    for (auto& t : shown_) tracks.push_back(*t);
+    const QSignalBlocker quiet(this);
+    i->setData(Qt::UserRole, i->text());
+    c_->writeTags(tracks, {{name, splitValues(name, i->text())}});
+}
+void PropertiesPanel::closeEditor(QWidget* editor, QAbstractItemDelegate::EndEditHint hint) {
+    QTableWidget::closeEditor(editor, hint);
+    if (std::exchange(late_, false)) QTimer::singleShot(0, this, &PropertiesPanel::reload);
+}
+void PropertiesPanel::fillMenu(QMenu* menu) {
+    for (const char* section : {"Metadata", "General"}) {
+        auto* a = menu->addAction(QString("Show %1").arg(QString(section).toLower()), c_, [this, section] {
+            auto hidden = c_->settings().value("properties_hidden").toStringList();
+            if (!hidden.removeOne(section)) hidden.append(section);
+            c_->settings().setValue("properties_hidden", hidden);
+            emit c_->styleChanged();
+        });
+        a->setCheckable(true);
+        a->setChecked(shows(c_, section));
+    }
+    menu->addSeparator();
+    addFollowing(*menu, c_);
+}
+void PropertiesPanel::contextMenuEvent(QContextMenuEvent* e) {
+    QMenu menu;
+    fillMenu(&menu);
+    menu.exec(e->globalPos());
+}
 
 // Console
 

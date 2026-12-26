@@ -15,6 +15,8 @@ struct Property { QString name, value; bool mixed = false; };
 std::vector<Property> metadata(const std::vector<core::TrackRef>& tracks); // the common fields, also if empty, then the others
 std::vector<Property> details(const std::vector<core::TrackRef>& tracks);  // files and audio
 
+std::vector<std::string> splitValues(const std::string& name, const QString& text); // of a field, as they are written: separated by ;
+
 // Reads fields out of a text such as a file name, by a pattern such as "%artist% - %title%". %% matches anything and is
 // left out. Nothing if the text does not fit.
 std::optional<std::map<QString, QString>> readFields(const QString& pattern, const QString& text);

@@ -68,6 +68,13 @@ std::vector<Property> details(const std::vector<core::TrackRef>& tracks) {
     return out;
 }
 
+std::vector<std::string> splitValues(const std::string& name, const QString& text) {
+    // A single-valued comment may well hold a semicolon.
+    if (name == "comment") return text.isEmpty() ? std::vector<std::string>{} : std::vector{std8(text)};
+    std::vector<std::string> out;
+    for (auto& v : text.split(';')) if (!v.trimmed().isEmpty()) out.push_back(std8(v.trimmed()));
+    return out;
+}
 std::optional<std::map<QString, QString>> readFields(const QString& pattern, const QString& text) {
     static const QRegularExpression field("%([^%]*)%");
     QString expression = "^";
@@ -336,11 +343,7 @@ void PropertiesDialog::apply() {
         for (auto& f : fields_) {
             const QString& value = f.now[qsizetype(i)];
             if (f.name.isEmpty() || value == f.before[qsizetype(i)]) continue;
-            auto& values = changes[std8(f.name)];
-            values.clear();
-            for (auto& v : value.split(';')) if (!v.trimmed().isEmpty()) values.push_back(std8(v.trimmed()));
-            // A single-valued comment may well hold a semicolon.
-            if (f.name == "comment") values = value.isEmpty() ? std::vector<std::string>{} : std::vector{std8(value)};
+            changes[std8(f.name)] = splitValues(std8(f.name), value);
         }
         if (!changes.empty()) work.push_back({*tracks_[i], std::move(changes)});
     }

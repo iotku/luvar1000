@@ -15,3 +15,6 @@ State: *done*, *partly*, or *missing* with the reason.
 | Dropping tracks on playlist tabs and the playlist manager | done | Beside them: a new playlist |
 | Playlist manager: keys, and which one plays | done | F2, Enter, Delete |
 | Properties: Apply, Tools | done | Values of each track, auto track number, filling from file names, copy, paste and remove fields |
+| Artwork: choice of picture | done | Front, back, disc, artist; for each panel. No icons |
+| Selection properties: editing in place, choice of parts | done | Two parts, Metadata and General, where the original has more |
+| Splitters: locked sizes | done | |

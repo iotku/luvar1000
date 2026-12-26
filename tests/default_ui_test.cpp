@@ -16,11 +16,14 @@
 #include <QFile>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSplitter>
 #include <QTabWidget>
 #include <QMimeData>
 #include <QComboBox>
 #include <QElapsedTimer>
 #include <QHeaderView>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QLineEdit>
 #include <QMenu>
 #include <QTableWidget>
@@ -324,6 +327,94 @@ static void properties() {
     CHECK(!entry(m, {"Auto track number"})->isEnabled() && entry(m, {"Add field"})->isEnabled());
 }
 
+static void elements() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.resize(1000, 600);
+    w.show();
+    LayoutView* l = w.layout();
+    const auto press = [&](const LayoutView::Path& at, const char* name) { QMenu m; l->fillMenu(&m, at); entry(m, {name})->trigger(); };
+
+    // A part of a splitter keeps its size, whatever the window does
+    l->setLayout(readLayout(R"({"version":1,"layout":{"type":"horizontal","sizes":[300,350,340],"children":[{"type":"artwork"},{"type":"properties"},{"type":"empty"}]}})"));
+    const auto splitter = [&] { return l->findChild<QSplitter*>(); };
+    QApplication::processEvents();
+    press({0}, "Lock width");
+    QApplication::processEvents();
+    const int width = splitter()->sizes()[0];
+    CHECK(std::abs(width - 300) < 5 && !splitter()->handle(1)->isEnabled() && splitter()->handle(2)->isEnabled());
+    w.resize(1400, 600);
+    QApplication::processEvents();
+    CHECK(splitter()->sizes()[0] == width && splitter()->sizes()[1] > 450);
+    w.resize(900, 600);
+    QApplication::processEvents();
+    CHECK(splitter()->sizes()[0] == width);
+    l->setEditing(true);
+    CHECK(splitter()->handle(1)->isEnabled());
+    l->setEditing(false);
+    CHECK(!splitter()->handle(1)->isEnabled());
+    press({0}, "Move right"); // it goes along
+    CHECK(l->layout()["locked"].toArray() == (QJsonArray{false, true, false}));
+    l->add({}, QString("empty"));
+    CHECK(l->layout()["locked"].toArray().size() == 4);
+    press({1}, "Move left");
+    l->remove({2});
+    CHECK(l->layout()["locked"].toArray() == (QJsonArray{true, false, false}));
+    { QMenu m; l->fillMenu(&m, {0}); CHECK(entry(m, {"Lock width"})->isChecked()); }
+    press({0}, "Lock width");
+    CHECK(!l->layout().contains("locked"));
+
+    // Other pictures than the front
+    const auto colour = [&](const char* name, Qt::GlobalColor what) { QImage i(40, 40, QImage::Format_RGB32); i.fill(what); CHECK(i.save(qt(path(name)))); };
+    auto track = std::make_shared<core::Track>(library::readTracks(wav("e/one.wav")).at(0));
+    colour("e/cover.png", Qt::red);
+    colour("e/Back.png", Qt::blue);
+    c->lists().insert(c->active(), 0, {track});
+    c->edited();
+    c->setSelection({track});
+    auto* art = l->findChild<ArtworkPanel*>();
+    const auto shown = [&] { return art->image().isNull() ? QColor() : art->image().pixelColor(5, 5); };
+    CHECK(until([&] { return shown() == QColor(Qt::red); }) && !QJsonDocument(l->layout()).toJson().contains("shows"));
+    const auto show = [&](const char* name) { QMenu m; art->fillMenu(&m); entry(m, {name})->trigger(); };
+    show("Back cover");
+    CHECK(until([&] { return shown() == QColor(Qt::blue); }) && QJsonDocument(l->layout()).toJson().contains("back"));
+    const QJsonObject kept = l->layout();
+    l->setLayout(QJsonObject{{"type", "empty"}});
+    l->setLayout(kept);
+    art = l->findChild<ArtworkPanel*>();
+    CHECK(art->kind() == "back" && until([&] { return shown() == QColor(Qt::blue); }));
+    show("Artist");
+    CHECK(until([&] { return art->image().isNull(); }));
+
+    // Values can be edited in the panel
+    c->writeTags({*track}, {{"title", {"Old"}}, {"genre", {"Jazz"}}});
+    auto* info = l->findChild<PropertiesPanel*>();
+    const auto now = [&] { return c->lists().find(c->active())->items[0].track; };
+    CHECK(until([&] { return !now()->values("title").empty(); }));
+    c->setSelection({now()});
+    const auto cell = [&](const char* name) -> QTableWidgetItem* { for (int r = 0; r < info->rowCount(); ++r) if (info->item(r, 0)->text() == name) return info->item(r, 1); return nullptr; };
+    CHECK(cell("title") && cell("title")->flags() & Qt::ItemIsEditable && !(cell("Duration")->flags() & Qt::ItemIsEditable) && !(cell("Metadata")->flags() & Qt::ItemIsEditable));
+    info->setCurrentItem(cell("title"));
+    info->editItem(cell("title"));
+    auto* line = info->findChild<QLineEdit*>();
+    CHECK(line && line->text() == "Old");
+    line->setText("New");
+    emit c->trackChanged(); // does not take the editor away
+    CHECK(info->findChild<QLineEdit*>() == line && line->text() == "New");
+    picture(w, "elements-editing");
+    for (auto type : {QEvent::KeyPress, QEvent::KeyRelease}) { QKeyEvent e(type, Qt::Key_Return, {}, "\r"); QApplication::sendEvent(line, &e); }
+    CHECK(until([&] { return now()->values("title") == std::vector<std::string>{"New"}; }) && library::readTracks(track->path)[0].values("title")[0] == "New");
+    // and its parts hidden
+    const auto part = [&](const char* name) { QMenu m; info->fillMenu(&m); entry(m, {name})->trigger(); };
+    part("Show general");
+    CHECK(!cell("Duration") && cell("title"));
+    part("Show metadata");
+    CHECK(info->rowCount() == 0);
+    part("Show general");
+    part("Show metadata");
+    CHECK(cell("Duration") && cell("title") && c->settings().value("properties_hidden").toStringList().isEmpty());
+}
+
 int main(int argc, char** argv) {
     CHECK(argc >= 2);
     for (auto* name : {"XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "KDE_FULL_SESSION", "KDE_SESSION_VERSION", "GNOME_DESKTOP_SESSION_ID", "QT_QPA_PLATFORMTHEME", "QT_STYLE_OVERRIDE"}) qunsetenv(name);
@@ -335,5 +426,6 @@ int main(int argc, char** argv) {
     if (t == "columns") columns();
     else if (t == "dropping") dropping();
     else if (t == "properties") properties();
+    else if (t == "elements") elements();
     else return 2;
 }
