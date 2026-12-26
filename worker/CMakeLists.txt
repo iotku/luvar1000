@@ -50,10 +50,10 @@ target_compile_definitions(component_common INTERFACE NDEBUG NOMINMAX UNICODE _U
 target_compile_options(component_common INTERFACE /W3 /utf-8 /fp:precise)
 target_link_libraries(component_common INTERFACE component_client sdk pfc shared)
 
-add_executable(luvar-worker main.cpp host_files.cpp host_player.cpp host_config.cpp host_playlists.cpp remote.cpp settings.cpp mirror.cpp colours.cpp runtime.cpp viewer.cpp ../src/tags/tags.cpp)
+add_executable(luvar-worker main.cpp host_files.cpp host_player.cpp host_config.cpp host_playlists.cpp remote.cpp settings.cpp mirror.cpp colours.cpp runtime.cpp viewer.cpp visual.cpp sound.cpp capture.cpp ../src/tags/tags.cpp)
 set_target_properties(luvar-worker PROPERTIES OUTPUT_NAME luvar-worker${BITS})
 target_link_libraries(luvar-worker PRIVATE component_common uxtheme advapi32)
 target_link_options(luvar-worker PRIVATE /MANIFEST:EMBED) # names the newer controls, see main.cpp
 
-add_library(foo_dsp_fixture SHARED fixture/fixture.cpp)
-target_link_libraries(foo_dsp_fixture PRIVATE component_common)
+add_library(foo_dsp_fixture SHARED fixture/fixture.cpp fixture/visuals.cpp)
+target_link_libraries(foo_dsp_fixture PRIVATE component_common d2d1 d3d11 d3d9 opengl32)

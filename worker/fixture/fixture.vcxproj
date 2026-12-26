@@ -34,10 +34,10 @@
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
-      <AdditionalDependencies>$(ProjectDir)..\sdk\foobar2000\shared\shared-$(Platform).lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>$(ProjectDir)..\sdk\foobar2000\shared\shared-$(Platform).lib;d2d1.lib;d3d11.lib;d3d9.lib;opengl32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
-  <ItemGroup><ClCompile Include="fixture.cpp" /></ItemGroup>
+  <ItemGroup><ClCompile Include="fixture.cpp" /><ClCompile Include="visuals.cpp" /></ItemGroup>
   <ItemGroup>
     <!-- The SDK first: it replaces two functions of pfc, and the linker takes the first it finds -->
     <ProjectReference Include="..\sdk\foobar2000\SDK\foobar2000_SDK.vcxproj"><Project>{e8091321-d79d-4575-86ef-064ea1a4a20d}</Project></ProjectReference>

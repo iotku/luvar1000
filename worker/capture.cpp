@@ -1,0 +1,319 @@
+// What components draw with Direct2D, Direct3D and OpenGL goes past the window that others see, so a page that the
+// player shows would stay empty there. It is copied here just before each picture is presented.
+#include "host.h"
+
+#include <d3d11.h>
+#include <d3d9.h>
+#include <dxgi1_2.h>
+#include <GL/gl.h>
+
+#include <atomic>
+#include <cmath>
+#include <map>
+#include <mutex>
+
+namespace {
+
+struct Picture { int width = 0, height = 0; std::vector<uint32_t> pixels; ULONGLONG at = 0; };
+std::mutex g_mutex;
+std::map<HWND, Picture> g_pictures;
+std::atomic<HWND> g_watched{nullptr};
+
+template <class T> struct Ref {
+    T* p = nullptr;
+    Ref() = default;
+    Ref(const Ref&) = delete;
+    ~Ref() { if (p) p->Release(); }
+    T* operator->() const { return p; }
+    explicit operator bool() const { return p; }
+};
+
+bool wanted(HWND w) {
+    const HWND all = g_watched;
+    return all && w && (w == all || IsChild(all, w));
+}
+// Nobody sees more than this many, and what nobody sees does not wait for the screen
+void slowDown(HWND w) {
+    ULONGLONG last = 0;
+    { std::lock_guard<std::mutex> lock(g_mutex); if (const auto i = g_pictures.find(w); i != g_pictures.end()) last = i->second.at; }
+    if (const ULONGLONG gone = GetTickCount64() - last; gone < 8) Sleep(DWORD(8 - gone));
+}
+void keep(HWND w, int width, int height, std::vector<uint32_t>&& pixels) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    Picture& p = g_pictures[w];
+    p.width = width; p.height = height;
+    p.pixels = std::move(pixels);
+    p.at = GetTickCount64();
+}
+
+uint32_t rgb(uint32_t r, uint32_t g, uint32_t b) { return r << 16 | g << 8 | b; }
+uint32_t swapped(uint32_t v) { return rgb(v & 255, v >> 8 & 255, v >> 16 & 255); }
+uint32_t fromHalf(uint16_t h) { // 0 to 1, linear, as 0 to 255
+    const int e = h >> 10 & 31;
+    if (h & 0x8000 || e == 31) return h & 0x8000 ? 0 : 255;
+    const double v = e ? std::ldexp(1024 + (h & 1023), e - 25) : std::ldexp(h & 1023, -24);
+    return uint32_t(std::lround(255 * (v >= 1 ? 1 : v <= 0.0031308 ? v * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - 0.055)));
+}
+
+// Direct2D and Direct3D 10 and 11
+
+void copy(IDXGISwapChain* chain) {
+    DXGI_SWAP_CHAIN_DESC about = {};
+    if (FAILED(chain->GetDesc(&about)) || !wanted(about.OutputWindow)) return;
+    slowDown(about.OutputWindow);
+    Ref<ID3D11Device> device;
+    Ref<ID3D11Texture2D> back, one, here;
+    if (FAILED(chain->GetDevice(__uuidof(ID3D11Device), reinterpret_cast<void**>(&device.p))) || FAILED(chain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&back.p)))) return;
+    Ref<ID3D11DeviceContext> context;
+    device->GetImmediateContext(&context.p);
+    D3D11_TEXTURE2D_DESC d;
+    back->GetDesc(&d);
+    d.MipLevels = d.ArraySize = 1;
+    d.MiscFlags = 0;
+    ID3D11Texture2D* from = back.p;
+    if (d.SampleDesc.Count > 1) {
+        d.SampleDesc = {1, 0};
+        d.Usage = D3D11_USAGE_DEFAULT;
+        d.BindFlags = D3D11_BIND_RENDER_TARGET;
+        d.CPUAccessFlags = 0;
+        if (FAILED(device->CreateTexture2D(&d, nullptr, &one.p))) return;
+        context->ResolveSubresource(one.p, 0, back.p, 0, d.Format);
+        from = one.p;
+    }
+    d.Usage = D3D11_USAGE_STAGING;
+    d.BindFlags = 0;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(device->CreateTexture2D(&d, nullptr, &here.p))) return;
+    context->CopyResource(here.p, from);
+    D3D11_MAPPED_SUBRESOURCE m;
+    if (FAILED(context->Map(here.p, 0, D3D11_MAP_READ, 0, &m))) return;
+    std::vector<uint32_t> out(size_t(d.Width) * d.Height);
+    bool known = true;
+    for (UINT y = 0; y < d.Height && known; ++y) {
+        const auto* row = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(m.pData) + size_t(y) * m.RowPitch);
+        uint32_t* to = &out[size_t(y) * d.Width];
+        switch (d.Format) {
+        case DXGI_FORMAT_B8G8R8A8_UNORM: case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB: case DXGI_FORMAT_B8G8R8A8_TYPELESS: case DXGI_FORMAT_B8G8R8X8_UNORM: case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
+            memcpy(to, row, size_t(d.Width) * 4);
+            break;
+        case DXGI_FORMAT_R8G8B8A8_UNORM: case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB: case DXGI_FORMAT_R8G8B8A8_TYPELESS:
+            for (UINT x = 0; x < d.Width; ++x) to[x] = swapped(row[x]);
+            break;
+        case DXGI_FORMAT_R10G10B10A2_UNORM:
+            for (UINT x = 0; x < d.Width; ++x) to[x] = rgb(row[x] >> 2 & 255, row[x] >> 12 & 255, row[x] >> 22 & 255);
+            break;
+        case DXGI_FORMAT_R16G16B16A16_FLOAT: {
+            const auto* v = reinterpret_cast<const uint16_t*>(row);
+            for (UINT x = 0; x < d.Width; ++x) to[x] = rgb(fromHalf(v[4 * x]), fromHalf(v[4 * x + 1]), fromHalf(v[4 * x + 2]));
+            break;
+        }
+        default: known = false;
+        }
+    }
+    context->Unmap(here.p, 0);
+    if (known) keep(about.OutputWindow, int(d.Width), int(d.Height), std::move(out));
+}
+
+using Present = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
+using Present1 = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
+Present g_present;
+Present1 g_present1;
+HRESULT STDMETHODCALLTYPE present(IDXGISwapChain* c, UINT sync, UINT flags) {
+    if (!(flags & DXGI_PRESENT_TEST)) copy(c);
+    return g_present(c, sync, flags);
+}
+HRESULT STDMETHODCALLTYPE present1(IDXGISwapChain1* c, UINT sync, UINT flags, const DXGI_PRESENT_PARAMETERS* p) {
+    if (!(flags & DXGI_PRESENT_TEST)) copy(c);
+    return g_present1(c, sync, flags, p);
+}
+
+// Direct3D 9
+
+void copy(IDirect3DDevice9* device, IDirect3DSwapChain9* chain, HWND window) {
+    D3DPRESENT_PARAMETERS about = {};
+    if (FAILED(chain->GetPresentParameters(&about))) return;
+    if (!window) window = about.hDeviceWindow;
+    if (!wanted(window)) return;
+    slowDown(window);
+    Ref<IDirect3DSurface9> back, one, here;
+    D3DSURFACE_DESC d;
+    if (FAILED(chain->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &back.p)) || FAILED(back->GetDesc(&d))) return;
+    IDirect3DSurface9* from = back.p;
+    if (d.MultiSampleType != D3DMULTISAMPLE_NONE || (d.Format != D3DFMT_X8R8G8B8 && d.Format != D3DFMT_A8R8G8B8)) {
+        d.Format = D3DFMT_X8R8G8B8;
+        if (FAILED(device->CreateRenderTarget(d.Width, d.Height, d.Format, D3DMULTISAMPLE_NONE, 0, FALSE, &one.p, nullptr)) || FAILED(device->StretchRect(back.p, nullptr, one.p, nullptr, D3DTEXF_NONE))) return;
+        from = one.p;
+    }
+    D3DLOCKED_RECT l;
+    if (FAILED(device->CreateOffscreenPlainSurface(d.Width, d.Height, d.Format, D3DPOOL_SYSTEMMEM, &here.p, nullptr)) || FAILED(device->GetRenderTargetData(from, here.p)) || FAILED(here->LockRect(&l, nullptr, D3DLOCK_READONLY))) return;
+    std::vector<uint32_t> out(size_t(d.Width) * d.Height);
+    for (UINT y = 0; y < d.Height; ++y) memcpy(&out[size_t(y) * d.Width], static_cast<const uint8_t*>(l.pBits) + ptrdiff_t(y) * l.Pitch, size_t(d.Width) * 4);
+    here->UnlockRect();
+    keep(window, int(d.Width), int(d.Height), std::move(out));
+}
+using Present9 = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*);
+using Present9Ex = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9Ex*, const RECT*, const RECT*, HWND, const RGNDATA*, DWORD);
+using PresentChain = HRESULT(STDMETHODCALLTYPE*)(IDirect3DSwapChain9*, const RECT*, const RECT*, HWND, const RGNDATA*, DWORD);
+Present9 g_present9;
+Present9Ex g_present9Ex;
+PresentChain g_presentChain;
+void copy(IDirect3DDevice9* d, HWND w) {
+    Ref<IDirect3DSwapChain9> chain;
+    if (SUCCEEDED(d->GetSwapChain(0, &chain.p))) copy(d, chain.p, w);
+}
+HRESULT STDMETHODCALLTYPE present9(IDirect3DDevice9* d, const RECT* from, const RECT* to, HWND w, const RGNDATA* dirty) {
+    copy(d, w);
+    return g_present9(d, from, to, w, dirty);
+}
+HRESULT STDMETHODCALLTYPE present9Ex(IDirect3DDevice9Ex* d, const RECT* from, const RECT* to, HWND w, const RGNDATA* dirty, DWORD flags) {
+    copy(d, w);
+    return g_present9Ex(d, from, to, w, dirty, flags);
+}
+HRESULT STDMETHODCALLTYPE presentChain(IDirect3DSwapChain9* c, const RECT* from, const RECT* to, HWND w, const RGNDATA* dirty, DWORD flags) {
+    Ref<IDirect3DDevice9> device;
+    if (SUCCEEDED(c->GetDevice(&device.p))) copy(device.p, c, w);
+    return g_presentChain(c, from, to, w, dirty, flags);
+}
+
+// All objects of a kind share their table of functions
+template <class F> void replace(void* object, size_t slot, F ours, F& theirs) {
+    void** table = *static_cast<void***>(object);
+    if (table[slot] == reinterpret_cast<void*>(ours)) return;
+    DWORD before;
+    if (!VirtualProtect(&table[slot], sizeof(void*), PAGE_READWRITE, &before)) return;
+    theirs = reinterpret_cast<F>(table[slot]);
+    table[slot] = reinterpret_cast<void*>(ours);
+    VirtualProtect(&table[slot], sizeof(void*), before, &before);
+}
+struct Window { // for objects that are only made to find that table
+    const HWND w = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 16, 16, nullptr, nullptr, nullptr, nullptr);
+    ~Window() { DestroyWindow(w); }
+};
+void watchDirect3D11(HMODULE d3d11) {
+    const auto make = reinterpret_cast<PFN_D3D11_CREATE_DEVICE_AND_SWAP_CHAIN>(GetProcAddress(d3d11, "D3D11CreateDeviceAndSwapChain"));
+    if (!make) return;
+    const Window window;
+    DXGI_SWAP_CHAIN_DESC d = {};
+    d.BufferDesc.Width = d.BufferDesc.Height = 16;
+    d.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    d.SampleDesc.Count = 1;
+    d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    d.BufferCount = 1;
+    d.OutputWindow = window.w;
+    d.Windowed = TRUE;
+    Ref<IDXGISwapChain> chain;
+    Ref<ID3D11Device> device;
+    if (FAILED(make(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &d, &chain.p, &device.p, nullptr, nullptr))) return;
+    replace(chain.p, 8, &present, g_present);
+    Ref<IDXGISwapChain1> newer;
+    if (SUCCEEDED(chain->QueryInterface(__uuidof(IDXGISwapChain1), reinterpret_cast<void**>(&newer.p)))) replace(newer.p, 22, &present1, g_present1);
+}
+void watchDirect3D9(HMODULE d3d9) {
+    const Window window;
+    D3DPRESENT_PARAMETERS p = {};
+    p.BackBufferWidth = p.BackBufferHeight = 16;
+    p.BackBufferFormat = D3DFMT_X8R8G8B8;
+    p.SwapEffect = D3DSWAPEFFECT_DISCARD;
+    p.hDeviceWindow = window.w;
+    p.Windowed = TRUE;
+    constexpr DWORD kHow = D3DCREATE_SOFTWARE_VERTEXPROCESSING | D3DCREATE_FPU_PRESERVE;
+    const auto watch = [](IDirect3DDevice9* device) {
+        replace(device, 17, &present9, g_present9);
+        Ref<IDirect3DSwapChain9> chain;
+        if (SUCCEEDED(device->GetSwapChain(0, &chain.p))) replace(chain.p, 3, &presentChain, g_presentChain);
+    };
+    if (const auto make = reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(GetProcAddress(d3d9, "Direct3DCreate9"))) {
+        Ref<IDirect3D9> d3d;
+        Ref<IDirect3DDevice9> device;
+        d3d.p = make(D3D_SDK_VERSION);
+        if (d3d && SUCCEEDED(d3d->CreateDevice(0, D3DDEVTYPE_HAL, window.w, kHow, &p, &device.p))) watch(device.p);
+    }
+    if (const auto make = reinterpret_cast<HRESULT(WINAPI*)(UINT, IDirect3D9Ex**)>(GetProcAddress(d3d9, "Direct3DCreate9Ex"))) {
+        Ref<IDirect3D9Ex> d3d;
+        Ref<IDirect3DDevice9Ex> device;
+        if (SUCCEEDED(make(D3D_SDK_VERSION, &d3d.p)) && SUCCEEDED(d3d->CreateDeviceEx(0, D3DDEVTYPE_HAL, window.w, kHow, &p, nullptr, &device.p))) {
+            watch(device.p);
+            replace(device.p, 121, &present9Ex, g_present9Ex);
+        }
+    }
+}
+
+// OpenGL. Its functions are those of the component's library, which we do not load ourselves
+
+void copy(HDC dc) {
+    const HWND window = WindowFromDC(dc);
+    if (!wanted(window)) return;
+    static const HMODULE gl = GetModuleHandleW(L"opengl32.dll");
+    if (!gl) return;
+    static const auto function = [](const char* name) { return reinterpret_cast<void*>(GetProcAddress(gl, name)); };
+    static const auto current = reinterpret_cast<HDC(WINAPI*)()>(function("wglGetCurrentDC"));
+    static const auto extra = reinterpret_cast<PROC(WINAPI*)(LPCSTR)>(function("wglGetProcAddress"));
+    static const auto get = reinterpret_cast<void(APIENTRY*)(GLenum, GLint*)>(function("glGetIntegerv"));
+    static const auto store = reinterpret_cast<void(APIENTRY*)(GLenum, GLint)>(function("glPixelStorei"));
+    static const auto readFrom = reinterpret_cast<void(APIENTRY*)(GLenum)>(function("glReadBuffer"));
+    static const auto read = reinterpret_cast<void(APIENTRY*)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*)>(function("glReadPixels"));
+    if (!current || !extra || !get || !store || !readFrom || !read || current() != dc) return;
+    slowDown(window);
+    RECT r;
+    GetClientRect(window, &r);
+    const int width = r.right, height = r.bottom;
+    if (width <= 0 || height <= 0) return;
+
+    using Bind = void(APIENTRY*)(GLenum, GLuint);
+    const auto bindFrame = reinterpret_cast<Bind>(extra("glBindFramebuffer")), bindBuffer = reinterpret_cast<Bind>(extra("glBindBuffer"));
+    constexpr GLenum kReadFrame = 0x8CA8, kReadFrameNow = 0x8CAA, kPack = 0x88EB, kPackNow = 0x88ED, kBgra = 0x80E1;
+    constexpr GLenum kStores[] = {GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH, GL_PACK_SKIP_ROWS, GL_PACK_SKIP_PIXELS};
+    GLint frame = 0, buffer = 0, side = GL_BACK, stores[4] = {};
+    if (bindFrame) { get(kReadFrameNow, &frame); if (frame) bindFrame(kReadFrame, 0); }
+    if (bindBuffer) { get(kPackNow, &buffer); if (buffer) bindBuffer(kPack, 0); }
+    get(GL_READ_BUFFER, &side);
+    for (int i = 0; i < 4; ++i) { get(kStores[i], &stores[i]); store(kStores[i], i ? 0 : 4); }
+    readFrom(GL_BACK);
+    std::vector<uint32_t> up(size_t(width) * height), out(up.size());
+    read(0, 0, width, height, kBgra, GL_UNSIGNED_BYTE, up.data());
+    readFrom(GLenum(side));
+    for (int i = 0; i < 4; ++i) store(kStores[i], stores[i]);
+    if (buffer) bindBuffer(kPack, GLuint(buffer));
+    if (frame) bindFrame(kReadFrame, GLuint(frame));
+    for (int y = 0; y < height; ++y) memcpy(&out[size_t(y) * width], &up[size_t(height - 1 - y) * width], size_t(width) * 4);
+    keep(window, width, height, std::move(out));
+}
+
+} // namespace
+
+BOOL WINAPI swapBuffers(HDC dc) { copy(dc); return SwapBuffers(dc); }
+
+void watchDrawing(HWND window) {
+    g_watched = window;
+    static bool d3d11 = false, d3d9 = false; // only once the component has loaded them
+    if (!d3d11) if (const HMODULE m = GetModuleHandleW(L"d3d11.dll")) { d3d11 = true; watchDirect3D11(m); }
+    if (!d3d9) if (const HMODULE m = GetModuleHandleW(L"d3d9.dll")) { d3d9 = true; watchDirect3D9(m); }
+}
+
+void addDrawing(HWND window, HDC to) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    for (auto i = g_pictures.begin(); i != g_pictures.end();) {
+        const HWND w = i->first;
+        const Picture& p = i->second;
+        if (!IsWindow(w)) { i = g_pictures.erase(i); continue; }
+        ++i;
+        if (!IsWindowVisible(w) || (w != window && !IsChild(window, w))) continue;
+        RECT inside, seen;
+        GetClientRect(w, &inside);
+        MapWindowPoints(w, window, reinterpret_cast<POINT*>(&inside), 2);
+        seen = inside;
+        for (HWND up = w; up != window && (up = GetParent(up));) { // what its parents leave of it
+            RECT r;
+            GetClientRect(up, &r);
+            MapWindowPoints(up, window, reinterpret_cast<POINT*>(&r), 2);
+            IntersectRect(&seen, &seen, &r);
+        }
+        if (IsRectEmpty(&seen)) continue;
+        const int saved = SaveDC(to);
+        IntersectClipRect(to, seen.left, seen.top, seen.right, seen.bottom);
+        BITMAPINFO info = {};
+        info.bmiHeader = {sizeof(BITMAPINFOHEADER), p.width, -p.height, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+        StretchDIBits(to, inside.left, inside.top, inside.right - inside.left, inside.bottom - inside.top, 0, 0, p.width, p.height, p.pixels.data(), &info, DIB_RGB_COLORS, SRCCOPY);
+        RestoreDC(to, saved);
+    }
+}

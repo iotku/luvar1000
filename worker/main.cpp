@@ -227,6 +227,7 @@ struct Component {
     std::vector<input_file_type::ptr> fileTypes;
     Settings settings;
     Viewers viewers;
+    Visuals visuals;
     std::vector<componentversion::ptr> versions;
     std::vector<play_callback_static::ptr> listeners;
     std::vector<album_art_extractor::ptr> pictures;
@@ -295,10 +296,18 @@ const Component& component(const std::string& path) {
     collect(c.settings.advanced);
     collect(c.viewers.panels);
     collect(c.viewers.windows);
+    collect(c.visuals.commands);
     collect(c.listeners);
     collect(c.pictures);
     collect(c.versions);
     auto& panels = c.viewers.panels;
+    for (auto& p : panels) if (p->get_subclass() == ui_element_subclass_playback_visualisation && p->is_user_addable()) c.visuals.panels.push_back(p);
+    std::vector<GUID> groups{mainmenu_groups::view_visualisations}; // and those in it
+    std::vector<mainmenu_group::ptr> own;
+    collect(own);
+    for (auto& g : own) if (g->get_parent() == groups[0]) groups.push_back(g->get_guid());
+    auto& commands = c.visuals.commands;
+    commands.erase(std::remove_if(commands.begin(), commands.end(), [&](auto& m) { const GUID in = m->get_parent(); return std::none_of(groups.begin(), groups.end(), [&](auto& g) { return g == in; }); }), commands.end());
     panels.erase(std::remove_if(panels.begin(), panels.end(), [](auto& p) { return p->get_subclass() != ui_element_subclass_media_library_viewers; }), panels.end());
     auto& windows = c.viewers.windows;
     windows.erase(std::remove_if(windows.begin(), windows.end(), [](auto& v) { return !v->have_activate(); }), windows.end());
@@ -331,6 +340,7 @@ void fromBytes(dsp_preset& p, const Bytes& b) {
 
 std::mutex g_chainMutex;
 dsp_chain_config_impl g_chain;
+std::vector<bool> g_off; // for each of them, whether it is left out
 bool g_chainDirty = false, g_chainReplaced = false;
 struct Dialog { uint32_t stage; std::set<HWND> before; }; // the windows that were there when it opened
 std::vector<Dialog> g_dialogs; // open now, each inside the message loop of the one before. Main thread only
@@ -373,17 +383,43 @@ class ConfigManager : public dsp_config_manager {
 public:
     void get_core_settings(dsp_chain_config& out) override {
         std::lock_guard<std::mutex> lock(g_chainMutex);
-        out.copy(g_chain);
+        dsp_chain_config_impl on;
+        for (size_t i = 0; i < g_chain.get_count(); ++i) if (!g_off[i]) on.add_item(g_chain.get_item(i));
+        out.copy(on);
     }
     void set_core_settings(const dsp_chain_config& wanted) override {
-        dsp_chain_config_impl now;
-        get_core_settings(now);
-        bool same = wanted.get_count() == now.get_count();
-        for (size_t i = 0; same && i < now.get_count(); ++i) same = wanted.get_item(i).get_owner() == now.get_item(i).get_owner();
-        if (!same) { fprintf(stderr, "a component tried to add, remove or reorder DSPs\n"); return; }
-        for (size_t i = 0; i < now.get_count(); ++i) {
-            const dsp_preset& p = wanted.get_item(i);
-            if (toBytes(p) == toBytes(now.get_item(i))) continue;
+        // Which of ours each one is. What is missing is off from now on
+        std::vector<dsp_preset_impl> now;
+        std::vector<bool> off;
+        {
+            std::lock_guard<std::mutex> lock(g_chainMutex);
+            for (size_t i = 0; i < g_chain.get_count(); ++i) now.push_back(g_chain.get_item(i));
+            off = g_off;
+        }
+        std::vector<size_t> which(now.size(), SIZE_MAX);
+        const auto place = [&](bool those) { // first among those that are on, as there may be two of a kind
+            for (size_t n = 0; n < wanted.get_count(); ++n) {
+                if (std::find(which.begin(), which.end(), n) != which.end()) continue;
+                for (size_t i = 0; i < now.size(); ++i)
+                    if (which[i] == SIZE_MAX && off[i] == those && now[i].get_owner() == wanted.get_item(n).get_owner()) { which[i] = n; break; }
+            }
+        };
+        place(false);
+        place(true);
+        size_t found = 0, last = 0;
+        bool sorted = true;
+        for (const size_t n : which) if (n != SIZE_MAX) { ++found; if (!off[size_t(&n - which.data())]) { sorted &= n >= last; last = n; } }
+        if (found != wanted.get_count() || !sorted) { fprintf(stderr, "a component tried to add or reorder DSPs\n"); return; }
+        for (size_t i = 0; i < now.size(); ++i) {
+            if (const bool gone = which[i] == SIZE_MAX; gone != off[i]) {
+                { std::lock_guard<std::mutex> lock(g_chainMutex); g_off[i] = gone; g_chainDirty = true; }
+                Writer w;
+                w.u32(uint32_t(i)); w.u32(gone);
+                send(Msg::StageSwitched, 0, w.data);
+            }
+            if (which[i] == SIZE_MAX) continue;
+            const dsp_preset& p = wanted.get_item(which[i]);
+            if (toBytes(p) == toBytes(now[i])) continue;
             setStagePreset(uint32_t(i), p);
             sendPreset(Msg::PresetChanged, 0, uint32_t(i), p);
         }
@@ -547,10 +583,12 @@ void handleOnMain(const Request& q) {
     case Msg::SetChain: {
         if (!g_dialogs.empty()) throw RequestError("close the settings dialog first");
         dsp_chain_config_impl chain;
-        for (uint32_t n = r.count(8); n; --n) {
+        std::vector<bool> off;
+        for (uint32_t n = r.count(12); n; --n) {
             std::string path = r.str();
             dsp_preset_impl preset;
             fromBytes(preset, r.blob());
+            off.push_back(r.u32() != 0);
             bool found = false;
             for (auto& e : component(path).dsps) found |= e->get_guid() == preset.get_owner();
             if (!found) throw RequestError("the component does not contain this DSP");
@@ -560,6 +598,7 @@ void handleOnMain(const Request& q) {
         {
             std::lock_guard<std::mutex> lock(g_chainMutex);
             g_chain.copy(chain);
+            g_off = off;
             g_chainDirty = g_chainReplaced = true;
         }
         send(Msg::Ok, q.id);
@@ -675,6 +714,7 @@ void handleOnMain(const Request& q) {
         get(r, colours);
         r.end();
         useColours(colours);
+        recolourPanel(colours.dark);
         return; // no reply
     }
     case Msg::ListViewers: {
@@ -684,6 +724,44 @@ void handleOnMain(const Request& q) {
         for (auto& n : names) w.str(n);
         w.str(folderOf(path));
         send(Msg::ViewerList, q.id, w.data);
+        return;
+    }
+    case Msg::ListVisuals: {
+        const auto all = component(r.str()).visuals.list();
+        r.end();
+        w.u32(uint32_t(all.size()));
+        for (auto& v : all) { w.str(v.id); w.str(v.name); w.u32(v.panel); }
+        send(Msg::VisualList, q.id, w.data);
+        return;
+    }
+    case Msg::OpenVisual: {
+        const auto& c = component(r.str());
+        const std::string id = r.str();
+        r.end();
+        if (!g_dialogs.empty()) throw RequestError("a window is already open");
+        const auto before = openWindows();
+        g_dialogs.push_back({0, before});
+        struct Guard { ~Guard() { g_dialogs.pop_back(); } } guard;
+        const Talking talking;
+        announceStart();
+        listenToPlayer(c.listeners);
+        c.visuals.open(id);
+        waitForWindows(before);
+        saveConfig();
+        send(Msg::Ok, q.id);
+        return;
+    }
+    case Msg::ShowPanel: {
+        const auto& c = component(r.str());
+        const std::string id = r.str();
+        const Bytes settings = r.blob();
+        const uint32_t width = r.u32(), height = r.u32();
+        r.end();
+        announceStart();
+        listenToPlayer(c.listeners);
+        const SIZE least = c.visuals.show(id, settings, {LONG(std::min(width, kMaxPage)), LONG(std::min(height, kMaxPage))});
+        w.u32(uint32_t(least.cx)); w.u32(uint32_t(least.cy));
+        send(Msg::PageShown, q.id, w.data);
         return;
     }
     case Msg::ListVersions: {
@@ -722,6 +800,7 @@ void handleOnMain(const Request& q) {
         PlayerState state;
         get(r, state);
         r.end();
+        if (!state.on) soundOver();
         usePlayer(std::move(state));
         return; // no reply
     }
@@ -1017,7 +1096,11 @@ void audioThread() {
             {
                 std::lock_guard<std::mutex> lock(g_chainMutex);
                 if (g_chainReplaced) manager.close();
-                if (g_chainDirty) manager.set_config(g_chain);
+                if (g_chainDirty) {
+                    dsp_chain_config_impl on;
+                    for (size_t i = 0; i < g_chain.get_count(); ++i) if (!g_off[i]) on.add_item(g_chain.get_item(i));
+                    manager.set_config(on);
+                }
                 g_chainDirty = g_chainReplaced = false;
             }
             dsp_chunk_list_impl list;
@@ -1049,6 +1132,14 @@ void readerThread() {
         if (q->type == Msg::Quit) break;
         if (q->type == Msg::Process || q->type == Msg::Reset) {
             g_audioQueue.push(std::move(*q));
+        } else if (q->type == Msg::Sound) {
+            guarded(*q, [](const Request& q) {
+                Reader r(q.payload);
+                SoundData data;
+                get(r, data);
+                r.end();
+                useSound(std::move(data));
+            });
         } else if (toOwnThread(*q)) { // this thread and the main one, which a window may keep busy, have no part in it
         } else if (q->type == Msg::ReadInput || q->type == Msg::SeekInput || q->type == Msg::CloseInput) {
             g_decodeQueue.push({std::move(*q), {}});

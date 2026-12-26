@@ -16,13 +16,16 @@ namespace {
 
 using lv::bridge::Bytes;
 using lv::bridge::Msg;
+using lv::bridge::MenuEntry;
 using lv::bridge::PageChoices;
 using lv::bridge::PageInput;
+using lv::bridge::PageMenu;
 using lv::bridge::PagePicture;
 using lv::bridge::Writer;
 
 constexpr int kAway = -20000; // such that points there fit into 16 bits
 constexpr UINT kEvery = 40;   // milliseconds between looks at what changed
+constexpr UINT kOften = 15;   // the same for a panel, which moves
 constexpr UINT WM_LATER = WM_APP + 20, WM_DROPDOWN = WM_APP + 21;
 
 std::wstring kindOf(HWND w) { // also of a class that is made from another one
@@ -42,6 +45,11 @@ class Mirror : public Handler {
     HWND focus_ = nullptr; // when the page has it
     HWND list_ = nullptr;  // whose choices the player shows
     const Talking talking_;
+    bool panel_ = false, wanted_ = true; // wanted_: the player has drawn the last picture
+    bool asked_ = false;  // the player shows a menu
+    std::optional<int> answer_;
+    bool running_ = false; // the timer
+    DWORD looked_ = 0;
 
     void resize(SIZE wanted) {
         const SIZE room = tabs_[shown_].room;
@@ -52,23 +60,27 @@ class Mirror : public Handler {
     }
 
     void look() {
-        if (sent_.cx != size_.cx || sent_.cy != size_.cy) {
+        const bool fresh = sent_.cx != size_.cx || sent_.cy != size_.cy;
+        if (panel_ && !wanted_ && !fresh && !before_.empty()) return;
+        looked_ = GetTickCount();
+        if (fresh) {
             BITMAPINFO info = {};
             info.bmiHeader = {sizeof(BITMAPINFOHEADER), size_.cx, -size_.cy, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
             const HDC screen = GetDC(nullptr);
             if (!picture_) picture_ = CreateCompatibleDC(screen);
-            const HBITMAP fresh = CreateDIBSection(picture_, &info, DIB_RGB_COLORS, &pixels_, nullptr, 0);
+            const HBITMAP bitmap = CreateDIBSection(picture_, &info, DIB_RGB_COLORS, &pixels_, nullptr, 0);
             ReleaseDC(nullptr, screen);
-            if (!fresh) return;
-            SelectObject(picture_, fresh);
+            if (!bitmap) return;
+            SelectObject(picture_, bitmap);
             if (bitmap_) DeleteObject(bitmap_);
-            bitmap_ = fresh;
+            bitmap_ = bitmap;
             sent_ = size_;
             before_.clear();
         }
         const HDC from = GetDC(window);
         BitBlt(picture_, 0, 0, size_.cx, size_.cy, from, 0, 0, SRCCOPY);
         ReleaseDC(window, from);
+        addDrawing(window, picture_);
         GdiFlush();
         const auto* now = static_cast<const uint32_t*>(pixels_);
         const size_t width = size_t(size_.cx), height = size_t(size_.cy);
@@ -98,6 +110,7 @@ class Mirror : public Handler {
         for (size_t y = 0; y < p.h; ++y) memcpy(p.pixels.data() + y * p.w * 4, now + (top + y) * width + left, size_t(p.w) * 4);
         Writer w;
         put(w, p);
+        wanted_ = false;
         sendEvent(Msg::Picture, w.data);
     }
 
@@ -268,6 +281,7 @@ public:
     Mirror() { create(L"", WS_POPUP | WS_CLIPCHILDREN, WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_CONTROLPARENT, nullptr); }
 
     SIZE show(const Settings& settings, size_t tab, SIZE size) {
+        watchDrawing(window); // which may take a moment, so not while the user waits for an answer
         if (!tabs_.count(tab)) tabs_[tab] = makeSettingsTab(settings, tab, window);
         if (tab != shown_) focus_ = list_ = nullptr;
         shown_ = tab;
@@ -280,12 +294,106 @@ public:
         look();
         return tabs_[tab].room;
     }
+    void showPanel(const std::function<HWND(HWND)>& make, SIZE size) {
+        resize(size); // some look at their parent
+        watchDrawing(window);
+        tabs_[0].window = make(window);
+        panel_ = true;
+        resize(size);
+        ShowWindow(window, SW_SHOWNOACTIVATE);
+        RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+        SetTimer(window, 1, kOften, nullptr);
+        running_ = true;
+        SetTimer(window, 2, 2000, nullptr);
+        look();
+    }
+
+    std::optional<int> menu(HMENU what, UINT flags, POINT at, HWND owner) {
+        if (asked_ || !IsWindow(owner) || (owner != window && !IsChild(window, owner)) || !IsWindowVisible(window)) return {};
+        const bool quiet = flags & TPM_NONOTIFY;
+        std::vector<std::pair<HMENU, int>> which; // by number
+        if (!quiet) { SendMessageW(owner, WM_ENTERMENULOOP, TRUE, 0); SendMessageW(owner, WM_INITMENU, WPARAM(what), 0); }
+        const std::function<std::vector<MenuEntry>(HMENU, int)> read = [&](HMENU m, int depth) {
+            std::vector<MenuEntry> out;
+            if (!quiet) SendMessageW(owner, WM_INITMENUPOPUP, WPARAM(m), 0);
+            for (int i = 0, n = GetMenuItemCount(m); i < n; ++i) {
+                wchar_t text[512] = {};
+                MENUITEMINFOW item = {sizeof item};
+                item.fMask = MIIM_STATE | MIIM_FTYPE | MIIM_SUBMENU | MIIM_STRING;
+                item.dwTypeData = text;
+                item.cch = 512;
+                if (!GetMenuItemInfoW(m, UINT(i), TRUE, &item)) continue;
+                which.emplace_back(m, i);
+                MenuEntry e;
+                if (item.fType & MFT_SEPARATOR) { e.flags = MenuEntry::Separator; out.push_back(std::move(e)); continue; }
+                if (item.fState & MFS_DISABLED) e.flags |= MenuEntry::Off;
+                if (item.fState & MFS_CHECKED) e.flags |= MenuEntry::Checked;
+                if (item.fType & MFT_RADIOCHECK) e.flags |= MenuEntry::Radio;
+                e.text = pfc::stringcvt::string_utf8_from_wide(text).get_ptr();
+                if (e.text.empty()) e.text = "Item " + std::to_string(i + 1); // only the component knows what it draws
+                if (item.hSubMenu && depth < lv::bridge::kDeepestMenu) e.entries = read(item.hSubMenu, depth + 1);
+                out.push_back(std::move(e));
+            }
+            return out;
+        };
+        PageMenu m{uint32_t(shown_), at.x - kAway, at.y - kAway, read(what, 1)};
+        const HWND captured = GetCapture();
+        if (captured) ReleaseCapture();
+        Writer w;
+        put(w, m);
+        answer_.reset();
+        asked_ = true;
+        sendEvent(Msg::Menu, w.data);
+        while (!answer_ && IsWindow(owner)) {
+            MSG msg;
+            const BOOL got = GetMessageW(&msg, nullptr, 0, 0);
+            if (got <= 0) { if (!got) PostQuitMessage(int(msg.wParam)); break; }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        asked_ = false;
+        const int n = answer_.value_or(-1);
+        int id = 0;
+        if (n >= 0 && size_t(n) < which.size() && IsMenu(which[size_t(n)].first)) {
+            const auto [from, i] = which[size_t(n)];
+            id = int(GetMenuItemID(from, i));
+            if (id == -1) id = 0;
+            MENUINFO info = {sizeof info};
+            info.fMask = MIM_STYLE;
+            if (id && !(flags & TPM_RETURNCMD)) {
+                if (GetMenuInfo(what, &info) && (info.dwStyle & MNS_NOTIFYBYPOS)) PostMessageW(owner, WM_MENUCOMMAND, WPARAM(i), LPARAM(from));
+                else PostMessageW(owner, WM_COMMAND, WPARAM(id), 0);
+            }
+        }
+        if (!quiet && IsWindow(owner)) { SendMessageW(owner, WM_UNINITMENUPOPUP, WPARAM(what), 0); SendMessageW(owner, WM_EXITMENULOOP, TRUE, 0); }
+        if (panel_) SetTimer(window, 2, 200, nullptr); // it may have changed settings
+        return flags & TPM_RETURNCMD ? id : 1;
+    }
     void input(const PageInput& i) {
         if (!tabs_.count(shown_)) return;
         switch (i.kind) {
-        case PageInput::Size: resize({i.x, i.y}); return;
-        case PageInput::Hide: KillTimer(window, 1); return;
+        case PageInput::Size:
+            resize({i.x, i.y});
+            if (!panel_) return;
+            before_.clear();
+            [[fallthrough]];
+        case PageInput::Drawn:
+            if (!panel_) return;
+            wanted_ = true;
+            seePanel(true);
+            if (GetTickCount() - looked_ >= kOften) look(); // rather than with the next tick
+            if (!running_) SetTimer(window, 1, kOften, nullptr);
+            running_ = true;
+            return;
+        case PageInput::Hide:
+            KillTimer(window, 1);
+            running_ = false;
+            if (asked_) answer_ = -1;
+            seePanel(false);
+            return;
         case PageInput::Choose:
+            if (asked_) { answer_ = i.code; PostMessageW(window, WM_NULL, 0, 0); return; }
+            [[fallthrough]];
         case PageInput::KeyDown:
         case PageInput::KeyUp:
         case PageInput::Text: // after the clicks before it, which are posted too
@@ -324,7 +432,8 @@ public:
     void reset() { if (tabs_.count(shown_)) tabs_[shown_].reset(); }
 
     LRESULT on(UINT m, WPARAM w, LPARAM l) override {
-        if (m == WM_TIMER && w == 1) { fetchWindows(); look(); return 0; }
+        if (m == WM_TIMER && w == 1) { watchDrawing(window); fetchWindows(); look(); return 0; }
+        if (m == WM_TIMER && w == 2) { SetTimer(window, 2, 2000, nullptr); keepPanel(); return 0; }
         if (m == WM_LATER) { act(*std::unique_ptr<PageInput>(reinterpret_cast<PageInput*>(l))); return 0; }
         if (m == WM_DROPDOWN) { if (IsWindow(HWND(l))) dropDown(HWND(l)); return 0; }
         if (m == WM_CLOSE) return 0;
@@ -339,6 +448,13 @@ SIZE showMirror(const Settings& settings, size_t tab, SIZE size) {
     if (!g_mirror) g_mirror = new Mirror;
     return g_mirror->show(settings, tab, size);
 }
+void mirrorPanel(const std::function<HWND(HWND)>& make, SIZE size) {
+    if (g_mirror) throw exception_io_data("this worker shows a page already");
+    auto mirror = std::make_unique<Mirror>();
+    mirror->showPanel(make, size);
+    g_mirror = mirror.release();
+}
+std::optional<int> mirrorMenu(HMENU menu, UINT flags, POINT at, HWND owner) { return g_mirror ? g_mirror->menu(menu, flags, at, owner) : std::nullopt; }
 void mirrorInput(const PageInput& input) { if (g_mirror) g_mirror->input(input); }
 void applyMirror() { if (g_mirror) g_mirror->apply(); }
 void resetMirror() { if (g_mirror) g_mirror->reset(); }

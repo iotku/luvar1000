@@ -1,5 +1,6 @@
 // Functions of Microsoft's C++ runtime that Wine only has as stubs, which end the process when a component
-// calls them. The component gets ours instead, and nobody has to install that runtime.
+// calls them. The component gets ours instead, and nobody has to install that runtime. Likewise menus, which would
+// open where nobody sees them, and pictures of OpenGL.
 #include "host.h"
 
 #include <cmath>
@@ -24,8 +25,18 @@ double __stdcall besselI(double order, double x) {
     return sum;
 }
 
+BOOL WINAPI trackMenu(HMENU menu, UINT flags, int x, int y, HWND owner, LPTPMPARAMS around) {
+    if (const auto done = mirrorMenu(menu, flags, {x, y}, owner)) return *done;
+    return TrackPopupMenuEx(menu, flags, x, y, owner, around);
+}
+BOOL WINAPI trackMenuOld(HMENU menu, UINT flags, int x, int y, int, HWND owner, const RECT*) { return trackMenu(menu, flags, x, y, owner, nullptr); }
+
 struct Ours { const char *library, *name; void* function; };
 const Ours kOurs[] = {
+    {"gdi32.dll", "SwapBuffers", reinterpret_cast<void*>(&swapBuffers)},
+    {"opengl32.dll", "wglSwapBuffers", reinterpret_cast<void*>(&swapBuffers)},
+    {"user32.dll", "TrackPopupMenu", reinterpret_cast<void*>(&trackMenuOld)},
+    {"user32.dll", "TrackPopupMenuEx", reinterpret_cast<void*>(&trackMenu)},
 #ifdef _WIN64
     {"msvcp140_2.dll", "__std_smf_cyl_bessel_i", reinterpret_cast<void*>(&besselI)},
 #else

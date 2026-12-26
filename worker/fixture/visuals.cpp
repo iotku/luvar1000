@@ -1,0 +1,243 @@
+// Visualisations that draw in each of the ways that real ones do. All fill themselves with a colour: green is the kind,
+// blue the loudness of what is heard (255 is full scale), red changes with each picture.
+#include <cmath>
+#include <SDK/foobar2000.h>
+#include <SDK/menu.h>
+#include <SDK/ui_element.h>
+#include <SDK/vis.h>
+#include <windows.h>
+#include <commctrl.h>
+#include <d2d1.h>
+#include <d3d11.h>
+#include <d3d9.h>
+#include <GL/gl.h>
+#include <algorithm>
+#include <memory>
+
+namespace {
+
+GUID id(unsigned char n) { return {0x2a7be0f1, 0x91c3, 0x4d57, {0xb0, 0x4e, 0x13, 0x8f, 0x60, 0x2c, 0xd9, n}}; }
+
+struct Painter {
+    virtual ~Painter() = default;
+    virtual void fill(HWND w, float r, float g, float b) = 0;
+};
+void check(HRESULT r) { if (FAILED(r)) throw pfc::exception(pfc::format("drawing failed: ", pfc::format_hex(unsigned(r)))); }
+template <class T> struct Ref { T* p = nullptr; ~Ref() { if (p) p->Release(); } T* operator->() const { return p; } T** put() { if (p) p->Release(); p = nullptr; return &p; } };
+SIZE sizeOf(HWND w) { RECT r; GetClientRect(w, &r); return {std::max(r.right, 1L), std::max(r.bottom, 1L)}; }
+
+struct Gdi : Painter {
+    void fill(HWND w, float r, float g, float b) override {
+        const HDC dc = GetDC(w);
+        RECT all;
+        GetClientRect(w, &all);
+        const HBRUSH brush = CreateSolidBrush(RGB(r * 255 + .5f, g * 255 + .5f, b * 255 + .5f));
+        FillRect(dc, &all, brush);
+        DeleteObject(brush);
+        ReleaseDC(w, dc);
+    }
+};
+struct Direct2D : Painter {
+    Ref<ID2D1Factory> factory;
+    Ref<ID2D1HwndRenderTarget> target;
+    void fill(HWND w, float r, float g, float b) override {
+        const SIZE s = sizeOf(w);
+        const auto size = D2D1::SizeU(UINT32(s.cx), UINT32(s.cy));
+        if (!factory.p) check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.put()));
+        if (!target.p) check(factory->CreateHwndRenderTarget(D2D1::RenderTargetProperties(), D2D1::HwndRenderTargetProperties(w, size, D2D1_PRESENT_OPTIONS_IMMEDIATELY), target.put()));
+        else if (const auto now = target->GetPixelSize(); now.width != size.width || now.height != size.height) check(target->Resize(size));
+        target->BeginDraw();
+        target->Clear(D2D1::ColorF(r, g, b));
+        check(target->EndDraw());
+    }
+};
+struct Direct3D11 : Painter {
+    Ref<ID3D11Device> device;
+    Ref<ID3D11DeviceContext> context;
+    Ref<IDXGISwapChain> chain;
+    SIZE size = {};
+    void fill(HWND w, float r, float g, float b) override {
+        const SIZE s = sizeOf(w);
+        if (!chain.p) {
+            DXGI_SWAP_CHAIN_DESC d = {};
+            d.BufferDesc = {UINT(s.cx), UINT(s.cy), {0, 0}, DXGI_FORMAT_R8G8B8A8_UNORM, {}, {}};
+            d.SampleDesc.Count = 1;
+            d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+            d.BufferCount = 2;
+            d.OutputWindow = w;
+            d.Windowed = TRUE;
+            d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+            check(D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &d, chain.put(), device.put(), nullptr, context.put()));
+        } else if (s.cx != size.cx || s.cy != size.cy) check(chain->ResizeBuffers(0, UINT(s.cx), UINT(s.cy), DXGI_FORMAT_UNKNOWN, 0));
+        size = s;
+        Ref<ID3D11Texture2D> back;
+        Ref<ID3D11RenderTargetView> view;
+        check(chain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(back.put())));
+        check(device->CreateRenderTargetView(back.p, nullptr, view.put()));
+        const float colour[] = {r, g, b, 1};
+        context->ClearRenderTargetView(view.p, colour);
+        check(chain->Present(0, 0));
+    }
+};
+struct Direct3D9 : Painter {
+    Ref<IDirect3D9> d3d;
+    Ref<IDirect3DDevice9> device;
+    SIZE size = {};
+    void fill(HWND w, float r, float g, float b) override {
+        const SIZE s = sizeOf(w);
+        D3DPRESENT_PARAMETERS p = {};
+        p.BackBufferWidth = UINT(s.cx); p.BackBufferHeight = UINT(s.cy);
+        p.BackBufferFormat = D3DFMT_X8R8G8B8;
+        p.BackBufferCount = 1;
+        p.SwapEffect = D3DSWAPEFFECT_DISCARD;
+        p.hDeviceWindow = w;
+        p.Windowed = TRUE;
+        p.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+        if (!d3d.p) d3d.p = Direct3DCreate9(D3D_SDK_VERSION);
+        if (!d3d.p) throw pfc::exception("no Direct3D 9");
+        if (!device.p) check(d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, w, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &p, device.put()));
+        else if (s.cx != size.cx || s.cy != size.cy) check(device->Reset(&p));
+        size = s;
+        check(device->Clear(0, nullptr, D3DCLEAR_TARGET, D3DCOLOR_COLORVALUE(r, g, b, 1), 1, 0));
+        check(device->Present(nullptr, nullptr, nullptr, nullptr));
+    }
+};
+struct OpenGl : Painter {
+    HDC dc = nullptr;
+    HGLRC context = nullptr;
+    HWND window = nullptr;
+    ~OpenGl() { wglMakeCurrent(nullptr, nullptr); if (context) wglDeleteContext(context); if (dc) ReleaseDC(window, dc); }
+    void fill(HWND w, float r, float g, float b) override {
+        if (!context) {
+            window = w;
+            dc = GetDC(w);
+            PIXELFORMATDESCRIPTOR f = {sizeof f, 1, PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER, PFD_TYPE_RGBA, 24};
+            if (!SetPixelFormat(dc, ChoosePixelFormat(dc, &f), &f) || !(context = wglCreateContext(dc))) throw pfc::exception("no OpenGL");
+        }
+        wglMakeCurrent(dc, context);
+        const SIZE s = sizeOf(w);
+        glViewport(0, 0, s.cx, s.cy);
+        glClearColor(r, g, b, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        SwapBuffers(dc);
+    }
+};
+const char* const kNames[] = {"Fixture GDI", "Fixture Direct2D", "Fixture Direct3D 11", "Fixture Direct3D 9", "Fixture OpenGL"};
+
+class Instance : public ui_element_instance {
+    const int kind_;
+    HWND window_;
+    std::unique_ptr<Painter> painter_;
+    visualisation_stream_v3::ptr stream_;
+    unsigned pictures_ = 0;
+    uint8_t choice_ = 0; // the setting, which makes it as red as that
+    bool failed_ = false;
+
+    void draw() {
+        if (failed_) return;
+        double now = 0, loud = 0;
+        audio_chunk_impl c;
+        if (stream_->get_absolute_time(now) && stream_->get_chunk_absolute(c, now - 0.02, 0.02)) loud = c.get_peak();
+        if (loud > 0) { // and the notes: a steady value is all in the lowest one
+            audio_chunk_impl s;
+            if (!stream_->get_spectrum_absolute(s, now - 0.05, 1024) || s.get_sample_count() != 512 || s.get_channels() != c.get_channels() || std::abs(s.get_data()[0] - loud) > 0.02 || s.get_data()[c.get_channels() * 20] > 0.01) loud = 1;
+        }
+        const float red = choice_ ? choice_ / 255.f : (++pictures_ % 2 ? 0.f : 1.f);
+        try { painter_->fill(window_, red, float(40 + kind_ * 40) / 255, float(loud)); }
+        catch (std::exception const& e) { failed_ = true; fprintf(stderr, "%s: %s\n", kNames[kind_], e.what()); }
+    }
+    static HMENU menu() {
+        const HMENU m = CreatePopupMenu(), more = CreatePopupMenu();
+        AppendMenuW(m, MF_STRING, 1, L"&Moving");
+        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(more, MF_STRING, 100, L"Dark");
+        AppendMenuW(more, MF_STRING, 200, L"Bright");
+        AppendMenuW(m, MF_POPUP, UINT_PTR(more), L"Red");
+        AppendMenuW(m, MF_STRING | MF_GRAYED, 2, L"Nothing");
+        return m;
+    }
+    static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
+        if (m == WM_NCCREATE) SetWindowLongPtrW(w, GWLP_USERDATA, LONG_PTR(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
+        auto* self = reinterpret_cast<Instance*>(GetWindowLongPtrW(w, GWLP_USERDATA));
+        if (m == WM_TIMER && self) { self->draw(); return 0; }
+        if (m == WM_ERASEBKGND) return 1;
+        if (m == WM_PAINT) { ValidateRect(w, nullptr); return 0; }
+        if (m == WM_INITMENUPOPUP && self) { CheckMenuItem(HMENU(wp), self->choice_ ? self->choice_ : 1, MF_CHECKED); return 0; }
+        if (m == WM_COMMAND && self) { self->choice_ = uint8_t(LOWORD(wp) == 1 ? 0 : LOWORD(wp)); return 0; }
+        if (m == WM_CONTEXTMENU && self) {
+            const HMENU all = menu();
+            TrackPopupMenu(all, TPM_RIGHTBUTTON, LOWORD(lp) | (lp & 0x8000 ? ~0xFFFF : 0), short(HIWORD(lp)), 0, w, nullptr);
+            DestroyMenu(all);
+            return 0;
+        }
+        return DefWindowProcW(w, m, wp, lp);
+    }
+
+public:
+    Instance(int kind, HWND parent, ui_element_config::ptr config) : kind_(kind) {
+        static const ATOM once = [] {
+            WNDCLASSW c = {};
+            c.lpfnWndProc = proc;
+            c.hInstance = core_api::get_my_instance();
+            c.lpszClassName = L"FixtureVisual";
+            return RegisterClassW(&c);
+        }();
+        (void)once;
+        if (config->get_data_size() == 1) choice_ = *static_cast<const uint8_t*>(config->get_data());
+        if (kind == 0) painter_ = std::make_unique<Gdi>();
+        if (kind == 1) painter_ = std::make_unique<Direct2D>();
+        if (kind == 2) painter_ = std::make_unique<Direct3D11>();
+        if (kind == 3) painter_ = std::make_unique<Direct3D9>();
+        if (kind == 4) painter_ = std::make_unique<OpenGl>();
+        visualisation_manager::get()->create_stream(stream_, visualisation_manager::KStreamFlagNewFFT);
+        window_ = CreateWindowExW(0, L"FixtureVisual", L"", WS_CHILD, 0, 0, 100, 100, parent, nullptr, core_api::get_my_instance(), this);
+        SetTimer(window_, 1, 15, nullptr);
+    }
+    ~Instance() { painter_.reset(); }
+    fb2k::hwnd_t get_wnd() override { return window_; }
+    void set_configuration(ui_element_config::ptr) override {}
+    ui_element_config::ptr get_configuration() override { return ui_element_config::g_create(get_guid(), &choice_, 1); }
+    GUID get_guid() override { return id(uint8_t(kind_)); }
+    GUID get_subclass() override { return ui_element_subclass_playback_visualisation; }
+    ui_element_min_max_info get_min_max_info() override { ui_element_min_max_info i; i.m_min_width = 60; i.m_min_height = 40; return i; }
+};
+template <int kind> class Element : public ui_element {
+public:
+    GUID get_guid() override { return id(kind); }
+    GUID get_subclass() override { return ui_element_subclass_playback_visualisation; }
+    void get_name(pfc::string_base& out) override { out = kNames[kind]; }
+    ui_element_instance_ptr instantiate(fb2k::hwnd_t parent, ui_element_config::ptr config, ui_element_instance_callback_ptr) override { return new service_impl_t<Instance>(kind, HWND(parent), config); }
+    ui_element_config::ptr get_default_configuration() override { return ui_element_config::g_create_empty(get_guid()); }
+    ui_element_children_enumerator_ptr enumerate_children(ui_element_config::ptr) override { return nullptr; }
+};
+service_factory_single_t<Element<0>> g0;
+service_factory_single_t<Element<1>> g1;
+service_factory_single_t<Element<2>> g2;
+service_factory_single_t<Element<3>> g3;
+service_factory_single_t<Element<4>> g4;
+
+class Command : public mainmenu_commands { // a window that the component opens, and what an "enabled" box in one does
+public:
+    t_uint32 get_command_count() override { return 2; }
+    GUID get_command(t_uint32 n) override { return id(uint8_t(50 + n)); }
+    void get_name(t_uint32 n, pfc::string_base& out) override { out = n ? "Fixture switch" : "Fixture window"; }
+    bool get_description(t_uint32, pfc::string_base&) override { return false; }
+    GUID get_parent() override { return mainmenu_groups::view_visualisations; }
+    void execute(t_uint32 n, ctx_t) override {
+        if (n) { // the first DSP goes and comes back
+            static dsp_preset_impl was;
+            static bool off = false;
+            dsp_chain_config_impl all;
+            const auto manager = dsp_config_manager::get();
+            manager->get_core_settings(all);
+            if (!off) { was = all.get_item(0); manager->core_disable_dsp(was.get_owner()); }
+            else manager->core_enable_dsp(was, dsp_config_manager::default_insert_first);
+            off = !off;
+            return;
+        }
+        CreateWindowExW(0, WC_STATICW, L"Fixture window", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 200, 100, nullptr, nullptr, nullptr, nullptr);
+    }
+};
+service_factory_single_t<Command> g_command;
+
+} // namespace

@@ -5,6 +5,7 @@
 #include <SDK/component.h>
 #include <SDK/filesystem.h>
 #include <SDK/library_manager.h>
+#include <SDK/menu.h>
 #include <SDK/metadb_handle.h>
 #include <SDK/play_callback.h>
 #include <SDK/preferences_page.h>
@@ -12,6 +13,7 @@
 
 #include <windows.h>
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -72,6 +74,9 @@ SIZE showMirror(const Settings& settings, size_t tab, SIZE size); // the least s
 void mirrorInput(const lv::bridge::PageInput& input);
 void applyMirror();
 void resetMirror();
+void mirrorPanel(const std::function<HWND(HWND parent)>& make, SIZE size); // instead of pages, from now on
+// A menu that the component opens on what the player shows, which then shows that as well. None: it is not there
+std::optional<int> mirrorMenu(HMENU menu, UINT flags, POINT at, HWND owner);
 void sendEvent(lv::bridge::Msg type, const lv::bridge::Bytes& payload); // main.cpp
 
 void useColours(const lv::bridge::Colours& colours); // for all windows, also those that are open. colours.cpp
@@ -83,6 +88,28 @@ struct Viewers {
     std::vector<std::string> names() const;
     void show(const std::string& name, const std::string& title) const; // until it is closed, unless the component opens it
 };
+
+// Pictures that components draw past the window. capture.cpp
+void watchDrawing(HWND window);          // in it, from now on. Again and again, as they may load what they draw with at any time
+void addDrawing(HWND window, HDC to);    // the latest ones, where they belong
+BOOL WINAPI swapBuffers(HDC dc);         // for the component in place of that of Windows
+
+// Visualisations. visual.cpp
+struct Visual { std::string id, name; bool panel; };
+struct Visuals {
+    std::vector<ui_element::ptr> panels;
+    std::vector<mainmenu_commands::ptr> commands; // that open a window
+    std::vector<Visual> list() const;
+    void open(const std::string& id) const;
+    SIZE show(const std::string& id, const lv::bridge::Bytes& settings, SIZE size) const; // the least size it needs
+};
+void keepPanel();             // tells the player its settings, and saves those of the component
+void seePanel(bool on);       // whether anybody sees it
+void recolourPanel(bool dark);
+
+// The sound that visualisations show. sound.cpp, any thread
+void useSound(lv::bridge::SoundData data);
+void soundOver(); // nothing plays any more
 
 // Whether messages of components are shown rather than logged. Only while the user works in a window of theirs.
 struct Talking { Talking(); ~Talking(); };

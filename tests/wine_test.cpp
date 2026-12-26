@@ -244,6 +244,139 @@ static void mirroring(const WorkerOptions& opt, const std::string& dll) {
     std::filesystem::remove("/tmp/luvar-mirror.lvt");
 }
 
+// Visualisations, drawn in several ways, inside a window of the player
+static void visualising(const WorkerOptions& opt, const std::string& dll) {
+    using I = PageInput;
+    const auto all = [&] { WorkerClient w(opt); return w.listVisuals(dll); }();
+    const auto named = [&](const std::string& name) { const auto i = std::find_if(all.begin(), all.end(), [&](auto& v) { return v.name == name; }); CHECK(i != all.end()); return *i; };
+    CHECK(all.size() == 7 && named("Fixture GDI").panel && !named("Fixture window").panel);
+    int kind = -1;
+    std::vector<std::string> failed;
+    for (const char* name : {"Fixture GDI", "Fixture Direct2D", "Fixture Direct3D 11", "Fixture Direct3D 9", "Fixture OpenGL"}) {
+        ++kind;
+        std::mutex mutex;
+        std::condition_variable changed;
+        std::vector<uint32_t> shown;
+        uint32_t width = 0, height = 0, pictures = 0;
+        std::vector<PageMenu> menus;
+        Bytes kept;
+        PageCallbacks calls;
+        calls.picture = [&](PagePicture p) {
+            std::lock_guard lock(mutex);
+            if (p.width != width || p.height != height) { width = p.width; height = p.height; shown.assign(size_t(width) * height, 0); CHECK(p.w == width && p.h == height); }
+            for (uint32_t y = 0; y < p.h; ++y) std::memcpy(&shown[size_t(p.y + y) * width + p.x], p.pixels.data() + size_t(y) * p.w * 4, size_t(p.w) * 4);
+            ++pictures;
+            changed.notify_all();
+        };
+        calls.menu = [&](PageMenu m) { std::lock_guard lock(mutex); menus.push_back(std::move(m)); changed.notify_all(); };
+        calls.changed = [&](Bytes b) { std::lock_guard lock(mutex); kept = std::move(b); changed.notify_all(); };
+        const auto wait = [&](auto done, std::chrono::milliseconds limit = 15s) { std::unique_lock lock(mutex); return changed.wait_for(lock, limit, done); };
+        WorkerClient w(opt, {}, {}, calls);
+        const auto send = [&](uint32_t what, int x = 0, int y = 0, uint32_t held = 0, int code = 0) { I i; i.kind = what; i.x = x; i.y = y; i.held = held; i.code = code; w.pageInput(i); };
+        // The player's part: sound of a steady loudness, and a word for each picture
+        std::atomic<bool> over{false}, draws{true};
+        std::atomic<double> loud{0.5};
+        std::thread player([&] {
+            const auto begun = std::chrono::steady_clock::now();
+            double sent = 0;
+            uint32_t seen = 0;
+            while (!over) {
+                const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count(), until = now + 0.2;
+                const size_t frames = size_t((until - sent) * 48000);
+                w.sound({now, true, sent, {{48000, 2, 3, std::vector<double>(frames * 2, loud)}}});
+                sent += double(frames) / 48000;
+                bool more = false;
+                { std::lock_guard lock(mutex); if (draws && pictures != seen) { seen = pictures; more = true; } }
+                if (more) send(I::Drawn);
+                std::this_thread::sleep_for(16ms);
+            }
+        });
+        const auto least = w.showPanel(dll, named(name).id, {}, 320, 200);
+        CHECK(least == std::pair(60u, 40u));
+        const auto is = [&](int green, int blue) { // everywhere
+            return !shown.empty() && [&](auto... at) { return ((std::abs(int(at >> 8 & 255) - green) < 3 && std::abs(int(at & 255) - blue) < 4) && ...); }(shown[0], shown[width - 1], shown[shown.size() / 2], shown[shown.size() - 1]);
+        };
+        const int green = 40 + kind * 40;
+        const bool drawn = wait([&] { return is(green, 128); });
+        uint32_t before, after;
+        { std::lock_guard lock(mutex); before = pictures; }
+        std::this_thread::sleep_for(1s);
+        { std::lock_guard lock(mutex); after = pictures; }
+        bool resized = false, louder = false;
+        if (drawn) {
+            loud = 0.25;
+            louder = wait([&] { return is(green, 64); });
+            send(I::Size, 500, 90);
+            resized = wait([&] { return width == 500 && height == 90 && is(green, 64); });
+        }
+        std::fprintf(stderr, "%s: %s, %u pictures a second, louder %d, resized %d, first pixel %06x\n", name, drawn ? "drawn" : "NOT DRAWN", after - before, louder, resized, shown.empty() ? 0 : shown[0]);
+        if (!drawn || !louder || !resized) failed.push_back(name);
+        if (kind == 0) {
+            CHECK(after - before > 20);
+            // Nobody draws them any more, so no more come
+            draws = false;
+            std::this_thread::sleep_for(300ms);
+            { std::lock_guard lock(mutex); before = pictures; }
+            std::this_thread::sleep_for(500ms);
+            { std::lock_guard lock(mutex); CHECK(pictures == before); }
+            draws = true;
+            send(I::Drawn);
+            const auto ask = [&] { send(I::Press, 30, 20, I::Right, I::Right); send(I::Release, 30, 20, 0, I::Right); };
+            ask();
+            CHECK(wait([&] { return menus.size() == 1; }));
+            CHECK(menus[0].x == 30 && menus[0].y == 20 && menus[0].entries.size() == 4 && menus[0].entries[0].text == "&Moving" && menus[0].entries[0].flags == MenuEntry::Checked);
+            CHECK(menus[0].entries[1].flags == MenuEntry::Separator && menus[0].entries[2].entries.size() == 2 && menus[0].entries[2].entries[1].text == "Bright" && menus[0].entries[3].flags == MenuEntry::Off);
+            { std::lock_guard lock(mutex); before = pictures; }
+            CHECK(wait([&] { return pictures > before + 5; })); // it goes on meanwhile
+            send(I::Choose, 0, 0, 0, -1);
+            ask();
+            CHECK(wait([&] { return menus.size() == 2; }) && kept.size() <= 1);
+            send(I::Choose, 0, 0, 0, 4);
+            CHECK(wait([&] { return kept == Bytes{200}; }));
+            CHECK(wait([&] { return (shown[0] >> 16 & 255) == 200; }));
+            ask();
+            CHECK(wait([&] { return menus.size() == 3; }) && menus[2].entries[2].entries[1].flags == MenuEntry::Checked);
+            send(I::Choose, 0, 0, 0, -1);
+            CHECK_THROWS(w.showPanel(dll, named(name).id, {}, 100, 100), WorkerError);
+            CHECK(std::system("test -z \"$(xdotool search --onlyvisible --name . 2>/dev/null)\"") == 0); // nothing on the desktop
+        }
+        over = true;
+        player.join();
+    }
+    for (auto& f : failed) std::fprintf(stderr, "not shown: %s\n", f.c_str());
+    CHECK(failed.empty());
+    WorkerClient w(opt);
+    CHECK_THROWS(w.showPanel(dll, named("Fixture window").id, {}, 100, 100), WorkerError);
+    std::thread window([&] { w.openVisual(dll, named("Fixture window").id); });
+    for (int i = 0; i < 50; ++i) try { w.raiseWindow(); break; } catch (const WorkerError&) { std::this_thread::sleep_for(100ms); }
+    w.closeWindow();
+    window.join();
+}
+
+// DSPs that are off, whether by the player or by a box in a component's window
+static void switching(const WorkerOptions& opt, const std::string& dll, Stage gain, const Stage& hold) {
+    std::mutex mutex;
+    std::vector<std::pair<uint32_t, bool>> told;
+    WorkerClient w(opt, {}, {}, {}, [&](uint32_t stage, bool off) { std::lock_guard lock(mutex); told.emplace_back(stage, off); });
+    const std::vector<Chunk> in{{44100, 2, 3, std::vector<double>(2048, 0.5)}};
+    const auto level = [&] { w.reset(); return w.process(in, kFlush).chunks.at(0).samples.at(7); };
+    w.setChain({gain, hold});
+    CHECK(level() == 0.25);
+    gain.off = true;
+    w.setChain({gain, hold});
+    CHECK(level() == 0.5 && w.preset(0) == gain.preset); // its settings stay within reach
+    gain.off = false;
+    w.setChain({gain, hold});
+    std::string id;
+    for (auto& v : w.listVisuals(dll)) if (v.name == "Fixture switch") id = v.id;
+    w.openVisual(dll, id);
+    CHECK(level() == 0.5);
+    w.openVisual(dll, id);
+    CHECK(level() == 0.25);
+    std::lock_guard lock(mutex);
+    CHECK((told == std::vector<std::pair<uint32_t, bool>>{{0, true}, {0, false}}));
+}
+
 // A component's library in its window. We are the player.
 static void viewing(const WorkerOptions& opt, const std::string& dll) {
     using Kind = PlayerCommand;
@@ -401,6 +534,11 @@ int main(int argc, char** argv) {
     };
     pass("component lists its DSPs");
 
+    visualising(opt, dll);
+    pass("visualisations are mirrored however they are drawn, with sound, menus and settings");
+    switching(opt, dll, stage(0), stage(2));
+    pass("DSPs are switched off and on, also by components");
+    if (std::getenv("LUVAR_ONLY_VISUALS")) return 0;
     decoding(c, dll);
     pass("decoder: tags, subsongs, seeking and samples are exact");
 

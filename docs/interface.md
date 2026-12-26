@@ -288,7 +288,7 @@ Name patterns are described in [converter.md](converter.md). Closing the progres
 The player notes how often each track was played, when first and last, and the rating you give it, 1 to 5 stars. *Playback Statistics* in the menu
 of tracks sets ratings. *Properties* shows it all, and columns, searches, autoplaylists and views of the library can use it:
 
-- A column with the pattern `%rating_stars%` or `%play_count%`, under *Preferences > Display > Default User Interface > Playlist View*
+- A column with the pattern `[%rating_stars%]` (empty without a rating) or `%play_count%`, under *Preferences > Display > Default User Interface > Playlist View*
 - An autoplaylist such as `%play_count% GREATER 9 SORT DESCENDING BY %play_count%`, or `NOT %last_played% DURING LAST 4 WEEKS`
 
 A track counts as played after 60 seconds of listening, or at its end if it is shorter. *Preferences > Advanced > Playback > Statistics* changes the time.

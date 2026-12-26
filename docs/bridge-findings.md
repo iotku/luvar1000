@@ -126,3 +126,15 @@ Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above 
 - A component cannot add, remove or reorder active DSPs. "Enabled" in Graphic Equalizer's window does
   that, so it has no effect; remove the DSP from the list instead.
 - No automated test covers the end-of-track flag; only the manual Crossmix run does.
+
+## Visualisations
+
+Checked with Wine 10.0 in a container, with software rendering, by `tests/wine_test.cpp`; the fixture draws one panel in each way.
+
+- `BitBlt` from a window that is outside the screen has what was drawn with GDI, and nothing of what was drawn with
+  Direct2D, Direct3D 9 or 11, or OpenGL. `worker/capture.cpp` therefore copies each picture just before it is presented:
+  by replacing `Present` in the function tables that all swap chains share (Direct2D's window targets use them, too), and
+  `SwapBuffers` among the component's imports. Direct3D 12 and DirectComposition are not covered.
+- A `Drawn` message for each picture keeps the worker from sending more than the player shows.
+- Menus that a component opens in a hidden window would be seen by nobody. `TrackPopupMenu` is replaced among its imports,
+  and the player shows the menu.
