@@ -34,11 +34,26 @@ one does not try to: when the author of a component releases a new version, you 
   other DSPs, and direct bit-perfect output. The Flatpak includes Wine, so there is nothing to set up.
 - **You already know it.** Menus, preferences and shortcuts are meant to be where you remember them.
 
-Not every component works. Those that add panels to the main window do not, and others may not either. If one that you
-rely on fails, [open an issue](https://github.com/iotku/luvar1000/issues).
+### Why not just run foobar2000 in Wine?
+
+That works for many people. But here only the components run in Wine, and the rest belongs to your desktop:
+
+- **Easy to install**: two commands with Flatpak, and no Wine prefix to create or look after.
+- **Sound goes straight to PipeWire, JACK or ALSA**, not through Wine's audio layer. The device can follow each file's sample
+  rate, and the status bar tells whether the output is bit-perfect, and if not, why.
+- **Desktop controls**: media keys, the player widget and the lock screen work through MPRIS, with title, cover and seeking.
+- **A native tray icon and notifications**, native file dialogs, and the player's own window runs on Wayland without XWayland.
+- **Wine is started only when a component needs it.** Without components it is not needed at all.
+
+### What about fooyin?
 
 [fooyin](https://github.com/fooyin/fooyin) is another good native player, with plugins and scripting of its own.
 The difference is the components: if you have some that you would miss, this player is for you.
+
+### What does not work
+
+Not every component works. Those that add panels to the main window do not, and others may not either. If one that you
+rely on fails, [open an issue](https://github.com/iotku/luvar1000/issues).
 
 It is young and developed quickly. Importing layouts and scripted panels is planned, but not there yet.
 The music and covers in the pictures are made up.
