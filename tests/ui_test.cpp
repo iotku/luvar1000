@@ -4,6 +4,7 @@
 #include "ui/file_history.h"
 #include "ui/advanced.h"
 #include "ui/album_list.h"
+#include "ui/context_menu.h"
 #include "ui/file_types.h"
 #include "ui/facets.h"
 #include "ui/library_actions.h"
@@ -2635,7 +2636,7 @@ static int trayIcon(bool shown) { // shown: on a platform where Qt can show it, 
             CHECK(now->isVisible() && now->text().startsWith("Now Playing: b") && now->text().endsWith(QString(4, QChar(0x00A0))));
             QStringList entries;
             for (auto* a : now->menu()->actions()) entries.append(a->isSeparator() ? "-" : a->text());
-            CHECK(entries == QStringList({"Add to playback queue", "Play", "Open containing folder", "Tagging", "File Operations", "Convert", "ReplayGain", "-", "Properties"}));
+            CHECK(entries == QStringList({"Add to playback queue", "Play", "Open containing folder", "Tagging", "File Operations", "Convert", "ReplayGain", "Playback Statistics", "-", "Properties"}));
             for (auto* a : now->menu()->actions()) CHECK(a->isEnabled());
             entry("Add to playback queue")->trigger();
             CHECK(c->lists().queue().size() == 1 && c->lists().queue()[0].track->path == path("b.wav") && c->lists().queue()[0].list == c->active());
@@ -2648,7 +2649,7 @@ static int trayIcon(bool shown) { // shown: on a platform where Qt can show it, 
             const auto before = entry("Convert")->menu()->actions().size();
             c->settings().setValue("converter/presets", QByteArray(R"({"Mine":{"format":"flac"}})"));
             emit w->tray()->menu()->aboutToShow();
-            CHECK(entry("Convert")->menu()->actions().size() > before && now->menu()->actions().size() == 9);
+            CHECK(entry("Convert")->menu()->actions().size() > before && now->menu()->actions().size() == 10);
             entry("Properties")->trigger();
             auto* d = w->findChild<PropertiesDialog*>();
             CHECK(d && d->isVisible());
@@ -3657,8 +3658,8 @@ static void contextMenu() {
     QApplication::clipboard()->clear();
 
     select({0});
-    CHECK(entries() == QStringList({"Play", "-", "Remove", "Crop", "Sort... (off)", "-", "Cut", "Copy", "-", "Add to playback queue", "Open containing folder", "Tagging (off)", "File Operations", "Convert", "ReplayGain", "-", "Properties"}) ||
-          entries() == QStringList({"Play", "-", "Remove", "Crop", "Sort... (off)", "-", "Cut", "Copy", "-", "Add to playback queue", "Open containing folder", "Tagging", "File Operations", "Convert", "ReplayGain", "-", "Properties"}));
+    CHECK(entries() == QStringList({"Play", "-", "Remove", "Crop", "Sort... (off)", "-", "Cut", "Copy", "-", "Add to playback queue", "Open containing folder", "Tagging (off)", "File Operations", "Convert", "ReplayGain", "Playback Statistics", "-", "Properties"}) ||
+          entries() == QStringList({"Play", "-", "Remove", "Crop", "Sort... (off)", "-", "Cut", "Copy", "-", "Add to playback queue", "Open containing folder", "Tagging", "File Operations", "Convert", "ReplayGain", "Playback Statistics", "-", "Properties"}));
     CHECK(entries(true).contains("Copy names") && entries(true).contains("Send to new playlist"));
     {
         QMenu m;
@@ -3752,6 +3753,105 @@ void enter(QWidget* w) { for (auto type : {QEvent::KeyPress, QEvent::KeyRelease}
 } // namespace
 
 // The pages that change what lists of the library show and do, what other programs open, and going back to how it was
+// How often tracks were played, and their ratings
+static void statisticsOfTracks() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    const auto field = [&](const core::Track& t, const char* f) { return core::TitleFormat(f)(t); };
+    const std::vector<QString> files{wav("a.wav", 1), wav("b.wav", 1), wav("c.wav", 3)};
+    for (auto& f : files) library::writeTags(std8(f), {{"title", {std8(QFileInfo(f).baseName())}}, {"artist", {"X"}}});
+    c->library().addFolder(g_dir->path().toStdString());
+    c->rescan();
+    CHECK(until([&] { return !c->scanning() && c->library().tracks()->size() == 3; }));
+    const uint64_t mine = c->active(), often = c->lists().create("Played"), rated = c->lists().create("Rated");
+    c->lists().setQuery(often, "%play_count% GREATER 0 SORT BY %title%", true);
+    c->lists().setQuery(rated, "%rating% GREATER 3", false);
+    c->refreshLists();
+    c->edited();
+    c->addFiles({files[0], files[1], files[2]}, mine, 0);
+    CHECK(until([&] { return count(*c) == 3 && !c->unread(); }));
+    const auto item = [&](size_t i) { return c->lists().find(mine)->items[i].track; };
+    const auto size = [&](uint64_t id) { return c->lists().find(id)->items.size(); };
+    CHECK(size(often) == 0 && field(*item(0), "%play_count%") == "0");
+
+    // Two are heard to their end. The third is left early
+    int told = 0;
+    QObject::connect(c.get(), &Controller::statisticsChanged, [&] { ++told; });
+    c->playItem(mine, 0);
+    CHECK(until([&] { return c->track() == item(2) && c->status().position > 0.5; }));
+    c->stop();
+    CHECK(until([&] { return size(often) == 2; }) && told >= 1);
+    CHECK(field(*item(0), "%play_count%") == "1" && field(*item(1), "%play_count%") == "1" && field(*item(2), "%play_count%") == "0" && field(*item(2), "[%last_played%]").empty());
+    const auto age = time(nullptr) - core::statistics().get(*item(0)).last;
+    CHECK(age >= 0 && age < 30);
+    // Jumping to its end does not count, as it was not heard; listening as long as was set does
+    c->playItem(mine, 2);
+    CHECK(until([&] { return c->status().position > 0.1; }));
+    c->seek(2.7);
+    CHECK(until([&] { return c->state() == Controller::State::Stopped; }));
+    CHECK(field(*item(2), "%play_count%") == "0");
+    c->settings().setValue("advanced/played_after", 1);
+    c->playItem(mine, 2);
+    CHECK(until([&] { return field(*item(2), "%play_count%") == "1"; }) && c->status().position < 2.5);
+    CHECK(until([&] { return c->state() == Controller::State::Stopped; }) && field(*item(2), "%play_count%") == "1"); // once each time
+
+    // Ratings, from the menu of tracks
+    const auto run = [&](const core::TrackRef& t, const QString& name) {
+        QMenu m;
+        addContextPart(&m, c.get(), {t}, "statistics", &w);
+        CHECK(m.actions().size() == 1 && m.actions()[0]->isEnabled());
+        auto all = m.actions()[0]->menu()->actions() + m.actions()[0]->menu()->actions()[0]->menu()->actions();
+        for (auto* a : all) if (a->text() == name) { CHECK(a->isEnabled()); const bool on = a->isChecked(); a->trigger(); return on; }
+        CHECK(!"there");
+        return false;
+    };
+    const QString four(4, QChar(0x2605));
+    CHECK(!run(item(1), four) && until([&] { return size(rated) == 1; }) && run(item(1), four));
+    CHECK(field(*item(1), "%rating%|%rating_stars%") == "4|\u2605\u2605\u2605\u2605\u2606");
+    const auto lines = [&](const core::TrackRef& t) { QStringList out; for (auto& p : details({t})) out.append(p.name + "=" + p.value); return out; };
+    CHECK(lines(item(1)).contains("Played=once") && lines(item(1)).contains("Rating=" + four + QChar(0x2606)));
+    // An album list by them follows
+    {
+        c->settings().setValue("album_list/views", QStringList{"r", "$if2(%rating%,none)|%title%"});
+        AlbumList a(c.get());
+        a.QWidget::show();
+        const auto groups = [&] { QStringList out; for (int i = 0; i < a.tree()->topLevelItem(0)->childCount(); ++i) out.append(a.tree()->topLevelItem(0)->child(i)->text(0)); return out.join('|'); };
+        CHECK(until([&] { return groups().startsWith("4") && groups().contains("none"); }));
+        c->rate({item(0)}, 2);
+        CHECK(until([&] { return groups().startsWith("2"); }));
+        c->rate({item(0)}, 0);
+    }
+
+    // With the tags changed here, they stay
+    c->writeTags({*item(1)}, {{"title", {"other"}}});
+    CHECK(until([&] { return field(*item(1), "%title%") == "other" && !c->scanning(); }) && field(*item(1), "%play_count% %rating%") == "1 4");
+    // Into tags, and back
+    run(item(1), "Write to file tags");
+    CHECK(until([&] { return item(1)->has("rating") && !c->scanning(); }));
+    const auto tags = library::readTracks(std8(files[1]))[0];
+    CHECK(tags.values("play_count") == std::vector<std::string>{"1"} && tags.values("rating") == std::vector<std::string>{"4"} && tags.values("last_played")[0] == field(*item(1), "%last_played%"));
+    const auto before = core::statistics().get(*item(1));
+    QTimer::singleShot(50, &w, [&] { auto* ask = w.findChild<QMessageBox*>("forget_statistics"); CHECK(ask); for (auto* b : ask->buttons()) if (b->text() == "Forget") b->click(); });
+    run(item(1), "Reset...");
+    CHECK(until([&] { return core::statistics().get(*item(1)).empty(); }) && until([&] { return size(often) == 2; }));
+    CHECK(field(*item(1), "%rating%") == "4"); // the file's own
+    run(item(1), "Read from file tags");
+    CHECK(core::statistics().get(*item(1)) == before);
+    c->rate({item(1)}, 5);
+
+    // They are there again at the next start
+    w.close();
+}
+static void statisticsKept() { // a program of its own would be the same
+    statisticsOfTracks();
+    core::statistics().load({});
+    auto c = open();
+    size_t n = 0;
+    for (auto& p : c->lists().all()) for (auto& i : p.items) if (core::statistics().get(*i.track).rating == 5) ++n;
+    CHECK(n >= 1);
+}
+
 static void preferences() {
     const auto write = [](const QString& file, const QByteArray& text) { CHECK(QDir().mkpath(QFileInfo(file).path())); QFile f(file); CHECK(f.open(QIODevice::WriteOnly) && f.write(text) == text.size()); };
     const auto read = [](const QString& file) { QFile f(file); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
@@ -4955,6 +5055,7 @@ int main(int argc, char** argv) {
     else if (t == "waveform") waveform();
     else if (t == "shares") shares();
     else if (t == "context_menu") contextMenu();
+    else if (t == "statistics") statisticsKept();
     else if (t == "preferences") preferences();
     else if (t == "gain") gain();
     else if (t == "shortcuts") shortcuts();

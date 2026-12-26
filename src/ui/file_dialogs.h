@@ -115,6 +115,11 @@ private:
 ProgressDialog* removeReplayGain(Controller* c, const Tracks& tracks, QWidget* parent); // null if there is none
 void addGainActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent);
 
+// Playback statistics and the tags play_count, first_played, last_played and rating
+ProgressDialog* writeStatistics(Controller* c, const Tracks& tracks, QWidget* parent); // null if there is nothing to write
+void readStatistics(Controller* c, const Tracks& tracks); // what is higher, earlier or later than what is known, and ratings that are missing
+void addStatisticsActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent);
+
 // The forms that the tags of MP3 files have
 class TagTypesDialog : public QDialog {
     Q_OBJECT

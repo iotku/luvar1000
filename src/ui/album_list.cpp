@@ -123,6 +123,11 @@ AlbumList::AlbumList(Controller* controller, QWidget* parent) : QWidget(parent),
     pool_.setMaxThreadCount(1);
     connect(c_, &Controller::libraryChanged, this, &AlbumList::rebuild);
     connect(c_, &Controller::libraryGrew, this, &AlbumList::rebuild);
+    connect(c_, &Controller::statisticsChanged, this, [this] {
+        if (!core::usesStatistics(format()) && !core::usesStatistics(std8(filter_->text()))) return;
+        all_ = nullptr;
+        rebuild();
+    });
     // Children are made when first shown: a large library has far more tracks than anyone opens.
     connect(tree_, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem* item) {
         if (!item->childCount()) fill(item, item->data(0, Qt::UserRole).toUInt());

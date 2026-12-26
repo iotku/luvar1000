@@ -87,6 +87,7 @@ std::span<const AdvancedOption> advancedOptions() {
         {"Display / Album covers", "Prefer picture files to pictures inside the track", "cover_files_first", false},
         {"Networking", "Attempts to connect again when a connection breaks", "attempts", 10, 0, 100},
         {"Networking", "Wait for a server that does not answer", "patience", 15, 3, 120, "s"},
+        {"Playback / Statistics", "Count a track as played after", "played_after", 60, 1, 3600, "s", "Of listening. A shorter track counts at its end"},
         {"Playback / Read ahead", "Files", "ahead_files", 2.0, 1, 30, "s", "More helps with slow disks and network shares, and takes memory"},
         {"Playback / Read ahead", "Stations and music servers", "ahead_servers", 10.0, 4, 60, "s", "More helps with slow connections"},
         {"Tagging / MP3", "Kinds of tags for files that have none", "mp3_tags", 0, 0, 3, "", "Files that have tags keep their kinds. Tagging > MP3 tag types, in the menu of a track, changes them",

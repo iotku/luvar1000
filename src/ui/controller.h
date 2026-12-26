@@ -5,9 +5,11 @@
 #include "audio/player.h"
 #include "components/components.h"
 #include "core/playlists.h"
+#include "core/statistics.h"
 #include "library/file_operations.h"
 #include "library/library.h"
 #include "library/playlist_store.h"
+#include "library/statistics_store.h"
 #include "library/watcher.h"
 
 #include <QElapsedTimer>
@@ -75,6 +77,10 @@ public:
     std::vector<core::Track> writeTagsNow(const core::Track& track, const TagChanges& changes) const; // throws
     void tagsWritten(const std::vector<core::Track>& fresh);
     FileHistory& fileHistory() { return history_; } // what was done to files
+
+    // Playback statistics, see core/statistics.h
+    void changeStatistics(const std::vector<core::TrackRef>& tracks, const std::function<void(core::Statistic&, const core::Track&)>& change);
+    void rate(const std::vector<core::TrackRef>& tracks, int rating) { changeStatistics(tracks, [rating](auto& s, auto&) { s.rating = rating; }); }
 
     size_t unread() const { return unread_; } // entries whose tags are still being read
     static QString fileTypes(); // for file dialogs, with those that components play
@@ -194,6 +200,7 @@ signals:
     void componentsChanged();
     void dspsChanged();
     void dspPresetChanged(size_t index); // by setDspPreset()
+    void statisticsChanged(); // some time after changeStatistics(), once for many
     void artworkChanged(); // where it is looked for
     void styleChanged(); // how playlists look, or what the viewers follow
     void stateChanged();
@@ -211,6 +218,8 @@ private:
     void hear(); // brings heard_ up to date
     void showColours(); // to components
     void chooseNext();
+    void listen(double heard, double sure = 0); // counts the track as played once enough was heard. sure: seconds that will be, too
+    void keep(const core::Statistics::Entries& changed) const;
     void start(const core::TrackRef& track, double position = 0, bool paused = false);
     void keepPlace(); // for resume(), once
     bool placeKept_ = false;
@@ -286,6 +295,10 @@ private:
     std::unique_ptr<QSettings> settings_;
     library::Library library_;
     library::PlaylistStore store_;
+    std::unique_ptr<library::StatisticsStore> statistics_; // null if it cannot be used
+    QTimer counted_; // until statisticsChanged()
+    double listened_ = 0; // seconds of the track
+    bool played_ = false; // it was counted
     core::Playlists lists_;
     uint64_t active_ = 0;
     size_t cursor_ = 0;
@@ -353,6 +366,7 @@ private:
     QThreadPool pool_, componentPool_; // what waits for Wine has its own
     QThreadPool windowPool_;           // and each window that is open
     QThreadPool tellPool_;             // one at a time, so in order
+    QThreadPool statisticsPool_;       // saves one after the other
     QThreadPool webPool_;              // for fetch()
     QThreadPool readPool_;             // and what waits for disks and networks
     QTimer fill_;

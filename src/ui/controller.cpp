@@ -43,6 +43,25 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     mallopt(M_MMAP_THRESHOLD, 128 * 1024); // large pieces, as of pictures, always go back to the system when freed
 #endif
     library_.setTypes(std8(settings_->value("library/restrict").toString()), std8(settings_->value("library/exclude").toString()));
+    try {
+        statistics_ = std::make_unique<library::StatisticsStore>((fs::path(playlistsPath).parent_path() / "statistics.db").string());
+        core::statistics().load(statistics_->load());
+    } catch (const std::exception& e) {
+        statistics_.reset();
+        core::statistics().load({});
+        report("Playback statistics are not kept: " + qt(e.what()));
+    }
+    statisticsPool_.setMaxThreadCount(1);
+    counted_.setSingleShot(true);
+    counted_.setInterval(200);
+    connect(&counted_, &QTimer::timeout, this, [this] {
+        // During a scan, the library may not have what was just written into tags, which playlists do. They follow at its end
+        if (loaded_ && !scanning() && std::any_of(lists_.all().begin(), lists_.all().end(), [](auto& p) { return p.automatic() && core::usesStatistics(p.query); })) {
+            refreshLists();
+            edited();
+        }
+        emit statisticsChanged();
+    });
     lists_.load(store_.load());
     if (lists_.all().empty()) lists_.create("Default");
     active_ = settings_->value("playlist").toULongLong();
@@ -94,6 +113,7 @@ Controller::~Controller() {
     pool_.waitForDone();
     readPool_.waitForDone();
     webPool_.waitForDone();
+    statisticsPool_.waitForDone();
     save();
 }
 
@@ -587,7 +607,10 @@ std::vector<Track> Controller::changeNow(const Track& t, const std::function<voi
     if (!t.sheet.empty() || t.start > 0 || t.end > 0) throw library::Error("tags of cue sheet tracks cannot be edited: " + t.path);
     change(t.path);
     auto fresh = readTracks(t.path);
-    for (auto& f : fresh) f.added = t.added;
+    for (auto& f : fresh) {
+        f.added = t.added;
+        if (f.subsong == t.subsong) keep(core::statistics().retagged(t, f));
+    }
     return fresh;
 }
 std::vector<Track> Controller::writeTagsNow(const Track& t, const TagChanges& changes) const {
@@ -620,7 +643,29 @@ void Controller::writeTags(const std::vector<Track>& tracks, const TagChanges& c
     });
 }
 
+void Controller::keep(const core::Statistics::Entries& changed) const {
+    if (!statistics_ || changed.empty()) return;
+    try { statistics_->save(changed); }
+    catch (const std::exception& e) {
+        QMetaObject::invokeMethod(const_cast<Controller*>(this), [self = const_cast<Controller*>(this), text = qt(e.what())] { self->report("Cannot save the playback statistics: " + text); });
+    }
+}
+void Controller::changeStatistics(const std::vector<TrackRef>& tracks, const std::function<void(core::Statistic&, const Track&)>& change) {
+    core::Statistics::Entries changed;
+    std::set<std::string> done; // the same track may be there twice
+    for (auto& t : tracks) {
+        if (!t || !done.insert(core::Statistics::key(*t)).second) continue;
+        auto s = core::statistics().get(*t);
+        change(s, *t);
+        changed.merge(core::statistics().set(*t, s));
+    }
+    if (changed.empty()) return;
+    statisticsPool_.start([this, changed] { keep(changed); });
+    counted_.start();
+}
+
 void Controller::filesMoved(const std::map<std::string, std::string>& paths) {
+    if (auto changed = core::statistics().moved(paths); !changed.empty()) statisticsPool_.start([this, changed = std::move(changed)] { keep(changed); });
     lists_.moved(paths);
     edited();
     later([this, paths] {
@@ -1230,6 +1275,7 @@ void Controller::start(const TrackRef& track, double position, bool paused) {
     queued_ = 0;
     playing_ = true;
     if (position <= 0) wanted_ = {};
+    if (position <= 0 || track != track_) { listened_ = 0; played_ = false; }
     track_ = track;
     listenAll();
     status_ = p->status();
@@ -1239,6 +1285,22 @@ void Controller::start(const TrackRef& track, double position, bool paused) {
     tick_.start(100);
     emit trackChanged();
     emit stateChanged();
+}
+
+void Controller::listen(double heard, double sure) {
+    if (played_ || !track_ || status_.state != State::Playing) return;
+    if (heard > 0 && heard < 2) listened_ += heard; // more is a jump
+    const double length = track_->length > 0 ? track_->length : status_.info.length;
+    if (length <= 0 && audio::isStream(track_->path)) return; // a radio station
+    const double enough = advanced(*settings_, "played_after").toInt();
+    if (listened_ + sure < (length > 0 && length < enough ? length * 0.95 - 0.5 : enough)) return;
+    played_ = true;
+    const int64_t now = time(nullptr);
+    changeStatistics({track_}, [now](core::Statistic& s, auto&) {
+        ++s.plays;
+        if (!s.first) s.first = now;
+        s.last = now;
+    });
 }
 
 void Controller::chooseNext() {
@@ -1293,13 +1355,18 @@ void Controller::tick() {
         lists_.advance(c);
         return start(c.track);
     }
+    const bool here = status_.track == queued_; // otherwise a short one before it is still to be heard
+    if (here && last.track == queued_) listen(status_.position - last.position);
     const size_t at = status_.waiting ? status_.decoding : status_.track;
     if (at > queued_) {
         if (stopAfter_) return ended(); // it was asked for too late to prevent this
+        if (status_.track < at && track_) listen(0, track_->length - (here ? status_.position : 0)); // it is decoded, and goes on to its end
         queued_ = at;
         ++started_;
         lists_.advance(choice_);
         track_ = choice_.track;
+        listened_ = 0;
+        played_ = false;
         if (track_) log("Playing " + qt(track_->path));
         wanted_ = {};
         listenAll();

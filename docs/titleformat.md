@@ -30,6 +30,8 @@ Any tag works by its name. Several values are joined with `, `. These have more 
 - `%length%`, `%length_ex%`, `%length_seconds%`, `%length_seconds_fp%`, `%length_samples%`
 - `%filename%`, `%filename_ext%`, `%directoryname%`, `%path%`, `%subsong%`, `%filesize%`,
   `%filesize_natural%`, `%last_modified%`, `%added%`
+- `%play_count%` (0 if never), `%first_played%`, `%last_played%`, `%rating%` (1 to 5) and `%rating_stars%`, see [interface.md](interface.md#playback-statistics).
+  Without a rating given in the player, `%rating%` is the file's tag of that name
 
 ## Functions
 

@@ -12,7 +12,7 @@ bit-perfect output, and your existing Windows DSP and decoder components.
 - Windows DSPs and decoders, 32-bit and 64-bit, in a separate Wine process that can crash without stopping the music
 - Your [Navidrome](https://www.navidrome.org) server in the library, beside your own files, through
   foo_navidrome: see [below](#navidrome)
-- Library, playlists, searches, title formatting, converter and file operations
+- Library, playlists, searches, title formatting, play counts and ratings, converter and file operations
 - Layouts you can rearrange, light or dark, with playlists grouped by album if you like
 
 ![Dark colours, albums grouped with their covers, and a larger spectrum](docs/images/albums-dark.png)

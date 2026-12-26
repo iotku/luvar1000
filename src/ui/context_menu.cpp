@@ -27,6 +27,7 @@ const std::vector<ContextItem>& contextItems() {
         {"files", "File Operations", true, {"Copy to...", "Move to...", "Rename to..."}},
         {"convert", "Convert", true, {"Quick convert", "Choose format and folder..."}},
         {"replaygain", "ReplayGain", true, {"Scan per-file track gain", "Scan selection as a single album", "Scan selection as albums (by tags)", "Remove ReplayGain information from files"}},
+        {"statistics", "Playback Statistics", true, {"Rating", "Write to file tags", "Read from file tags", "Reset..."}},
         {"names", "Copy names", false},
         {"new_playlist", "Send to new playlist", false},
         {"properties", "Properties"},
@@ -47,9 +48,9 @@ void addContextPart(QMenu* menu, Controller* c, const Tracks& tracks, const char
         if (hidden.size() == i.parts.size()) return;
         QMenu* m = menu->addMenu(i.name);
         const std::string_view which = id;
-        (which == "tagging" ? addTaggingActions : which == "files" ? addFileActions : which == "convert" ? addConvertActions : addGainActions)(m, c, tracks, window);
+        (which == "tagging" ? addTaggingActions : which == "files" ? addFileActions : which == "convert" ? addConvertActions : which == "statistics" ? addStatisticsActions : addGainActions)(m, c, tracks, window);
         for (auto* a : m->actions()) if (std::any_of(hidden.begin(), hidden.end(), [&](auto* part) { return a->text().startsWith(part); })) a->setVisible(false);
-        m->setEnabled(!tracks.empty() && std::none_of(tracks.begin(), tracks.end(), [](auto& t) { return audio::isAddress(t->path); }));
+        m->setEnabled(!tracks.empty() && (which == "statistics" || std::none_of(tracks.begin(), tracks.end(), [](auto& t) { return audio::isAddress(t->path); })));
     }
 }
 

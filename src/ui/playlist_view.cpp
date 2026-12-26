@@ -332,6 +332,7 @@ TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent) : S
     connect(this, &QTreeView::doubleClicked, this, &TrackView::activate);
     connect(c_, &Controller::trackChanged, model_, &TrackModel::refresh);
     connect(c_, &Controller::songChanged, model_, &TrackModel::refresh);
+    connect(c_, &Controller::statisticsChanged, model_, &TrackModel::refresh);
     connect(c_, &Controller::stateChanged, model_, &TrackModel::refresh);
     if (playlist) {
         connect(selectionModel(), &QItemSelectionModel::currentChanged, c_, [this](const QModelIndex& i) { if (const size_t r = model_->item(i.row()); r != SIZE_MAX) c_->setCursor(r); });

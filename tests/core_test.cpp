@@ -2,6 +2,7 @@
 #include "core/file_names.h"
 #include "core/moved_files.h"
 #include "core/playlists.h"
+#include "core/statistics.h"
 #include "core/text.h"
 
 #include <algorithm>
@@ -536,6 +537,37 @@ static void fileNames() {
     for (const char* bad : {"", "a/", " ", "[%nothing%]"}) CHECK_THROWS(name(bad), std::runtime_error);
 }
 
+static void statisticsTest() {
+    const auto track = [](const char* path, Fields::List tags) { Track t; t.path = path; t.tags = std::move(tags); return t; };
+    const Track a = track("/m/a.flac", {{"artist", "A"}, {"album", "B"}, {"tracknumber", "03/12"}, {"title", "T"}});
+    const Track same = track("/other/x.mp3", {{"title", "T"}, {"artist", "A"}, {"album", "B"}, {"tracknumber", "3"}, {"genre", "g"}});
+    const Track bare = track("/m/01.wav", {{"title", "T"}}), bare2 = track("/n/01.wav", {{"title", "T"}});
+    auto& s = statistics();
+    s.load({});
+    const auto show = [](const char* f, const Track& t) { return TitleFormat(f)(t); };
+    CHECK(show("%play_count%[ %last_played%][ %rating%][ %rating_stars%]", a) == "0");
+    CHECK(s.set(a, {}).empty() && s.set(a, {7, 86400, 2 * 86400, 4}).size() == 1 && s.set(a, {7, 86400, 2 * 86400, 4}).empty());
+    CHECK(show("%play_count% %first_played% %last_played% %rating% %rating_stars%", same) == "7 1970-01-02 00:00:00 1970-01-03 00:00:00 4 \u2605\u2605\u2605\u2605\u2606");
+    CHECK(show("[%rating%]", bare).empty() && show("%rating%", track("/r", {{"rating", "2"}})) == "2");
+    const auto finds = [&](const char* q, const Track& t) { return Query(q).matches(t, 3 * 86400); };
+    CHECK(finds("%play_count% GREATER 6", a) && !finds("%play_count% GREATER 7", a) && finds("%play_count% LESS 1", bare) && finds("%rating% IS 4", a));
+    CHECK(finds("%last_played% DURING LAST 1 DAY", a) && !finds("%last_played% DURING LAST 1 HOUR", a) && finds("%last_played% MISSING", bare));
+    // Without tags that tell them apart, they go by path, and with the file
+    s.set(bare, {1, 1, 1, 0});
+    CHECK(s.get(bare2).empty() && s.get(bare).plays == 1);
+    CHECK(s.moved({{"/m/01.wav", "/n/01.wav"}, {"/m/a.flac", "/z"}}).size() == 2 && s.get(bare).empty() && s.get(bare2).plays == 1 && s.get(a).plays == 7);
+    s.set(bare, {5, 1, 1, 0});
+    s.moved({{"/m/01.wav", "/n/01.wav"}, {"/n/01.wav", "/m/01.wav"}});
+    CHECK(s.get(bare).plays == 1 && s.get(bare2).plays == 5);
+    // New tags
+    Track renamed = a;
+    renamed.tags = {{"artist", "A"}, {"title", "New"}};
+    CHECK(s.retagged(a, renamed).size() == 1 && s.get(renamed).plays == 7 && s.get(a).plays == 7 && s.retagged(bare, renamed).empty() && s.get(renamed).plays == 7);
+    CHECK(s.set(a, {}).begin()->second.empty() && s.get(same).empty());
+    CHECK(usesStatistics("%Rating% IS 5") && usesStatistics("$if(%last_played%,a)") && !usesStatistics("%artist% - %title%"));
+    s.load({});
+}
+
 int main(int argc, char** argv) {
     CHECK(argc == 2);
     const std::string t = argv[1];
@@ -551,6 +583,7 @@ int main(int argc, char** argv) {
     else if (t == "moved_files") movedFiles();
     else if (t == "file_names") fileNames();
     else if (t == "fields") fields();
+    else if (t == "statistics") statisticsTest();
     else return 2;
     return g_failed;
 }

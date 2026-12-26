@@ -91,6 +91,12 @@ std::vector<Property> details(const std::vector<core::TrackRef>& tracks) {
     for (auto& [name, format] : std::initializer_list<std::pair<const char*, const char*>>{{"File name", "%filename_ext%"}, {"Folder", "$directory_path(%path%)"}, {"Path", "%path%"},
                                 {"Subsong", "%subsong%"}, {"Size", "%filesize_natural% (%filesize% bytes)"}, {"Modified", "%last_modified%"}, {"Added", "%added%"}})
         out.push_back({name, qt(core::TitleFormat(format)(t))});
+    if (const auto s = core::statistics().get(t); s.plays) {
+        out.push_back({"Played", s.plays == 1 ? "once" : QString("%1 times").arg(s.plays)});
+        out.push_back({"First played", qt(core::formatDate(s.first))});
+        out.push_back({"Last played", qt(core::formatDate(s.last))});
+    }
+    if (const auto stars = core::trackField(t, "rating_stars"); stars.truth) out.push_back({"Rating", qt(stars.text)});
     if (!t.sheet.empty()) out.push_back({"Cue sheet", qt(t.sheet)});
     out.push_back({"Duration", qt(core::formatTime(t.length, true))});
     for (auto& [name, value] : t.info) out.push_back({qt(name), qt(value)});

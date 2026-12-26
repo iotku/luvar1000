@@ -433,6 +433,61 @@ void addGainActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* p
         ->setEnabled(std::any_of(tracks.begin(), tracks.end(), [](auto& t) { return convert::hasGain(*t); }));
 }
 
+// Playback statistics
+
+ProgressDialog* writeStatistics(Controller* c, const Tracks& tracks, QWidget* parent) {
+    Work work;
+    std::set<std::string> files;
+    for (auto& t : tracks) {
+        const auto s = core::statistics().get(*t);
+        if (s.empty() || audio::isAddress(t->path) || !t->sheet.empty() || t->start > 0 || t->end > 0 || !files.insert(t->path).second) continue;
+        library::TagChanges tags;
+        if (s.plays) tags = {{"play_count", {std::to_string(s.plays)}}, {"first_played", {core::formatDate(s.first)}}, {"last_played", {core::formatDate(s.last)}}};
+        if (s.rating) tags["rating"] = {std::to_string(s.rating)};
+        work.emplace_back(*t, writing(std::move(tags)));
+    }
+    return work.empty() ? nullptr : changeFiles(c, std::move(work), "Writing playback statistics", "Write playback statistics", parent);
+}
+
+void readStatistics(Controller* c, const Tracks& tracks) {
+    c->changeStatistics(tracks, [](core::Statistic& s, const core::Track& t) {
+        const auto tag = [&](const char* name) { const auto v = t.values(name); return v.empty() ? QString() : qt(v[0]); };
+        const auto when = [&](const char* name) { const auto d = QDateTime::fromString(tag(name), "yyyy-MM-dd HH:mm:ss"); return d.isValid() ? int64_t(d.toSecsSinceEpoch()) : 0; };
+        s.plays = std::max<int64_t>(s.plays, tag("play_count").toInt());
+        if (const auto first = when("first_played"); first > 0 && (!s.first || first < s.first)) s.first = first;
+        s.last = std::max(s.last, when("last_played"));
+        if (const int rating = tag("rating").toInt(); !s.rating && rating >= 1 && rating <= 5) s.rating = rating;
+    });
+}
+
+void addStatisticsActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent) {
+    auto* rating = menu->addMenu("Rating");
+    std::set<int> now;
+    for (auto& t : tracks) now.insert(core::statistics().get(*t).rating);
+    for (int n = 0; n <= 5; ++n) {
+        auto* a = rating->addAction(n ? QString(n, QChar(0x2605)) : "None", c, [=] { c->rate(tracks, n); });
+        a->setCheckable(true);
+        a->setChecked(now.size() == 1 && now.count(n));
+        if (!n) rating->addSeparator();
+    }
+    menu->addSeparator();
+    const bool any = std::any_of(tracks.begin(), tracks.end(), [](auto& t) { return !core::statistics().get(*t).empty(); });
+    const auto file = [](auto& t) { return !audio::isAddress(t->path) && t->sheet.empty() && t->start <= 0 && t->end <= 0; };
+    menu->addAction("Write to file tags", c, [=] { writeStatistics(c, tracks, parent); })->setEnabled(any && std::any_of(tracks.begin(), tracks.end(), file));
+    menu->addAction("Read from file tags", c, [=] { readStatistics(c, tracks); })
+        ->setEnabled(std::any_of(tracks.begin(), tracks.end(), [](auto& t) { return t->has("play_count") || t->has("rating"); }));
+    menu->addSeparator();
+    menu->addAction("Reset...", c, [=] {
+        auto* ask = new QMessageBox(QMessageBox::Question, "Playback statistics", tracks.size() == 1 ? QString("Forget how often this track was played, and its rating?")
+                                    : QString("Forget how often these %1 tracks were played, and their ratings?").arg(tracks.size()), QMessageBox::Cancel, parent);
+        ask->setObjectName("forget_statistics");
+        ask->setAttribute(Qt::WA_DeleteOnClose);
+        ask->setInformativeText("This cannot be undone. Tags of files stay.");
+        QObject::connect(ask->addButton("Forget", QMessageBox::DestructiveRole), &QPushButton::clicked, c, [=] { c->changeStatistics(tracks, [](core::Statistic& s, auto&) { s = {}; }); });
+        ask->open();
+    })->setEnabled(any);
+}
+
 // MP3 tag types
 
 bool TagTypesDialog::suits(const core::Track& t) {

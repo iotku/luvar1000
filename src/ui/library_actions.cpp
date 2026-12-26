@@ -72,7 +72,7 @@ void fillLibraryMenu(QMenu* menu, Controller* c, const Tracks& tracks, const QSt
     menu->addAction("Add to current playlist", c, [=] { addToCurrent(c, tracks, name); });
     menu->addAction("Send to new playlist", c, [=] { sendToNew(c, tracks, name); });
     menu->addSeparator();
-    for (auto* part : {"tagging", "convert", "replaygain"}) addContextPart(menu, c, tracks, part, window);
+    for (auto* part : {"tagging", "convert", "replaygain", "statistics"}) addContextPart(menu, c, tracks, part, window);
 }
 
 QMimeData* dragged(const Tracks& tracks) {

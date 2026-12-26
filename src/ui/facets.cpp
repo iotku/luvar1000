@@ -181,6 +181,11 @@ Facets::Facets(Controller* controller, QWidget* parent) : QWidget(parent), c_(co
     pool_.setMaxThreadCount(1);
     connect(c_, &Controller::libraryChanged, this, &Facets::rebuild);
     connect(c_, &Controller::libraryGrew, this, &Facets::rebuild);
+    connect(c_, &Controller::statisticsChanged, this, [this] {
+        if (!core::usesStatistics(std8(filter_->text())) && std::none_of(fields_.begin(), fields_.end(), [](auto& f) { return core::usesStatistics(std8(f.format)); })) return;
+        built_.columns.clear();
+        rebuild();
+    });
     makeColumns();
     rebuild();
 }

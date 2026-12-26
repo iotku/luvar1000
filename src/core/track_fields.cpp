@@ -1,3 +1,4 @@
+#include "statistics.h"
 #include "text.h"
 #include "titleformat.h"
 
@@ -148,6 +149,22 @@ Value trackField(const Track& t, std::string_view name) {
     if (name == "filesize_natural") return t.size >= 0 ? yes(natural(t.size)) : kMissing;
     if (name == "last_modified") return t.modified ? yes(formatDate(t.modified)) : kMissing;
     if (name == "added") return t.added ? yes(formatDate(t.added)) : kMissing;
+    if (name == "play_count") return yes(std::to_string(statistics().get(t).plays));
+    if (name == "first_played" || name == "last_played") {
+        const Statistic s = statistics().get(t);
+        const int64_t at = name == "first_played" ? s.first : s.last;
+        return at ? yes(formatDate(at)) : kMissing;
+    }
+    if (name == "rating" || name == "rating_stars") {
+        const int n = statistics().get(t).rating;
+        const Value v = n ? yes(std::to_string(n)) : joined(t, "rating"); // the file's own, as long as there is none here
+        if (name == "rating") return v;
+        const auto stars = v.truth ? toInteger(v.text) : 0;
+        if (stars < 1 || stars > 5) return kMissing;
+        std::string out;
+        for (int i = 1; i <= 5; ++i) out += i <= stars ? "\u2605" : "\u2606";
+        return yes(out);
+    }
     return joined(t, name);
 }
 

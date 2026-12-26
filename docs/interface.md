@@ -281,6 +281,23 @@ A right-click on tracks offers both; the album list and Facets only converting a
 
 Name patterns are described in [converter.md](converter.md). Closing the progress window cancels.
 
+## Playback statistics
+
+The player notes how often each track was played, when first and last, and the rating you give it, 1 to 5 stars. *Playback Statistics* in the menu
+of tracks sets ratings. *Properties* shows it all, and columns, searches, autoplaylists and views of the library can use it:
+
+- A column with the pattern `%rating_stars%` or `%play_count%`, under *Preferences > Display > Default User Interface > Playlist View*
+- An autoplaylist such as `%play_count% GREATER 9 SORT DESCENDING BY %play_count%`, or `NOT %last_played% DURING LAST 4 WEEKS`
+
+A track counts as played after 60 seconds of listening, or at its end if it is shorter. *Preferences > Advanced > Playback > Statistics* changes the time.
+Jumping ahead does not count as listening, and radio stations are not counted.
+
+- The statistics are in `statistics.db` beside the library's database, not in the files. They belong to artist, album, disc, number and title, so the
+  same track in another format or place shares them. Files without such tags go by their path.
+- They stay with a track whose tags are changed, or which is moved, in the player. Changes by other programs are not followed.
+- *Write to file tags* puts them into the tags `play_count`, `first_played`, `last_played` and `rating`; *Read from file tags* takes them from
+  there, where they are higher, earlier or later. *Reset...* forgets them. Statistics that other players wrote under other names are not read.
+
 ## Undoing file changes
 
 *Library > Undo file changes...* takes back the last edit of tags, change of ReplayGain values, move or rename, after asking; *Redo file changes...*
