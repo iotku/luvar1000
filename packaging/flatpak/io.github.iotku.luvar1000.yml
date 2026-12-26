@@ -59,6 +59,7 @@ modules:
     build-options:
       env:
         QT_QPA_PLATFORM: offscreen
+        CTEST_OUTPUT_ON_FAILURE: "1"
     run-tests: true
     sources:
       - type: dir

@@ -3974,6 +3974,10 @@ static void preferences() {
     q.showPage("Shell Integration");
     q.show();
     auto* types = q.findChild<QTreeWidget*>("file_types");
+    if (QFile::exists("/.flatpak-info")) { // where this is built as a Flatpak, too
+        CHECK(types->isHidden() && whyNoFileTypes().contains("Flatpak"));
+        return;
+    }
     const auto confirm = [&] { q.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click(); };
     CHECK(types->isVisible() && types->topLevelItemCount() == 3); // no folders, and each once
     const auto checked = [&] { int n = 0; for (int i = 0; i < 3; ++i) n += types->topLevelItem(i)->checkState(0) == Qt::Checked; return n; };
