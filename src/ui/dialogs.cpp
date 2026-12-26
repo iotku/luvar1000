@@ -187,14 +187,19 @@ QuickSetup::QuickSetup(Controller* c, LayoutView* view, QWidget* parent) : QDial
     }) - playlistStyles().begin()), "Your current playlist layout");
     connect(layouts, &QListWidget::currentRowChanged, view, [=](int i) { if (i >= 0) view->setLayout(i == layout ? old : presets()[size_t(i)].layout); });
     connect(colours, &QListWidget::currentRowChanged, this, [chosen] { applyLook(chosen()); });
+    const auto keepStyle = [c, columns, group, cover = c->settings().value("playlist_cover")] {
+        if (cover.isValid()) c->settings().setValue("playlist_cover", cover);
+        else c->settings().remove("playlist_cover");
+        setPlaylistStyle(c, columns, group);
+    };
     connect(styles, &QListWidget::currentRowChanged, c, [=](int i) {
-        if (i == style) setPlaylistStyle(c, columns, group);
-        else if (i >= 0) setPlaylistStyle(c, playlistStyles()[size_t(i)].columns, playlistStyles()[size_t(i)].group);
+        if (i == style) keepStyle();
+        else if (i >= 0) setPlaylistStyle(c, playlistStyles()[size_t(i)]);
     });
     connect(buttons, &QDialogButtonBox::accepted, this, [this, c, chosen] { saveLook(c->settings(), chosen()); accept(); });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(this, &QDialog::rejected, view, [=] {
-        if (styles->currentRow() != style) setPlaylistStyle(c, columns, group);
+        if (styles->currentRow() != style) keepStyle();
         if (layouts->currentRow() != layout) view->setLayout(old);
         applyLook(before);
     });

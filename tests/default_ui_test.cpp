@@ -304,6 +304,90 @@ static void columns() {
         setPlaylistStyle(c.get(), stored, "");
     }
 
+    { // Covers come and go with the grouping, until the user decides on them
+        const auto stored = loadColumns(c->settings());
+        const auto covered = [&] { const auto now = loadColumns(c->settings()); return !now.empty() && now.back().format == kCover && v->model()->coverColumn() == int(now.size()) - 1; };
+        const auto bare = [&] { return v->model()->coverColumn() < 0 && loadColumns(c->settings()).size() == stored.size(); };
+        const auto group = [&](const char* by) { press({"Grouping", by}); };
+        c->settings().remove("playlist_cover");
+        CHECK(bare());
+        group("By artist");
+        CHECK(bare());
+        group("By album");
+        CHECK(covered());
+        v->header()->resizeSection(v->model()->coverColumn(), 260);
+        group("By folder");
+        CHECK(covered());
+        group("By artist"); // as they are
+        CHECK(covered());
+        group("None");
+        CHECK(bare());
+        group("By folder");
+        CHECK(covered() && loadColumns(c->settings()).back().width == 260); // as wide as it was
+        press({"Album cover"}); // the user wants none
+        CHECK(bare());
+        for (const char* by : {"By album", "None", "By folder"}) { group(by); CHECK(bare()); }
+        press({"Album cover"}); // or always
+        CHECK(covered());
+        for (const char* by : {"None", "By album", "None"}) { group(by); CHECK(covered()); }
+        // One of the styles starts anew
+        press({"Default playlist"});
+        CHECK(v->model()->coverColumn() < 0 && !v->model()->grouped());
+        group("By album");
+        CHECK(v->model()->coverColumn() == int(defaultColumns().size()));
+        // Also on the page of the preferences
+        setPlaylistStyle(c.get(), stored, "");
+        const auto choose = [&](PlaylistViewPage& p, const QString& by) { auto* box = p.findChild<QComboBox*>("grouping"); box->setCurrentIndex(box->findText(by)); emit box->activated(box->currentIndex()); };
+        const auto tick = [&](PlaylistViewPage& p, bool on) {
+            auto* table = p.findChild<QTableWidget*>("columns");
+            for (int row = 0; row < table->rowCount(); ++row) if (table->item(row, 1)->text() == kCover) return table->item(row, 0)->setCheckState(on ? Qt::Checked : Qt::Unchecked);
+            CHECK(!"there");
+        };
+        const auto applied = [&](PlaylistViewPage& p) { p.apply(); emit c->styleChanged(); };
+        {
+            PlaylistViewPage p(c.get());
+            choose(p, "By album");
+            CHECK(bare()); // not applied yet
+            applied(p);
+            CHECK(covered() && v->model()->grouped() && !c->settings().contains("playlist_cover"));
+            choose(p, "None");
+            applied(p);
+            CHECK(bare() && !v->model()->grouped());
+            choose(p, "By folder");
+            tick(p, false);
+            applied(p);
+            CHECK(bare() && v->model()->grouped() && !c->settings().value("playlist_cover", true).toBool());
+            choose(p, "By album");
+            applied(p);
+            CHECK(bare());
+        }
+        { // Defaults
+            PlaylistViewPage p(c.get());
+            p.reset();
+            applied(p);
+            CHECK(!c->settings().contains("playlist_cover") && v->model()->coverColumn() < 0);
+            choose(p, "By album");
+            applied(p);
+            CHECK(v->model()->coverColumn() >= 0);
+        }
+        { // Quick setup: what it only showed is taken back
+            press({"Album cover"});
+            const auto columns = loadColumns(c->settings()).size();
+            QuickSetup q(c.get(), w.layout(), &w);
+            auto* styles = q.findChild<QListWidget*>("styles");
+            for (int i = 0; i < 4; ++i) {
+                styles->setCurrentRow(i);
+                const auto& style = playlistStyles()[size_t(i)];
+                CHECK((v->model()->coverColumn() >= 0) == (i == 0) && loadColumns(c->settings()).size() == style.columns.size());
+                CHECK(c->settings().contains("playlist_cover") == (i == 2));
+            }
+            q.reject();
+            CHECK(!c->settings().value("playlist_cover", true).toBool() && loadColumns(c->settings()).size() == columns && v->model()->coverColumn() < 0);
+        }
+        c->settings().remove("playlist_cover");
+        setPlaylistStyle(c.get(), stored, "");
+    }
+
     // Groups, also the user's own
     press({"Grouping", "By artist"});
     CHECK(v->model()->groups().size() == 3 && ticked({"Grouping", "By artist"}) && !ticked({"Grouping", "None"}));

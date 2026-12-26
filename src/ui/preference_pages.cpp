@@ -121,7 +121,7 @@ PlaylistViewPage::PlaylistViewPage(Controller* controller, QWidget* parent)
     group_->setPlaceholderText("no headers");
     connect(group_, &QLineEdit::textChanged, this, &PlaylistViewPage::showGroupings);
     connect(schemes_, &PatternTable::changed, this, &PlaylistViewPage::showGroupings);
-    connect(grouping_, &QComboBox::activated, this, [this](int i) { if (i < grouping_->count() - 1) group_->setText(grouping_->itemData(i).toString()); else group_->setFocus(); });
+    connect(grouping_, &QComboBox::activated, this, [this](int i) { if (i < grouping_->count() - 1) chooseGrouping(grouping_->itemData(i).toString()); else group_->setFocus(); });
     auto* columns = new QGroupBox("Columns");
     auto* in = new QVBoxLayout(columns);
     in->addWidget(columns_);
@@ -169,7 +169,30 @@ void PlaylistViewPage::load() {
     group_->setText(c_->settings().value("playlist_group").toString());
     if (levels_) levels_->setPlainText(c_->settings().value("playlist_group").toString());
     showGroupings();
+    covered_ = covers();
+    byDefault_ = !c_->settings().contains("playlist_cover");
     loaded_ = state();
+}
+bool PlaylistViewPage::covers() const {
+    const auto rows = columns_->rows();
+    return std::any_of(rows.begin(), rows.end(), [](auto& r) { return r.shown && r.pattern == kCover; });
+}
+void PlaylistViewPage::chooseGrouping(const QString& pattern) {
+    if (byDefault_ && covers() == covered_ && pattern != group_->text()) { // as in the menu of the headers
+        std::vector<Column> shown;
+        auto rows = columns_->rows();
+        for (auto& r : rows) if (r.shown) shown.push_back({r.name, r.pattern, r.width});
+        const auto wanted = withCoverFor(pattern, shown, std::clamp(c_->settings().value("playlist_cover_width", 200).toInt(), 20, 1000));
+        if (wanted.size() < shown.size()) std::erase_if(rows, [](auto& r) { return r.pattern == kCover; });
+        else if (wanted.size() > shown.size()) {
+            std::erase_if(rows, [](auto& r) { return r.pattern == kCover; });
+            const auto at = std::find_if(rows.begin(), rows.end(), [](auto& r) { return !r.shown; });
+            rows.insert(at, {wanted.back().title, kCover, wanted.back().width});
+        }
+        if (wanted.size() != shown.size()) columns_->setRows(rows);
+        covered_ = covers();
+    }
+    group_->setText(pattern);
 }
 void PlaylistViewPage::showGroupings() {
     grouping_->clear();
@@ -185,8 +208,14 @@ void PlaylistViewPage::reset() { // what the user made stays, hidden
     columns_->setRows(rows);
     group_->clear();
     if (levels_) levels_->clear();
+    covered_ = false;
+    byDefault_ = true;
 }
 void PlaylistViewPage::apply() {
+    if (covers() != covered_) c_->settings().setValue("playlist_cover", covers());
+    else if (byDefault_) c_->settings().remove("playlist_cover");
+    byDefault_ = !c_->settings().contains("playlist_cover");
+    covered_ = covers();
     if (state() == loaded_) return;
     loaded_ = state();
     std::vector<Column> columns, own;

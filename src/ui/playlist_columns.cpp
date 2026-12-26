@@ -57,7 +57,7 @@ std::vector<Column> ownColumns(QSettings& s) { return readColumns(s, "own_column
 void storeOwnColumns(QSettings& s, const std::vector<Column>& columns) { writeColumns(s, "own_columns", columns); }
 
 const std::vector<Pattern>& builtInGroupings() {
-    static const std::vector<Pattern> all{{"None", ""}, {"By album", kAlbumHeader}, {"By artist", "%album artist%"}, {"By folder", "$directory(%path%)"}};
+    static const std::vector<Pattern> all{{"None", ""}, {"By album", kAlbumHeader}, {"By artist", "%album artist%"}, {"By folder", kFolderHeader}};
     return all;
 }
 std::vector<Pattern> ownGroupings(const QSettings& s) { return loadPatterns(s, "own_groupings", {}, 100); }

@@ -25,11 +25,15 @@ const std::vector<Column>& defaultColumns();
 #define LV_DISC "$if($or($greater(%discnumber%,1),$greater(%totaldiscs%,1)), CD%discnumber%)"
 constexpr char kCover[] = "%album_cover%"; // as a column's whole pattern: the cover of each album, beside its tracks
 constexpr char kAlbumHeader[] = "[%album artist% - ]['['%date%']' ]%album%[ '('%codec%[ / %codec_profile%]')']";
+constexpr char kFolderHeader[] = "$directory(%path%)";
 // Columns and grouping together, as offered by the quick setup
 struct PlaylistStyle { QString name; std::vector<Column> columns; QString group; };
 const std::vector<PlaylistStyle>& playlistStyles();
 bool artistApart(std::vector<Column> columns); // artist and album have a column each
 std::vector<Column> withArtistApart(std::vector<Column> columns, bool apart); // or share one; the other columns stay
+// By default covers come with a grouping by albums or folders, and go without a grouping. Not once the user turned them on or off: "playlist_cover"
+std::vector<Column> withCoverFor(const QString& group, std::vector<Column> columns, int width);
+void setPlaylistStyle(Controller* c, const PlaylistStyle& style); // one of those above; the default for covers is back, or without covers it is as if they were turned off
 void setPlaylistStyle(Controller* c, const std::vector<Column>& columns, const QString& group); // in all views, and remembered
 
 // Rows are tracks, headers above groups of tracks, and empty rows where a cover needs the space.

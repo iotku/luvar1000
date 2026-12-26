@@ -7,7 +7,7 @@
 namespace lv::ui::columns {
 
 namespace {
-constexpr const char* kKeys[] = {"layout", "columns", "playlist_group", "colours", "own_colours", "fonts", "window_title", "status_bar", "window/toolbars", "facets/columns"};
+constexpr const char* kKeys[] = {"layout", "columns", "playlist_group", "playlist_cover", "playlist_cover_width", "colours", "own_colours", "fonts", "window_title", "status_bar", "window/toolbars", "facets/columns"};
 constexpr char kStandard[] = "interfaces/default", kColumns[] = "interfaces/columns", kBefore[] = "interfaces/before_import";
 
 bool ours(const QString& key) { return std::any_of(std::begin(kKeys), std::end(kKeys), [&](const char* k) { return key == k || key.startsWith(QString(k) + '/'); }); }
@@ -36,7 +36,7 @@ QJsonObject firstLayout() {
 bool active(const QSettings& s) { return s.value("interface").toString() == "columns"; }
 
 void begin(QSettings& s) {
-    for (auto* k : {"layout", "columns", "playlist_group", "window/toolbars", "facets/columns"}) s.remove(k); // colours, fonts and texts are as they were
+    for (auto* k : {"layout", "columns", "playlist_group", "playlist_cover", "window/toolbars", "facets/columns"}) s.remove(k); // colours, fonts and texts are as they were
     s.setValue("layout", writeLayout(firstLayout()));
     s.setValue("playlist_group", "%album artist%\n['['%date%']' ]%album%" LV_DISC);
     saveColumns(s, {{"Cover", kCover, 130}, {"No.", "%tracknumber%", 45, true}, {"Title", "%title%", 330}, {"Artist", "%artist%", 220}, {"Codec", "%codec%", 60}, {"Length", "%length%", 60, true}});

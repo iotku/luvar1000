@@ -112,7 +112,9 @@ The plain list is the default. Quick setup, or a right-click on the column heade
 Right-click the column headers for more:
 
 - *Columns* has a tick for each column that is shown. The one clicked can be aligned to the left, the centre or the right under *Alignment*.
-- *Grouping* chooses what the headers go by. Under *More...* one can add columns and groupings with patterns of one's own; they are
+- *Grouping* chooses what the headers go by. By album or by folder, covers are shown as well, and with *None* they go; other groupings
+  leave them as they are. Once you turn *Album cover* on or off yourself, it stays that way, until you choose one of the
+  playlist styles or the defaults of the page. Under *More...* one can add columns and groupings with patterns of one's own; they are
   listed with the others, and stay when they are hidden.
 - *Fit columns to the window* keeps the columns together as wide as the playlist. Widening one takes the room from those to its right,
   and from the album cover if there is nothing else.

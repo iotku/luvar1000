@@ -4495,7 +4495,10 @@ static void preferences() {
     CHECK(grouping->currentText() == "None" && table("columns")->rowCount() == 5);
     grouping->setCurrentIndex(1);
     emit grouping->activated(1);
-    CHECK(group->text() == kAlbumHeader);
+    CHECK(group->text() == kAlbumHeader && table("columns")->rowCount() == 6); // with covers
+    grouping->setCurrentIndex(0);
+    emit grouping->activated(0);
+    CHECK(group->text().isEmpty() && table("columns")->rowCount() == 5);
     group->setText("%genre%");
     CHECK(grouping->currentText() == "Custom");
     table("columns")->setCurrentCell(0, 0);

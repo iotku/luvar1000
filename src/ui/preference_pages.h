@@ -49,6 +49,9 @@ private:
     void load();
     QStringList state() const;
     QStringList loaded_; // as in the settings, or as they were applied
+    bool covers() const;  // whether that column is shown
+    void chooseGrouping(const QString& pattern);
+    bool covered_ = false, byDefault_ = false; // whether covers() was so before the user changed it; whether the default for it is wanted again
     void showGroupings(); // to choose from
     PatternTable *columns_, *schemes_;
     QComboBox* grouping_;

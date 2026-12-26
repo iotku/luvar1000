@@ -66,9 +66,21 @@ const std::vector<PlaylistStyle>& playlistStyles() {
         covers.push_back({"Album cover", kCover, 200});
         apart = withArtistApart(apart, true);
         return std::vector<PlaylistStyle>{{"Album art in playlist", covers, kAlbumHeader}, {"Default playlist", defaultColumns(), ""},
-                                          {"Group by albums", defaultColumns(), kAlbumHeader}, {"Separate album & artist columns", apart, ""}};
+                                          {"Group by albums, without covers", defaultColumns(), kAlbumHeader}, {"Separate album & artist columns", apart, ""}};
     }();
     return all;
+}
+static bool coverIn(const std::vector<Column>& columns) { return std::any_of(columns.begin(), columns.end(), [](auto& c) { return c.format == kCover; }); }
+static int coverWidth(const QSettings& s) { return std::clamp(s.value("playlist_cover_width", 200).toInt(), 20, 1000); }
+std::vector<Column> withCoverFor(const QString& group, std::vector<Column> columns, int width) {
+    if (group.isEmpty()) std::erase_if(columns, [](auto& c) { return c.format == kCover; });
+    else if ((group == kAlbumHeader || group == kFolderHeader) && !coverIn(columns)) columns.push_back({"Album cover", kCover, width, false});
+    return columns.empty() ? defaultColumns() : columns;
+}
+void setPlaylistStyle(Controller* c, const PlaylistStyle& style) {
+    if (!style.group.isEmpty() && !coverIn(style.columns)) c->settings().setValue("playlist_cover", false);
+    else c->settings().remove("playlist_cover");
+    setPlaylistStyle(c, style.columns, style.group);
 }
 void setPlaylistStyle(Controller* c, const std::vector<Column>& columns, const QString& group) {
     saveColumns(c->settings(), columns);
@@ -81,7 +93,10 @@ std::vector<Column> loadColumns(QSettings& s) {
     for (auto& c : out) if (c.format == "[%album artist% - ]['['%album%[ CD%discnumber%]']']" || c.format == "[%album%][ CD%discnumber%]") c.format.replace("[ CD%discnumber%]", LV_DISC);
     return out.empty() ? defaultColumns() : out;
 }
-void saveColumns(QSettings& s, const std::vector<Column>& columns) { writeColumns(s, "columns", columns); }
+void saveColumns(QSettings& s, const std::vector<Column>& columns) {
+    writeColumns(s, "columns", columns);
+    for (auto& c : columns) if (c.format == kCover) s.setValue("playlist_cover_width", c.width); // for when it comes back
+}
 static int side(const Column& c) { return int((c.right ? Qt::AlignRight : c.centre ? Qt::AlignHCenter : Qt::AlignLeft) | Qt::AlignVCenter); }
 
 // Model
@@ -514,14 +529,15 @@ void TrackView::fillHeaderMenu(QMenu& menu, int at) {
     for (size_t i = 0; i < schemes.size(); ++i) {
         if (i == builtInGroupings().size()) groups->addSeparator();
         const Pattern scheme = schemes[i];
-        auto* a = one->addAction(groups->addAction(QString(scheme.title).replace('&', "&&"), this, [=, this] { setPlaylistStyle(c_, columns, scheme.format); }));
+        auto* a = one->addAction(groups->addAction(QString(scheme.title).replace('&', "&&"), this, [=, this] { setPlaylistStyle(c_, scheme.format == group || c_->settings().contains("playlist_cover") ? columns : withCoverFor(scheme.format, columns, coverWidth(c_->settings())), scheme.format); }));
         check(a, scheme.format == group && !std::exchange(found, found || scheme.format == group));
     }
     groups->addSeparator();
     groups->addAction("More...", this, more);
     check(menu.addAction("Album cover", this, [=, this]() mutable {
         if (cover >= 0) columns.erase(columns.begin() + cover);
-        else columns.push_back({"Album cover", kCover, 200, false});
+        else columns.push_back({"Album cover", kCover, coverWidth(c_->settings()), false});
+        c_->settings().setValue("playlist_cover", cover < 0);
         setPlaylistStyle(c_, columns, group);
     }), cover >= 0);
     if (cover >= 0) {
@@ -538,7 +554,7 @@ void TrackView::fillHeaderMenu(QMenu& menu, int at) {
     menu.addAction(apart ? "Combine album && artist columns" : "Separate album && artist columns", this, [=, this] { setPlaylistStyle(c_, withArtistApart(columns, !apart), group); });
     menu.addSeparator();
     for (auto& style : playlistStyles()) // without those that the entries above lead to
-        if (!artistApart(style.columns) && style.name != "Group by albums") menu.addAction(style.name, this, [this, &style] { setPlaylistStyle(c_, style.columns, style.group); });
+        if (!artistApart(style.columns) && style.name != "Group by albums, without covers") menu.addAction(style.name, this, [this, &style] { setPlaylistStyle(c_, style); });
 }
 void TrackView::fit(int keep) {
     if (!playlist_ || fitting_ || !isVisible()) return;
