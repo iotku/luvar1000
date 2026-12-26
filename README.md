@@ -43,7 +43,8 @@ does, you have no player.
 This player uses Wine too, but **keeps it contained**. It only does what nothing else can, which is to run the components,
 in the background and in processes of their own. The window, playback, library and sound output never touch it.
 
-- **Easy to install**: one `flatpak install`, and no Wine prefix to create or look after.
+- **Easy to install**: one `flatpak install`. The Wine prefix for components is made automatically, and is separate from
+  your own `~/.wine`, so neither can break the other.
 - **It does not change under you**: the Flatpak brings its own Wine, the same version on every distribution, and updating
   your system leaves it alone.
 - **If Wine fails, the music does not**: a component that crashes is started again, and everything that needs no component
