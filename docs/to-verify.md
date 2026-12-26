@@ -284,6 +284,7 @@ bypasses the desktop volume.
 - [ ] After building the player and `tools/build-worker.sh`, with two monitors and the player on the one that is not the first:
   - [ ] Geiss and foo_vis_matrix: the right-click menu opens where you clicked, not at the right edge of the player
   - [ ] A double-click fills the monitor that the player is on, in front of it, and Escape or another double-click ends it
+        (it still filled the primary one on 2026-12-26; changed after that, so build the worker again)
   - [ ] Geiss: right-click > Configure, and foo_vis_matrix: right-click > Tuning... (which stopped it before) open on that monitor,
         in front of the player. So do the settings of components in a window, and library windows
   - [ ] The same after moving the player to the other monitor

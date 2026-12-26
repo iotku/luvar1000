@@ -123,6 +123,7 @@ HMONITOR WINAPI monitorOfWindow(HWND window, DWORD otherwise);
 HMONITOR WINAPI monitorAt(POINT p, DWORD otherwise);
 HMONITOR WINAPI monitorAround(LPCRECT r, DWORD otherwise);
 BOOL WINAPI mousePosition(LPPOINT p);
+HWND WINAPI putInto(HWND w, HWND parent);
 bool inMirror(HWND window);   // mirror.cpp
 bool mirrorMouse(POINT& p);   // where the mouse is, if it is in what the player shows
 
