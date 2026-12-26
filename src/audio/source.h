@@ -4,6 +4,7 @@
 #include "replaygain.h"
 
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -63,9 +64,12 @@ struct Track {
     std::string headers{};     // to send to it, each ending in a line break
 };
 
-uint32_t defaultMask(uint32_t channels);
+inline uint32_t defaultMask(uint32_t channels) { // the usual speakers for that many channels
+    constexpr uint32_t masks[] = {0, 0x4, 0x3, 0x7, 0x33, 0x37, 0x3F, 0x70F, 0x63F};
+    return channels < std::size(masks) ? masks[channels] : 0;
+}
 
-std::unique_ptr<Source> openNative(const Track& track); // FFmpeg
+std::unique_ptr<Source> openNative(const Track& track); // a decoder in native/ if one is for such files, else FFmpeg
 
 // How to reach servers, from the next connection on. Not for what components do themselves.
 struct Network {

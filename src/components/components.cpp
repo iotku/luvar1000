@@ -3,6 +3,7 @@
 #include "archive.h"
 #include "core/text.h"
 #include "core/query.h"
+#include "registry.h"
 
 #include <algorithm>
 #include <cmath>
@@ -241,12 +242,18 @@ const Offer& builtIn() {
         Offer o;
         o.component = {"built-in", "built-in:", true};
         for (auto& d : own()) o.dsps.push_back({o.component.path, d.guid, d.name, !d.preset.empty(), d.preset});
+        for (auto& d : native::dsps()) o.dsps.push_back({o.component.path, d.id, d.name, !d.settings.empty(), native::Settings(d.settings).preset()});
+        std::sort(o.dsps.begin(), o.dsps.end(), [](auto& a, auto& b) { return a.name < b.name; });
         return o;
     }();
     return offer;
 }
 bool isBuiltIn(const Component& component) { return component.path == builtIn().component.path; }
-std::string aboutBuiltIn(const std::string& guid) { const auto* o = findOwn(guid); return o ? o->about : ""; }
+std::string aboutBuiltIn(const std::string& guid) {
+    if (const auto* o = findOwn(guid)) return o->about;
+    const auto* plugin = native::findDsp(guid);
+    return plugin ? plugin->about : "";
+}
 const bridge::DspInfo& builtIn(const std::string& guid) {
     for (auto& d : builtIn().dsps) if (d.guid == guid) return d;
     throw std::logic_error("no DSP " + guid);
@@ -259,7 +266,11 @@ Chain::Chain(const std::vector<Dsp>& dsps, bool strict) {
         if (isBuiltIn(dsps[from].component)) {
             auto& [host, index, set] = where_.emplace_back();
             if (const auto* o = findOwn(dsps[from].guid)) parts_.push_back(o->make(dsps[from].preset, set));
-            else throw std::runtime_error("unknown DSP: " + dsps[from].name); // from a newer version
+            else if (const auto* plugin = native::findDsp(dsps[from].guid)) {
+                auto made = native::makeDsp(*plugin, dsps[from].preset);
+                set = [plugin, p = made.get()](const bridge::Bytes& now) { p->set(native::Settings::from(now, plugin->settings)); };
+                parts_.push_back(std::move(made));
+            } else throw std::runtime_error("unknown DSP: " + dsps[from].name); // from a newer version
             to = from + 1;
             continue;
         }

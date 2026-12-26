@@ -1,0 +1,4 @@
+// Made by CMake: runs what every plugin has to get right on @DECLARATION@, then its own tests.
+#define PLUGIN_IS_DSP @IS_DSP@
+#define PLUGIN @DECLARATION@
+#include "check_plugin.inc"

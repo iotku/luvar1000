@@ -1,0 +1,52 @@
+// Made by CMake from the folders in native/.
+#include "registry.h"
+
+#include <algorithm>
+#include <stdexcept>
+
+namespace lv::native {
+
+@declarations@
+template <class P> static std::vector<P> named(std::vector<P> all, std::initializer_list<const char*> ids) {
+    auto id = ids.begin();
+    for (auto& p : all) p.id = *id++;
+    std::sort(all.begin(), all.end(), [](auto& a, auto& b) { return a.name < b.name; });
+    return all;
+}
+const std::vector<DspPlugin>& dsps() {
+    static const auto all = named<DspPlugin>({
+@dsps@    }, {@dsp_ids@});
+    return all;
+}
+const DspPlugin* findDsp(const std::string& id) {
+    for (auto& d : dsps()) if (d.id == id) return &d;
+    return nullptr;
+}
+std::unique_ptr<Dsp> makeDsp(const DspPlugin& plugin, const bridge::Bytes& preset) {
+    auto s = Settings::from(preset, plugin.settings);
+    if (plugin.problem && !plugin.problem(s).empty()) s = Settings(plugin.settings);
+    return plugin.make(s);
+}
+
+static std::vector<DecoderPlugin>& all() {
+    static auto all = named<DecoderPlugin>({
+@decoders@    }, {@decoder_ids@});
+    return all;
+}
+std::vector<DecoderPlugin> decoders() { return all(); }
+void addDecoder(DecoderPlugin plugin) { all().push_back(std::move(plugin)); }
+std::vector<std::string> decoderExtensions() {
+    std::vector<std::string> out;
+    for (auto& d : all()) out.insert(out.end(), d.extensions.begin(), d.extensions.end());
+    return out;
+}
+std::unique_ptr<audio::Source> openDecoder(const audio::Track& track) {
+    const size_t dot = track.path.rfind('.');
+    if (dot == track.path.npos) return nullptr;
+    std::string end = track.path.substr(dot + 1);
+    for (char& c : end) if (c >= 'A' && c <= 'Z') c = char(c + 32);
+    for (auto& d : all()) if (std::find(d.extensions.begin(), d.extensions.end(), end) != d.extensions.end()) return d.open(track);
+    return nullptr;
+}
+
+} // namespace lv::native

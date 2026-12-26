@@ -7,6 +7,10 @@
 #include "audio/ring_output.h"
 #include "audio/standard_dsps.h"
 #include "check.h"
+#include "registry.h"
+
+#include <fstream>
+namespace lv::native { DecoderPlugin decoder_template(); }
 
 #include <arpa/inet.h>
 #include <sys/socket.h>
@@ -921,6 +925,30 @@ static void silence() {
     CHECK(through(s, one, 1000, 2, 0, 0, false) == one);
 }
 
+// One from native/, among the files that FFmpeg plays: gaplessly, with all of its samples, and from anywhere
+static void nativeDecoder() {
+    const Track file{g_dir + "/own.TMPL"};
+    const Samples a = noise(30000 * 2, 16, 1), b = noise(20000 * 2, 16, 2);
+    std::ofstream out(file.path, std::ios::binary);
+    const auto number = [&](uint32_t v, int bytes) { for (int i = 0; i < bytes; ++i) out.put(char(v >> (8 * i))); };
+    out << "TMPL";
+    number(44100, 4);
+    number(2, 4);
+    for (double s : a) number(uint32_t(int32_t(std::lround(s * 32768))), 2);
+    out.close();
+    CHECK_THROWS(openNative(file), std::exception); // FFmpeg does not know it
+    auto plugin = lv::native::decoder_template();
+    lv::native::addDecoder(plugin);
+    auto r = std::make_shared<Record>();
+    Player p(openNative, std::make_unique<Recorder>(r));
+    p.play({file, {wav("after.wav", b, 44100, 2, 16)}});
+    p.wait();
+    Samples all = a;
+    all.insert(all.end(), b.begin(), b.end());
+    std::lock_guard l(r->mutex);
+    CHECK(r->samples == all && r->opened.size() == 1 && p.status().errors.empty());
+}
+
 static void usb() {
     const std::string text = "Some DAC at usb, high speed : USB Audio\n\nPlayback:\n  Status: Stop\n"
         "  Interface 1\n    Altset 1\n    Format: S32_LE\n    Channels: 2\n    Rates: 44100, 48000, 192000\n    Bits: 24\n    Channel map: FL FR\n"
@@ -1052,6 +1080,7 @@ int main(int argc, char** argv) {
     else if (t == "channels") channels();
     else if (t == "crossfader") crossfader();
     else if (t == "silence") silence();
+    else if (t == "native-decoder") nativeDecoder();
     else if (t == "cue") cue();
     else if (t == "resampling") resampling();
     else if (t == "usb") usb();

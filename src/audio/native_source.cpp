@@ -1,6 +1,7 @@
 #include "stream.h"
 #include "ogg_songs.h"
 #include "core/text.h"
+#include "registry.h"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -369,6 +370,7 @@ public:
 
 std::unique_ptr<Source> openNative(const Track& track) {
     if (isStream(track.path)) return openStream(track);
+    if (auto own = native::openDecoder(track)) return own;
     return std::make_unique<NativeSource>(track, Stop());
 }
 std::unique_ptr<Connection> connectTo(const Track& track, Stop stop) { return std::make_unique<NativeSource>(track, std::move(stop)); }
@@ -410,11 +412,6 @@ std::string playlistAt(const std::string& address, Stop stop) {
     if (text.find("#EXT-X-") != text.npos) return ""; // pieces of one stream, which is played as a whole
     const std::string small = lower(text);
     return small.find("#extm3u") != small.npos || small.find("[playlist]") != small.npos || small.rfind("http", 0) == 0 || small.find("\nhttp") != small.npos ? text : "";
-}
-
-uint32_t defaultMask(uint32_t channels) {
-    constexpr uint32_t masks[] = {0, 0x4, 0x3, 0x7, 0x33, 0x37, 0x3F, 0x70F, 0x63F};
-    return channels < std::size(masks) ? masks[channels] : 0;
 }
 
 } // namespace lv::audio

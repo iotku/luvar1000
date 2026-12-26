@@ -1,5 +1,6 @@
 #include "component_pages.h"
 #include "equalizer_window.h"
+#include "registry.h"
 #include "steady.h"
 
 #include <QApplication>
@@ -135,13 +136,14 @@ void ComponentsPage::reload() {
             for (int k = 0; k < 3; ++k) i->setToolTip(k, (kind + "\n" + what.join("\n") + (files.isEmpty() ? "" : "\nFiles: " + files.join(", "))).toHtmlEscaped().replace("\n", "<br>"));
         }
     }
-    for (auto& d : components::builtIn().dsps) { // grey, as they cannot be removed
-        auto* i = new QTreeWidgetItem(list_, {shown(components::builtIn().component, d.name), APP_VERSION, APP_NAME});
+    const auto ours = [&](const std::string& name, const QString& about, const char* tip) { // grey, as they cannot be removed
+        auto* i = new QTreeWidgetItem(list_, {shown(components::builtIn().component, name), APP_VERSION, APP_NAME});
         i->setDisabled(true);
-        i->setData(0, kAbout, qt(d.name) + " " APP_VERSION "\nPart of " APP_NAME ", which is under the MIT license.\n\n"
-                              + qt(components::aboutBuiltIn(d.guid)));
-        for (int k = 0; k < 3; ++k) i->setToolTip(k, "Part of " APP_NAME ", without Wine. The page DSP Manager adds it");
-    }
+        i->setData(0, kAbout, qt(name) + " " APP_VERSION "\nPart of " APP_NAME ", which is under the MIT license.\n\n" + about);
+        for (int k = 0; k < 3; ++k) i->setToolTip(k, tip);
+    };
+    for (auto& d : components::builtIn().dsps) ours(d.name, qt(components::aboutBuiltIn(d.guid)), "Part of " APP_NAME ", without Wine. The page DSP Manager adds it");
+    for (auto& d : native::decoders()) ours(d.name, qt(d.about), "Part of " APP_NAME ", without Wine. Used for its files unless a component is");
     for (auto* i : list_->findItems(current, Qt::MatchExactly)) if (i->data(0, kModule) == module) list_->setCurrentItem(i);
     explain();
 }

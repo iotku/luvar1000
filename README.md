@@ -8,7 +8,7 @@ bit-perfect output, and your existing Windows DSP and decoder components.
 ![The main window: library tree, playlist and spectrum](docs/images/main-window.png)
 
 - Gapless playback through ALSA, PipeWire or JACK, untouched all the way to the DAC when nothing alters the sound
-- An 18-band equalizer, crossfader, limiter, SoX resampler and other DSPs of its own, and internet radio stations to search, built in
+- An 18-band equalizer, a parametric one that loads AutoEq's headphone corrections, crossfader, limiter, SoX resampler and other DSPs of its own, and internet radio stations to search, built in
 - Windows DSPs and decoders, 32-bit and 64-bit, in a separate Wine process that can crash without stopping the music
 - Your [Navidrome](https://www.navidrome.org) server in the library, beside your own files, through
   foo_navidrome: see [below](#navidrome)

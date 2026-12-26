@@ -22,6 +22,7 @@
 #include "ui/dsp_windows.h"
 #include "ui/equalizer_window.h"
 #include "audio/standard_dsps.h"
+#include "ui/native_dsp_window.h"
 #include "ui/on_top.h"
 #include "ui/resampler_window.h"
 #include "ui/radio_window.h"
@@ -787,6 +788,24 @@ static void equalizerWindow() {
         c->setDsps(all);
         c->play();
         CHECK(until([&] { c->heard(64, rate); return rate == 48000 && loud() > 0.1; }) && c->messages().empty());
+    }
+    { // One from native/, whose window is made from what it says of its settings
+        const auto* parametric = native::findDsp("parametric-eq");
+        CHECK(parametric && !available->findItems("Parametric equalizer (Native)", Qt::MatchExactly).isEmpty());
+        const auto usual = native::Settings(parametric->settings).preset();
+        c->setDsps({{components::builtIn().component, parametric->id, parametric->name, true, usual}});
+        CHECK(NativeDspWindow::covers(c->dsps()[0]) && until([&] { return loud() > 0.4; }));
+        NativeDspWindow w(c.get(), 0);
+        w.show();
+        auto* text = w.findChild<QPlainTextEdit*>("filters");
+        auto* ok = w.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+        text->setPlainText("Preamp: -20 dB\nFilter 1: ON PK Fc 8000 Hz Gain -3.0 dB Q 2");
+        CHECK(ok->isEnabled() && until([&] { return loud() > 0.03 && loud() < 0.07; }));
+        const auto valid = c->dsps()[0].preset;
+        text->setPlainText("Preamp: -20 dB\nFilter 1: ON PK");
+        CHECK(!ok->isEnabled() && w.findChild<QLabel*>("problem")->text().startsWith("Line 2") && c->dsps()[0].preset == valid);
+        w.reject();
+        CHECK(c->dsps()[0].preset == usual && until([&] { return loud() > 0.4; }));
     }
     c->stop();
     e->close();
@@ -3463,6 +3482,16 @@ int main(int argc, char** argv) {
     else if (t == "equalizer") equalizerWindow();
     else if (t == "components_picture") { auto c = open(); ComponentsPage p(c.get()); p.resize(620, 300); p.show(); CHECK(p.grab().save(argv[2])); }
     else if (t == "crossfader_picture") { auto c = open(); const auto o = components::builtIn("crossfader"); c->setDsps({{components::builtIn().component, o.guid, o.name, true, o.defaultPreset}}); DspWindow d(c.get(), 0); d.show(); CHECK(d.grab().save(argv[2])); }
+    else if (t == "native_picture") {
+        auto c = open();
+        const auto& d = *native::findDsp(argv[3]);
+        auto s = native::Settings(d.settings);
+        if (argc > 4) s.set(d.settings[0], argv[4]);
+        c->setDsps({{components::builtIn().component, d.id, d.name, true, s.preset()}});
+        NativeDspWindow w(c.get(), 0);
+        w.show();
+        CHECK(w.grab().save(argv[2]));
+    }
     else if (t == "resampler_picture") { auto c = open(); const auto& o = components::resampler(); c->setDsps({{components::builtIn().component, o.guid, o.name, true, o.defaultPreset}}); ResamplerWindow r(c.get(), 0); r.show(); CHECK(r.grab().save(argv[2])); }
     else if (t == "equalizer_picture") { auto c = open(); EqualizerWindow e(c.get()); e.setAttribute(Qt::WA_DeleteOnClose, false); e.show({}); e.findChildren<QSlider*>()[5]->setValue(7); CHECK(e.grab().save(argv[2])); }
     else if (t == "stations_picture") { // of the real list: ui-test stations_picture OUT

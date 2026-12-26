@@ -1,5 +1,6 @@
 // Runs Windows audio components in a separate worker process and talks to it over pipes.
 #pragma once
+#include "processor.h"
 #include "protocol.h"
 
 #include <chrono>
@@ -30,18 +31,6 @@ struct DspInfo {
     Bytes defaultPreset;
 };
 struct Stage { std::string path; Bytes preset; };
-struct ProcessResult { double latency = 0; std::vector<Chunk> chunks; };
-
-// What audio can be sent through.
-class Processor {
-public:
-    virtual ~Processor() = default;
-    virtual ProcessResult process(const std::vector<Chunk>& in, uint32_t flags = 0) = 0;
-    virtual void reset() = 0; // forgets audio it is holding
-    // Audio of the rate "from" would have to be converted to "to" after this. True if it does that itself from now on,
-    // so that it happens once. Zeros: forget about that. From any thread.
-    virtual bool redirect(uint32_t /*from*/, uint32_t /*to*/) { return false; }
-};
 
 // Our own prefix, so that the user's ~/.wine (which may be 32-bit only) is never touched:
 // $LUVAR_WINEPREFIX, else <APP_NAME>/wine in the user's data directory.

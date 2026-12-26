@@ -40,6 +40,10 @@ target_link_libraries(core PRIVATE Threads::Threads)
 add_executable(bridge-cli tools/bridge_cli.cpp)
 target_link_libraries(bridge-cli PRIVATE bridge)
 
+enable_testing()
+# DSPs and decoders of our own, each on its own. They need nothing but the compiler. See docs/native-plugins.md
+add_subdirectory(native)
+
 # Playback and the library. The Wine test image does without them.
 option(AUDIO "Build the audio engine and library (needs FFmpeg, alsa-lib, soxr, libdbus, SQLite and TagLib)" ON)
 if(AUDIO)
@@ -49,7 +53,7 @@ if(AUDIO)
   add_library(library STATIC src/library/database.cpp src/library/library.cpp src/library/playlist_store.cpp
                              src/library/tag_file.cpp src/library/watcher.cpp src/library/file_operations.cpp)
   target_compile_definitions(library PRIVATE APP_NAME="${APP_NAME}")
-  target_link_libraries(library PUBLIC core Threads::Threads PRIVATE PkgConfig::SQLITE PkgConfig::TAGLIB)
+  target_link_libraries(library PUBLIC core Threads::Threads PRIVATE native PkgConfig::SQLITE PkgConfig::TAGLIB)
   pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libavutil)
   pkg_check_modules(ALSA REQUIRED IMPORTED_TARGET alsa)
   pkg_check_modules(SOXR REQUIRED IMPORTED_TARGET soxr)
@@ -73,7 +77,7 @@ if(AUDIO)
     target_link_libraries(audio PRIVATE PkgConfig::JACK)
   endif()
   target_compile_definitions(audio PRIVATE APP_NAME="${APP_NAME}" APP_VERSION="${PROJECT_VERSION}")
-  target_link_libraries(audio PUBLIC bridge PRIVATE core PkgConfig::FFMPEG PkgConfig::ALSA PkgConfig::DBUS PkgConfig::SOXR)
+  target_link_libraries(audio PUBLIC bridge native PRIVATE core PkgConfig::FFMPEG PkgConfig::ALSA PkgConfig::DBUS PkgConfig::SOXR)
   add_executable(luvar-play tools/luvar_play.cpp)
   target_link_libraries(luvar-play PRIVATE audio)
   # What needs both the library and the audio engine.
@@ -92,7 +96,7 @@ if(AUDIO)
   if(UI)
     find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets DBus)
     add_library(ui STATIC src/ui/controller.cpp src/ui/component_windows.cpp src/ui/component_view.cpp src/ui/playlist_view.cpp src/ui/dialogs.cpp src/ui/album_list.cpp
-                          src/ui/panels.cpp src/ui/covers.cpp src/ui/spectrum.cpp src/ui/visualisation.cpp src/ui/on_top.cpp src/ui/radio_window.cpp src/ui/fuzzy_box.cpp src/ui/equalizer_window.cpp src/ui/resampler_window.cpp src/ui/dsp_windows.cpp src/ui/component_pages.cpp
+                          src/ui/panels.cpp src/ui/covers.cpp src/ui/spectrum.cpp src/ui/visualisation.cpp src/ui/on_top.cpp src/ui/radio_window.cpp src/ui/fuzzy_box.cpp src/ui/equalizer_window.cpp src/ui/resampler_window.cpp src/ui/dsp_windows.cpp src/ui/native_dsp_window.cpp src/ui/component_pages.cpp
                           src/ui/file_dialogs.cpp src/ui/menus.cpp src/ui/shortcuts.cpp src/ui/layout.cpp src/ui/main_window.cpp
                           src/ui/places.cpp src/ui/mpris.cpp src/ui/tray.cpp src/ui/global_keys.cpp src/ui/look.cpp src/ui/notifications.cpp src/ui/awake.cpp src/ui/advanced.cpp)
     set_target_properties(ui PROPERTIES AUTOMOC ON)
@@ -120,11 +124,10 @@ if(AUDIO)
   endif()
 endif()
 
-enable_testing()
 if(AUDIO)
   add_executable(audio-test tests/audio_test.cpp)
-  target_link_libraries(audio-test PRIVATE audio)
-  foreach(t samples files gapless controls ahead dsps changing-dsps formats errors broken-outputs gain replaygain loudness equalizer cue resampling resampler-dsp limiters channels crossfader silence usb next volume ogg)
+  target_link_libraries(audio-test PRIVATE audio native-decoder-template)
+  foreach(t samples files gapless controls ahead dsps changing-dsps formats errors broken-outputs gain replaygain loudness equalizer cue resampling resampler-dsp native-decoder limiters channels crossfader silence usb next volume ogg)
     add_test(NAME audio.${t} COMMAND audio-test ${t})
     set_tests_properties(audio.${t} PROPERTIES TIMEOUT 60)
   endforeach()

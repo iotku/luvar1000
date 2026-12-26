@@ -1,6 +1,7 @@
 #include "library.h"
 #include "core/text.h"
 #include "database.h"
+#include "registry.h"
 
 #include <unordered_map>
 #include <algorithm>
@@ -143,8 +144,11 @@ void setMoreAudioFiles(std::vector<std::string> extensions) {
     g_more = {extensions.begin(), extensions.end()};
 }
 static const std::set<std::string>& nativeExtensions() {
-    static const std::set<std::string> known = {"flac", "mp3", "ogg", "oga", "opus", "m4a", "mp4", "m4b", "aac", "wav", "w64", "rf64", "aif", "aiff", "aifc", "caf", "wv",
+    static const std::set<std::string> known = [] { std::set<std::string> all{"flac", "mp3", "ogg", "oga", "opus", "m4a", "mp4", "m4b", "aac", "wav", "w64", "rf64", "aif", "aiff", "aifc", "caf", "wv",
                                                 "ape", "tta", "tak", "mpc", "mp+", "mpp", "wma", "asf", "dsf", "dff", "ac3", "dts", "mka", "cue", "au", "snd", "spx", "shn", "mp2"};
+        for (auto& e : native::decoderExtensions()) all.insert(e);
+        return all;
+    }();
     return known;
 }
 std::vector<std::string> audioExtensions() {

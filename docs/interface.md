@@ -198,6 +198,10 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
 - *Preferences > Components* lists components by name, version and module, which is the file: one may hold several.
   Right-click for *About*, which shows what the component says of its author and license, and *Remove*. Those of our
   own come last, in grey and marked *(Native)*, and stay.
+- *Parametric equalizer* is for headphone corrections: *Load file...* takes the `ParametricEQ.txt` that
+  [AutoEq](https://autoeq.app) has for a model, and applies it exactly, with its preamp. The text can also be written by hand, in the format of
+  Equalizer APO: `Filter 1: ON PK Fc 105 Hz Gain -3.2 dB Q 0.70`, with the types PK, LSC, HSC, LP, HP, NO and BP. A line that
+  is not understood is pointed out rather than skipped.
 - Playing with DSPs right after the start waits until Wine is ready.
 - *Playback > Output* has the option to send DSD as DoP.
 

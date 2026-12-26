@@ -131,6 +131,8 @@ bypasses the desktop volume.
 - [ ] DSP Manager > Skip silence, Advanced limiter and the channel conversions sound as expected
 - [ ] Right-click on the toolbar (also on the menus): "Lock the toolbar" keeps the parts in place, also after a restart, and
       "Reset toolbar" puts them back
+- [ ] DSP Manager > Parametric equalizer (Native): "Load file..." reads a `ParametricEQ.txt` from AutoEq, and it sounds
+      as that headphone's correction does elsewhere
 - [ ] Equalizer, "Drag across bands": holding the mouse button and moving sideways sets each band it passes. Off, one at a time
 - [ ] View > DSP > Equalizer: moving a band is heard within half a second, without clicks. "Load preset..." reads a
       `.feq` file saved by the original (written from what is known of the format, not tried with a real one)
