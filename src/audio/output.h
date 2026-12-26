@@ -41,7 +41,8 @@ public:
 // Empty means the system's default, through PipeWire if it runs and ALSA otherwise.
 // pipewireBuffer: samples per cycle that PipeWire is told to use, 0 to ask for a safe size within its limits, or -1 to leave it alone.
 // exclusive: of PipeWire, that no other program shares the device and that its mixer leaves our volume alone, if it agrees to that.
-std::unique_ptr<Output> openOutput(const std::string& device, int pipewireBuffer = 0, bool exclusive = false);
+// bits: of ALSA, no more than these reach the device; 0 for as many as it takes. DoP is left alone.
+std::unique_ptr<Output> openOutput(const std::string& device, int pipewireBuffer = 0, bool exclusive = false, uint32_t bits = 0);
 std::unique_ptr<Output> brokenOutput(const std::string& why); // fails with that when something is played
 struct Device { std::string name, description; };
 std::vector<Device> listDevices();

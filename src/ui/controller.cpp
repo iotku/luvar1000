@@ -1007,7 +1007,10 @@ audio::Player* Controller::player() {
         left_.stop();
         leaving_.reset(); // it may have the device
         std::unique_ptr<audio::Output> output;
-        try { output = audio::openOutput(std8(settings_->value("device").toString()), settings_->value("pipewire_buffer", 0).toInt(), bitPerfect()); }
+        const auto options = deviceOptions();
+        const auto o = options.find(settings_->value("device").toString());
+        openedBits_ = o == options.end() ? 0 : o->second.bits;
+        try { output = audio::openOutput(std8(settings_->value("device").toString()), settings_->value("pipewire_buffer", 0).toInt(), bitPerfect(), openedBits_); }
         catch (const std::exception& e) { output = audio::brokenOutput(e.what()); }
         player_ = std::make_unique<audio::Player>([this](const audio::Track& t) { return openTrack(t); }, std::move(output), bitPerfect() ? nullptr : chain_);
         errors_ = 0;
@@ -1132,6 +1135,37 @@ std::vector<Controller::Need> Controller::bitPerfectNeeds(const QString& device,
     return out;
 }
 
+std::map<QString, Controller::DeviceOptions> Controller::deviceOptions() const {
+    std::map<QString, DeviceOptions> out;
+    const QJsonObject all = QJsonDocument::fromJson(settings_->value("devices").toByteArray()).object();
+    for (auto i = all.begin(); i != all.end(); ++i) {
+        const QJsonObject o = i.value().toObject();
+        const int bits = o["bits"].toInt();
+        out[i.key()] = {o["hidden"].toBool(), o["dsps"].toString(), bits == 16 || bits == 24 || bits == 32 ? uint32_t(bits) : 0};
+    }
+    return out;
+}
+void Controller::setDeviceOptions(const std::map<QString, DeviceOptions>& options) {
+    if (options == deviceOptions()) return;
+    QJsonObject all;
+    for (auto& [name, o] : options) if (o != DeviceOptions()) all[name] = QJsonObject{{"hidden", o.hidden}, {"dsps", o.dsps}, {"bits", int(o.bits)}};
+    if (all.isEmpty()) settings_->remove("devices"); else settings_->setValue("devices", QJsonDocument(all).toJson(QJsonDocument::Compact));
+    const auto o = options.find(settings_->value("device").toString());
+    if (player_ && (o == options.end() ? 0 : o->second.bits) != openedBits_) restartOutput();
+}
+bool Controller::setDevice(const QString& name, int buffer) {
+    const bool other = name != settings_->value("device").toString();
+    if (!other && buffer == settings_->value("pipewire_buffer", 0).toInt()) return false;
+    settings_->setValue("device", name);
+    settings_->setValue("pipewire_buffer", buffer);
+    const auto options = deviceOptions();
+    if (const auto o = options.find(name); other && o != options.end() && !o->second.dsps.isEmpty()) {
+        const auto presets = QJsonDocument::fromJson(settings_->value("dsp_presets").toByteArray()).object();
+        if (presets.contains(o->second.dsps)) { log("DSP chain preset of this device: " + o->second.dsps); setDsps(readDsps(presets[o->second.dsps].toArray())); }
+        else report("The DSP chain preset \"" + o->second.dsps + "\" of this device does not exist any more");
+    }
+    return true;
+}
 bool Controller::setBitPerfect(bool on) {
     if (on == bitPerfect()) return false;
     settings_->setValue("bit_perfect", on);

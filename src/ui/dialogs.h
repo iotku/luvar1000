@@ -77,6 +77,8 @@ public:
     DevicePicker(const std::vector<audio::Device>& devices, const QString& current, QWidget* parent = nullptr);
     QString name() const; // as in the settings
     void choose(const QString& name); // adds it if it is not there
+    void setHidden(const QStringList& names); // not to be listed, but for the chosen one
+    static QString label(const audio::Device& device);
     bool pipewire() const { return at_ == 0; }
 
 signals:
@@ -87,9 +89,32 @@ private:
     struct Server { QRadioButton* button; std::vector<Item> items; int chosen = 0; };
     size_t serverOf(const QString& name) const;
     void list(size_t server);
+    QStringList hidden_;
     std::vector<Server> servers_; // PipeWire, ALSA, JACK
     size_t at_ = 0;
     QComboBox* devices_;
+};
+
+// What is set for each device: whether it can be chosen, and what goes with it
+class DevicesPage : public QWidget {
+    Q_OBJECT
+
+public:
+    DevicesPage(Controller* controller, const std::vector<audio::Device>& devices, QWidget* parent = nullptr);
+    void apply();
+
+signals:
+    void hidden(const QStringList& names); // of those that are, after apply()
+
+protected:
+    void showEvent(QShowEvent* e) override;
+
+private:
+    void show(const std::map<QString, Controller::DeviceOptions>& options);
+    std::map<QString, Controller::DeviceOptions> chosen() const;
+    Controller* c_;
+    std::vector<audio::Device> devices_;
+    QTreeWidget* list_;
 };
 
 // What bit-perfect output needs, in two columns: what is not met is red. Tooltips tell more.
@@ -123,7 +148,7 @@ private:
     QWidget* backgroundPage();
     QWidget* libraryPage();
     QWidget* playbackPage();
-    QWidget* outputPage();
+    QWidget* outputPage(const std::vector<audio::Device>& found, DevicesPage* devices);
     Controller* c_;
     QTreeWidget* pages_;
     QStackedWidget* stack_;

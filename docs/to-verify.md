@@ -117,6 +117,8 @@ bypasses the desktop volume.
 - [ ] Preferences > Playback: Decoding is the first page, with the pages of components below it. Turning a decoder off or
       dragging it changes what plays the current file, which the status bar names
 - [ ] Preferences > Playback > Output: the buffer size is below the device, and only there for PipeWire
+- [ ] Preferences > Playback > Output > Devices: an unchecked device is gone from the drop-down; a DSP preset becomes active
+      on switching to its device; with a sound card under ALSA and 16 bits, the tooltip of the output says "16 used" or "16-bit"
 - [ ] New panels (View > Layout > Enable layout editing mode, then right-click): console, equalizer, library search and peak
       meter. The peak meter moves with the music, and the equalizer's sliders are heard within a second
 - [ ] Library > Facets, or "Facets" in Quick setup, with your whole library: choosing genres, artists and albums is quick, the

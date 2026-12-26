@@ -1693,6 +1693,12 @@ static void media() {
         CHECK(d.name() == "pipewire:sink.b");
         buttons[1]->click();
         CHECK(d.name() == "hw:CARD=C,DEV=0"); // each keeps its own
+        d.setHidden({"hw:CARD=A,DEV=0", "hw:CARD=C,DEV=0", "", "pipewire:sink.b"});
+        CHECK(list->count() == 2 && d.name() == "hw:CARD=C,DEV=0" && list->itemText(0) == "Card, USB (hw:CARD=B,DEV=0)"); // the chosen one stays
+        list->setCurrentIndex(0);
+        CHECK(d.name() == "hw:CARD=B,DEV=0");
+        buttons[0]->click();
+        CHECK(d.name() == "pipewire:sink.a" && list->count() == 1);
         DevicePicker gone({}, "pipewire:unplugged");
         CHECK(gone.name() == "pipewire:unplugged" && gone.findChild<QComboBox*>("devices")->currentText().contains("not found now") && !gone.findChildren<QRadioButton*>()[1]->isEnabled());
     }
@@ -1720,6 +1726,58 @@ static void quietDecoder() {
     CHECK(c->state() == State::Playing && !QFile::exists(qt(path("heard"))));
     c->playItem(c->active(), 1);
     CHECK(until([&] { return QFile::exists(qt(path("heard"))); }));
+}
+
+// Output > Devices: what can be chosen, and what goes with a device
+static void deviceOptions() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    const auto& eq = components::equalizer();
+    CHECK(c->dsps().empty());
+    c->setDeviceOptions({{"null", {}}, {"hw:CARD=Gone,DEV=0", {true, "Loud", 24}}});
+    c->settings().setValue("dsp_presets", QJsonDocument(QJsonObject{{"Loud", Controller::writeDsps({{components::builtIn().component, eq.guid, eq.name, eq.hasConfig, eq.defaultPreset}})}}).toJson());
+    c->settings().setValue("device", "null");
+    PreferencesDialog p(c.get(), &w);
+    p.setAttribute(Qt::WA_DeleteOnClose, false);
+    p.showPage("Devices");
+    p.show();
+    auto* list = p.findChild<QTreeWidget*>("output_devices");
+    CHECK(list && list->isVisible());
+    const auto row = [&](const char* name) { for (int i = 0; i < list->topLevelItemCount(); ++i) if (list->topLevelItem(i)->data(0, Qt::UserRole) == name) return list->topLevelItem(i); CHECK(!"there"); return static_cast<QTreeWidgetItem*>(nullptr); };
+    const auto box = [&](const char* name, int column) { return static_cast<QComboBox*>(list->itemWidget(row(name), column)); };
+    const auto apply = [&] { p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click(); };
+    const char* gone = "hw:CARD=Gone,DEV=0";
+    CHECK(row("")->checkState(0) == Qt::Checked && row(gone)->checkState(0) == Qt::Unchecked && row(gone)->text(0).contains("not found now"));
+    CHECK(box(gone, 1)->currentText() == "Loud" && box(gone, 2)->currentText() == "24" && box("", 1)->currentText() == "<not set>" && box("", 2)->currentText() == "<auto>");
+    if (audio::hasPipewire()) CHECK(!box("", 2)->isEnabled());
+    if (const QString shot = qEnvironmentVariable("LV_SHOT"); !shot.isEmpty()) p.grab().save(shot + "-devices.png");
+
+    row(gone)->setCheckState(0, Qt::Checked);
+    box(gone, 2)->setCurrentIndex(box(gone, 2)->findData(16));
+    apply();
+    const auto saved = c->deviceOptions();
+    CHECK(saved.size() == 1 && saved.at(gone) == Controller::DeviceOptions({false, "Loud", 16}) && c->dsps().empty());
+    // Switching to it brings its DSPs, which Cancel does not take back
+    p.findChild<DevicePicker*>()->choose(gone);
+    apply();
+    CHECK(c->settings().value("device") == gone && c->dsps().size() == 1 && c->dsps()[0].name == eq.name);
+    p.reject();
+    CHECK(c->dsps().size() == 1);
+    c->setDsps({});
+    c->setDevice(gone, 0);
+    CHECK(c->dsps().empty()); // only when it changes
+    c->setDevice("null", 0);
+    c->settings().remove("dsp_presets");
+    c->setDevice(gone, 0);
+    CHECK(c->dsps().empty() && c->messages().size() == 1 && c->messages()[0].contains("Loud"));
+
+    p.showPage("Devices");
+    p.show();
+    CHECK(box(gone, 1)->currentText() == "Loud (deleted)");
+    for (auto* b : list->parentWidget()->findChildren<QPushButton*>()) if (b->text() == "Reset page") b->click();
+    apply();
+    CHECK(!c->settings().contains("devices"));
 }
 
 // Which decoder plays a file: on or off, and in which order
@@ -4332,6 +4390,7 @@ int main(int argc, char** argv) {
     else if (t == "components") componentPages();
     else if (t == "files") { files(); quitWhileMoving(); }
     else if (t == "undo_files") undoFilesTest();
+    else if (t == "device_options") deviceOptions();
     else if (t == "context_menu") contextMenu();
     else if (t == "gain") gain();
     else if (t == "shortcuts") shortcuts();

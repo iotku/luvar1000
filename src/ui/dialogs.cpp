@@ -29,6 +29,8 @@
 #include <QRadioButton>
 #include <QRegularExpressionValidator>
 #include <QSpinBox>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
@@ -395,9 +397,13 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
     });
     auto* dsp = new DspPage(c_);
     add("DSP Manager", dsp, playback);
-    apply_.push_back([dsp] { dsp->keep(); });
     connect(this, &QDialog::rejected, dsp, &DspPage::revert);
-    add("Output", outputPage(), playback);
+    std::vector<audio::Device> found;
+    try { found = audio::listDevices(); } catch (const std::exception&) {}
+    auto* devices = new DevicesPage(c_, found);
+    apply_.push_back([devices] { devices->apply(); });
+    add("Devices", devices, add("Output", outputPage(found, devices), playback));
+    apply_.push_back([dsp] { dsp->keep(); }); // with those that came with the device
     auto* advanced = new AdvancedPage(c_);
     add("Advanced", advanced); // last, see showComponentPages()
     apply_.push_back([advanced] { advanced->apply(); });
@@ -912,17 +918,16 @@ DevicePicker::DevicePicker(const std::vector<audio::Device>& devices, const QStr
     servers_[1].button->setToolTip("Straight to the device, which other programs cannot use while something plays");
     servers_[2].button->setToolTip("For setups with a JACK server");
     servers_[serverOf("")].items.push_back({"System default", ""});
-    for (auto& d : devices) servers_[serverOf(qt(d.name))].items.push_back({qt(d.description.empty() ? d.name : d.description).simplified(), qt(d.name)});
+    for (auto& d : devices) servers_[serverOf(qt(d.name))].items.push_back({label(d), qt(d.name)});
     if (audio::hasJack()) servers_[2].items.push_back({"JACK server", "jack"});
-    for (auto& s : servers_)
-        for (size_t i = 0; i < s.items.size(); ++i) { // two of the same kind can be told apart by their names
-            bool twin = false;
-            for (size_t k = 0; k < s.items.size(); ++k) twin |= k != i && s.items[k].text == s.items[i].text;
-            if (twin) s.items[i].text += " (" + s.items[i].name + ")";
-        }
+    for (auto& s : servers_) { // two of the same kind can be told apart by their names
+        std::map<QString, int> count;
+        for (auto& i : s.items) ++count[i.text];
+        for (auto& i : s.items) if (count[i.text] > 1) i.text += " (" + i.name + ")";
+    }
     connect(devices_, &QComboBox::currentIndexChanged, this, [this](int i) {
         if (i < 0) return;
-        servers_[at_].chosen = i;
+        servers_[at_].chosen = devices_->itemData(i).toInt();
         devices_->setToolTip(devices_->itemData(i, Qt::ToolTipRole).toString());
         emit changed();
     });
@@ -956,14 +961,101 @@ void DevicePicker::list(size_t server) {
     const QSignalBlocker quiet(devices_);
     devices_->clear();
     int widest = 0;
-    for (auto& i : s.items) {
-        devices_->addItem(i.text, i.name);
-        devices_->setItemData(devices_->count() - 1, i.name.isEmpty() ? QString("What the desktop uses. Without PipeWire, that of ALSA") : i.text + '\n' + i.name, Qt::ToolTipRole);
-        widest = std::max(widest, devices_->fontMetrics().horizontalAdvance(i.text));
+    for (size_t i = 0; i < s.items.size(); ++i) {
+        const auto& item = s.items[i];
+        if (int(i) != s.chosen && hidden_.contains(item.name)) continue;
+        devices_->addItem(item.text, int(i));
+        devices_->setItemData(devices_->count() - 1, item.name.isEmpty() ? QString("What the desktop uses. Without PipeWire, that of ALSA") : item.text + '\n' + item.name, Qt::ToolTipRole);
+        widest = std::max(widest, devices_->fontMetrics().horizontalAdvance(item.text));
     }
     devices_->view()->setMinimumWidth(widest + 40); // names are shown in full there
-    devices_->setCurrentIndex(s.chosen);
+    devices_->setCurrentIndex(devices_->findData(s.chosen));
     devices_->setToolTip(devices_->currentData(Qt::ToolTipRole).toString());
+}
+void DevicePicker::setHidden(const QStringList& names) {
+    hidden_ = names;
+    for (size_t n = 0; n < servers_.size(); ++n) { // what another server would begin with
+        auto& s = servers_[n];
+        if (n == at_ || s.items.empty() || !names.contains(s.items[size_t(s.chosen)].name)) continue;
+        for (size_t i = 0; i < s.items.size(); ++i) if (!names.contains(s.items[i].name)) { s.chosen = int(i); break; }
+    }
+    list(at_);
+}
+QString DevicePicker::label(const audio::Device& d) { return qt(d.description.empty() ? d.name : d.description).simplified(); }
+
+// Output > Devices
+
+DevicesPage::DevicesPage(Controller* controller, const std::vector<audio::Device>& devices, QWidget* parent) : QWidget(parent), c_(controller), devices_(devices), list_(new QTreeWidget) {
+    devices_.insert(devices_.begin(), {"", "System default"});
+    if (audio::hasJack()) devices_.push_back({"jack", "JACK server"});
+    for (auto& [name, o] : c_->deviceOptions()) // also what is not connected now
+        if (std::none_of(devices_.begin(), devices_.end(), [&](auto& d) { return qt(d.name) == name; })) devices_.push_back({std8(name), std8(name) + " (not found now)"});
+    list_->setObjectName("output_devices");
+    list_->setRootIsDecorated(false);
+    list_->setAlternatingRowColors(true);
+    list_->setHeaderLabels({"Device", "DSP", "Bits"});
+    list_->header()->setStretchLastSection(false);
+    list_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    for (int column : {1, 2}) list_->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+    auto* note = new QLabel("Uncheck devices that you do not want to choose from on the page Output.\n"
+                            "DSP is a chain preset, saved on the page DSP Manager, that becomes active when you switch to the device.\n"
+                            "Bits limits what is sent to the device. Only for ALSA: PipeWire and JACK choose it themselves.");
+    note->setWordWrap(true);
+    auto* reset = new QPushButton("Reset page");
+    connect(reset, &QPushButton::clicked, this, [this] { show({}); });
+    auto* layout = new QVBoxLayout(this);
+    layout->addWidget(list_, 1);
+    layout->addWidget(note);
+    layout->addWidget(reset, 0, Qt::AlignLeft);
+    show(c_->deviceOptions());
+}
+void DevicesPage::show(const std::map<QString, Controller::DeviceOptions>& options) {
+    list_->clear();
+    const QStringList presets = QJsonDocument::fromJson(c_->settings().value("dsp_presets").toByteArray()).object().keys();
+    for (auto& d : devices_) {
+        const QString name = qt(d.name);
+        const auto found = options.find(name);
+        const auto o = found == options.end() ? Controller::DeviceOptions() : found->second;
+        auto* i = new QTreeWidgetItem(list_, {DevicePicker::label(d)});
+        i->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
+        i->setCheckState(0, o.hidden ? Qt::Unchecked : Qt::Checked);
+        i->setData(0, Qt::UserRole, name);
+        i->setToolTip(0, i->text(0) + (name.isEmpty() ? "" : "\n" + name));
+        auto *dsps = new QComboBox, *bits = new QComboBox;
+        dsps->addItem("<not set>");
+        for (auto& p : presets) dsps->addItem(p, p);
+        if (!o.dsps.isEmpty() && !presets.contains(o.dsps)) dsps->addItem(o.dsps + " (deleted)", o.dsps);
+        dsps->setCurrentIndex(o.dsps.isEmpty() ? 0 : dsps->findData(o.dsps));
+        bits->addItem("<auto>", 0);
+        for (int n : {16, 24, 32}) bits->addItem(QString::number(n), n);
+        bits->setCurrentIndex(bits->findData(int(o.bits)));
+        const bool alsa = name.isEmpty() ? !audio::hasPipewire() : name != "jack" && !name.startsWith("pipewire");
+        bits->setEnabled(alsa);
+        list_->setItemWidget(i, 1, dsps);
+        list_->setItemWidget(i, 2, bits);
+    }
+}
+std::map<QString, Controller::DeviceOptions> DevicesPage::chosen() const {
+    std::map<QString, Controller::DeviceOptions> options;
+    for (int n = 0; n < list_->topLevelItemCount(); ++n) {
+        auto* i = list_->topLevelItem(n);
+        const QString name = i->data(0, Qt::UserRole).toString();
+        const auto data = [&](int column) { return static_cast<QComboBox*>(list_->itemWidget(i, column))->currentData(); };
+        const Controller::DeviceOptions o{i->checkState(0) != Qt::Checked, data(1).toString(), data(2).toUInt()};
+        if (o != Controller::DeviceOptions()) options[name] = o;
+    }
+    return options;
+}
+void DevicesPage::showEvent(QShowEvent* e) {
+    show(chosen()); // presets may have been saved since
+    QWidget::showEvent(e);
+}
+void DevicesPage::apply() {
+    const auto options = chosen();
+    QStringList off;
+    for (auto& [name, o] : options) if (o.hidden) off.append(name);
+    c_->setDeviceOptions(options);
+    emit hidden(off);
 }
 
 NeedsView::NeedsView(QWidget* parent) : QWidget(parent) {
@@ -995,13 +1087,15 @@ void NeedsView::show(const std::vector<Controller::Need>& needs) {
     }
 }
 
-QWidget* PreferencesDialog::outputPage() {
+QWidget* PreferencesDialog::outputPage(const std::vector<audio::Device>& found, DevicesPage* devices) {
     auto* page = new QWidget;
     auto* layout = new QVBoxLayout(page);
-    std::vector<audio::Device> found;
-    try { found = audio::listDevices(); } catch (const std::exception&) {}
     auto* device = new DevicePicker(found, c_->settings().value("device").toString());
     layout->addWidget(device);
+    QStringList hidden;
+    for (auto& [name, o] : c_->deviceOptions()) if (o.hidden) hidden.append(name);
+    device->setHidden(hidden);
+    connect(devices, &DevicesPage::hidden, device, &DevicePicker::setHidden);
     auto* buffer = new QComboBox;
     buffer->setObjectName("pipewire_buffer");
     buffer->addItem("Automatic", 0);
@@ -1113,10 +1207,8 @@ QWidget* PreferencesDialog::outputPage() {
         c_->applyDop();
         const QString now = device->name();
         const int size = buffer->currentData().toInt();
-        const bool same = now == c_->settings().value("device").toString() && size == c_->settings().value("pipewire_buffer", 0).toInt();
-        c_->settings().setValue("device", now);
-        c_->settings().setValue("pipewire_buffer", size);
-        if (!c_->setBitPerfect(exact->isChecked()) && !same) c_->restartOutput();
+        const bool other = c_->setDevice(now, size);
+        if (!c_->setBitPerfect(exact->isChecked()) && other) c_->restartOutput();
         showState();
     });
     return page;

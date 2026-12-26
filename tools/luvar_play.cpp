@@ -27,6 +27,7 @@ volatile std::sig_atomic_t g_stop = 0;
                "  -d, --device NAME     where to play; a hw: name gives bit-perfect output.\n"
                "  --fade MS             fade at pausing, seeking, skipping and quitting\n"
                "  --exclusive           keep other programs off the device while playing, if PipeWire agrees\n"
+               "  --bits N              send no more than 16, 24 or 32 bits to an ALSA device\n"
                "  --buffer N            samples per PipeWire cycle, -1 to leave that to PipeWire\n"
                "                        Also: pipewire, pipewire:SINK, jack, or any ALSA name\n"
                "  -l, --list-devices    show the devices\n"
@@ -107,6 +108,7 @@ int main(int argc, char** argv) try {
     double start = 0, gain = 0, fade = 0;
     long subsong = 0;
     int buffer = 0;
+    uint32_t bits = 0;
     bool exclusive = false;
     bool dsd = false;
     Network network;
@@ -120,6 +122,7 @@ int main(int argc, char** argv) try {
         }
         else if (a == "-d" || a == "--device") device = value();
         else if (a == "--exclusive") exclusive = true;
+        else if (a == "--bits") bits = uint32_t(std::atoi(value().c_str()));
         else if (a == "--buffer") buffer = std::atoi(value().c_str());
         else if (a == "--proxy") { network.proxy = value(); if (network.proxy == "none") network.proxy = ""; }
         else if (a == "--any-certificate") network.checkCertificates = false;
@@ -176,7 +179,7 @@ int main(int argc, char** argv) try {
     }
 
     Player player([&](const Track& t) { return components.handles(t.path) ? components.open(t, dsd) : openNative(t); },
-                  openOutput(device, buffer, exclusive), chain);
+                  openOutput(device, buffer, exclusive, bits), chain);
     player.setGain(gain);
     player.setReplayGain(replayGain);
     player.setFades({{fade, fade}, {fade, fade}, {fade, fade}, {}});

@@ -54,6 +54,7 @@ class AlsaOutput : public Output {
     struct Locked : Error { using Error::Error; };
 
     const std::string device_;
+    const uint32_t most_; // bits to use; 0: all
     snd_pcm_t* pcm_ = nullptr;
     Format format_;
     std::unique_ptr<Reservation> reservation_; // held until the player is done with the device
@@ -197,7 +198,7 @@ class AlsaOutput : public Output {
     }
 
 public:
-    explicit AlsaOutput(std::string device) : device_(std::move(device)) {}
+    AlsaOutput(std::string device, uint32_t most) : device_(std::move(device)), most_(most) {}
     ~AlsaOutput() override { close(); }
 
     Format open(const Format& f) override {
@@ -241,10 +242,11 @@ private:
         setChannels(hw, f.channels);
         format_.rate = setRate(hw, f, wait);
         if (format_.rate != f.rate) format_.bits = 0;
-        for (auto& e : kEncodings) {
-            if (f.dop && e.bits < 24) continue;
-            if (snd_pcm_hw_params_set_format(pcm_, hw, e.format) >= 0) { encoding_ = &e; break; }
-        }
+        for (const bool exact : {true, false}) // one of just that size first, if one is wanted
+            for (auto& e : kEncodings) {
+                if (encoding_ || (f.dop && e.bits < 24) || (exact && (f.dop || e.bits != most_))) continue;
+                if (snd_pcm_hw_params_set_format(pcm_, hw, e.format) >= 0) encoding_ = &e;
+            }
         if (!encoding_) throw CannotPlay(device_ + ": no suitable sample format" + (f.dop ? " for DSD" : ""));
         // Microseconds. Through a server the volume cannot reach what is queued, so that is less.
         unsigned buffer = direct() ? 400000 : 200000, period = direct() ? 50000 : 25000;
@@ -260,6 +262,7 @@ private:
             std::ifstream usb("/proc/asound/card" + std::to_string(card()) + "/stream" + std::to_string(snd_pcm_info_get_device(info)));
             if (const uint32_t n = usbBits(usb, snd_pcm_format_name(encoding_->format), channels_, format_.rate); n >= 16) bits_ = std::min(bits_, n);
         }
+        if (most_ && !f.dop) bits_ = std::min(bits_, most_);
         snd_pcm_uframes_t size = 0;
         check(snd_pcm_get_params(pcm_, &size, &period_), "cannot read the settings");
         size_ = size;
@@ -365,7 +368,7 @@ public:
     std::string rateReason() const override { return rateReason_; }
     std::vector<Condition> conditions(const Format& f) const override {
         std::vector<Condition> out{{"Direct access to the device", direct(), "\"" + device_ + "\" may convert the sound"}};
-        if (direct() && f.bits) out.push_back({"All " + std::to_string(f.bits) + " bits used", encoding_ && f.bits <= bits_, "the device uses " + std::to_string(bits_) + " bits"});
+        if (direct() && f.bits) out.push_back({"All " + std::to_string(f.bits) + " bits used", encoding_ && f.bits <= bits_, (bits_ == most_ ? "limited to " : "the device uses ") + std::to_string(bits_) + " bits"});
         return out;
     }
     std::string brief() const override {
@@ -385,10 +388,10 @@ public:
 
 } // namespace
 
-std::unique_ptr<Output> openAlsa(const std::string& device);
+std::unique_ptr<Output> openAlsa(const std::string& device, uint32_t bits);
 std::vector<Device> listAlsaDevices();
 
-std::unique_ptr<Output> openAlsa(const std::string& device) { return std::make_unique<AlsaOutput>(device); }
+std::unique_ptr<Output> openAlsa(const std::string& device, uint32_t bits) { return std::make_unique<AlsaOutput>(device, bits); }
 
 std::vector<Device> listAlsaDevices() { // direct hardware devices only
     std::vector<Device> out;

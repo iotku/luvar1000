@@ -215,6 +215,9 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
   Equalizer APO: `Filter 1: ON PK Fc 105 Hz Gain -3.2 dB Q 0.70`, with the types PK, LSC, HSC, LP, HP, NO and BP. A line that
   is not understood is pointed out rather than skipped.
 - Playing with DSPs right after the start waits until Wine is ready.
+- *Playback > Output > Devices* lists all devices. Unchecked ones cannot be chosen on *Output*, but for the one in use. *DSP* is a
+  chain preset that becomes active on switching to that device. *Bits* limits what ALSA devices get, with dither; PipeWire
+  and JACK take floating point and choose what the device gets.
 - *Playback > Output* chooses the sound server, PipeWire, ALSA or JACK, and one of its devices. *System default* is what the desktop
   uses. ALSA goes straight to the device, which other programs cannot use meanwhile. There is also the option to send DSD as DoP.
 - *Fading*, on the same page, sets how long the sound fades out and in at pausing and stopping, seeking, and changing tracks

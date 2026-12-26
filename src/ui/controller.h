@@ -141,6 +141,11 @@ public:
     bool setBitPerfect(bool on); // whether that changed it, and opened the output anew
     void applyFades();    // after their settings changed
     void restartOutput(); // after the device changed
+    // What is set for a device, by its name in the settings
+    struct DeviceOptions { bool hidden = false; QString dsps; uint32_t bits = 0; bool operator==(const DeviceOptions&) const = default; }; // dsps: a preset, active once this device is chosen
+    std::map<QString, DeviceOptions> deviceOptions() const;
+    void setDeviceOptions(const std::map<QString, DeviceOptions>& options);
+    bool setDevice(const QString& name, int buffer); // both as in the settings; whether that needs restartOutput()
     void reloadTrack();   // opens it again where it is, with what its decoder is set to now
     void applyReplayGain();
     void applyDop();
@@ -289,6 +294,7 @@ private:
     std::vector<std::string> componentTypes_; // files that components play, also those that are off
     QStringList refused_; // kinds of files that a component failed to play
     int examining_ = 0;
+    uint32_t openedBits_ = 0; // what player_ has as a limit
     mutable std::mutex decodersMutex_;
     std::shared_ptr<components::Decoders> decoders_;
     std::shared_ptr<const Own> own_ = std::make_shared<Own>();
