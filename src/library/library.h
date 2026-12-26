@@ -26,7 +26,7 @@ struct ScanResult { size_t added = 0, updated = 0, removed = 0, unchanged = 0, f
 
 struct ScanOptions {
     bool all = true;                         // every folder; otherwise these folders and files of the library
-    std::vector<std::string> folders, files;
+    std::vector<std::string> folders, files; // the files are read in any case
     // Names what would read a file. Those that could not be read are tried again once they or this change.
     std::function<std::string(const std::string& path)> readers;
     // The tracks in a folder that is an address, see isAddress(). Those are read by who lists them. Throws if it cannot.

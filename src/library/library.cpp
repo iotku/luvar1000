@@ -445,10 +445,11 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
     size_t goneFailures = 0;
     for (auto& [path, f] : failed) if (isGone(path) && !known.count(path)) { gone.push_back(path); ++goneFailures; }
     std::vector<std::pair<std::string, Stamp>> work;
+    const std::set<std::string> named(options.files.begin(), options.files.end()); // changed twice in a second, they may look the same
     for (auto& [path, stamp] : found) {
         const auto k = known.find(path);
         const auto f = failed.find(path);
-        if (k != known.end() && same(k->second.stamp, stamp)) ++result.unchanged;
+        if (k != known.end() && same(k->second.stamp, stamp) && !named.count(path)) ++result.unchanged;
         else if (f != failed.end() && same(f->second.stamp, stamp) && f->second.readers == readBy(path) && (!isSheet(path) || f->second.stamp.folder == stamp.folder)) ++result.failedBefore;
         else work.emplace_back(path, stamp);
     }

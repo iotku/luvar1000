@@ -257,6 +257,8 @@ int main() {
         o.files = {p + "/b/2.flac", root + "/neighbour.flac"};
         auto r = s.scan(fake, {}, nullptr, o);
         CHECK(r.updated == 1 && r.added + r.removed == 0 && s.tracks()->size() == 2);
+        r = s.scan(fake, {}, nullptr, o); // again, as another change in the same second would not show
+        CHECK(r.updated == 1 && r.unchanged == 0);
         o.files = {p + "/a/1.flac"};
         CHECK(s.scan(fake, {}, nullptr, o).removed == 1);
         s.removeFolder(p + "/b"); // goes with any scan
