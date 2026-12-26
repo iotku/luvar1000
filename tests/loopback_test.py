@@ -142,6 +142,24 @@ with tempfile.TemporaryDirectory() as d:
     late, aligned = volume_change()
     report("a volume change is heard at once, and loses nothing", aligned and late < 0.2, f"(after {late * 1000:.0f} ms)")
 
+    # A constant level shows the fades themselves: pausing, going on, seeking, skipping to the same and quitting
+    level = array.array("i", [2**30]) * (44100 * 2 * 25)
+    encode(f"{d}/level.flac", level.tobytes(), 44100, 16)
+    got, text = capture(44100, ["--fade", "100", f"{d}/level.flac", f"{d}/level.flac"], [(1.5, b" "), (2.5, b" "), (3.5, b"\x1b[C"), (4.5, b"n"), (5.5, b"q")])
+    out = array.array("i", got[:len(got) // 8 * 8])[::2]
+    begins = next((i for i, v in enumerate(out) if v), 0)
+    steps = [(abs(b - a), i) for i, (a, b) in enumerate(zip(out, out[1:])) if i > begins + 1]
+    most = max(steps, default=(0, 0))
+    silences, i = [], begins  # where it falls to nothing, in seconds after the start of the player
+    while i < len(out):
+        if out[i] == 0:
+            j = next((k for k in range(i, len(out)) if out[k]), len(out))
+            silences.append(((i / 44100 - (capture.begin - capture.recording)), (j - i) / 44100))
+            i = j
+        i += 1
+    report("pausing, seeking, skipping and quitting fade without a step, and soon", begins > 0 and 0 < most[0] < 2**30 / 4410 * 1.1 + 65536 and len(silences) == 4
+           and all(0 < at - pressed < 0.35 for (at, _), pressed in zip(silences, (1.5, 3.5, 4.5, 5.5))), f"(largest step {most[0] / 2**30:.4f} at {most[1] / 44100:.2f} s; silent at {[(round(a, 2), round(n, 2)) for a, n in silences]})")
+
     # The recorder already holds the card at 2 channels, and in the next test at another rate.
     mono = noise(1, 44100, 16, 9)[:44100 * 4]
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "s32le", "-ar", "44100", "-ac", "1", "-i", "-", "-sample_fmt", "s16", f"{d}/mono.flac"], input=mono, check=True)

@@ -246,6 +246,13 @@ bypasses the desktop volume.
   - [ ] Songs heard while the server cannot be reached are reported later
   - [ ] The window comes back where it was, and changing the component's settings opens it anew
 - [ ] With a DAC that supports DoP: the option under Preferences > Output
+- [ ] Pausing, stopping, seeking and next track fade shortly instead of cutting off, without a click, through PipeWire and
+      with `hw:`; try longer times under Preferences > Output > Fading. An album without gaps still has none
+- [ ] **Turn the amplifier down first.** "Try to force bit-perfect output" there: the volume slider is grey and its tooltip
+      says why; through PipeWire the status bar says "exclusive" and "bit-perfect" with the device at 100% in the system mixer
+  - [ ] Other programs are silent meanwhile, and work again after stopping
+  - [ ] With a browser playing first: both are heard, and the status bar's tooltip says why it is not bit-perfect
+  - [ ] Turned off again, the volume is what it was
 
 ## Converting, moving and keys in the interface (on copies first)
 

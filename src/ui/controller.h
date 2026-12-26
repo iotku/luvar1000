@@ -28,6 +28,13 @@ inline QString qt(std::string_view s) { return QString::fromUtf8(s.data(), qsize
 template <class T> requires std::is_same_v<T, core::Path> QString qt(const T& p) { return qt(std::string_view(p.str())); }
 inline std::string std8(const QString& s) { return s.toUtf8().toStdString(); }
 
+// What can fade, as the settings fading/NAME_in and fading/NAME_out have it, in ms
+struct FadeKind { const char *name, *shown; audio::Player::Fades::One audio::Player::Fades::*which; int usual; };
+inline constexpr FadeKind kFades[] = {{"pause", "Pause and stop", &audio::Player::Fades::pause, 100}, {"seek", "Seek", &audio::Player::Fades::seek, 100},
+                                      {"manual", "Manual track change", &audio::Player::Fades::manual, 100}, {"automatic", "Automatic track change", &audio::Player::Fades::automatic, 0}};
+inline constexpr int kLongestFade = 5000;
+audio::Player::Fades fades(const QSettings& settings); // zeros if it is turned off
+
 class Controller : public QObject {
     Q_OBJECT
 
@@ -108,13 +115,16 @@ public:
     audio::Player::Sound sound(size_t frames) const { return player_ ? player_->sound(frames) : audio::Player::Sound{}; } // each channel
     std::vector<float> heard(size_t frames, uint32_t& rate) const { rate = 0; return player_ ? player_->heard(frames, rate) : std::vector<float>(frames); }
     core::TrackRef viewed() const; // what artwork and properties show: the selection or the playing track, as set
-    double volume() const { return volume_; }       // decibels; 0 is unchanged, -100 is silence
+    double volume() const { return bitPerfect() ? 0 : volume_; }       // decibels; 0 is unchanged, -100 is silence
     bool stopAfter() const { return stopAfter_; }
     // The tracks selected last, in whichever panel
     const std::vector<core::TrackRef>& selection() const { return selection_; }
     void setSelection(std::vector<core::TrackRef> tracks) { if (tracks.empty() && selection_.empty()) return; selection_ = std::move(tracks); emit selectionChanged(); }
     void setCursor(size_t index); // where Play starts in the active playlist, and with "Playback follows cursor" what plays next
     core::TitleFormat::Extra extra(uint64_t list = 0, size_t index = SIZE_MAX); // fields such as %playback_time%
+    bool bitPerfect() const { return settings_->value("bit_perfect", false).toBool(); } // is forced: no DSPs, ReplayGain, fades or volume
+    bool setBitPerfect(bool on); // whether that changed it, and opened the output anew
+    void applyFades();    // after their settings changed
     void restartOutput(); // after the device changed
     void applyReplayGain();
     void applyDop();
@@ -173,7 +183,7 @@ private:
     void chooseNext();
     void start(const core::TrackRef& track, double position = 0, bool paused = false);
     void keepPlace(); // for resume()
-    void ended();
+    void ended(bool fade = false); // fade: out, if that is wanted, while everything else is done with it
     void report(const QString& text);
     audio::Player* player();
     void later(std::function<void()> work); // in another thread
@@ -275,7 +285,8 @@ private:
     struct Pending { core::TrackRef track; double position; bool paused; };
     std::optional<Pending> pending_; // plays once the DSPs are ready
 
-    std::unique_ptr<audio::Player> player_;
+    std::unique_ptr<audio::Player> player_, leaving_; // leaving_: was stopped, and fades out
+    QTimer left_; // when that is over
     audio::Player::Status status_;
     core::TrackRef track_, heard_;
     std::vector<core::TrackRef> selection_;

@@ -13,6 +13,7 @@ void RingOutput::allocate(const Format& f) {
     ring_.assign(capacity_ * f.channels, 0);
     scaled_.assign(f.channels, 0);
     applied_ = gain_;
+    level_ = fadeTo_ = fadeStep_ = 1;
     written_ = read_ = skipTo_ = 0;
     running_ = draining_ = failed_ = false;
     active_ = true;
@@ -73,6 +74,15 @@ bool RingOutput::pause(bool on) {
     // The stream stays active and gets silence: stopping it would lose what the server holds.
     running_ = !on && waiting();
     return true;
+}
+
+double RingOutput::fade(double to, double seconds) {
+    if (!to && seconds > 0 && !running_) return 0;
+    fadeStep_ = seconds > 0 ? float(1 / (seconds * format_.rate)) : 1;
+    fadeTo_ = float(to);
+    if (seconds > 0) return running_ ? seconds + std::max(0.0, deviceDelay()) : 0;
+    level_ = float(to);
+    return 0;
 }
 
 double RingOutput::delay() { return format_.rate ? double(waiting()) / format_.rate + (running_ ? std::max(0.0, deviceDelay()) : 0) : 0; }

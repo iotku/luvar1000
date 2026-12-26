@@ -204,6 +204,12 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
   is not understood is pointed out rather than skipped.
 - Playing with DSPs right after the start waits until Wine is ready.
 - *Playback > Output* has the option to send DSD as DoP.
+- *Fading*, on the same page, sets how long the sound fades out and in at pausing and stopping, seeking, and changing tracks
+  by hand, 100 ms each at first. Between tracks that follow by themselves there is none until it is set there, as it would
+  break up albums that play without a gap. Everything outside a fade stays bit-perfect; DSD sent as DoP never fades.
+- *Try to force bit-perfect output* leaves out DSPs, the equalizer, ReplayGain, fading and the volume control, which is
+  grey meanwhile, and asks PipeWire for the device alone. **Everything plays at full volume then**, and other programs
+  are silent on that device. If one uses it already, it stays shared. The status bar tells whether it worked, and if not, why.
 
 ## Converting and moving files
 

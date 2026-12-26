@@ -34,6 +34,8 @@ using core::Value;
 
 Controller::Controller(const std::string& libraryPath, const std::string& playlistsPath, QSettings* settings)
     : settings_(settings), library_(libraryPath, false), store_(playlistsPath), componentStore_((fs::path(libraryPath).parent_path() / "components").string()), run_(std::to_string(QDateTime::currentMSecsSinceEpoch())) {
+    left_.setSingleShot(true);
+    connect(&left_, &QTimer::timeout, this, [this] { leaving_.reset(); });
 #ifdef __GLIBC__
     mallopt(M_ARENA_MAX, 2); // each thread would get its own store of memory, most of it unused
     mallopt(M_MMAP_THRESHOLD, 128 * 1024); // large pieces, as of pictures, always go back to the system when freed
@@ -77,6 +79,8 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
 
 Controller::~Controller() {
     keepPlace();
+    left_.stop();
+    leaving_.reset();
     quit_ = true;
     watcher_.reset();
     player_.reset();
@@ -835,7 +839,7 @@ void Controller::startChain() {
         inChain_ = where;
         std::swap(chain_, chain);
         for (size_t i = 0; chain_ && i < where.size(); ++i) chain_->set(i, dsps_[where[i]].preset); // may have changed while it started
-        if (player_) player_->setChain(chain_);
+        if (player_ && !bitPerfect()) player_->setChain(chain_);
         if (chain) componentPool_.start([old = std::move(chain)]() mutable { old.reset(); }); // waits for its worker
         if (const auto waiting = std::exchange(pending_, {})) start(waiting->track, waiting->position, waiting->paused);
     };
@@ -904,22 +908,37 @@ core::TrackRef Controller::viewed() const {
 
 audio::Player* Controller::player() {
     if (!player_) {
+        left_.stop();
+        leaving_.reset(); // it may have the device
         std::unique_ptr<audio::Output> output;
-        try { output = audio::openOutput(std8(settings_->value("device").toString()), settings_->value("pipewire_buffer", 0).toInt()); }
+        try { output = audio::openOutput(std8(settings_->value("device").toString()), settings_->value("pipewire_buffer", 0).toInt(), bitPerfect()); }
         catch (const std::exception& e) { output = audio::brokenOutput(e.what()); }
-        player_ = std::make_unique<audio::Player>([this](const audio::Track& t) { return openTrack(t); }, std::move(output), chain_);
+        player_ = std::make_unique<audio::Player>([this](const audio::Track& t) { return openTrack(t); }, std::move(output), bitPerfect() ? nullptr : chain_);
         errors_ = 0;
-        player_->setGain(volume_);
+        player_->setGain(volume());
         player_->setAhead(advanced(*settings_, "ahead_files").toDouble(), advanced(*settings_, "ahead_servers").toDouble());
         player_->setAdjusting(configuring_ > 0 || equalizing_);
         applyReplayGain();
+        applyFades();
     }
     return player_.get();
 }
 
+audio::Player::Fades fades(const QSettings& s) {
+    audio::Player::Fades f;
+    if (!s.value("fading/enabled", true).toBool() || s.value("bit_perfect", false).toBool()) return f;
+    for (size_t i = 0; i < std::size(kFades); ++i) {
+        const auto seconds = [&](const char* way) { return std::clamp(s.value(QString("fading/%1_%2").arg(kFades[i].name, way), kFades[i].usual).toInt(), 0, kLongestFade) / 1000.0; };
+        f.*kFades[i].which = {seconds("in"), seconds("out")};
+    }
+    return f;
+}
+void Controller::applyFades() { if (player_) player_->setFades(fades(*settings_)); }
+
 void Controller::applyReplayGain() {
     if (!player_) return;
     audio::ReplayGainMode m;
+    if (bitPerfect()) return player_->setReplayGain(m);
     m.use = audio::ReplayGainMode::Use(std::clamp(settings_->value("replaygain/mode", 0).toInt(), 0, 2));
     m.preamp = settings_->value("replaygain/preamp", 0).toDouble();
     m.preampWithout = settings_->value("replaygain/preamp_without", 0).toDouble();
@@ -962,8 +981,18 @@ void Controller::restartOutput() {
     const bool was = playing_;
     const TrackRef track = track_;
     const double position = status_.position;
+    const bool paused = status_.state == State::Paused && status_.outputError.empty();
     player_.reset();
-    if (was && track) start(track, position);
+    if (was && track) start(track, position, paused);
+}
+
+bool Controller::setBitPerfect(bool on) {
+    if (on == bitPerfect()) return false;
+    settings_->setValue("bit_perfect", on);
+    log(on ? "Trying to force bit-perfect output: no DSPs, ReplayGain, fades or volume control" : "Bit-perfect output is not forced any more");
+    if (player_) restartOutput();
+    emit optionsChanged();
+    return true;
 }
 
 static audio::Track forPlayer(const Track& t) { return {t.path, t.subsong, t.start, t.end, t.tags}; }
@@ -971,7 +1000,7 @@ static audio::Track forPlayer(const Track& t) { return {t.path, t.subsong, t.sta
 void Controller::start(const TrackRef& track, double position, bool paused) {
     if (!track) return ended();
     pending_.reset();
-    if (chainStarting_ && !chain_ && !player_) { // rather than play a few seconds without them
+    if (chainStarting_ && !chain_ && !player_ && !bitPerfect()) { // rather than play a few seconds without them
         pending_ = {track, position, paused};
         report("Starting the DSP components...");
         return;
@@ -1002,7 +1031,7 @@ void Controller::chooseNext() {
     if (player_->setNext(c.track ? std::optional(forPlayer(*c.track)) : std::nullopt)) choice_ = c;
 }
 
-void Controller::ended() {
+void Controller::ended(bool fade) {
     pending_.reset();
     const bool reset = playing_ && stopAfter_ && settings_->value("reset_stop_after", true).toBool();
     if (playing_) log("Stopped");
@@ -1011,6 +1040,11 @@ void Controller::ended() {
     playing_ = false;
     failures_ = 0;
     tick_.stop();
+    if (const double seconds = fade && player_ && status_.state == State::Playing ? fades(*settings_).pause.out : 0; seconds > 0) {
+        player_->stop();
+        leaving_ = std::move(player_);
+        left_.start(int(seconds * 1000) + 700); // and what the device takes to play it
+    }
     player_.reset(); // lets other programs have the device
     status_ = {};
     track_ = heard_ = nullptr;
@@ -1102,7 +1136,7 @@ void Controller::playOrPause() {
     status_ = player_->status();
     emit stateChanged();
 }
-void Controller::stop() { if (playing_ || pending_) ended(); }
+void Controller::stop() { if (playing_ || pending_) ended(true); }
 void Controller::next() {
     const auto c = choose(true);
     if (!c.track) return stop();
@@ -1123,6 +1157,7 @@ void Controller::seek(double seconds) {
     emit positionChanged();
 }
 void Controller::setVolume(double decibels) {
+    if (bitPerfect()) return report("The volume cannot be changed while \"Try to force bit-perfect output\" is on, under Preferences > Playback > Output");
     volume_ = std::clamp(decibels, -100.0, 0.0);
     if (player_) player_->setGain(volume_ <= -100 ? -1000 : volume_);
     emit optionsChanged();

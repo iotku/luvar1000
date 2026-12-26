@@ -811,6 +811,7 @@ QWidget* PreferencesDialog::playbackPage() {
     QSettings& s = c_->settings();
     auto* page = new QWidget;
     auto* form = new QFormLayout(page);
+    form->addRow(new BypassNote(c_, "ReplayGain is not used"));
     auto* mode = new QComboBox;
     mode->addItems({"None", "Track gain", "Album gain"});
     mode->setCurrentIndex(s.value("replaygain/mode", 0).toInt());
@@ -907,6 +908,18 @@ QWidget* PreferencesDialog::outputPage() {
     auto* dop = new QCheckBox("Send DSD as DoP. Only for devices that support it, others play noise");
     dop->setChecked(c_->settings().value("dop", false).toBool());
     layout->addWidget(dop);
+    auto* exact = new QCheckBox("Try to force bit-perfect output");
+    exact->setObjectName("bit_perfect");
+    exact->setChecked(c_->bitPerfect());
+    exact->setToolTip("Leaves the samples of a file alone. While this is on:\n"
+                      "- Everything plays at full volume, and the volume control is off: turn down your amplifier first\n"
+                      "- DSPs, the equalizer, ReplayGain and fading are not used\n"
+                      "- PipeWire is asked for exclusive access: other programs are silent on that device or may report errors.\n"
+                      "  If one uses it already, it stays shared\n"
+                      "- What the device cannot play as it is, such as an unsupported sample rate, is still converted\n"
+                      "- JACK and other sound servers may still change the sound\n"
+                      "The status bar tells whether the output is bit-perfect, and if not, why.");
+    layout->addWidget(exact);
     auto* buffer = new QComboBox;
     buffer->setObjectName("pipewire_buffer");
     buffer->addItem("Automatic", 0);
@@ -919,15 +932,64 @@ QWidget* PreferencesDialog::outputPage() {
     sizes->addWidget(buffer);
     sizes->addStretch();
     layout->addLayout(sizes);
-    apply_.push_back([this, device, dop, buffer] {
+    auto* fading = new QGroupBox("Fading");
+    auto* in = new QVBoxLayout(fading);
+    auto* enabled = new QCheckBox("Fade when pausing, stopping, seeking and changing tracks");
+    enabled->setObjectName("fading");
+    enabled->setChecked(c_->settings().value("fading/enabled", true).toBool());
+    auto* events = new QTreeWidget;
+    events->setObjectName("fades");
+    events->setRootIsDecorated(false);
+    events->setAlternatingRowColors(true);
+    events->setHeaderLabels({"Event", "Fade in", "Fade out"});
+    events->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    const auto show = [](QTreeWidgetItem* i, int column, int ms) { i->setData(column, Qt::UserRole, ms); i->setText(column, QString("%1 ms").arg(ms)); };
+    for (auto& f : kFades) {
+        auto* i = new QTreeWidgetItem(events, {f.shown});
+        show(i, 1, c_->settings().value(QString("fading/%1_in").arg(f.name), f.usual).toInt());
+        show(i, 2, c_->settings().value(QString("fading/%1_out").arg(f.name), f.usual).toInt());
+    }
+    events->topLevelItem(3)->setToolTip(0, "With 0 ms, tracks that belong together play without a gap");
+    events->setFixedHeight(events->header()->sizeHint().height() + 4 * std::max(events->sizeHintForRow(0), 1) + 2 * events->frameWidth() + 2);
+    in->addWidget(enabled);
+    in->addWidget(events);
+    auto* sliders = new QFormLayout;
+    std::vector<QSlider*> both;
+    for (int column : {1, 2}) {
+        auto* s = new QSlider(Qt::Horizontal);
+        s->setObjectName(column == 1 ? "fade_in" : "fade_out");
+        s->setRange(0, kLongestFade / 10); // in steps of 10 ms
+        s->setPageStep(10);
+        sliders->addRow(column == 1 ? "Fade in:" : "Fade out:", s);
+        both.push_back(s);
+        connect(s, &QSlider::valueChanged, events, [events, column, show](int v) { if (auto* i = events->currentItem(); i && i->data(column, Qt::UserRole).toInt() / 10 != v) show(i, column, v * 10); });
+    }
+    in->addLayout(sliders);
+    connect(events, &QTreeWidget::currentItemChanged, this, [both](QTreeWidgetItem* i) { if (i) for (int column : {1, 2}) both[size_t(column - 1)]->setValue(i->data(column, Qt::UserRole).toInt() / 10); });
+    events->setCurrentItem(events->topLevelItem(0));
+    const auto usable = [events, both](bool on) { events->setEnabled(on); for (auto* s : both) s->setEnabled(on); };
+    connect(enabled, &QCheckBox::toggled, this, usable);
+    usable(enabled->isChecked());
+    layout->addWidget(fading);
+    fading->setDisabled(exact->isChecked());
+    connect(exact, &QCheckBox::toggled, fading, &QWidget::setDisabled);
+    apply_.push_back([this, enabled, events] {
+        c_->settings().setValue("fading/enabled", enabled->isChecked());
+        for (int i = 0; i < events->topLevelItemCount(); ++i) {
+            c_->settings().setValue(QString("fading/%1_in").arg(kFades[i].name), events->topLevelItem(i)->data(1, Qt::UserRole).toInt());
+            c_->settings().setValue(QString("fading/%1_out").arg(kFades[i].name), events->topLevelItem(i)->data(2, Qt::UserRole).toInt());
+        }
+        c_->applyFades();
+    });
+    apply_.push_back([this, device, dop, buffer, exact] {
         c_->settings().setValue("dop", dop->isChecked());
         c_->applyDop();
         const QString now = device->currentItem()->data(0, Qt::UserRole).toString();
         const int size = buffer->currentData().toInt();
-        if (now == c_->settings().value("device").toString() && size == c_->settings().value("pipewire_buffer", 0).toInt()) return;
+        const bool same = now == c_->settings().value("device").toString() && size == c_->settings().value("pipewire_buffer", 0).toInt();
         c_->settings().setValue("device", now);
         c_->settings().setValue("pipewire_buffer", size);
-        c_->restartOutput();
+        if (!c_->setBitPerfect(exact->isChecked()) && !same) c_->restartOutput();
     });
     return page;
 }

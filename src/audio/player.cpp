@@ -21,7 +21,23 @@ Player::~Player() {
     writer_.join();
 }
 
-void Player::jump(size_t track, double position) {
+void Player::jump(size_t track, double position, const Fades::One* fade) {
+    if (!fade) {
+        fadeOut_ = fadeIn_ = 0;
+        leaving_.clear();
+    } else if (sounding_) { // else what was to be faded still is
+        fadeOut_ = fade->out;
+        fadeIn_ = fade->in;
+        leaving_.clear();
+        double seconds = 0;
+        while (fadeOut_ > 0 && !buffer_.empty() && seconds < fadeOut_ + 0.5) {
+            seconds += buffer_.front().block.seconds();
+            leaving_.push_back(std::move(buffer_.front()));
+            buffer_.pop_front();
+        }
+    }
+    sounding_ = false;
+    began_ = track;
     ++epoch_;
     ++batch_;
     status_.waiting = false;
@@ -59,7 +75,7 @@ void Player::play(std::vector<Track> queue, size_t first, double start, bool mor
     status_.outputError.clear();
     status_.state = paused ? State::Paused : State::Playing;
     if (chain_) chain_->redirect(0, 0); // the output may take other rates by now
-    jump(first, start);
+    jump(first, start, &fades_.manual);
 }
 bool Player::setNext(const std::optional<Track>& next) {
     std::lock_guard lock(mutex_);
@@ -70,13 +86,13 @@ bool Player::setNext(const std::optional<Track>& next) {
     changed_.notify_all();
     return true;
 }
-void Player::stop() { std::lock_guard lock(mutex_); jump(queue_.size(), 0); }
-void Player::skipTo(size_t track) { std::lock_guard lock(mutex_); if (status_.state != State::Stopped) jump(track, 0); }
+void Player::stop() { std::lock_guard lock(mutex_); jump(queue_.size(), 0, &fades_.pause); }
+void Player::skipTo(size_t track) { std::lock_guard lock(mutex_); if (status_.state != State::Stopped) jump(track, 0, &fades_.manual); }
 void Player::seek(double seconds) {
     std::lock_guard lock(mutex_);
     if (status_.state == State::Stopped) return;
     if (const auto i = infos_.find(status_.track); streams(status_.track) && i != infos_.end() && !i->second.canSeek) return; // would only connect again
-    jump(status_.track, seconds);
+    jump(status_.track, seconds, &fades_.seek);
 }
 void Player::pause(bool on) {
     std::lock_guard lock(mutex_);
@@ -92,6 +108,7 @@ void Player::setChain(std::shared_ptr<bridge::Processor> chain) {
     processAgain();
 }
 void Player::setAdjusting(bool on) { std::lock_guard lock(mutex_); adjusting_ = on; changed_.notify_all(); }
+void Player::setFades(const Fades& fades) { std::lock_guard lock(mutex_); fades_ = fades; }
 void Player::setAhead(double files, double servers) { std::lock_guard lock(mutex_); aheadFiles_ = files; aheadServers_ = servers; changed_.notify_all(); }
 void Player::setReplayGain(const ReplayGainMode& mode) {
     std::lock_guard lock(mutex_);
@@ -314,10 +331,43 @@ void Player::updatePosition() {
     heard_.erase(heard_.begin(), heard_.begin() + long(i));
 }
 
+void Player::give(Block block, double gain, bool outputScales) {
+    if (gain != 1 && !outputScales && !block.format.dop) {
+        for (double& v : block.samples) v *= gain;
+        block.format.bits = 0;
+    }
+    if (!resampler_) output_->write(block);
+    else if (const Block b = resampler_->process(block); b.frames()) output_->write(b);
+}
+
+void Player::fadeAway(std::deque<Item> rest, double seconds, double gain, bool outputScales) {
+    double have = output_->delay() - 0.05;
+    for (auto& i : rest) have += i.block.seconds();
+    seconds = std::min(seconds, have);
+    if (seconds < 0.005) return;
+    const double until = output_->fade(0, seconds);
+    if (until <= 0) return;
+    const auto end = Clock::now() + std::chrono::duration<double>(until + 0.01);
+    try {
+        for (;;) {
+            const double left = std::chrono::duration<double>(end - Clock::now()).count();
+            { std::lock_guard lock(mutex_); if (quit_ || left <= 0) return; }
+            if (rest.empty() || output_->delay() > left + 0.05) { std::this_thread::sleep_for(std::chrono::milliseconds(2)); continue; }
+            Block& b = rest.front().block;
+            const size_t some = std::min(b.samples.size(), kSlice * b.format.channels);
+            give({b.format, {b.samples.begin(), b.samples.begin() + long(some)}}, gain, outputScales);
+            b.samples.erase(b.samples.begin(), b.samples.begin() + long(some));
+            if (b.samples.empty()) rest.pop_front();
+        }
+    } catch (const std::exception&) {} // whatever comes next will tell
+}
+
 void Player::outputLoop() {
     Format format; // what the device is open for; rate 0 if it is not
     bool paused = false;
     bool holding = false; // the device has audio it was given
+    bool faded = false;   // on the way to a pause
+    Clock::time_point silent; // when that will be heard
     const auto drain = [this] {
         if (resampler_)
             if (const Block rest = resampler_->finish(); rest.frames()) output_->write(rest);
@@ -327,15 +377,34 @@ void Player::outputLoop() {
     while (!quit_) {
         if (flush_) {
             flush_ = false;
+            auto rest = std::exchange(leaving_, {});
+            while (!rest.empty() && !rest.back().block.format.sameStream(format)) rest.pop_back();
+            const double seconds = std::exchange(fadeOut_, 0), gain = gain_;
+            const bool scales = outputScales_;
             lock.unlock();
+            if (seconds > 0 && holding && !paused && !faded) fadeAway(std::move(rest), seconds, gain, scales);
             output_->drop();
+            output_->fade(1, 0);
+            faded = false;
             if (resampler_) resampler_->reset();
             paused = holding = false;
             lock.lock();
             continue;
         }
         if (status_.state == State::Paused) {
-            if (!paused) {
+            if (!paused && !faded && sounding_ && fades_.pause.out > 0) {
+                const double seconds = std::min(fades_.pause.out, buffered_ + output_->delay() - 0.05);
+                const double until = seconds < 0.005 ? 0 : output_->fade(0, seconds);
+                faded = until > 0;
+                silent = Clock::now() + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(until + 0.01));
+            }
+            if (!paused && faded && Clock::now() < silent) { // it goes on until then
+                if (buffer_.empty() || fill_ > 0 || !buffer_.front().block.format.sameStream(format)) {
+                    changed_.wait_until(lock, silent, [&] { return quit_ || flush_ || status_.state != State::Paused; });
+                    continue;
+                }
+            } else if (!paused) {
+                sounding_ = false;
                 lock.unlock();
                 updatePosition();
                 const bool held = !holding || output_->pause(true);
@@ -344,15 +413,21 @@ void Player::outputLoop() {
                 // Without help from the device, forget what it holds and decode it again later.
                 if (!held && status_.state == State::Paused && !flush_) jump(status_.track, status_.position);
                 continue;
+            } else {
+                changed_.wait(lock, [this] { return quit_ || flush_ || status_.state != State::Paused; });
+                continue;
             }
-            changed_.wait(lock, [this] { return quit_ || flush_ || status_.state != State::Paused; });
-            continue;
-        }
-        if (paused) {
-            paused = false;
+        } else if (paused || faded) {
+            const double in = fades_.pause.in;
+            const bool here = holding && !format.dop;
+            if (!here) fadeIn_ = in; // of what comes
             lock.unlock();
-            output_->pause(false);
+            if (here && in > 0 && !faded) output_->fade(0, 0);
+            if (here && (in > 0 || faded)) output_->fade(1, in);
+            if (paused) output_->pause(false);
             lock.lock();
+            sounding_ = here;
+            paused = faded = false;
             continue;
         }
         if (buffer_.empty()) {
@@ -363,6 +438,7 @@ void Player::outputLoop() {
                 holding = false;
                 lock.lock();
                 if (epoch == epoch_) {
+                    sounding_ = false;
                     status_.state = State::Stopped;
                     status_.position = 0;
                     changed_.notify_all();
@@ -400,11 +476,29 @@ void Player::outputLoop() {
         const double begin = item.clock;
         const auto chain = item.block.format.dop ? nullptr : chain_;
         const bool again = !(decoded_ && buffer_.empty()); // it can be processed once more
+        const double in = std::exchange(fadeIn_, 0);
+        const Fades::One between = fades_.automatic;
+        const auto info = infos_.find(item.track);
+        const double whole = info == infos_.end() ? 0 : info->second.length;
+        const bool followed = item.track != began_; // the one before, by itself
         lock.unlock();
         changed_.notify_all();
 
         std::vector<float> plain; // for visualisations
         if (!item.block.format.dop) plain.assign(item.block.samples.begin(), item.block.samples.end());
+
+        const Format original = item.block.format; // fades do not count as changes
+        if (!original.dop && (between.in > 0 || between.out > 0)) {
+            bool any = false;
+            for (size_t i = 0; i < item.block.frames(); ++i) {
+                const double at = item.position + double(i) / original.rate; // below zero it is still the track before
+                double level = 1;
+                if (between.in > 0 && followed && at >= 0) level = std::min(level, at / between.in);
+                if (between.out > 0 && whole > 0) level = std::min(level, std::max(0.0, (at < 0 ? -at : whole - at) / between.out));
+                if (level < 1) { any = true; for (uint32_t c = 0; c < original.channels; ++c) item.block.samples[i * original.channels + c] *= level; }
+            }
+            if (any) item.block.format.bits = 0;
+        }
 
         std::string problem;
         bool redirected = false;
@@ -424,12 +518,8 @@ void Player::outputLoop() {
                 if (redirected) format.rate = device.rate; // which is what comes next
             }
             if (!redirected) {
-                if (scaled && !outputScales) {
-                    for (double& s : item.block.samples) s *= gain;
-                    item.block.format.bits = 0;
-                }
-                if (!resampler_) output_->write(item.block);
-                else if (const Block b = resampler_->process(item.block); b.frames()) output_->write(b);
+                if (in > 0 && !original.dop) { output_->fade(0, 0); output_->fade(1, in); }
+                give(std::move(item.block), gain, outputScales);
                 holding = true;
             }
         } catch (const std::exception& e) {
@@ -440,7 +530,7 @@ void Player::outputLoop() {
         }
 
         const bool open = format.rate != 0;
-        const bool exact = open && !resampler_ && !scaled && output_->exact(item.block.format);
+        const bool exact = open && !resampler_ && !scaled && output_->exact(original);
         const std::string resampled = resampler_ ? "resampled, as " + output_->rateReason() : "";
         const std::string description = open ? output_->description() : "";
         lock.lock();
@@ -449,6 +539,7 @@ void Player::outputLoop() {
         if (redirected) { // the DSP that chose the rate converts straight to the device's instead
             if (batch == batch_) {
                 given_ = begin;
+                fadeIn_ = in;
                 processAgain();
             }
             continue;
@@ -465,10 +556,11 @@ void Player::outputLoop() {
             jump(item.track + 1, 0);
             continue;
         }
+        sounding_ = !original.dop;
         heard_.push_back({item.track, item.position + length, length, item.song});
-        if (item.block.format.dop) tap_.samples.clear();
+        if (original.dop) tap_.samples.clear();
         else {
-            const Format& f = item.block.format;
+            const Format& f = original;
             if (tap_.rate != f.rate || tap_.channels != f.channels || tap_.mask != f.mask) {
                 tap_.samples.clear();
                 tap_.rate = f.rate; tap_.channels = f.channels; tap_.mask = f.mask;
@@ -480,8 +572,8 @@ void Player::outputLoop() {
         status_.output = description;
         status_.bitPerfect = exact;
         status_.why = exact ? "" : scaled ? "volume is applied" : item.replayGain ? "ReplayGain is applied"
-                    : chain_ && !item.block.format.dop ? "DSPs are active" : resampler_ ? resampled
-                    : !item.block.format.bits ? "the decoder outputs floating point" : output_->whyInexact();
+                    : chain_ && !original.dop ? "DSPs are active" : resampler_ ? resampled
+                    : !original.bits ? "the decoder outputs floating point" : output_->whyInexact();
         lock.unlock();
         updatePosition();
         lock.lock();

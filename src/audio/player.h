@@ -55,6 +55,13 @@ public:
     // While settings of the DSPs may change: processes only shortly ahead, so that they are heard soon.
     // Otherwise more is ready, in case Wine is held up.
     void setAdjusting(bool on);
+    // Seconds of fading at what the user does, and between tracks that follow by themselves (which ends playing them without a gap).
+    // Only what is heard meanwhile is changed; DoP never is, and stops at once.
+    struct Fades {
+        struct One { double in = 0, out = 0; bool operator==(const One&) const = default; };
+        One pause, seek, manual, automatic; // pause: and stop
+    };
+    void setFades(const Fades& fades);
     void setAhead(double files, double servers); // seconds to decode ahead; from servers more than what it waits for at first
     Status status() const;
     // For visualisations: the latest frames that reached the ear, before the volume. Zeros where there are none.
@@ -72,13 +79,17 @@ private:
     void decodeLoop();
     void processLoop();
     void outputLoop();
-    void jump(size_t track, double position); // with mutex_ held
+    void jump(size_t track, double position, const Fades::One* fade = nullptr); // with mutex_ held; without fade it ends abruptly
     void processAgain();                    // what is not heard yet, without the source; with mutex_ held
     void forget();                          // of done_, what is heard
     double ahead(size_t track) const { return std::max(streams(track) ? aheadServers_ : aheadFiles_, fill_ + 1); }
     bool streams(size_t track) const { return track < queue_.size() && isAddress(queue_[track].path); }
     void updatePosition();
     void fail(const std::string& message);
+
+    using Clock = std::chrono::steady_clock;
+    void fadeAway(std::deque<Item> rest, double seconds, double gain, bool outputScales); // output thread
+    void give(Block block, double gain, bool outputScales);                               // the same; to the device
 
     static constexpr double kBuffer = 2.0; // seconds ahead that have been through the DSPs
     static constexpr double kAdjusting = 0.3; // of that, through the DSPs while their settings may change
@@ -111,6 +122,11 @@ private:
     bool decoded_ = true;    // and nothing more will be buffered in it
     bool quit_ = false;
     bool more_ = false;
+    Fades fades_;
+    bool sounding_ = false;    // the device plays, and not DoP
+    std::deque<Item> leaving_; // of an older epoch, to fade out
+    double fadeOut_ = 0, fadeIn_ = 0; // of leaving_, and of what is written next
+    size_t began_ = 0;         // the track that this epoch began with
     double gain_ = 1;
     bool outputScales_ = false; // the output applies gain_
     ReplayGainMode replayGain_;

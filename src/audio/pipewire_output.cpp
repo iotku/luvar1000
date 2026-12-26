@@ -4,11 +4,13 @@
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
 #include <spa/param/props.h>
+#include <spa/pod/iter.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <thread>
 
 namespace lv::audio {
@@ -40,6 +42,8 @@ uint32_t insist(uint32_t wanted, uint32_t rate, Limit limit) {
 class PipewireOutput : public RingOutput {
     const std::string target_; // empty: the default sink
     const int buffer_;         // as for openOutput()
+    const bool wanted_;        // exclusive access
+    bool exclusive_ = false;   // had it when it connected
     pw_thread_loop* loop_ = nullptr;
     pw_stream* stream_ = nullptr;
     std::string error_;   // guarded by the loop's lock, as is state_
@@ -69,6 +73,127 @@ class PipewireOutput : public RingOutput {
         if (id == SPA_PROP_channelVolumes && control->n_values) o.volume_ = *std::min_element(control->values, control->values + control->n_values);
         if (id == SPA_PROP_mute && control->n_values && control->values[0] != 0) o.volume_ = 0;
     }
+
+    // Where the audio ends up, watched while we should be alone there. Guarded by the loop's lock.
+    struct Watch {
+        pw_registry* registry = nullptr;
+        pw_node* node = nullptr;
+        uint32_t id = SPA_ID_INVALID; // of the sink we are linked to
+        spa_hook registryHook{}, nodeHook{};
+        std::string name;
+        bool hardware = false;
+        std::map<uint32_t, std::pair<uint32_t, uint32_t>> links; // from and to which node
+        float volume = -1; // negative: unknown
+        uint32_t bits = 0, rate = 0, channels = 0;
+    } watch_;
+
+    static uint32_t number(const spa_dict* props, const char* key) {
+        const char* v = props ? spa_dict_lookup(props, key) : nullptr;
+        return v ? uint32_t(std::strtoul(v, nullptr, 10)) : SPA_ID_INVALID;
+    }
+    static void onSinkInfo(void* self, const pw_node_info* info) {
+        Watch& w = static_cast<PipewireOutput*>(self)->watch_;
+        if (!info || !(info->change_mask & PW_NODE_CHANGE_MASK_PROPS) || !info->props) return;
+        const char *name = spa_dict_lookup(info->props, PW_KEY_NODE_DESCRIPTION), *api = spa_dict_lookup(info->props, PW_KEY_DEVICE_API);
+        if (!name) name = spa_dict_lookup(info->props, PW_KEY_NODE_NAME);
+        w.name = name ? name : "";
+        w.hardware = api && !strcmp(api, "alsa");
+    }
+    static void onSinkParam(void* self, int, uint32_t id, uint32_t, uint32_t, const spa_pod* param) {
+        Watch& w = static_cast<PipewireOutput*>(self)->watch_;
+        if (!param) return;
+        if (id == SPA_PARAM_Props) {
+            float volumes[SPA_AUDIO_MAX_CHANNELS];
+            bool mute = false;
+            if (const auto* p = spa_pod_find_prop(param, nullptr, SPA_PROP_channelVolumes))
+                if (const uint32_t n = spa_pod_copy_array(&p->value, SPA_TYPE_Float, volumes, SPA_AUDIO_MAX_CHANNELS)) w.volume = *std::min_element(volumes, volumes + n);
+            if (const auto* p = spa_pod_find_prop(param, nullptr, SPA_PROP_mute); p && spa_pod_get_bool(&p->value, &mute) >= 0 && mute) w.volume = 0;
+        } else if (id == SPA_PARAM_Format) {
+            spa_audio_info_raw info{};
+            uint32_t type = 0, subtype = 0;
+            if (spa_format_parse(param, &type, &subtype) < 0 || type != SPA_MEDIA_TYPE_audio || subtype != SPA_MEDIA_SUBTYPE_raw || spa_format_audio_raw_parse(param, &info) < 0) return;
+            w.rate = info.rate;
+            w.channels = info.channels;
+            switch (info.format) {
+                case SPA_AUDIO_FORMAT_S16_LE: case SPA_AUDIO_FORMAT_S16_BE: case SPA_AUDIO_FORMAT_S16P: w.bits = 16; break;
+                case SPA_AUDIO_FORMAT_S24_LE: case SPA_AUDIO_FORMAT_S24_BE: case SPA_AUDIO_FORMAT_S24_32_LE: case SPA_AUDIO_FORMAT_S24_32_BE: case SPA_AUDIO_FORMAT_S24P: case SPA_AUDIO_FORMAT_S24_32P:
+                case SPA_AUDIO_FORMAT_S32_LE: case SPA_AUDIO_FORMAT_S32_BE: case SPA_AUDIO_FORMAT_S32P:
+                case SPA_AUDIO_FORMAT_F32_LE: case SPA_AUDIO_FORMAT_F32_BE: case SPA_AUDIO_FORMAT_F32P: w.bits = 24; break; // on the way there it is a float
+                default: w.bits = 0;
+            }
+        }
+    }
+    void leaveSink() {
+        if (!watch_.node) return;
+        spa_hook_remove(&watch_.nodeHook);
+        pw_proxy_destroy(reinterpret_cast<pw_proxy*>(watch_.node));
+        watch_.node = nullptr;
+        watch_.id = SPA_ID_INVALID;
+        watch_.volume = -1;
+        watch_.hardware = false;
+        watch_.name.clear();
+        watch_.bits = watch_.rate = watch_.channels = 0;
+    }
+    void findSink() {
+        const uint32_t ours = pw_stream_get_node_id(stream_);
+        for (auto& [id, link] : watch_.links) {
+            if (link.first != ours || link.second == watch_.id) continue;
+            leaveSink();
+            watch_.node = static_cast<pw_node*>(pw_registry_bind(watch_.registry, link.second, PW_TYPE_INTERFACE_Node, PW_VERSION_NODE, 0));
+            if (!watch_.node) return;
+            watch_.id = link.second;
+            static const pw_node_events events = [] { pw_node_events e{}; e.version = PW_VERSION_NODE_EVENTS; e.info = onSinkInfo; e.param = onSinkParam; return e; }();
+            pw_node_add_listener(watch_.node, &watch_.nodeHook, &events, this);
+            uint32_t params[] = {SPA_PARAM_Props, SPA_PARAM_Format};
+            pw_node_subscribe_params(watch_.node, params, 2);
+            return;
+        }
+    }
+    static void onGlobal(void* self, uint32_t id, uint32_t, const char* type, uint32_t, const spa_dict* props) {
+        auto& o = *static_cast<PipewireOutput*>(self);
+        if (strcmp(type, PW_TYPE_INTERFACE_Link)) return;
+        o.watch_.links[id] = {number(props, PW_KEY_LINK_OUTPUT_NODE), number(props, PW_KEY_LINK_INPUT_NODE)};
+        o.findSink();
+    }
+    static void onGone(void* self, uint32_t id) {
+        auto& o = *static_cast<PipewireOutput*>(self);
+        o.watch_.links.erase(id);
+        if (id == o.watch_.id) o.leaveSink();
+    }
+    void watch() { // with the loop's lock, as is unwatch()
+        static const pw_registry_events events = [] { pw_registry_events e{}; e.version = PW_VERSION_REGISTRY_EVENTS; e.global = onGlobal; e.global_remove = onGone; return e; }();
+        pw_core* core = pw_stream_get_core(stream_);
+        watch_.registry = core ? pw_core_get_registry(core, PW_VERSION_REGISTRY, 0) : nullptr;
+        if (watch_.registry) pw_registry_add_listener(watch_.registry, &watch_.registryHook, &events, this);
+    }
+    void unwatch() {
+        if (!watch_.registry) return;
+        leaveSink();
+        spa_hook_remove(&watch_.registryHook);
+        pw_proxy_destroy(reinterpret_cast<pw_proxy*>(watch_.registry));
+        watch_ = {};
+    }
+
+    static std::string percent(float volume) { return std::to_string(std::lround(std::cbrt(volume) * 100)) + "%"; } // as mixers show it
+    std::string inexact(const Format& f) const { // why; empty if the device gets the samples as they are
+        const float v = volume_;
+        if (v == 0) return "muted in the system mixer";
+        if (v != 1) return "turned to " + percent(v) + " in the system mixer";
+        if (!wanted_) return "PipeWire may mix in other sound or change the volume";
+        if (!exclusive_) return "PipeWire did not give exclusive access to the device, perhaps as another program uses it";
+        Lock lock(loop_);
+        if (!watch_.node || watch_.volume < 0 || !watch_.bits) return "PipeWire does not tell what it does with the sound";
+        const uint32_t ours = pw_stream_get_node_id(stream_);
+        for (auto& [id, link] : watch_.links) if (link.second == watch_.id && link.first != ours) return "another program plays on the same device";
+        if (!watch_.hardware) return watch_.name + " is not a sound card, but may pass the sound on to one";
+        if (watch_.volume == 0) return "the device is muted in the system mixer";
+        if (watch_.volume != 1) return "the device is turned to " + percent(watch_.volume) + " in the system mixer";
+        if (watch_.rate != f.rate) return "PipeWire resamples to " + rateName(watch_.rate);
+        if (watch_.channels != f.channels) return "PipeWire mixes " + std::to_string(f.channels) + " channels to " + std::to_string(watch_.channels);
+        if (!f.bits || f.bits > watch_.bits) return "PipeWire passes on " + std::to_string(watch_.bits) + " bits";
+        return "";
+    }
+
     static void onProcess(void* self) { // real-time thread
         auto& o = *static_cast<PipewireOutput*>(self);
         pw_buffer* b = pw_stream_dequeue_buffer(o.stream_);
@@ -93,13 +218,23 @@ class PipewireOutput : public RingOutput {
     void close() {
         if (!stream_) return;
         Lock lock(loop_);
+        unwatch();
         pw_stream_destroy(stream_);
         stream_ = nullptr;
     }
 
     // Returns the rate the whole server runs at.
     uint32_t connect(const Format& f) {
+        if (wanted_) {
+            try { return connect(f, true); }
+            catch (const Error&) {} // refused if another program uses the device
+        }
+        return connect(f, false);
+    }
+    uint32_t connect(const Format& f, bool exclusive) {
         close();
+        exclusive_ = false;
+        volume_ = 1;
         allocate(f);
         const Limit limit = buffer_ ? Limit{} : serverLimit();
         static const pw_stream_events events = [] {
@@ -127,6 +262,11 @@ class PipewireOutput : public RingOutput {
             pw_properties_set(p, PW_KEY_TARGET_OBJECT, target_.c_str());
             pw_properties_set(p, "node.dont-fallback", "true"); // an error rather than some other device
         }
+        if (exclusive) pw_properties_set(p, PW_KEY_NODE_EXCLUSIVE, "true");
+        if (wanted_) {
+            pw_properties_set(p, "channelmix.lock-volumes", "true"); // mixers cannot turn us down
+            pw_properties_set(p, "state.restore-props", "false");    // nor is what they had set before used
+        }
         state_ = PW_STREAM_STATE_UNCONNECTED;
         cycle_ = 0;
         error_.clear();
@@ -146,12 +286,14 @@ class PipewireOutput : public RingOutput {
         const spa_pod* format = spa_format_audio_raw_build(&builder, SPA_PARAM_EnumFormat, &info);
         const auto flags = pw_stream_flags(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS);
         if (pw_stream_connect(stream_, PW_DIRECTION_OUTPUT, PW_ID_ANY, flags, &format, 1) < 0) throw Error("cannot connect to PipeWire");
+        if (exclusive) watch();
         timespec until;
         pw_thread_loop_get_time(loop_, &until, 5 * SPA_NSEC_PER_SEC);
         while (state_ != PW_STREAM_STATE_STREAMING) {
             if (failed_) throw Error("PipeWire: " + (target_.empty() ? "" : target_ + ": ") + error_);
             if (pw_thread_loop_timed_wait_full(loop_, &until) < 0) throw Error("PipeWire has no output that plays this");
         }
+        exclusive_ = exclusive;
         // The rate is known once the first cycles have run.
         for (int i = 0; i < 100; ++i) {
             pw_time t{};
@@ -179,7 +321,7 @@ protected:
     std::string failure() override { Lock lock(loop_); return "PipeWire: " + error_; }
 
 public:
-    PipewireOutput(std::string target, int buffer) : target_(std::move(target)), buffer_(std::min(buffer, 8192)) {
+    PipewireOutput(std::string target, int buffer, bool exclusive) : target_(std::move(target)), buffer_(std::min(buffer, 8192)), wanted_(exclusive) {
         initialise();
         loop_ = pw_thread_loop_new(APP_NAME, nullptr);
         if (!loop_ || pw_thread_loop_start(loop_) < 0) throw Error("cannot start PipeWire");
@@ -202,16 +344,11 @@ public:
         return other;
     }
     std::string rateReason() const override { return "PipeWire runs at " + rateName(graphRate_); }
-    bool exact(const Format&) const override { return false; }
-    std::string whyInexact() const override {
-        const float v = volume_;
-        if (v == 0) return "muted in the system mixer";
-        if (v != 1) return "turned to " + std::to_string(std::lround(std::cbrt(v) * 100)) + "% in the system mixer"; // as mixers show it
-        return "PipeWire may mix in other sound or change the volume";
-    }
+    bool exact(const Format& f) const override { return inexact(f).empty(); }
+    std::string whyInexact() const override { return inexact(format_); }
     std::string description() const override {
         const uint32_t cycle = cycle_;
-        return "PipeWire" + (target_.empty() ? "" : " " + target_) + ", " + rateName(format_.rate) + (cycle ? ", buffer " + std::to_string(cycle) : "");
+        return "PipeWire" + (target_.empty() ? "" : " " + target_) + (exclusive_ ? ", exclusive" : "") + ", " + rateName(format_.rate) + (cycle ? ", buffer " + std::to_string(cycle) : "");
     }
 };
 
@@ -303,7 +440,7 @@ template <class F> bool eachSink(F found) {
 
 } // namespace
 
-std::unique_ptr<Output> openPipewire(const std::string& target, int buffer) { return std::make_unique<PipewireOutput>(target, buffer); }
+std::unique_ptr<Output> openPipewire(const std::string& target, int buffer, bool exclusive) { return std::make_unique<PipewireOutput>(target, buffer, exclusive); }
 bool pipewireRuns() { return eachSink([](const char*, const char*) {}); }
 std::vector<Device> listPipewireDevices() {
     std::vector<Device> out;

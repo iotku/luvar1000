@@ -97,3 +97,19 @@ PipeWire and JACK outputs scale samples when the server fetches them. For a `hw:
 the next 40 ms is taken back and written again at the new level. Both glide to the new level instead
 of stepping. ALSA devices that lead to a sound server allow neither, so they queue 0.2 s at most.
 At 0 dB nothing is scaled. `tests/loopback_test.py` measures the delay: 43 ms on the test machine.
+
+## Fades
+
+`Output::fade()` moves the level of what is queued, too, by the same means as the volume, so that a pause is heard at once
+and not after the queue. At a jump (seeking, skipping, stopping) the output thread keeps feeding the device the old audio
+until the fade is over, and only then drops the rest. After a pause the audio goes on right after what was heard of the fade.
+Stopping hands the device back once the fade was heard. Fades between tracks that follow by themselves are put into the samples.
+`luvar-play --fade 100` has the first kind.
+
+## PipeWire on its own
+
+With *Try to force bit-perfect output* or `luvar-play --exclusive`, the stream sets `node.exclusive`, which the session
+manager grants if nothing else is linked to the device; otherwise the stream is opened again without it. PipeWire always
+mixes 32-bit floats, which hold 24-bit samples exactly. So the output only counts as bit-perfect if all of this is true, which is watched
+on the server while playing: the device is an ALSA one, runs at the file's rate and channels, takes at least the file's bits,
+is at 100% in the mixer, and gets nothing from others. What a device's driver or hardware does after that is out of sight.

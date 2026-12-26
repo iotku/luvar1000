@@ -3,6 +3,7 @@
 #include "controller.h"
 
 #include <QImage>
+#include <QLabel>
 #include <QTimer>
 #include <QWidget>
 
@@ -11,13 +12,24 @@
 #include <optional>
 
 class QComboBox;
-class QLabel;
 class QPushButton;
 class QScrollArea;
 class QThreadPool;
 class QTreeWidget;
 
 namespace lv::ui {
+
+// Visible while bit-perfect output is forced: tells why the settings next to it do nothing
+class BypassNote : public QLabel {
+public:
+    BypassNote(Controller* controller, const QString& what) : QLabel(what + " while \"Try to force bit-perfect output\" is on, under Playback > Output.") {
+        setObjectName("bypass_note");
+        setWordWrap(true);
+        const auto show = [this, controller] { setVisible(controller->bitPerfect()); };
+        if (!controller->bitPerfect()) hide(); // a layout shows the rest
+        connect(controller, &Controller::optionsChanged, this, show);
+    }
+};
 
 class ComponentsPage : public QWidget {
     Q_OBJECT

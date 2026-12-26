@@ -82,7 +82,7 @@ def tone_error(samples, rate, hertz):
 
 
 def pipewire(d):
-    sink = "luvar-test"
+    sink, card = "luvar-test", "luvar-card"
     subprocess.run(["pw-cli", "create-node", "adapter", "{ factory.name=support.null-audio-sink node.name=" + sink +
                     " media.class=Audio/Sink object.linger=true audio.position=[ FL FR ] }"], check=True, stdout=subprocess.DEVNULL)
     time.sleep(0.5)
@@ -117,6 +117,46 @@ def pipewire(d):
         while first >= 0 and n < len(s) and whole[first + 4 * n:first + 4 * n + 8] == s[n:n + 2].tobytes():
             n += 2
         report("PipeWire: pause and resume lose nothing", 0 < n < len(s) and s[n:].tobytes() in whole, f"{n} of {len(s)} before the pause\n{compare(s, got)}{text}")
+
+        # Alone on what poses as a sound card. The recorder is linked by hand, as it would count as another program
+        subprocess.run(["pw-cli", "create-node", "adapter", "{ factory.name=support.null-audio-sink node.name=" + card +
+                        " device.api=alsa media.class=Audio/Sink object.linger=true audio.position=[ FL FR ] }"], check=True, stdout=subprocess.DEVNULL)
+        time.sleep(0.5)
+
+        def alone(args, meanwhile):
+            with open(f"{d}/alone", "w+b") as said:
+                p = subprocess.Popen([player, "-d", "pipewire:" + card, "--exclusive", *args], stdin=subprocess.DEVNULL, stdout=said, stderr=subprocess.STDOUT)
+                time.sleep(1)
+                result = meanwhile()
+                p.wait(timeout=30)
+                said.seek(0)
+                return result, said.read().decode()
+
+        s = noise(4 * 96000, 24, 5)
+        flac(f"{d}/alone.flac", s, 96000, 24)
+
+        def capture():
+            r = subprocess.Popen(["pw-record", "--target", "0", "-P", "{ node.name=luvar-ear }", "--rate", "96000", "--channels", "2", "--format", "f32", f"{d}/alone.wav"], stdout=subprocess.DEVNULL)
+            time.sleep(0.4)
+            for side in ("FL", "FR"):
+                subprocess.run(["pw-link", f"{card}:monitor_{side}", f"luvar-ear:input_{side}"], check=True)
+            other = subprocess.run(["timeout", "1", "pw-play", "--target", card, f"{d}/a.flac"], capture_output=True).returncode
+            time.sleep(1)
+            r.send_signal(signal.SIGINT)
+            r.wait()
+            return other
+        other, text = alone([f"{d}/alone.flac"], capture)
+        got = wav_floats(f"{d}/alone.wav")
+        middle = got[96000 // 2:96000 * 3 // 2]  # half a second
+        report("PipeWire, exclusive: every 24-bit sample arrives, others are refused, and the status says bit-perfect",
+               len(middle) == 96000 and any(middle) and middle.tobytes() in s.tobytes() and other not in (0, 124) and ", exclusive" in text and ", bit-perfect" in text and "not bit-perfect" not in text,
+               f"the other: {other}, {compare(s, got)}{text}")
+        first = subprocess.Popen(["pw-play", "--target", card, f"{d}/alone.flac"], stdout=subprocess.DEVNULL)
+        time.sleep(0.5)
+        text = play("pipewire:" + card, ["--exclusive", f"{d}/b.flac"])
+        first.terminate()
+        first.wait()
+        report("PipeWire: a device in use is shared after all, and the status says so", "did not give exclusive access" in text and ", exclusive" not in text, text)
 
         # A server set to small cycles, which it would make even smaller at this rate
         limits = {"clock.min-quantum": "32", "clock.quantum": "128", "clock.max-quantum": "128"}
@@ -160,7 +200,8 @@ def pipewire(d):
         clean = tone_error(got, 48000, 1000)
         report("PipeWire at another rate gets a clean tone, and the status says why", clean > 110 and "resampled, as PipeWire runs at 48 kHz" in text, f"{clean:.0f} dB\n{text}")
     finally:
-        subprocess.run(["pw-cli", "destroy", sink], stdout=subprocess.DEVNULL)
+        for made in (sink, card):
+            subprocess.run(["pw-cli", "destroy", made], stdout=subprocess.DEVNULL)
     text = play("pipewire:no-such-sink", [f"{d}/a.flac"])
     report("PipeWire: a sink that does not exist gives an error", "error: PipeWire" in text and "→" not in text, text)
 
@@ -183,7 +224,7 @@ def jack(d):
         got = wav_floats(f"{d}/jack.wav")
         if rate == 44100:
             middle = got[rate // 2 * 2:rate * 3 // 2 * 2]  # a second of it
-            report("JACK at the file's rate gets every sample", len(middle) == rate * 2 and any(middle) and middle.tobytes() in s.tobytes(), f"{len(got)} samples\n{text}\n{ports}")
+            report("JACK at the file's rate gets every sample", len(middle) == rate * 2 and len(middle) == 96000 and any(middle) and middle.tobytes() in s.tobytes(), f"{len(got)} samples\n{text}\n{ports}")
             report("JACK: connected to the speakers", "system:playback_1" in ports and f"{name}:out_1" in ports.split("system:playback_1", 1)[1], ports)
         else:
             report("JACK at another rate gets a clean tone, and the status says why",

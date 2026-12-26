@@ -427,6 +427,7 @@ void MainWindow::makeMenus() {
     command("Playback / Volume up", [this] { c_->setVolume(toDecibels(std::min(fromDecibels(c_->volume()) + 50, 1000))); });
     command("Playback / Volume down", [this] { c_->setVolume(toDecibels(std::max(fromDecibels(c_->volume()) - 50, 0))); });
     command("Playback / Mute", [this] {
+        if (c_->bitPerfect()) return c_->setVolume(-100); // which tells why not
         const bool silent = c_->volume() <= -100;
         if (!silent) loud_ = c_->volume();
         c_->setVolume(silent ? loud_ : -100);
@@ -521,7 +522,9 @@ void MainWindow::showOptions() {
     follow_->setChecked(c_->settings().value("cursor_follows_playback", true).toBool());
     const QSignalBlocker quiet(volume_);
     if (!volume_->isSliderDown()) volume_->setValue(fromDecibels(c_->volume()));
-    volume_->setToolTip(c_->volume() <= -100 ? "Volume: mute" : QString("Volume: %1 dB").arg(c_->volume(), 0, 'f', 2));
+    volume_->setEnabled(!c_->bitPerfect());
+    volume_->setToolTip(c_->bitPerfect() ? "The volume control is off because \"Try to force bit-perfect output\" is on.\nIt can be turned off under Preferences > Playback > Output"
+                        : c_->volume() <= -100 ? "Volume: mute" : QString("Volume: %1 dB").arg(c_->volume(), 0, 'f', 2));
 }
 
 void MainWindow::showTitle() {

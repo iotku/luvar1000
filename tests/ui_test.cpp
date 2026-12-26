@@ -1243,6 +1243,59 @@ static void playback() {
     CHECK(withoutSecrets("x http://me:pass@host:80/a?u=me&t=1a2b#c y?z=1") == "x http://...@host:80/a?u=...&t=...#c y?z=1" && withoutSecrets("navidrome://track/1 " + qt(path("a=b.wav"))) == "navidrome://track/1 " + qt(path("a=b.wav")));
     w.findChild<QSlider*>("volume")->setValue(500);
     CHECK(std::fabs(c->volume() + 15.05) < 0.01 && until([&] { return !c->status().bitPerfect; }));
+    { // Forced to be bit-perfect: nothing that changes the sound has a say, and all is as before afterwards
+        auto* volume = w.findChild<QSlider*>("volume");
+        const auto o = components::builtIn("crossfader");
+        c->setDsps({{components::builtIn().component, o.guid, o.name, true, o.defaultPreset}});
+        c->settings().setValue("replaygain/mode", 1);
+        const auto page = [&](auto change) {
+            PreferencesDialog p(c.get(), &w);
+            change(p);
+            p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+            const auto notes = p.findChildren<QLabel*>("bypass_note");
+            CHECK(notes.size() == 2);
+            for (auto* n : notes) CHECK(n->isHidden() != c->bitPerfect());
+        };
+        c->playItem(c->active(), 0);
+        c->playOrPause();
+        CHECK(c->state() == State::Paused);
+        page([&](PreferencesDialog& p) {
+            CHECK(!p.findChild<QCheckBox*>("bit_perfect")->isChecked() && p.findChild<QCheckBox*>("bit_perfect")->toolTip().contains("full volume") && p.findChild<QCheckBox*>("fading")->isEnabled());
+            p.findChild<QCheckBox*>("bit_perfect")->setChecked(true);
+            CHECK(!p.findChild<QCheckBox*>("fading")->isEnabled());
+        });
+        CHECK(c->state() == State::Paused); // it is louder now, so not by itself
+        c->playItem(c->active(), 0);
+        CHECK(until([&] { return c->status().bitPerfect; }) && c->volume() == 0 && !volume->isEnabled() && volume->value() == 1000);
+        CHECK(volume->toolTip().contains("Try to force bit-perfect output"));
+        c->setVolume(-30); // as shortcuts and the desktop's controls do
+        CHECK(c->volume() == 0 && c->messages().back().contains("Try to force bit-perfect output"));
+        CHECK(fades(c->settings()).pause == audio::Player::Fades::One{});
+        page([&](PreferencesDialog& p) { p.findChild<QCheckBox*>("bit_perfect")->setChecked(false); });
+        CHECK(volume->isEnabled() && volume->value() == 500 && std::fabs(c->volume() + 15.05) < 0.01 && !volume->toolTip().contains("force"));
+        CHECK(until([&] { return !c->status().output.empty() && !c->status().bitPerfect; }));
+        c->setDsps({});
+        c->settings().setValue("replaygain/mode", 0);
+    }
+    { // Fading
+        PreferencesDialog p(c.get(), &w);
+        auto* events = p.findChild<QTreeWidget*>("fades");
+        auto *in = p.findChild<QSlider*>("fade_in"), *out = p.findChild<QSlider*>("fade_out");
+        CHECK(events->topLevelItemCount() == 4 && events->topLevelItem(1)->text(1) == "100 ms" && events->topLevelItem(3)->text(2) == "0 ms" && in->value() == 10);
+        events->setCurrentItem(events->topLevelItem(1));
+        out->setValue(25);
+        CHECK(events->topLevelItem(1)->text(2) == "250 ms" && events->topLevelItem(0)->text(2) == "100 ms");
+        events->setCurrentItem(events->topLevelItem(3));
+        CHECK(in->value() == 0 && out->value() == 0 && events->topLevelItem(1)->text(2) == "250 ms");
+        p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+        const auto f = fades(c->settings());
+        CHECK(f.seek == (audio::Player::Fades::One{0.1, 0.25}) && f.pause == (audio::Player::Fades::One{0.1, 0.1}) && f.automatic == audio::Player::Fades::One{});
+        p.findChild<QCheckBox*>("fading")->setChecked(false);
+        CHECK(!events->isEnabled() && !in->isEnabled());
+        p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+        CHECK(fades(c->settings()).seek == audio::Player::Fades::One{});
+        c->settings().setValue("fading/enabled", true);
+    }
     c->stop();
     CHECK(c->state() == State::Stopped);
 }
@@ -3493,6 +3546,11 @@ int main(int argc, char** argv) {
         CHECK(w.grab().save(argv[2]));
     }
     else if (t == "resampler_picture") { auto c = open(); const auto& o = components::resampler(); c->setDsps({{components::builtIn().component, o.guid, o.name, true, o.defaultPreset}}); ResamplerWindow r(c.get(), 0); r.show(); CHECK(r.grab().save(argv[2])); }
+    else if (t == "output_picture") { // ui-test output_picture OUT: the page, and the toolbar while it is forced
+        auto c = open(); MainWindow w(c.get()); w.resize(1000, 500); w.show();
+        PreferencesDialog p(c.get(), nullptr); p.resize(900, 760); p.showPage("Output"); p.show(); CHECK(p.grab().save(argv[2]));
+        c->setBitPerfect(true); CHECK(w.grab().save(QString(argv[2]) + ".main.png"));
+    }
     else if (t == "equalizer_picture") { auto c = open(); EqualizerWindow e(c.get()); e.setAttribute(Qt::WA_DeleteOnClose, false); e.show({}); e.findChildren<QSlider*>()[5]->setValue(7); CHECK(e.grab().save(argv[2])); }
     else if (t == "stations_picture") { // of the real list: ui-test stations_picture OUT
         auto c = open();

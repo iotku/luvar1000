@@ -1013,6 +1013,125 @@ static void volume() { // reaches what is already queued for a sound server
     writer.join();
 }
 
+// A sound server that listens. Its device plays 10 ms at a time
+class Ear : public RingOutput {
+    std::thread thread_;
+    std::atomic<bool> quit_{false};
+    std::mutex mutex_;
+    std::vector<float> heard_; // the first channel, with silence while nothing plays
+
+public:
+    ~Ear() override { end(); }
+    void end() { quit_ = true; if (thread_.joinable()) thread_.join(); }
+    Format open(const Format& f) override {
+        end();
+        quit_ = false;
+        allocate(f);
+        thread_ = std::thread([this] {
+            auto next = std::chrono::steady_clock::now();
+            while (!quit_) {
+                std::vector<float> v(format_.rate / 100);
+                take(v.size(), [&](size_t i, const float* f) { v[i] = f[0]; });
+                { std::lock_guard l(mutex_); heard_.insert(heard_.end(), v.begin(), v.end()); }
+                std::this_thread::sleep_until(next += 10ms);
+            }
+        });
+        return f;
+    }
+    std::vector<float> heard() { std::lock_guard l(mutex_); return heard_; }
+    bool exact(const Format& f) const override { return f.bits != 0; }
+    std::string description() const override { return "ear"; }
+    double deviceDelay() override { return 0; }
+    std::string failure() override { return ""; }
+};
+static void fading() {
+    const uint32_t rate = 48000;
+    const auto level = [&](const char* name, double v, double seconds = 20) { return Track{wav(name, Samples(size_t(rate * seconds) * 2, v), rate, 2, 16), 0}; };
+    const Track one = level("level1.wav", 0.5), two = level("level2.wav", -0.25);
+    const auto step = [](const std::vector<float>& v) { float most = 0; for (size_t i = 1; i < v.size(); ++i) most = std::max(most, std::abs(v[i] - v[i - 1])); return most; };
+    const auto steepest = 0.5f / (0.1f * rate) * 1.05f; // of a fade of 100 ms
+    for (const bool processed : {false, true}) {
+        auto own = std::make_unique<Ear>();
+        Ear& ear = *own;
+        Player p(openNative, std::move(own), processed ? std::make_shared<Amplifier>() : nullptr);
+        Player::Fades f;
+        f.pause = f.seek = f.manual = {0.1, 0.1};
+        p.setFades(f);
+        const auto now = [&] { const auto v = ear.heard(); return v.empty() ? 0.f : v.back(); };
+        const auto since = [&](size_t from) { const auto v = ear.heard(); return std::vector<float>(v.begin() + long(std::min(from, v.size())), v.end()); };
+        p.play({one, two});
+        eventually([&] { return now() == 0.5f; });
+        CHECK(p.status().bitPerfect != processed);
+        std::this_thread::sleep_for(300ms); // more than the device holds, so that it is full
+        for (int i = 0; i < 2; ++i) { // Paused and resumed. It is heard soon, though the device holds 0.4 s
+            size_t from = ear.heard().size();
+            const double at = p.status().position;
+            p.pause(true);
+            CHECK(p.status().state == Player::State::Paused);
+            std::this_thread::sleep_for(250ms);
+            CHECK(now() == 0 && step(since(from)) <= steepest && std::abs(p.status().position - at - 0.1) < 0.09);
+            from = ear.heard().size();
+            p.pause(false);
+            std::this_thread::sleep_for(250ms);
+            CHECK(now() == 0.5f && step(since(from)) <= steepest);
+        }
+        { // Changed one's mind halfway
+            const size_t from = ear.heard().size();
+            p.pause(true);
+            std::this_thread::sleep_for(50ms);
+            p.pause(false);
+            std::this_thread::sleep_for(250ms);
+            const auto v = since(from);
+            CHECK(now() == 0.5f && step(v) <= steepest && *std::min_element(v.begin(), v.end()) > 0.05f);
+        }
+        size_t from = ear.heard().size();
+        p.seek(10);
+        CHECK(std::abs(p.status().position - 10) < 0.01);
+        p.seek(11);
+        p.seek(12); // in quick succession: still one fade
+        eventually([&] { const auto v = since(from); return now() == 0.5f && std::count(v.begin(), v.end(), 0.f) > 0; });
+        CHECK(step(since(from)) <= steepest && p.status().position >= 12 && p.status().position < 12.6);
+        from = ear.heard().size();
+        p.skipTo(1);
+        eventually([&] { return now() == -0.25f; });
+        CHECK(step(since(from)) <= steepest);
+        p.pause(true);
+        std::this_thread::sleep_for(250ms);
+        from = ear.heard().size();
+        p.seek(3); // while paused, nothing is heard until it goes on
+        std::this_thread::sleep_for(100ms);
+        for (float v : since(from)) CHECK(v == 0);
+        p.pause(false);
+        eventually([&] { return now() == -0.25f; });
+        CHECK(step(since(from)) <= steepest);
+        std::this_thread::sleep_for(300ms);
+        from = ear.heard().size();
+        p.stop();
+        CHECK(p.status().state == Player::State::Stopped);
+        std::this_thread::sleep_for(250ms);
+        CHECK(now() == 0 && step(since(from)) <= steepest);
+        // Without fades it ends at once
+        p.setFades({});
+        p.play({one});
+        eventually([&] { return now() == 0.5f; });
+        from = ear.heard().size();
+        p.stop();
+        std::this_thread::sleep_for(60ms);
+        CHECK(step(since(from)) == 0.5f && now() == 0);
+    }
+    // Between tracks that follow by themselves, and only there
+    auto r = std::make_shared<Record>();
+    Player p(openNative, std::make_unique<Recorder>(r));
+    Player::Fades f;
+    f.automatic = {0.1, 0.2};
+    p.setFades(f);
+    p.play({level("short1.wav", 0.5, 1), level("short2.wav", 0.5, 1)});
+    p.wait();
+    std::lock_guard l(r->mutex);
+    const auto at = [&](double seconds) { return r->samples[size_t(seconds * rate) * 2]; };
+    CHECK(r->samples.size() == rate * 4 && at(0) == 0.5 && at(0.79) == 0.5 && std::abs(at(0.9) - 0.25) < 0.001 && at(1) < 0.001 && std::abs(at(1.05) - 0.25) < 0.001 && at(1.11) == 0.5 && std::abs(at(1.9) - 0.25) < 0.001);
+}
+
 static void ogg() {
     const auto number = [](size_t n) { std::string s; for (int i = 0; i < 4; ++i) s += char(n >> 8 * i); return s; };
     const auto comment = [&](std::vector<std::string> fields) {
@@ -1080,6 +1199,7 @@ int main(int argc, char** argv) {
     else if (t == "channels") channels();
     else if (t == "crossfader") crossfader();
     else if (t == "silence") silence();
+    else if (t == "fading") fading();
     else if (t == "native-decoder") nativeDecoder();
     else if (t == "cue") cue();
     else if (t == "resampling") resampling();

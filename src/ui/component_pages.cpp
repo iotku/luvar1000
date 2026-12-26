@@ -340,6 +340,7 @@ DspPage::DspPage(Controller* controller, QWidget* parent)
     presets_->setEditable(true);
     presets_->lineEdit()->setPlaceholderText("name");
     auto* layout = new QGridLayout(this);
+    layout->addWidget(new BypassNote(c_, "DSPs are not used"), 5, 0, 1, 2);
     layout->addWidget(new QLabel("Active DSPs"), 0, 0);
     layout->addWidget(new QLabel("Available DSPs"), 0, 1);
     layout->addWidget(active_, 1, 0);

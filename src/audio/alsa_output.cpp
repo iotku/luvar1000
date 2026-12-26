@@ -50,6 +50,7 @@ std::string cardUser(int card) {
 }
 
 class AlsaOutput : public Output {
+    static constexpr double kSoon = 0.04; // seconds of what is queued that are too close to be taken back
     struct Locked : Error { using Error::Error; };
 
     const std::string device_;
@@ -68,6 +69,7 @@ class AlsaOutput : public Output {
     std::vector<int32_t> integers_;
     std::vector<uint8_t> bytes_;
     std::atomic<double> gain_{1};     // wanted
+    double fade_ = 1;                 // on top of that
     double level_ = 1, target_ = 1;   // applied, and where it is heading
     size_t ramp_ = 0;                 // frames until it is there
     std::vector<double> history_;     // what the device may still hold, unscaled, to do it again
@@ -219,7 +221,7 @@ private:
     void forget() { // nothing is queued, so the volume can change at once
         history_.clear();
         historyBits_ = 1;
-        level_ = target_ = gain_;
+        level_ = target_ = gain_ * fade_;
         ramp_ = 0;
     }
     void configure(const Format& f, bool wait) {
@@ -283,13 +285,14 @@ private:
     }
 
     // Takes back what is queued, except for the next moment, and sends it again at the new level.
-    void changeLevel(double to) {
+    void changeLevel(double to, double seconds = 0.02) {
         target_ = to;
-        ramp_ = std::max<size_t>(1, format_.rate / 50);
+        ramp_ = std::max<size_t>(1, size_t(seconds * format_.rate));
         if (!direct()) return; // sound servers may have passed it on already
         const size_t frames = history_.size() / format_.channels;
         const auto queued = snd_pcm_rewindable(pcm_);
-        const auto keep = snd_pcm_state(pcm_) == SND_PCM_STATE_RUNNING ? snd_pcm_sframes_t(format_.rate / 25) : 0;
+        const auto state = snd_pcm_state(pcm_);
+        const auto keep = snd_pcm_sframes_t(state == SND_PCM_STATE_RUNNING ? format_.rate * kSoon : state == SND_PCM_STATE_PAUSED ? format_.rate / 100 : 0);
         if (queued <= keep || !frames) return;
         const auto back = snd_pcm_rewind(pcm_, std::min(snd_pcm_uframes_t(queued - keep), snd_pcm_uframes_t(frames)));
         if (back <= 0) return;
@@ -302,11 +305,21 @@ private:
 
 public:
     bool setGain(double factor) override { gain_ = factor; return true; }
+    double fade(double to, double seconds) override {
+        const bool running = pcm_ && snd_pcm_state(pcm_) == SND_PCM_STATE_RUNNING;
+        if (!to && seconds > 0 && !running) return 0; // nothing is heard
+        fade_ = to;
+        if (!pcm_ || !format_.rate) return 0;
+        if (seconds <= 0) { level_ = target_ = gain_ * fade_; ramp_ = 0; return 0; }
+        const double before = direct() ? kSoon : delay(); // that much comes out as it is
+        changeLevel(gain_ * fade_, seconds);
+        return running ? before + seconds : 0;
+    }
 
     void write(const Block& block) override {
         if (block.format.dop) send(block);
         else {
-            if (const double wanted = gain_; wanted != target_) changeLevel(wanted);
+            if (const double wanted = gain_ * fade_; wanted != target_) changeLevel(wanted);
             sendScaled(block);
             history_.insert(history_.end(), block.samples.begin(), block.samples.end());
             historyBits_ = historyBits_ && block.format.bits ? std::max(historyBits_, block.format.bits) : 0;

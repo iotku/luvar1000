@@ -2,12 +2,14 @@
 #include "audio/cue.h"
 #include "audio/player.h"
 
+#include <chrono>
 #include <climits>
 #include <cmath>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 #include <poll.h>
 #include <termios.h>
 #include <unistd.h>
@@ -23,6 +25,8 @@ volatile std::sig_atomic_t g_stop = 0;
     std::fputs("usage: luvar-play [options] FILE...\n"
                "Files may be audio, web addresses such as those of radio stations, or cue sheets (.cue or in a file's tags).\n"
                "  -d, --device NAME     where to play; a hw: name gives bit-perfect output.\n"
+               "  --fade MS             fade at pausing, seeking, skipping and quitting\n"
+               "  --exclusive           keep other programs off the device while playing, if PipeWire agrees\n"
                "  --buffer N            samples per PipeWire cycle, -1 to leave that to PipeWire\n"
                "                        Also: pipewire, pipewire:SINK, jack, or any ALSA name\n"
                "  -l, --list-devices    show the devices\n"
@@ -100,9 +104,10 @@ int main(int argc, char** argv) try {
     std::vector<Track> queue;
     std::vector<std::string> files;
     ReplayGainMode replayGain;
-    double start = 0, gain = 0;
+    double start = 0, gain = 0, fade = 0;
     long subsong = 0;
     int buffer = 0;
+    bool exclusive = false;
     bool dsd = false;
     Network network;
     for (int i = 1; i < argc; ++i) {
@@ -114,11 +119,13 @@ int main(int argc, char** argv) try {
             return 0;
         }
         else if (a == "-d" || a == "--device") device = value();
+        else if (a == "--exclusive") exclusive = true;
         else if (a == "--buffer") buffer = std::atoi(value().c_str());
         else if (a == "--proxy") { network.proxy = value(); if (network.proxy == "none") network.proxy = ""; }
         else if (a == "--any-certificate") network.checkCertificates = false;
         else if (a == "--start") start = std::atof(value().c_str());
         else if (a == "--track") subsong = std::max(1L, std::atol(value().c_str()));
+        else if (a == "--fade") fade = std::max(0.0, std::atof(value().c_str()) / 1000);
         else if (a == "--gain") gain = std::atof(value().c_str());
         else if (a == "--replaygain") {
             const std::string m = value();
@@ -169,9 +176,10 @@ int main(int argc, char** argv) try {
     }
 
     Player player([&](const Track& t) { return components.handles(t.path) ? components.open(t, dsd) : openNative(t); },
-                  openOutput(device, buffer), chain);
+                  openOutput(device, buffer, exclusive), chain);
     player.setGain(gain);
     player.setReplayGain(replayGain);
+    player.setFades({{fade, fade}, {fade, fade}, {fade, fade}, {}});
     for (int s : {SIGINT, SIGTERM}) std::signal(s, [](int) { g_stop = 1; });
 
     Keys keys;
@@ -183,7 +191,11 @@ int main(int argc, char** argv) try {
     for (;;) {
         const int key = keys.next(200);
         auto s = player.status();
-        if (g_stop || key == 'q') { player.stop(); break; }
+        if (g_stop || key == 'q') {
+            player.stop();
+            if (fade > 0) std::this_thread::sleep_for(std::chrono::duration<double>(fade + 0.3)); // while it is heard
+            break;
+        }
         if (key == ' ') player.pause(s.state == Player::State::Playing);
         if (key == 'L' || key == 'R') player.seek(s.position + (key == 'R' ? 10 : -10));
         if (key == '+' || key == '-') player.setGain(gain = std::min(0.0, gain + (key == '+' ? 3 : -3)));
