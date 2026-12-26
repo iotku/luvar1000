@@ -36,17 +36,23 @@ one does not try to: when the author of a component releases a new version, you 
 
 ### Why not just run foobar2000 in Wine?
 
-It works for some people and not for others, and a setup that works today can break with the next update of Wine or
-of the distribution. Here only the components run in Wine, and the rest belongs to your desktop:
+Because then everything depends on Wine: the window, the sound, the library, the tray icon. It works for some people and
+not for others, and a setup that works today can break with the next update of Wine or of the distribution. When it
+does, you have no player.
+
+This player uses Wine too, but **keeps it contained**. It only does what nothing else can, which is to run the components,
+in the background and in processes of their own. The window, playback, library and sound output never touch it.
 
 - **Easy to install**: two commands with Flatpak, and no Wine prefix to create or look after.
-- **It stays working**: the Flatpak brings its own Wine, the same version on every distribution, and updating your
-  system does not change it. Should Wine fail anyway, everything that needs no component still plays.
+- **It does not change under you**: the Flatpak brings its own Wine, the same version on every distribution, and updating
+  your system leaves it alone.
+- **If Wine fails, the music does not**: a component that crashes is started again, and everything that needs no component
+  plays on as if nothing had happened.
 - **Sound goes straight to PipeWire, JACK or ALSA**, not through Wine's audio layer. The device can follow each file's sample
   rate, and the status bar tells whether the output is bit-perfect, and if not, why.
 - **Desktop controls**: media keys, the player widget and the lock screen work through MPRIS, with title, cover and seeking.
 - **A native tray icon and notifications**, native file dialogs, and the player's own window runs on Wayland without XWayland.
-- **Wine is started only when a component needs it.** Without components it is not needed at all.
+- **No components, no Wine**: it is not even started then.
 
 ### What about fooyin?
 
