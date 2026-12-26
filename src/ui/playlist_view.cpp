@@ -25,7 +25,7 @@
 
 namespace lv::ui {
 
-namespace { constexpr char kRows[] = "application/x-luvar-rows"; constexpr int kEmpty = INT_MIN; }
+namespace { constexpr char kRows[] = "application/x-luvar-rows"; constexpr int kEmpty = INT_MIN, kOuter = INT_MIN / 2; constexpr char kLevel = '\n'; }
 
 const std::vector<Column>& defaultColumns() {
     static const std::vector<Column> all = {
@@ -124,12 +124,23 @@ void TrackModel::setGrouping(const QString& pattern, int coverRows) {
     if (pattern != pattern_) { known_.clear(); titles_.clear(); }
     pattern_ = pattern;
     coverRows_ = coverRows;
-    groupFormat_ = core::TitleFormat(std8(pattern.isEmpty() ? QString(kAlbumHeader) : pattern)); // covers alone still go by album
+    const QStringList levels = pattern.split(kLevel, Qt::SkipEmptyParts);
+    groupFormat_ = core::TitleFormat(std8(levels.isEmpty() ? QString(kAlbumHeader) : levels.last())); // covers alone still go by album
+    levels_.clear();
+    for (int i = 0; i + 1 < levels.size(); ++i) levels_.emplace_back(std8(levels[i]));
     arrange();
     endResetModel();
 }
+std::string TrackModel::titlesOf(const core::Track& t) const { // of all levels, a line for each
+    std::string all;
+    for (auto& f : levels_) { std::string one = f(t); std::erase(one, kLevel); all += one + kLevel; }
+    std::string last = groupFormat_(t);
+    if (!levels_.empty()) std::erase(last, kLevel);
+    return all + last;
+}
 void TrackModel::arrange() {
     groups_.clear();
+    outer_.clear();
     rows_.clear();
     rowOf_.clear();
     if ((pattern_.isEmpty() && !coverRows_) || items_.empty()) { known_.clear(); return; }
@@ -141,7 +152,7 @@ void TrackModel::arrange() {
     for (size_t i = 0; i < items_.size(); ++i) {
         const core::Track* t = items_[i].track.get();
         const auto old = known_.find(t);
-        keys_[i] = known[t] = old != known_.end() ? old->second : titles_.emplace(groupFormat_(*t), uint32_t(titles_.size())).first->second;
+        keys_[i] = known[t] = old != known_.end() ? old->second : titles_.emplace(titlesOf(*t), uint32_t(titles_.size())).first->second;
     }
     known_ = std::move(known);
     std::vector<const std::string*> names(titles_.size());
@@ -149,8 +160,25 @@ void TrackModel::arrange() {
     rowOf_.resize(items_.size());
     for (size_t from = 0, to; from < items_.size(); from = to) {
         for (to = from + 1; to < items_.size() && keys_[to] == keys_[from];) ++to;
-        if (!pattern_.isEmpty()) rows_.push_back(-1 - int(groups_.size()));
-        groups_.push_back({qt(*names[keys_[from]]), int(rows_.size()), padded(from, to - from), from, to - from});
+        const std::string* name = names[keys_[from]];
+        QString title = qt(*name);
+        bool shown = !pattern_.isEmpty();
+        if (!levels_.empty()) { // headers for the levels that change here
+            const QStringList now = title.split(kLevel), before = from ? qt(*names[keys_[from - 1]]).split(kLevel) : QStringList{};
+            bool other = !from;
+            for (int level = 0; level < int(levels_.size()); ++level) {
+                other = other || now[level] != before[level];
+                if (!other || now[level].isEmpty()) continue;
+                size_t end = to;
+                while (end < items_.size() && qt(*names[keys_[end]]).split(kLevel).mid(0, level + 1) == now.mid(0, level + 1)) ++end;
+                rows_.push_back(kOuter + int(outer_.size()));
+                outer_.push_back({now[level], int(rows_.size()), 0, from, end - from, level});
+            }
+            title = now.last();
+            shown = !title.isEmpty();
+        }
+        if (shown) rows_.push_back(-1 - int(groups_.size()));
+        groups_.push_back({title, int(rows_.size()), padded(from, to - from), from, to - from, int(levels_.size())});
         for (size_t i = from; i < to; ++i) { rowOf_[i] = int(rows_.size()); rows_.push_back(int(i)); }
         for (int i = int(to - from); i < groups_.back().rows; ++i) rows_.push_back(kEmpty);
     }
@@ -166,6 +194,7 @@ void TrackModel::setCover(const std::string& path, bool has) {
         else { beginRemoveRows({}, at, at - change - 1); rows_.erase(rows_.begin() + at, rows_.begin() + at - change); }
         groups_[g].rows = rows;
         for (size_t later = g + 1; later < groups_.size(); ++later) groups_[later].row += change;
+        for (auto& o : outer_) if (o.first > groups_[g].first) o.row += change;
         for (size_t i = groups_[g].first + groups_[g].count; i < rowOf_.size(); ++i) rowOf_[i] += change;
         if (change > 0) endInsertRows(); else endRemoveRows();
     }
@@ -181,7 +210,8 @@ size_t TrackModel::itemFrom(int row) const {
 const TrackModel::Group* TrackModel::header(int row) const {
     if (!grouped() || row < 0 || row >= int(rows_.size())) return nullptr;
     const int r = rows_[size_t(row)];
-    return r < 0 && r != kEmpty ? &groups_[size_t(-1 - r)] : nullptr;
+    if (r >= 0 || r == kEmpty) return nullptr;
+    return r < kOuter + int(outer_.size()) ? &outer_[size_t(r - kOuter)] : &groups_[size_t(-1 - r)];
 }
 int TrackModel::coverColumn() const {
     for (size_t i = 0; i < columns_.size(); ++i) if (columns_[i].format == kCover) return int(i);
@@ -431,7 +461,7 @@ void TrackView::drawRow(QPainter* p, const QStyleOptionViewItem& o, const QModel
         if (model_->item(index.row()) != SIZE_MAX) QTreeView::drawRow(p, o, index);
         return;
     }
-    const QRect r(0, o.rect.y(), viewport()->width(), o.rect.height());
+    const QRect r(group->level * 14, o.rect.y(), viewport()->width() - group->level * 14, o.rect.height());
     const bool dark = palette().color(QPalette::Base).lightness() < 128;
     const QColor colour = dark ? palette().color(QPalette::Highlight).lighter(150) : palette().color(QPalette::Highlight).darker(110);
     QFont f = font();
@@ -487,7 +517,7 @@ void TrackView::mousePressEvent(QMouseEvent* e) {
     const auto* group = e->button() == Qt::MiddleButton ? nullptr : model_->header(indexAt(e->pos()).row());
     if (!group) return QTreeView::mousePressEvent(e);
     onHeader_ = true;
-    const QModelIndex first = model_->index(group->row, 0), last = model_->index(group->row + int(group->count) - 1, model_->columnCount() - 1);
+    const QModelIndex first = model_->index(model_->row(group->first), 0), last = model_->index(model_->row(group->first + group->count - 1), model_->columnCount() - 1);
     const bool more = e->modifiers() & Qt::ControlModifier;
     if (e->button() == Qt::RightButton && selectionModel()->isSelected(first)) return;
     selectionModel()->setCurrentIndex(first, QItemSelectionModel::NoUpdate);

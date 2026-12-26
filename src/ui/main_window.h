@@ -39,6 +39,8 @@ public:
     GlobalKeys* globalKeys() const { return globalKeys_; }
     void showQuickSetup();
     void showPreferences(const QString& page = {});
+    void chooseInterface(bool columns); // the one that is in use keeps all it has
+    void adoptInterface();              // takes over its layout, look and toolbars from the settings
     QMenu* createPopupMenu() override; // of the toolbar: a lock, which parts are shown, and a way back
     void present();    // shows it, and brings it to the front
     void showOrHide();

@@ -144,6 +144,7 @@ public:
 signals:
     void displayChanged();
     void albumListWanted();
+    void interfaceWanted(bool columns); // after displayChanged(); the pages then belong to the other one
 
 protected:
     void showEvent(QShowEvent* e) override;

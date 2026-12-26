@@ -347,3 +347,11 @@ bypasses the desktop volume.
 - [ ] **Never tried with a real file:** export your layout in Columns UI (its preferences can do that), and
       import the `.fcl` file with View > Layout > Import layout. Does it open, and does the list of what is taken over fit? If it is refused, or
       something is wrong in it, that file helps to correct [the notes](fcl-format.md)
+
+## The Columns interface
+
+- [ ] Preferences > Display > Interface > Columns: the window changes, Preferences opens again, and with Default everything is as before
+- [ ] Clicks on captions hide and show panels without a jump of the others, also after the window was made smaller; a panel in a left/right splitter
+      becomes a narrow strip with its title turned
+- [ ] Artist and album headers: scrolling, dragging tracks and covers beside the innermost groups
+- [ ] Item details: a long text can be scrolled, and the text stays aligned while the panel changes its size

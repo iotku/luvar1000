@@ -1,4 +1,6 @@
 #include "main_window.h"
+#include "look.h"
+#include "columns/interface.h"
 #include "menus.h"
 #include "album_list.h"
 #include "component_visual.h"
@@ -666,7 +668,39 @@ void MainWindow::showPreferences(const QString& page) {
         showOptions();
         showTitle();
     });
+    connect(d, &PreferencesDialog::interfaceWanted, this, [this, d = QPointer(d)](bool wanted) {
+        if (wanted == columns::active(c_->settings())) return;
+        const bool open = d && d->isVisible();
+        if (d) { // its pages have what belongs to the other one
+            preferences_ = nullptr;
+            d->accept();
+        }
+        chooseInterface(wanted);
+        if (open) showPreferences("Display");
+    }, Qt::QueuedConnection);
     d->show();
+}
+void MainWindow::chooseInterface(bool second) {
+    save();
+    columns::switchTo(c_->settings(), second);
+    adoptInterface();
+}
+void MainWindow::adoptInterface() {
+    QSettings& s = c_->settings();
+    applyLook(loadLook(s));
+    try { layout_->setLayout(readLayout(s.value("layout").toByteArray())); }
+    catch (const std::exception&) { layout_->setLayout(presets()[0].layout); }
+    layout_->forget();
+    if (!restoreState(s.value("window/toolbars").toByteArray(), 2)) {
+        for (auto* bar : bars_) { removeToolBarBreak(bar); removeToolBar(bar); }
+        for (auto* bar : bars_) { addToolBar(Qt::TopToolBarArea, bar); bar->show(); }
+    }
+    loadFormats();
+    emit c_->styleChanged();
+    showOptions();
+    showTitle();
+    playlist()->setFocus();
+    save();
 }
 
 void MainWindow::showEvent(QShowEvent* e) {

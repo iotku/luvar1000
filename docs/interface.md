@@ -160,6 +160,7 @@ splitters and tabs do. *Done* in the bar or Escape ends it.
 | Playlist view, playlist manager, album list, Facets | |
 | Library search | The same as *Library > Search*. It keeps what was found, also in another layout, and follows changes of the library. |
 | Artwork | Embedded pictures, else front, cover, folder or album (.jpg, .png, .gif, .bmp) next to the file; *Preferences > Advanced* changes names and order. For tracks of a music server, what its component provides. |
+| Item details | A text about the same track, by a pattern of your own with fonts and colours. Right-click to edit or align it. |
 | Selection properties | Tags and details. This and artwork prefer the selection, or the playing track if so set; right-click them. |
 | Waveform seekbar | The whole playing track: how far its samples reach, and darker how loud it is. Click, or drag and let go, to go there; the right button calls it off. The panel reads each track once when it is first played, and keeps the result in `~/.cache` (in a Flatpak, its own) until the file changes. For a track from a server it fills in as the track arrives, without asking the server for it again; radio stations have none. |
 | Spectrum | What is being heard, 50 Hz to 20 kHz, 0 to -60 dB, with falling peaks. |
@@ -192,6 +193,22 @@ open a window themselves instead; those are only in the menu.
     {"version": 1, "layout": {"type": "horizontal", "sizes": [280, 820], "children": [
         {"type": "album_list"},
         {"type": "playlist_tabs", "children": [{"type": "playlist"}]}]}}
+
+## The Columns interface
+
+*Preferences > Display > Interface* offers a second interface, for people used to layouts of captioned panels. It is made of the same panels and
+adds a few things. Each of the two has a layout, toolbars, playlist columns and groups, colours, fonts and Facets columns of its own; changing back brings
+everything back as it was.
+
+- **Captions**: a click on the caption of a panel in a splitter hides the panel but for its caption, and another one brings it back as large as it was.
+  A right-click on it also locks the panel's size, or removes the caption. In the layout editing mode, *Caption*, *Locked size* and *Rename caption...* do this for any
+  panel in a splitter. If all panels of a splitter are locked, the last one fills what is left.
+- **Groups in several levels**: *Preferences > Display > Columns User Interface > Playlist View* takes one pattern for each line, the outermost first. A track for which a
+  level is empty has no header there. A click on a header selects all that is below it.
+- **Item details** understands `$rgb(200,80,0)`, `$set_format(font-size: 14; font-weight: bold)`, `$reset_format()`, `$set_font(Sans,14,bold;italic)` and
+  `$reset_font()` in its pattern, and `%default_font_size%` and `%default_font_face%`. Columns and headers of the playlist do not: there, one colour and font is used.
+
+In a layout file, a panel in a splitter can have `caption`, `hidden`, `locked` (each `true`) and `title`.
 
 ## Components
 
