@@ -135,5 +135,10 @@ Checked with Wine 10.0 in a container, with software rendering, by `tests/wine_t
   by replacing `Present` in the function tables that all swap chains share (Direct2D's window targets use them, too), and
   `SwapBuffers` among the component's imports. Direct3D 12 and DirectComposition are not covered.
 - A `Drawn` message for each picture keeps the worker from sending more than the player shows.
+- The player with the real worker, Wine 11 (`ui-test real_visuals`, by hand): all five kinds are shown, at 20 to 30
+  pictures a second on two slow cores with software rendering, and up to 0.13 s after what is heard.
+- What GDI draws in a window that is larger than the whole screen is lost, but for one pixel. Panels never are.
+- Outside NixOS, Wine from Nix (`nix develop`) finds no graphics driver, so only GDI panels draw. Mesa from Nix has to be in
+  `LD_LIBRARY_PATH`, with `LIBGL_DRIVERS_PATH` and `__EGL_VENDOR_LIBRARY_FILENAMES`.
 - Menus that a component opens in a hidden window would be seen by nobody. `TrackPopupMenu` is replaced among its imports,
   and the player shows the menu.

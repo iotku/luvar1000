@@ -107,7 +107,7 @@ static void panels() {
     CHECK(all.size() == 2 && all[0].name == "Fake visualisation" && all[0].panel && !all[1].panel);
     CHECK_THROWS(c.showPanel("foo_fake.dll", all[1].id, {}, 100, 60), WorkerError);
     CHECK(c.showPanel("foo_fake.dll", all[0].id, {}, 100, 60) == std::pair(50u, 30u));
-    CHECK(wait([&] { return pictures.size() == 1; }) && pictures[0].width == 100);
+    CHECK(wait([&] { return pictures.size() == 1 && pictures[0].width == 100; }));
     // One more picture each time that one was drawn
     const auto sound = [&](double now) { c.sound({now, true, now, block()}); };
     sound(0); sound(0.1);
@@ -116,7 +116,7 @@ static void panels() {
     c.pageInput(i);
     sound(0.2); sound(0.3);
     c.reset(); // everything before it was read
-    CHECK(wait([&] { return pictures.size() == 2; }) && pictures[1].w == 5);
+    CHECK(wait([&] { return pictures.size() == 2 && pictures[1].w == 5; }));
     i.kind = PageInput::Press; i.code = PageInput::Right; i.x = 7;
     c.pageInput(i);
     CHECK(wait([&] { return menus.size() == 1; }) && menus[0].x == 7 && menus[0].entries.size() == 4 && menus[0].entries[2].entries[1].text == "Blue");

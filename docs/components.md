@@ -101,6 +101,7 @@ What to expect:
 - **DSPs and decoders** have a good chance. Decoders are preferred over the built-in ones for the same kind of file.
 - **Settings pages** are shown inside Preferences, or in a window of their own.
 - **Visualisations** are supported as panels, in windows and on the whole screen. How well one works depends on what it needs.
+  Many need a Wine that can use the graphics card. The one from `nix develop` cannot outside NixOS; use that of your distribution.
 - **Other panels** for the main window and other parts of the user interface do not work.
 - **Tag editing** through a component does not work.
 
