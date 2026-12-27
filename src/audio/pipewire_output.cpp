@@ -43,7 +43,8 @@ uint32_t insist(uint32_t wanted, uint32_t rate, Limit limit) {
 }
 
 class PipewireOutput : public RingOutput {
-    const std::string target_; // empty: the default sink
+    const std::string sink_; // empty: the default one
+    std::string target_; // what it is called now. Written with the loop's lock
     const int buffer_;         // as for openOutput()
     const bool wanted_;        // exclusive access
     bool exclusive_ = false;   // had it when it connected
@@ -354,7 +355,7 @@ protected:
     std::string failure() override { Lock lock(loop_); return "PipeWire: " + error_; }
 
 public:
-    PipewireOutput(std::string target, int buffer, bool exclusive) : target_(std::move(target)), buffer_(std::min(buffer, 8192)), wanted_(exclusive) {
+    PipewireOutput(std::string target, int buffer, bool exclusive) : sink_(std::move(target)), target_(sink_), buffer_(std::min(buffer, 8192)), wanted_(exclusive) {
         initialise();
         loop_ = pw_thread_loop_new(APP_NAME, nullptr);
         if (!loop_ || pw_thread_loop_start(loop_) < 0) throw Error("cannot start PipeWire");
@@ -369,9 +370,16 @@ public:
         if (f.dop) throw CannotPlay("DSD needs direct access to the device: choose a hw: one");
         for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(4); !target_.empty();) {
             const auto sinks = findSinks(false);
-            if (!sinks || std::any_of(sinks->begin(), sinks->end(), [this](auto& s) { return s.name == target_; })) break;
+            if (!sinks) break;
+            std::vector<std::string> names;
+            for (auto& s : *sinks) names.push_back(s.name);
+            if (const std::string now = matchingSink(sink_, names); !now.empty()) {
+                Lock lock(loop_);
+                target_ = now;
+                break;
+            }
             // It comes back a moment after whoever used its card directly, such as we, let go of that
-            if (std::chrono::steady_clock::now() > until || unwanted()) throw Error("PipeWire has no output called " + target_);
+            if (std::chrono::steady_clock::now() > until || unwanted()) throw Error("PipeWire has no output called " + sink_);
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
         unsupported_ = false;
@@ -411,7 +419,7 @@ public:
     std::string brief() const override {
         std::string device;
         if (stream_) { Lock lock(loop_); device = watch_.device; }
-        if (device.empty()) device = target_;
+        if (device.empty()) device = sink_;
         return "PipeWire" + (device.empty() ? "" : ": " + device) + (exclusive_ ? ", exclusive" : "");
     }
     uint32_t deviceRate() const override { // the device's own word, or else that of the server

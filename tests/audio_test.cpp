@@ -1012,6 +1012,14 @@ static void nativeDecoder() {
     CHECK(r->samples == all && r->opened.size() == 1 && p.status().errors.empty());
 }
 
+static void sinkNames() {
+    const std::string a = "alsa_output.pci-0000_10_00.4.analog-stereo", b = "alsa_output.usb-Some_DAC-00.pro-output-0";
+    CHECK(withoutNumber(a) == a && withoutNumber(a + ".4") == a && withoutNumber(a + ".99") == a && withoutNumber("pipewire:" + b + ".12") == "pipewire:" + b);
+    for (const std::string same : {"alsa_output.x.1", "alsa_output.x.0", "alsa_output.x.04", "alsa_output.x.100", "alsa_output.x.", "alsa_output.x.4a", "bluez_output.AA_BB.2", "hw:CARD=A,DEV=0", "pipewire", ""}) CHECK(withoutNumber(same) == same);
+    CHECK(matchingSink(a + ".4", {b, a}) == a && matchingSink(a, {b, a + ".7"}) == a + ".7" && matchingSink(a + ".4", {a + ".5", b}) == a + ".5");
+    CHECK(matchingSink(a, {a + ".2", a}) == a && matchingSink(a + ".2", {a, a + ".2"}) == a + ".2"); // two of a kind
+    CHECK(matchingSink(a + ".3", {a, a + ".2"}).empty() && matchingSink(a, {b}).empty() && matchingSink(a, {}).empty());
+}
 static void usb() {
     const std::string text = "Some DAC at usb, high speed : USB Audio\n\nPlayback:\n  Status: Stop\n"
         "  Interface 1\n    Altset 1\n    Format: S32_LE\n    Channels: 2\n    Rates: 44100, 48000, 192000\n    Bits: 24\n    Channel map: FL FR\n"
@@ -1317,6 +1325,7 @@ int main(int argc, char** argv) {
     else if (t == "cue") cue();
     else if (t == "resampling") resampling();
     else if (t == "usb") usb();
+    else if (t == "sink-names") sinkNames();
     else if (t == "next") { next(false); next(true); }
     else if (t == "volume") volume();
     else if (t == "ogg") ogg();

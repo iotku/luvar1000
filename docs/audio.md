@@ -72,6 +72,8 @@ Source (FFmpeg or component) -> decoded sound -> ReplayGain, DSP chain -> proces
   track and tells why, as no other track would fare better. Playing on tries again. A track the output
   cannot take, such as DSD through JACK, is skipped.
 - JACK sets the rate, so other rates are resampled. Ports connect to the first physical outputs.
+- PipeWire's session manager numbers a card's name when it makes its output anew, up to
+  `alsa_output.X.analog-stereo.99`. Any number is taken for the same device, unless two of a kind are there.
 - Neither takes DoP: choose a `hw:` device for that.
 - Without `-d`, PipeWire is used if it runs, and ALSA's `default` otherwise.
 - Decoder and DSP components run in separate workers, so one crashing leaves the other running.

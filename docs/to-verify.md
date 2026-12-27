@@ -180,6 +180,10 @@ bypasses the desktop volume.
 - [ ] Right-click on the toolbar: the DSP, output, playlist and ReplayGain switchers do what they say while something
       plays. They seemed to on 2026-12-27, but the DSP Manager page, if open, did not show the new preset. With the fix it does,
       and has a preset "Off". While bit-perfect output is attempted, the DSP switcher is locked, too. "Stream selector" changes the language of a file with several
+- [ ] The toolbar's output switcher shows the new device right after it was changed under Preferences > Output, opens on each
+      click, and changes the device from there
+- [ ] Switch a few times between your sound card under ALSA and under PipeWire, then restart the player: the device is still
+      found, without "(not found now)" (its name in PipeWire gets another number each time)
 - [ ] Right-click on the toolbar > "Customize buttons...": buttons can be added, removed and dragged into another order
 - [ ] DSP Manager > Parametric equalizer (Native): "Load file..." reads a `ParametricEQ.txt` from AutoEq, and it sounds
       as that headphone's correction does elsewhere

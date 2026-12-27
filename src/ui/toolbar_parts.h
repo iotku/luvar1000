@@ -2,6 +2,7 @@
 #pragma once
 #include "controller.h"
 
+#include <QAbstractItemView>
 #include <QComboBox>
 #include <QDialog>
 #include <QVariant>
@@ -24,16 +25,17 @@ public:
     std::function<void(std::function<void()>)> prepare;
     void refresh();
     void showPopup() override;
-    void hidePopup() override;
+    bool eventFilter(QObject* o, QEvent* e) override;
 
 protected:
     void showEvent(QShowEvent* e) override;
 
 private:
     void open();
+    bool isOpen() const { return view()->isVisible(); } // the desktop may close it without hidePopup()
     std::function<What()> look_;
     std::vector<Entry> shown_;
-    bool open_ = false, prepared_ = false;
+    bool prepared_ = false;
 };
 
 std::vector<QToolBar*> moreToolbars(Controller* controller); // named, and connected to it

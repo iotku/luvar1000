@@ -1484,7 +1484,22 @@ std::vector<Controller::Need> Controller::bitPerfectNeeds(const QString& device,
 }
 
 std::vector<audio::Device> Controller::devices(std::vector<audio::Device> found) {
-    const QString device = settings_->value("device").toString();
+    // Known by the names that last, also where another one was saved
+    std::map<std::string, int> count;
+    for (auto& d : found) ++count[audio::withoutNumber(d.name)];
+    for (auto& d : found) if (const std::string name = audio::withoutNumber(d.name); count[name] == 1) d.name = name;
+    const auto lasting = [&](const QString& name) {
+        const std::string plain = audio::withoutNumber(std8(name));
+        return count[plain] == 1 ? qt(plain) : name;
+    };
+    const QString saved = settings_->value("device").toString(), device = lasting(saved);
+    if (device != saved) settings_->setValue("device", device);
+    if (const auto options = deviceOptions(); std::any_of(options.begin(), options.end(), [&](auto& o) { return lasting(o.first) != o.first; })) {
+        auto kept = options;
+        for (auto& [name, o] : options) if (const QString to = lasting(name); to != name) { kept.erase(name); kept.emplace(to, o); }
+        setDeviceOptions(kept);
+    }
+    if (device != saved) emit optionsChanged();
     const auto before = QJsonDocument::fromJson(settings_->value("pipewire_cards").toByteArray()).object();
     QJsonObject known, now;
     for (auto& d : found) if (!d.card.empty() && d.name.rfind("pipewire:", 0) == 0) { auto all = now[qt(d.card)].toArray(); all.append(QJsonObject{{"name", qt(d.name)}, {"description", qt(d.description)}}); now[qt(d.card)] = all; }
@@ -1494,7 +1509,7 @@ std::vector<audio::Device> Controller::devices(std::vector<audio::Device> found)
     for (auto i = known.begin(); i != known.end(); ++i) {
         const std::string card = std8(i.key());
         const bool ours = (player_ || leaving_) && device.startsWith("hw:CARD=" + i.key() + ","), there = std::any_of(found.begin(), found.end(), [&](auto& d) { return d.card == card; });
-        if (ours && there && !now.contains(i.key())) for (auto s : i.value().toArray()) found.push_back({std8(s.toObject()["name"].toString()), std8(s.toObject()["description"].toString()) + " (in use directly by " APP_NAME ")", card});
+        if (ours && there && !now.contains(i.key())) for (auto s : i.value().toArray()) found.push_back({audio::withoutNumber(std8(s.toObject()["name"].toString())), std8(s.toObject()["description"].toString()) + " (in use directly by " APP_NAME ")", card});
     }
     return found;
 }

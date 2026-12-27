@@ -74,6 +74,22 @@ std::unique_ptr<Output> openOutput(const std::string& device, int buffer, bool e
     return openAlsa(device, bits);
 }
 
+std::string withoutNumber(const std::string& sink) {
+    if (sink.find("alsa_output.") != (sink.rfind("pipewire:", 0) == 0 ? 9 : 0)) return sink; // others end in numbers that mean something
+    const size_t dot = sink.rfind('.'), digits = sink.size() - dot - 1; // 2 to 99
+    if (digits < 1 || digits > 2 || sink.find_first_not_of("0123456789", dot + 1) != sink.npos || sink[dot + 1] == '0' || sink.substr(dot) == ".1") return sink;
+    return sink.substr(0, dot);
+}
+std::string matchingSink(const std::string& name, const std::vector<std::string>& there) {
+    std::string found;
+    int count = 0; // two cards of the same kind can only be told apart by the number
+    for (auto& s : there) {
+        if (s == name) return s;
+        if (withoutNumber(s) == withoutNumber(name)) { found = s; ++count; }
+    }
+    return count == 1 ? found : "";
+}
+
 bool hasPipewire() {
 #ifdef HAVE_PIPEWIRE
     return true;

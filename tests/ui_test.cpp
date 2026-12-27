@@ -1174,8 +1174,20 @@ static void moreToolbars() {
     c->setBitPerfect(false);
     CHECK(box("DSP switcher")->currentText() == "Loud" && box("DSP switcher")->isEnabled() && !box("DSP switcher")->toolTip().contains("bit-perfect"));
     CHECK(box("ReplayGain mode")->currentText() == "Track gain" && box("ReplayGain mode")->isEnabled() && !box("ReplayGain mode")->toolTip().contains("bit-perfect"));
+    // A desktop may close the list itself, without a word to the box: it still follows, and opens again
+    auto* output = box("Output switcher");
+    for (int i = 0; i < 2; ++i) {
+        output->showPopup();
+        CHECK(until([&] { return output->view()->isVisible(); }));
+        output->view()->window()->close();
+        CHECK(!output->view()->isVisible());
+    }
+    output->showPopup();
+    CHECK(until([&] { return output->view()->isVisible(); }));
     c->setDevice("hw:CARD=Gone,DEV=0", 0);
-    CHECK(box("Output switcher")->currentText() == "hw:CARD=Gone,DEV=0");
+    CHECK(output->currentText() != "hw:CARD=Gone,DEV=0"); // not while it is open
+    output->view()->window()->close();
+    CHECK(until([&] { return output->currentText() == "hw:CARD=Gone,DEV=0"; }));
     pick("Output switcher", "System default");
     CHECK(c->settings().value("device").toString().isEmpty() && p->findChild<DevicePicker*>()->name().isEmpty());
     for (auto* b : p->findChildren<QPushButton*>()) if (b->text().remove('&') == "OK") b->click();
@@ -2343,6 +2355,18 @@ static void deviceOptions() {
     c->settings().setValue("device", "null");
     CHECK(c->devices({card}) == List({card}));
     c->stop();
+    // A number that its sink got when it was made anew is not kept, nor in the way when it changes
+    const std::string lasting = "pipewire:alsa_output.a.analog-stereo";
+    const audio::Device plain{lasting, "Speakers", "A"}, fourth{lasting + ".4", "Speakers", "A"}, fifth{lasting + ".5", "Speakers", "A"};
+    c->settings().setValue("device", qt(fourth.name));
+    c->setDeviceOptions({{qt(fourth.name), {true, {}, 0}}});
+    CHECK(c->devices({other}) == List({other}) && c->settings().value("device") == qt(fourth.name)); // not there now
+    CHECK(c->devices({fifth, other}) == List({plain, other}) && c->settings().value("device") == qt(lasting));
+    CHECK(c->deviceOptions().size() == 1 && c->deviceOptions().at(qt(lasting)).hidden);
+    CHECK(c->devices({plain}) == List({plain}) && c->devices({plain, fifth}) == List({plain, fifth})); // two of a kind
+    CHECK(DevicePicker(c->devices({fourth}), c->settings().value("device").toString()).findChild<QComboBox*>("devices")->currentText() == "Speakers");
+    c->setDeviceOptions({});
+    c->settings().setValue("device", "null");
 
     // The list follows while it is shown, and what is chosen stays
     DevicePicker d({card, sink, other}, "pipewire:sink.b");

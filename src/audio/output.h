@@ -53,6 +53,11 @@ struct Device {
     bool operator==(const Device&) const = default;
 };
 std::vector<Device> listDevices();
+// PipeWire's session manager may number the name of a sound card's sink each time it makes the sink anew, such as after
+// the card was used directly: "alsa_output.X.analog-stereo.4". Only the name without that number lasts.
+std::string withoutNumber(const std::string& sink); // with or without "pipewire:"
+// Which of them is meant: the one called that, or else the only one that differs in the number alone. Empty if there is none.
+std::string matchingSink(const std::string& name, const std::vector<std::string>& there);
 bool hasPipewire(); // built with it, whether it runs or not
 bool hasJack();
 

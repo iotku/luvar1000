@@ -2,7 +2,6 @@
 #include "dialogs.h"
 #include "visualisation.h"
 
-#include <QAbstractItemView>
 #include <QApplication>
 #include <QDialogButtonBox>
 #include <QHBoxLayout>
@@ -30,10 +29,11 @@ Switcher::Switcher(const QString& none, std::function<What()> look, std::functio
         if (i >= 0 && size_t(i) < shown_.size()) choose(QVariant(shown_[size_t(i)].value)); // a copy, as this may change the list
         refresh(); // what is in use now, whether that worked or not
     });
+    view()->installEventFilter(this);
     refresh();
 }
 void Switcher::refresh() {
-    if (open_) return; // a list that is open must not change
+    if (isOpen()) return; // a list that is open must not change
     What now = look_();
     const QSignalBlocker quiet(this);
     if (now.entries != shown_) {
@@ -55,16 +55,15 @@ void Switcher::refresh() {
 void Switcher::open() {
     refresh();
     if (!count()) return;
-    open_ = true;
     QComboBox::showPopup();
 }
 void Switcher::showPopup() {
     if (!prepare) return open();
-    prepare([self = QPointer(this)] { if (self && self->isVisible() && !self->open_) self->open(); });
+    prepare([self = QPointer(this)] { if (self && self->isVisible() && !self->isOpen()) self->open(); });
 }
-void Switcher::hidePopup() {
-    QComboBox::hidePopup();
-    if (std::exchange(open_, false)) QTimer::singleShot(0, this, &Switcher::refresh); // after what was chosen is reported
+bool Switcher::eventFilter(QObject* o, QEvent* e) {
+    if (o == view() && e->type() == QEvent::Hide) QTimer::singleShot(0, this, &Switcher::refresh); // after what was chosen is reported
+    return QComboBox::eventFilter(o, e);
 }
 void Switcher::showEvent(QShowEvent* e) {
     QComboBox::showEvent(e);
@@ -138,7 +137,11 @@ Switcher* outputs(Controller* c) {
             });
         });
     };
-    QObject::connect(c, &Controller::optionsChanged, s, &Switcher::refresh);
+    QObject::connect(c, &Controller::optionsChanged, s, [c, s, found] {
+        s->refresh();
+        const std::string now = std8(c->settings().value("device").toString()); // may have come since we looked
+        if (s->isVisible() && !now.empty() && now != "jack" && std::none_of(found->begin(), found->end(), [&](auto& d) { return d.name == now; })) s->prepare([self = QPointer(s)] { if (self) self->refresh(); });
+    });
     return s;
 }
 
