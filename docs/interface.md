@@ -249,7 +249,8 @@ before the volume slider, and nothing for DSD sent as DoP.
 ### Visualisations and panels of components
 
 Visualisations are in *View > Visualisations*, below ours, and among the elements of a layout. Other panels, such as one with lyrics,
-are in *View* itself, and come last among the elements. Each panel or window has a worker of its
+are in *View* itself, and come last among the elements. Those of a component that has DSPs are not listed: they are
+the settings of its DSPs, which the DSP manager opens. Each panel or window has a worker of its
 own, which draws where nobody sees it and sends pictures, so this works under Wayland, too. While a panel cannot be seen, its worker rests.
 Mouse and keys go to the component, but the player's shortcuts stay the player's. F11 shows it on the whole screen, as does
 the last entry of the component's own menu; F11 or Escape leaves it.

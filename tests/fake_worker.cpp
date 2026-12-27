@@ -31,12 +31,32 @@ static void command(PlayerCommand c) {
     put(w, c);
     send(Msg::Command, 0, w.data);
 }
+static TrackData oneOfMany(const std::string& address, uint32_t i) { // with what a server says of each
+    const auto n = [](uint32_t v) { return std::to_string(v); };
+    TrackData t;
+    t.path = address + "/track?id=0a8f3c1e56d84b449d5a" + n(100000000 + i) + "&suffix=flac";
+    t.known = true; t.length = 180 + i % 100; t.trackGain = -7.25 - i % 10; t.albumGain = -7.9; t.trackPeak = 0.98; t.albumPeak = 1;
+    t.tech = {{"codec", "FLAC"}, {"bitrate", n(900 + i % 100)}, {"samplerate", "44100"}, {"channels", "2"}, {"bitspersample", "16"}};
+    t.tags = {{"ARTIST", "Some Artist " + n(i / 120)}, {"ALBUM ARTIST", "Some Artist " + n(i / 120)}, {"ALBUM", "An Album Title " + n(i / 12)}, {"TITLE", "A Song With Some Title " + n(i)},
+              {"TRACKNUMBER", n(i % 12 + 1)}, {"DISCNUMBER", "1"}, {"DATE", "2001"}, {"GENRE", "Alternative Rock"}};
+    return t;
+}
 static void browse() {
     ++key;
     PlayerCommand c;
     c.kind = PlayerCommand::Create; c.list = key; c.name = "From afar";
     command(c);
     c.kind = PlayerCommand::Insert;
+    if (const char* many = std::getenv("LUVAR_FAKE_MANY")) { // the whole server, in parts
+        const uint32_t all = uint32_t(std::atoi(many));
+        for (uint32_t i = 0; i < all; ++i) {
+            c.tracks.push_back(oneOfMany("fake://shelf", i));
+            if (c.tracks.size() == 10000 || i + 1 == all) { command(c); c.tracks.clear(); }
+        }
+        c = {};
+        c.kind = PlayerCommand::Activate; c.list = key;
+        return command(c);
+    }
     for (const char* title : {"One", "Two"}) {
         TrackData t;
         t.path = "fake://song?" + std::to_string(c.tracks.size() + 1);
@@ -171,6 +191,7 @@ int main(int argc, char** argv) {
                 send(Msg::Hello, h.id, w.data);
                 break;
             case Msg::ListDsps:
+                if (std::getenv("LUVAR_FAKE_NO_DSPS")) { w.u32(0); send(Msg::DspList, h.id, w.data); break; }
                 w.u32(1); w.raw(preset.data(), kGuidSize); w.str("Fake " + r.str()); w.u32(1); w.blob(preset);
                 send(Msg::DspList, h.id, w.data);
                 break;
@@ -405,14 +426,7 @@ int main(int argc, char** argv) {
                     w.u32(all);
                     w.u32(end - from);
                     for (uint32_t i = from; i < end; ++i) {
-                        const auto n = [](uint32_t v) { return std::to_string(v); };
-                        TrackData t;
-                        t.path = address + "/track?id=0a8f3c1e56d84b449d5a" + n(100000000 + i) + "&suffix=flac";
-                        t.known = true; t.length = 180 + i % 100; t.trackGain = -7.25 - i % 10; t.albumGain = -7.9; t.trackPeak = 0.98; t.albumPeak = 1;
-                        t.tech = {{"codec", "FLAC"}, {"bitrate", n(900 + i % 100)}, {"samplerate", "44100"}, {"channels", "2"}, {"bitspersample", "16"}};
-                        t.tags = {{"ARTIST", "Some Artist " + n(i / 120)}, {"ALBUM ARTIST", "Some Artist " + n(i / 120)}, {"ALBUM", "An Album Title " + n(i / 12)}, {"TITLE", "A Song With Some Title " + n(i)},
-                                  {"TRACKNUMBER", n(i % 12 + 1)}, {"DISCNUMBER", "1"}, {"DATE", "2001"}, {"GENRE", "Alternative Rock"}};
-                        put(w, t);
+                        put(w, oneOfMany(address, i));
                     }
                     send(Msg::FolderList, h.id, w.data);
                     break;

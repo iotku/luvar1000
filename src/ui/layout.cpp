@@ -535,7 +535,7 @@ void LayoutView::fillMenu(QMenu* menu, const Path& at) {
         QMenu* m = menu->addMenu(name);
         const auto ofComponents = [&](bool visual) {
             for (auto& o : c_->offers())
-                for (auto& v : o.visuals) if (v.panel && v.visual == visual) m->addAction(qt(v.name).replace('&', "&&"), this, [theirs, node = panelOf(o, v)] { theirs(node); });
+                for (auto& v : o.visuals) if (v.panel && v.visual == visual && o.lists(v)) m->addAction(qt(v.name).replace('&', "&&"), this, [theirs, node = panelOf(o, v)] { theirs(node); });
         };
         for (auto& t : kTypes) {
             m->addAction(t.name, this, [action, id = QString(t.id)] { action(id); });

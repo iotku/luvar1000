@@ -56,6 +56,8 @@ struct Offer {
     bool listens = false;                // wants to know what is played
     std::vector<std::string> extensions; // that these play, in lower case
     std::string problem;                 // why it cannot be used, if so
+    // Whether menus have it. Some have a panel for each of their DSPs, whose settings are in the DSP manager
+    bool lists(const bridge::VisualInfo& v) const { return v.visual || dsps.empty(); }
 };
 // A worker for one component, to show its windows, to tell it what is played, and to decode with it.
 class Host {
@@ -97,6 +99,7 @@ private:
 };
 bridge::TrackData fromTrack(const core::Track& track); // for tell()
 core::Track toTrack(const bridge::TrackData& data);
+core::Track toTrack(const bridge::TrackData& data, core::Packer& packer); // for many: what they have in common is kept once
 std::vector<Offer> examine(const std::vector<Component>& which);
 
 struct Dsp {

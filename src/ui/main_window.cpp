@@ -422,6 +422,7 @@ void MainWindow::makeMenus() {
         bool separated = false;
         for (auto& o : c_->offers())
             for (auto& v : o.visuals) {
+                if (!o.lists(v)) continue;
                 if (v.visual && !separated) visuals_.append(visualisations->addSeparator());
                 separated = separated || v.visual;
                 visuals_.append(new QAction(qt(v.name).replace("&", "&&"), this));

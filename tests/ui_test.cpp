@@ -4007,6 +4007,31 @@ static std::set<int> workers() {
 
 // Visualisations of components: in the layout, in windows of ours, and in one of the component
 // What components do with tracks, from their menu
+// Many tracks that a component puts into a playlist do not stay beside the same ones of the library
+static void inserted() {
+    bridge::setEnvironment("LUVAR_FAKE_MANY", "1500");
+    writeDll("foo_fake.dll");
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    c->installComponents({qt(path("foo_fake.dll"))});
+    CHECK(until([&] { return !c->examining() && c->offers().size() == 1; }));
+    c->library().addFolder("fake://shelf");
+    c->rescan({false, {"fake://shelf"}, {}});
+    CHECK(until([&] { return !c->scanning() && c->library().tracks()->size() == 1500; }));
+    c->openViewer("foo_fake", "Fake library");
+    const auto list = [&]() -> const core::Playlist& { return *c->lists().find(c->active()); };
+    CHECK(until([&] { return list().name == "From afar" && list().items.size() == 1500; }));
+    const auto shared = [&](const std::vector<core::Item>& items) {
+        const auto all = c->library().tracks();
+        return items.size() == 1500 && std::all_of(items.begin(), items.end(), [&](auto& i) { return i.track.get() >= all->data() && i.track.get() < all->data() + all->size(); });
+    };
+    CHECK(until([&] { return shared(list().items); }));
+    CHECK(shared(w.playlist()->model()->items())); // nor does what is shown hold on to them
+    CHECK(list().items[7].track->has("title") && list().items[7].track->path.str().find("100000007") != std::string::npos);
+    bridge::setEnvironment("LUVAR_FAKE_MANY", nullptr);
+}
+
 static void componentCommands() {
     writeDll("foo_fake.dll");
     const std::string a = std8(wav("a.wav", 1)), b = std8(wav("b.wav", 2));
@@ -4136,9 +4161,29 @@ static void componentCommands() {
     CHECK(!c->examining() && c->offers().size() == 1 && c->offers()[0].commands.size() == 4 && c->offers()[0].commands[3].group && c->offers()[0].commands[2].menu.size() == 2 && !c->offers()[0].commands[1].usual);
 }
 
+// Panels of a component that has DSPs are not listed, as they are the settings of those
+static void effectPanels() {
+    bridge::setEnvironment("LUVAR_FAKE_NO_DSPS", nullptr);
+    writeDll("foo_fake.dll");
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    c->installComponents({qt(path("foo_fake.dll"))});
+    CHECK(until([&] { return !c->examining() && c->offers().size() == 1; }));
+    CHECK(c->offers()[0].dsps.size() == 1 && c->offers()[0].visuals.size() == 3);
+    CHECK(action(w, "View", "Visualisations")->menu()->actions().last()->text() == "Fake window");
+    for (auto* m : w.findChildren<QMenu*>()) for (auto* a : m->actions()) CHECK(a->text() != "Fake words");
+    QMenu elements;
+    w.layout()->setEditing(true);
+    w.layout()->fillMenu(&elements, {});
+    CHECK(elements.actions()[2]->text() == "Replace UI element");
+    for (auto* a : elements.actions()[2]->menu()->actions()) CHECK(a->text() != "Fake words");
+}
+
 static void componentVisuals() {
     constexpr char kPanel[] = "0123456789abcdef0123456789abcdef";
     writeDll("foo_fake.dll");
+    bridge::setEnvironment("LUVAR_FAKE_NO_DSPS", "1");
     const QString dll = qt(path("foo_fake.dll"));
     bridge::setEnvironment("LUVAR_FAKE_PAGE", path("notes").c_str());
     const auto notes = [] { QFile f(qt(path("notes"))); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
@@ -6158,7 +6203,7 @@ int main(int argc, char** argv) {
     QTemporaryDir dir;
     g_dir = &dir;
     const std::string t = argv[1];
-    if (argc == 4 && (t == "unread" || t == "components" || t == "quiet_decoder" || t == "decoding" || t == "waveform" || t == "component_visuals" || t == "component_commands" || t == "dsp_switches")) { // the stand-in for Wine and its worker
+    if (argc == 4 && (t == "unread" || t == "components" || t == "quiet_decoder" || t == "decoding" || t == "waveform" || t == "component_visuals" || t == "component_commands" || t == "inserted" || t == "effect_panels" || t == "dsp_switches")) { // the stand-in for Wine and its worker
         bridge::setEnvironment("LUVAR_WORKER", QByteArray(argv[3]) + " gain");
         bridge::setEnvironment("LUVAR_WINEPREFIX", QByteArray::fromStdString(path("wine")));
     }
@@ -6240,6 +6285,8 @@ int main(int argc, char** argv) {
     else if (t == "components") componentPages();
     else if (t == "component_visuals") componentVisuals();
     else if (t == "component_commands") componentCommands();
+    else if (t == "inserted") inserted();
+    else if (t == "effect_panels") effectPanels();
     else if (t == "dsp_switches") dspSwitches();
     else if (t == "files") { files(); quitWhileMoving(); }
     else if (t == "undo_files") undoFilesTest();
@@ -6540,6 +6587,19 @@ int main(int argc, char** argv) {
                 malloc_trim(0);
                 now("(all free memory given back)");
 #endif
+                if (start == 1) continue;
+                const auto step = [&](const char* what) {
+                    until([] { return false; }, 2000);
+                    now(what);
+                };
+                w.playlist()->selectAll(); step("everything selected");
+                w.playlist()->clearSelection(); step("nothing selected");
+                c->settings().setValue("playlist_group", "%album artist% - %album%"); emit c->styleChanged(); step("grouped");
+                c->openViewer("foo_fake", "Fake library"); // there, all are put into a new playlist
+                CHECK(until([&] { return c->lists().find(c->active())->name == "From afar"; }, 60000));
+                until([] { return false; }, 5000);
+                now("again in another, by the component");
+                CHECK(c->lists().find(c->active())->items.size() == size_t(n));
             }
             return 0;
         }

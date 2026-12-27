@@ -1,6 +1,7 @@
 // Windows that components open: their preferences, and libraries that they show. Each has a worker of
 // its own, which gets a copy of what the playlists and the player do, and sends commands for them.
 #include "component_visual.h"
+#include "core/fields.h"
 #include "core/text.h"
 #include "covers.h"
 
@@ -433,13 +434,15 @@ void Controller::obey(uint64_t from, const bridge::PlayerCommand& c, const std::
     case Kind::Insert: {
         std::vector<core::TrackRef> tracks;
         std::vector<Unread> unread;
+        core::Packer packer;
         for (auto& t : c.tracks) {
-            tracks.push_back(std::make_shared<const core::Track>(components::toTrack(t)));
+            tracks.push_back(std::make_shared<const core::Track>(components::toTrack(t, packer)));
             if (!t.known || !audio::isAddress(t.path)) unread.push_back({tracks.back(), true}); // files are better read here
         }
         const bool done = lists_.insert(list, c.index == bridge::kEnd ? SIZE_MAX : c.index, tracks);
         change(done);
         if (done) read(unread);
+        if (done && (inserted_ += tracks.size()) >= 1000) share_.start();
         return;
     }
     case Kind::Activate: return setActive(list);

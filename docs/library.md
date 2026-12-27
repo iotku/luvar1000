@@ -21,6 +21,8 @@ What is large for a moment matters, too: glibc puts it into gaps that were given
 So what a server lists is packed as it arrives, a playlist goes to a component in the form in which it is sent
 (`PlayerState::List::add()`), and `Controller::giveBackMemory()` follows whatever took much. With 194,000 tracks of a
 server in one playlist, the player's own memory is about 130 MB while it plays and 120 MB after that.
+Tracks that a component puts into a playlist are packed, too, and a second after the last of many, those that the library
+has under the same address are replaced by the library's.
 
 The album list sorts everything once for each view, a second or so for 200,000 tracks. Its filter then only takes
 away from that, and searches on up to 8 threads; `ui-test filter COUNT` measures it.

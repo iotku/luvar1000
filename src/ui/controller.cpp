@@ -81,6 +81,13 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     tellPool_.setMaxThreadCount(1);
     tell_.setSingleShot(true);
     connect(&tell_, &QTimer::timeout, this, &Controller::tellFollowers);
+    share_.setSingleShot(true);
+    share_.setInterval(1000); // it may send them in many parts
+    connect(&share_, &QTimer::timeout, this, [this] {
+        inserted_ = 0;
+        refreshLists();
+        edited();
+    });
     for (auto changed : {&Controller::listsChanged, &Controller::activeChanged, &Controller::trackChanged, &Controller::songChanged, &Controller::stateChanged}) connect(this, changed, &tell_, qOverload<>(&QTimer::start));
     connect(this, &Controller::positionChanged, this, &Controller::followPlayback);
     stopAfter_ = settings_->value("stop_after_current", false).toBool();

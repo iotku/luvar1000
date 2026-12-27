@@ -228,11 +228,7 @@ std::optional<std::vector<core::Track>> Host::listFolder(const std::string& addr
     std::vector<core::Track> out;
     core::Packer packer;
     const auto keep = [&](const bridge::TrackData& data) { // packed at once, as a server may have hundreds of thousands
-        core::Track t = toTrack(data);
-        t.path = packer.path(data.path);
-        t.tags = packer.fields(t.tags.pack());
-        t.info = packer.fields(t.info.pack());
-        out.push_back(std::move(t));
+        out.push_back(toTrack(data, packer));
     };
     if (!worker_.listFolder(bridge::toWinePath(component_.path), address, keep, progress)) return {};
     return out;
@@ -484,6 +480,14 @@ core::Track toTrack(const bridge::TrackData& data) {
             tags.emplace_back(name, std::string(text, end) + unit);
         }
     describe(t, data.tech, tags);
+    return t;
+}
+
+core::Track toTrack(const bridge::TrackData& data, core::Packer& packer) {
+    core::Track t = toTrack(data);
+    t.path = packer.path(data.path);
+    t.tags = packer.fields(t.tags.pack());
+    t.info = packer.fields(t.info.pack());
     return t;
 }
 

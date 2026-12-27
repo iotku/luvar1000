@@ -391,6 +391,8 @@ private:
     std::weak_ptr<components::Host> lister_;
     std::vector<std::weak_ptr<components::Host>> hosts_; // all, at once when they start
     QTimer tell_;
+    QTimer share_; // when a component has put in many tracks: the library may have them, too
+    size_t inserted_ = 0;
     struct { bool canSeek = false; double position = 0; std::chrono::steady_clock::time_point at; } told_; // to the followers
     uint32_t started_ = 0; // counts the tracks
     struct Pending {
