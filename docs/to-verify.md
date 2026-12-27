@@ -178,7 +178,8 @@ bypasses the desktop volume.
 - [ ] Right-click on the toolbar (also on the menus): "Lock the toolbar" keeps the parts in place, also after a restart, and
       "Reset toolbar" puts them back
 - [ ] Right-click on the toolbar: the DSP, output, playlist and ReplayGain switchers do what they say while something
-      plays, and Preferences, if open, follows. "Stream selector" changes the language of a file with several
+      plays. They seemed to on 2026-12-27, but the DSP Manager page, if open, did not show the new preset. With the fix it does,
+      and has a preset "Off". While bit-perfect output is attempted, the DSP switcher is locked, too. "Stream selector" changes the language of a file with several
 - [ ] Right-click on the toolbar > "Customize buttons...": buttons can be added, removed and dragged into another order
 - [ ] DSP Manager > Parametric equalizer (Native): "Load file..." reads a `ParametricEQ.txt` from AutoEq, and it sounds
       as that headphone's correction does elsewhere
@@ -238,7 +239,7 @@ bypasses the desktop volume.
 
 - [ ] foo_openlyrics: layout editing > *Replace UI element* or *Add UI element* > *OpenLyrics Panel* (at the end), and *View > OpenLyrics Panel* for a window. Needs the new worker
 - [ ] There: lyrics follow the music, also for tracks of a server; editing and saving them; colours in a dark theme
-- [ ] There, with the new worker: a song without lyrics gets some from the web instead of "Feature not implemented"
+- [x] There, with the new worker: a song without lyrics gets some from the web instead of "Feature not implemented" (2026-12-27)
 - [ ] The same in the Columns interface
 - [ ] With foo_dsp_effect installed, *View* no longer has an entry for each effect, and the DSP manager still opens their settings
 
@@ -249,7 +250,7 @@ playlist again for each of its tracks: about 25 seconds for one key with 200,000
 stopped responding. First seen while the offset of lyrics was being changed in foo_openlyrics.
 
 - [x] Before the fix: typing fast in the large playlist stops the window (2026-12-27)
-- [ ] After it: the same finds titles at once
+- [x] After it: the same finds titles at once (2026-12-27)
 
 If the window ever stops for good again, this saves what each thread is doing (needs `gdb`, perhaps with `sudo`):
 

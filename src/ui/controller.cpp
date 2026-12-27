@@ -1164,6 +1164,42 @@ void Controller::setDspPreset(size_t index, const bridge::Bytes& preset) {
     if (const auto at = std::find(inChain_.begin(), inChain_.end(), index); chain_ && !chainStarting_ && at != inChain_.end()) chain_->set(size_t(at - inChain_.begin()), preset);
     emit dspPresetChanged(index);
 }
+QJsonObject Controller::dspPresets() const {
+    auto all = QJsonDocument::fromJson(settings_->value("dsp_presets").toByteArray()).object();
+    if (!all.contains(kNoDsps)) all[kNoDsps] = QJsonArray(); // someone may have saved their own by that name before
+    return all;
+}
+QStringList Controller::dspPresetNames() const {
+    QStringList names = dspPresets().keys();
+    names.removeAll(kNoDsps);
+    names.prepend(kNoDsps);
+    return names;
+}
+QString Controller::dspPresetNow() const {
+    const auto all = dspPresets();
+    const auto now = writeDsps(dsps_);
+    for (auto& name : dspPresetNames()) if (all[name].toArray() == now) return name;
+    return {};
+}
+bool Controller::chooseDspPreset(const QString& name) {
+    const auto all = dspPresets();
+    if (!all.contains(name)) return false;
+    setDsps(readDsps(all[name].toArray()));
+    emit dspPresetChosen();
+    return true;
+}
+void Controller::storeDspPreset(const QString& name) {
+    auto all = QJsonDocument::fromJson(settings_->value("dsp_presets").toByteArray()).object();
+    all[name] = writeDsps(dsps_);
+    settings_->setValue("dsp_presets", QJsonDocument(all).toJson(QJsonDocument::Compact));
+    emit dspPresetsChanged();
+}
+void Controller::removeDspPreset(const QString& name) {
+    auto all = QJsonDocument::fromJson(settings_->value("dsp_presets").toByteArray()).object();
+    all.remove(name);
+    settings_->setValue("dsp_presets", QJsonDocument(all).toJson(QJsonDocument::Compact));
+    emit dspPresetsChanged();
+}
 std::vector<components::Offer> Controller::dspOffers() const {
     std::vector<components::Offer> all{components::builtIn()};
     all.insert(all.end(), offers_.begin(), offers_.end());
@@ -1488,8 +1524,7 @@ bool Controller::setDevice(const QString& name, int buffer) {
     settings_->setValue("pipewire_buffer", buffer);
     const auto options = deviceOptions();
     if (const auto o = options.find(name); other && o != options.end() && !o->second.dsps.isEmpty()) {
-        const auto presets = QJsonDocument::fromJson(settings_->value("dsp_presets").toByteArray()).object();
-        if (presets.contains(o->second.dsps)) { log("DSP chain preset of this device: " + o->second.dsps); setDsps(readDsps(presets[o->second.dsps].toArray())); }
+        if (chooseDspPreset(o->second.dsps)) log("DSP chain preset of this device: " + o->second.dsps);
         else report("The DSP chain preset \"" + o->second.dsps + "\" of this device does not exist any more");
     }
     emit optionsChanged();

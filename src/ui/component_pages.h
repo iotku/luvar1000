@@ -192,11 +192,12 @@ public:
 private:
     void reload();
     void change(std::vector<components::Dsp> dsps);
-    void savePreset();
+    void showPreset(); // the one in use
     Controller* c_;
     MovingList* active_;
     QTreeWidget* available_;
     QComboBox* presets_;
+    QPushButton *save_, *remove_;
     QLabel* note_;
     QJsonArray before_;
 };

@@ -1036,7 +1036,7 @@ void DevicesPage::fill(std::vector<audio::Device> devices, const std::map<QStrin
 void DevicesPage::show(const std::map<QString, Controller::DeviceOptions>& options) {
     const QString current = list_->currentItem() ? list_->currentItem()->data(0, Qt::UserRole).toString() : QString("\n");
     list_->clear();
-    const QStringList presets = QJsonDocument::fromJson(c_->settings().value("dsp_presets").toByteArray()).object().keys();
+    const QStringList presets = c_->dspPresetNames();
     for (auto& d : devices_) {
         const QString name = qt(d.name);
         const auto found = options.find(name);

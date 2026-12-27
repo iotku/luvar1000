@@ -113,6 +113,13 @@ public:
     void setDsps(std::vector<components::Dsp> dsps);
     void configureDsp(size_t index); // opens its window, if it is a component's
     void setDspPreset(size_t index, const bridge::Bytes& preset); // at once, for those built in
+    static constexpr const char* kNoDsps = "Off"; // the preset that is always there
+    QJsonObject dspPresets() const;     // chains by name
+    QStringList dspPresetNames() const; // "Off" first
+    QString dspPresetNow() const;       // the one that the chain equals, or none
+    bool chooseDspPreset(const QString& name); // false if there is none
+    void storeDspPreset(const QString& name);  // the chain as it is
+    void removeDspPreset(const QString& name);
     std::vector<components::Offer> dspOffers() const; // ours, then those of components
     void setEqualizing(bool on);     // while DSPs of ours are being changed, that is to be heard soon. Each one who turns it on turns it off again
     const components::Offer* decoder() const; // the component that decodes what is heard; null for the built-in decoder
@@ -229,6 +236,8 @@ signals:
     void componentSettingsChanged(const QString& path); // of its .dll. Workers that run have the old ones
     void dspsChanged();
     void dspPresetChanged(size_t index); // by setDspPreset()
+    void dspPresetsChanged(); // which there are
+    void dspPresetChosen();   // by chooseDspPreset(), after dspsChanged()
     void statisticsChanged(); // some time after changeStatistics(), once for many
     void artworkChanged(); // where it is looked for, or pictures in files
     void proxyChanged(); // its password is known, or where that is kept

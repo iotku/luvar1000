@@ -394,7 +394,7 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
   list, marked "in use directly", and can be chosen: the player lets go of the card and waits up to 4 s until PipeWire has it
   again. The list follows what is plugged in and out while *Preferences* is open.
 - *Playback > Output > Devices* lists all devices. Unchecked ones cannot be chosen on *Output*, but for the one in use. *DSP* is a
-  chain preset that becomes active on switching to that device. *Bits* limits what ALSA devices get, with dither; PipeWire
+  chain preset that becomes active on switching to that device; "Off" is always there and has no DSPs. *Bits* limits what ALSA devices get, with dither; PipeWire
   and JACK take floating point and choose what the device gets.
 - *Playback > Output* chooses the sound server, PipeWire, ALSA or JACK, and one of its devices. *System default* is what the desktop
   uses. ALSA goes straight to the device, which other programs cannot use meanwhile. There is also the option to send DSD as DoP.

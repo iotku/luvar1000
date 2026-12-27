@@ -78,28 +78,26 @@ QToolBar* bar(const char* name, const QString& title, QWidget* content) {
     b->addWidget(content);
     return b;
 }
-QJsonObject presets(Controller* c) { return QJsonDocument::fromJson(c->settings().value("dsp_presets").toByteArray()).object(); }
-
 Switcher* dsps(Controller* c) {
     static const QVariant kManager = -1;
     auto* s = new Switcher("DSP preset",
         [c] {
             Switcher::What out;
-            const QJsonObject all = presets(c);
-            const QJsonArray now = Controller::writeDsps(c->dsps());
-            for (auto i = all.begin(); i != all.end(); ++i) {
-                out.entries.push_back({i.key(), i.key()});
-                if (i.value().toArray() == now && !out.now.isValid()) out.now = i.key();
-            }
+            for (auto& name : c->dspPresetNames()) out.entries.push_back({name, name});
             out.entries.push_back({"DSP Manager...", kManager});
+            const QString now = c->bitPerfect() ? Controller::kNoDsps : c->dspPresetNow(); // the chain stays for later
+            if (!now.isEmpty()) out.now = now;
             return out;
         },
-        [c](const QVariant& v) {
-            if (v == kManager) return emit c->preferencesWanted("DSP Manager");
-            if (const auto all = presets(c); all.contains(v.toString())) c->setDsps(c->readDsps(all[v.toString()].toArray()));
-        });
-    for (auto signal : {&Controller::dspsChanged, &Controller::componentsChanged}) QObject::connect(c, signal, s, &Switcher::refresh);
-    QObject::connect(c, &Controller::dspPresetChanged, s, &Switcher::refresh);
+        [c](const QVariant& v) { if (v == kManager) emit c->preferencesWanted("DSP Manager"); else c->chooseDspPreset(v.toString()); });
+    const auto show = [c, s] {
+        s->refresh();
+        s->setEnabled(!c->bitPerfect());
+        if (c->bitPerfect()) s->setToolTip("DSPs are not used because \"Attempt bit-perfect output (exclusive mode)\" is on.\nIt can be turned off under Preferences > Playback > Output");
+    };
+    for (auto signal : {&Controller::dspsChanged, &Controller::componentsChanged, &Controller::dspPresetsChanged, &Controller::optionsChanged}) QObject::connect(c, signal, s, show);
+    QObject::connect(c, &Controller::dspPresetChanged, s, show);
+    show();
     return s;
 }
 

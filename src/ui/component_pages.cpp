@@ -384,7 +384,7 @@ void LibraryViewersPage::choose() {
 
 
 DspPage::DspPage(Controller* controller, QWidget* parent)
-    : QWidget(parent), c_(controller), active_(new MovingList), available_(new QTreeWidget), presets_(new QComboBox), note_(new QLabel), before_(Controller::writeDsps(c_->dsps())) {
+    : QWidget(parent), c_(controller), active_(new MovingList), available_(new QTreeWidget), presets_(new QComboBox), save_(new QPushButton("Save")), remove_(new QPushButton("Delete")), note_(new QLabel), before_(Controller::writeDsps(c_->dsps())) {
     active_->setObjectName("active_dsps"); // in the order audio goes through them
     active_->moved = [this] {
         std::vector<components::Dsp> now;
@@ -407,7 +407,9 @@ DspPage::DspPage(Controller* controller, QWidget* parent)
         list->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
         list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     }
-    auto *load = new QPushButton("Load"), *save = new QPushButton("Save"), *remove = new QPushButton("Delete");
+    auto* load = new QPushButton("Load");
+    presets_->setObjectName("dsp_presets");
+    presets_->setInsertPolicy(QComboBox::NoInsert);
     presets_->setEditable(true);
     presets_->lineEdit()->setPlaceholderText("name");
     auto* layout = new QGridLayout(this);
@@ -420,7 +422,7 @@ DspPage::DspPage(Controller* controller, QWidget* parent)
     layout->addWidget(new QLabel("DSP chain presets"), 3, 0, 1, 2);
     auto* row = new QHBoxLayout;
     row->addWidget(presets_, 1);
-    for (auto* b : {load, save, remove}) row->addWidget(b);
+    for (auto* b : {load, save_, remove_}) row->addWidget(b);
     layout->addLayout(row, 4, 0, 1, 2);
     layout->setRowStretch(1, 1);
     layout->setColumnStretch(0, 1);
@@ -458,33 +460,39 @@ DspPage::DspPage(Controller* controller, QWidget* parent)
     connect(c_, &Controller::dspsChanged, this, &DspPage::reload);
     connect(c_, &Controller::message, note_, &QLabel::setText); // such as why a window did not open
 
-    const auto all = [this] { return QJsonDocument::fromJson(c_->settings().value("dsp_presets").toByteArray()).object(); };
-    const auto store = [this](const QJsonObject& o) { c_->settings().setValue("dsp_presets", QJsonDocument(o).toJson(QJsonDocument::Compact)); };
-    presets_->addItems(all().keys());
-    presets_->setCurrentIndex(-1);
-    connect(load, &QPushButton::clicked, this, [this, all] { if (const auto o = all(); o.contains(presets_->currentText())) change(c_->readDsps(o[presets_->currentText()].toArray())); });
-    connect(save, &QPushButton::clicked, this, [this, all, store] {
-        const QString name = presets_->currentText().trimmed();
-        if (name.isEmpty()) return;
-        auto o = all();
-        o[name] = Controller::writeDsps(c_->dsps());
-        store(o);
-        if (presets_->findText(name) < 0) presets_->addItem(name);
-        presets_->setCurrentText(name);
-    });
-    connect(remove, &QPushButton::clicked, this, [this, all, store] {
+    connect(c_, &Controller::dspPresetChanged, this, &DspPage::showPreset);
+    connect(c_, &Controller::dspPresetsChanged, this, &DspPage::showPreset);
+    connect(c_, &Controller::dspPresetChosen, this, &DspPage::keep); // elsewhere, such as in the toolbar, which Cancel does not take back
+
+    connect(load, &QPushButton::clicked, this, [this] { if (const auto all = c_->dspPresets(); all.contains(presets_->currentText())) change(c_->readDsps(all[presets_->currentText()].toArray())); });
+    connect(save_, &QPushButton::clicked, this, [this] { if (const QString name = presets_->currentText().trimmed(); !name.isEmpty()) c_->storeDspPreset(name); });
+    connect(remove_, &QPushButton::clicked, this, [this] {
         const QString name = presets_->currentText();
-        auto o = all();
-        if (!o.contains(name)) return;
-        o.remove(name);
-        store(o);
-        presets_->removeItem(presets_->findText(name));
-        presets_->setCurrentIndex(-1);
+        if (!c_->dspPresets().contains(name)) return;
+        presets_->clearEditText();
+        c_->removeDspPreset(name);
+    });
+    connect(presets_, &QComboBox::editTextChanged, this, [this](const QString& name) { // that one is always there
+        const bool fixed = name.trimmed() == Controller::kNoDsps && c_->dspPresets()[Controller::kNoDsps].toArray().isEmpty();
+        for (auto* b : {save_, remove_}) { b->setEnabled(!fixed); b->setToolTip(fixed ? "\"Off\" is always there, without DSPs" : ""); }
     });
     reload();
 }
 
+void DspPage::showPreset() {
+    const QString name = c_->dspPresetNow(), typed = presets_->currentText(); // a chain that is no preset leaves the name, to save it again
+    if (const auto names = c_->dspPresetNames(); presets_->count() != names.size() || std::any_of(names.begin(), names.end(), [&](auto& n) { return presets_->findText(n, Qt::MatchExactly | Qt::MatchCaseSensitive) < 0; })) {
+        const QSignalBlocker quiet(presets_);
+        presets_->clear();
+        presets_->addItems(names);
+    }
+    const QString now = name.isEmpty() ? typed : name;
+    presets_->setCurrentIndex(presets_->findText(now, Qt::MatchExactly | Qt::MatchCaseSensitive));
+    presets_->setEditText(now);
+    emit presets_->editTextChanged(now); // also where only what is stored has changed
+}
 void DspPage::reload() {
+    showPreset();
     const QSignalBlocker quiet(active_);
     active_->drop();
     active_->clear();

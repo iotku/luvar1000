@@ -1105,7 +1105,7 @@ static void moreToolbars() {
     auto c = open();
     const auto& eq = components::builtIn().dsps[0];
     const auto chain = [&] { return std::vector<components::Dsp>{{components::builtIn().component, eq.guid, eq.name, eq.hasConfig, eq.defaultPreset}}; };
-    c->settings().setValue("dsp_presets", QJsonDocument(QJsonObject{{"Loud", Controller::writeDsps(chain())}, {"None", QJsonArray()}}).toJson());
+    c->settings().setValue("dsp_presets", QJsonDocument(QJsonObject{{"Loud", Controller::writeDsps(chain())}}).toJson());
     {   // What an older version saved does not know the new parts
         QMainWindow old;
         for (auto* name : {"Playback buttons", "Menu", "Playback order", "Spectrum", "Volume", "Seekbar"}) { auto* b = old.addToolBar(name); b->setObjectName(name); }
@@ -1134,7 +1134,7 @@ static void moreToolbars() {
     const auto pick = [&](const char* name, const QString& text) { auto* b = box(name); const int at = b->findText(text); CHECK(at >= 0); b->setCurrentIndex(at); emit b->activated(at); };
 
     // DSP presets
-    CHECK(box("DSP switcher")->currentText() == "None");
+    CHECK(box("DSP switcher")->currentText() == "Off" && box("DSP switcher")->itemText(1) == "Loud");
     pick("DSP switcher", "Loud");
     CHECK(c->dsps().size() == 1 && box("DSP switcher")->currentText() == "Loud");
     auto changed = c->dsps();
@@ -1144,6 +1144,23 @@ static void moreToolbars() {
     pick("DSP switcher", "DSP Manager...");
     auto* p = w.findChild<PreferencesDialog*>();
     CHECK(p && box("DSP switcher")->currentIndex() == -1 && c->dsps().size() == 2);
+    // Their page shows the preset in use, and Cancel does not take back what was chosen in the toolbar
+    auto* chains = p->findChild<QComboBox*>("dsp_presets");
+    const auto button = [&](const char* text) { for (auto* b : chains->parentWidget()->findChildren<QPushButton*>()) if (b->text() == text) return b; CHECK(!"there"); return static_cast<QPushButton*>(nullptr); };
+    CHECK(chains->currentText().isEmpty());
+    pick("DSP switcher", "Loud");
+    CHECK(chains->currentText() == "Loud" && button("Save")->isEnabled());
+    c->setDsps({});
+    CHECK(chains->currentText() == "Off" && box("DSP switcher")->currentText() == "Off" && !button("Save")->isEnabled() && !button("Delete")->isEnabled());
+    c->setDsps(changed);
+    chains->setEditText("Twice");
+    button("Save")->click();
+    CHECK(chains->currentText() == "Twice" && chains->count() == 3 && box("DSP switcher")->currentText() == "Twice");
+    button("Delete")->click();
+    CHECK(chains->currentText().isEmpty() && chains->count() == 2 && box("DSP switcher")->currentIndex() == -1 && c->dspPresetNames() == QStringList({"Off", "Loud"}));
+    pick("DSP switcher", "Loud");
+    p->findChild<DspPage*>()->revert(); // as Cancel does
+    CHECK(c->dsps().size() == 1 && chains->currentText() == "Loud");
 
     // ReplayGain and the device: the preferences, which are open, follow and do not put them back
     pick("ReplayGain mode", "Album gain");
@@ -1153,7 +1170,9 @@ static void moreToolbars() {
     CHECK(box("ReplayGain mode")->currentText() == "Track gain");
     c->setBitPerfect(true); // which does without it, but does not forget it
     CHECK(box("ReplayGain mode")->currentText() == "No ReplayGain" && !box("ReplayGain mode")->isEnabled() && box("ReplayGain mode")->toolTip().contains("bit-perfect") && c->settings().value("replaygain/mode").toInt() == 1);
+    CHECK(box("DSP switcher")->currentText() == "Off" && !box("DSP switcher")->isEnabled() && box("DSP switcher")->toolTip().contains("bit-perfect") && c->dsps().size() == 1);
     c->setBitPerfect(false);
+    CHECK(box("DSP switcher")->currentText() == "Loud" && box("DSP switcher")->isEnabled() && !box("DSP switcher")->toolTip().contains("bit-perfect"));
     CHECK(box("ReplayGain mode")->currentText() == "Track gain" && box("ReplayGain mode")->isEnabled() && !box("ReplayGain mode")->toolTip().contains("bit-perfect"));
     c->setDevice("hw:CARD=Gone,DEV=0", 0);
     CHECK(box("Output switcher")->currentText() == "hw:CARD=Gone,DEV=0");
