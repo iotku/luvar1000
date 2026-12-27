@@ -240,6 +240,12 @@ bypasses the desktop volume.
 - [ ] foo_openlyrics: layout editing > *Replace UI element* or *Add UI element* > *OpenLyrics Panel* (at the end), and *View > OpenLyrics Panel* for a window. Needs the new worker
 - [ ] There: lyrics follow the music, also for tracks of a server; editing and saving them; colours in a dark theme
 - [x] There, with the new worker: a song without lyrics gets some from the web instead of "Feature not implemented" (2026-12-27)
+- [ ] There, after `tools/build-worker.sh`: Japanese, Chinese and Korean lyrics, and the same in its search window, also typed with
+      an input method. The first start of a worker after the update takes a moment longer
+- [ ] The same in the Flatpak, which sees the fonts of the system
+- [ ] There: *Preferences* in its menu opens its page, and *Open external window* shows lyrics from the next track on
+- [ ] Two monitors: *Custom font* on its *Display* page opens the font window on the monitor of the player. With that open, a click on the page
+      brings it to the front
 - [ ] The same in the Columns interface
 - [ ] With foo_dsp_effect installed, *View* no longer has an entry for each effect, and the DSP manager still opens their settings
 
@@ -265,6 +271,8 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
       listening. It should not keep growing. Wine's own processes are listed separately
 - [ ] After `tools/build-worker.sh`: with only foo_navidrome in use, a single luvar-worker64.exe while playing, instead of
       two large and two small ones. Another while Preferences shows a component's page. How much does it take?
+- [ ] After `tools/build-worker.sh`: the worker with foo_openlyrics takes far less than before (it was up to 200 MB), and so does the one with
+      foo_navidrome. Visualisations still draw: Geiss, Matrix and MilkDrop 2
 - [ ] The artwork panel stays sharp when it is made larger
 
 ## Network shares

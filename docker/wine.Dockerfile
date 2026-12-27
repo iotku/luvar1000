@@ -1,7 +1,7 @@
 # Build and test image: native toolchain plus Wine for the component worker.
 FROM debian:trixie-slim AS wine64
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      g++ cmake ninja-build python3 xvfb xauth xdotool wine wine64 mesa-vulkan-drivers \
+      g++ cmake ninja-build python3 fonts-droid-fallback xvfb xauth xdotool wine wine64 mesa-vulkan-drivers \
  && rm -rf /var/lib/apt/lists/*
 ENV WINEDEBUG=-all WINEDLLOVERRIDES="mscoree=;mshtml="
 

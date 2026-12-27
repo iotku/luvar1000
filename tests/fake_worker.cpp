@@ -101,9 +101,18 @@ static void picture(uint32_t page, uint32_t width, uint32_t height, uint32_t x, 
 }
 // Whether the player has done all that, and says so
 static bool told(const PlayerState& s) {
-    if (s.commands != commands || s.active != key || !s.on || s.playing != key || s.index != 1 || s.track.path != "fake://song?2" || !s.canSeek) return false;
-    for (auto& l : s.lists) if (l.key == key) return l.count == 3;
-    return false;
+    static uint32_t whole = 0, asked = 0; // the playlist whose entries came, and the one they were asked for
+    if (s.commands != commands) return false;
+    for (auto& l : s.lists) {
+        if (l.key != key || !l.changed) continue;
+        if (s.entries && l.count == 3 && l.addresses.size() == 3 && l.addresses[1].first == 1 && l.addresses[1].second.path == "fake://song?2") whole = key;
+        if (s.entries || !l.more || !l.addresses.empty() || std::exchange(asked, key) == key) continue; // they only come once they are asked for
+        PlayerCommand c;
+        c.kind = PlayerCommand::Entries;
+        command(c);
+        --commands; // this one does not count
+    }
+    return whole == key && s.active == key && s.on && s.playing == key && s.index == 1 && s.track.path == "fake://song?2" && s.canSeek;
 }
 
 // A command on tracks: reads each to its end, and has the player write down how long it is. One after the other

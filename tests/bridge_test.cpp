@@ -56,6 +56,8 @@ static void codec() {
     state.lists[0].add(3, "there://two", 4);
     state.lists[0].add(7, "", 0);
     state.lists[1].name = "After it";
+    state.lists[1].more = state.entries = true;
+    state.number = 9;
     state.position = 5;
     Writer told;
     put(told, state);
@@ -65,6 +67,7 @@ static void codec() {
     told_.end();
     const auto& got = back.lists[0].addresses;
     CHECK(got.size() == 3 && got[0].first == 1 && got[0].second.path == "there://one" && got[1].first == 3 && got[1].second.path == "there://two" && got[1].second.subsong == 4);
+    CHECK(back.entries && back.number == 9 && back.lists[1].more && !back.lists[0].more);
     CHECK(got[2].first == 7 && got[2].second.path.empty() && back.lists[1].name == "After it" && back.lists[1].addresses.empty() && back.position == 5);
     // A picture never says that it is where the page is not
     const auto fits = [](PagePicture p) {

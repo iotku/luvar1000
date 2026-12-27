@@ -388,6 +388,16 @@ void PreferencesDialog::lookForDevices() {
 }
 
 void PreferencesDialog::showPage(const QString& name) {
+    if (const QStringList place = name.split('\n'); place.size() > 1) { // of a component
+        for (QTreeWidgetItemIterator i(pages_); *i; ++i) {
+            QStringList at;
+            for (const QTreeWidgetItem* up = *i; up; up = up->parent()) at.prepend(up->text(0));
+            if (at != place || (*i)->data(0, kComponent).toString().isEmpty()) continue;
+            pages_->setCurrentItem(*i);
+            return pages_->scrollToItem(*i);
+        }
+        return;
+    }
     for (auto* i : pages_->findItems(name, Qt::MatchExactly | Qt::MatchRecursive))
         if (!i->data(0, kAdded).toBool()) return pages_->setCurrentItem(i);
 }

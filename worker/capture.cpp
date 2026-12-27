@@ -287,11 +287,42 @@ void copy(HDC dc) {
 
 BOOL WINAPI swapBuffers(HDC dc) { copy(dc); return SwapBuffers(dc); }
 
+// To see what is presented, we need an object of each kind, and making it loads the driver of the graphics card: over 100 MB
+// with some. Many components are only linked with Direct3D and hardly ever use it. All ways to it, Direct2D included, begin with
+// Wine's own library, so we wait for that. Should a version of Wine call it something else, or a library have been
+// loaded after we looked, we do not wait.
+namespace {
+struct Way {
+    const wchar_t* library; // which has to be loaded
+    const wchar_t* maker;   // which calls Wine's
+    void (*watch)(HMODULE);
+    void* (__cdecl* begin)(DWORD);
+    void* (__cdecl* wines)(DWORD) = nullptr; // once we wait
+    std::atomic<bool> begun{false}, watched{false};
+    void watchNow() { if (const HMODULE m = GetModuleHandleW(library); m && !watched.exchange(true)) watch(m); }
+    void* start(DWORD flags) {
+        void* const made = wines(flags);
+        begun = true;
+        if (g_watched) watchNow(); // before anything can be presented, as some draw only once
+        return made;
+    }
+};
+template <int n> void* __cdecl begin(DWORD flags);
+Way g_ways[] = {{L"d3d11.dll", L"dxgi.dll", &watchDirect3D11, &begin<0>}, {L"d3d9.dll", L"d3d9.dll", &watchDirect3D9, &begin<1>}};
+template <int n> void* __cdecl begin(DWORD flags) { return g_ways[n].start(flags); }
+} // namespace
+
+void awaitDrawing() {
+    for (auto& w : g_ways) {
+        const HMODULE m = w.wines ? nullptr : GetModuleHandleW(w.maker);
+        // Ours may be called at once, so it has to know theirs before
+        if (const HMODULE d3d = m ? GetModuleHandleW(L"wined3d.dll") : nullptr) w.wines = reinterpret_cast<void* (__cdecl*)(DWORD)>(GetProcAddress(d3d, "wined3d_create"));
+        if (w.wines && m && !replaceImport(m, "wined3d.dll", "wined3d_create", reinterpret_cast<void*>(w.begin))) w.wines = nullptr;
+    }
+}
 void watchDrawing(HWND window) {
     g_watched = window;
-    static bool d3d11 = false, d3d9 = false; // only once the component has loaded them
-    if (!d3d11) if (const HMODULE m = GetModuleHandleW(L"d3d11.dll")) { d3d11 = true; watchDirect3D11(m); }
-    if (!d3d9) if (const HMODULE m = GetModuleHandleW(L"d3d9.dll")) { d3d9 = true; watchDirect3D9(m); }
+    for (auto& w : g_ways) if (!w.wines || w.begun) w.watchNow();
 }
 
 void addDrawing(HWND window, HDC to) {

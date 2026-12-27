@@ -501,20 +501,34 @@ static void viewing(const WorkerOptions& opt, const std::string& dll) {
     std::mutex mutex;
     std::condition_variable changed;
     std::vector<PlayerCommand> commands;
-    WorkerClient w(opt, {}, [&](PlayerCommand c) { std::lock_guard lock(mutex); commands.push_back(std::move(c)); changed.notify_all(); });
+    PlayerState full; // what the player says once it is asked what is in the playlists
+    int asked = 0;
+    WorkerClient* player = nullptr;
+    WorkerClient w(opt, {}, [&](PlayerCommand c) {
+        std::lock_guard lock(mutex);
+        if (c.kind == Kind::Entries) { ++asked; return player->setPlayer(full); }
+        commands.push_back(std::move(c));
+        changed.notify_all();
+    });
+    player = &w;
     CHECK(w.listVersions(dll).size() == 1 && w.listVersions(dll)[0].name == "Bridge test fixture" && w.listVersions(dll)[0].version == "1" && w.listVersions(dll)[0].about == "Test DSPs for the component bridge.");
     CHECK(w.listViewers(dll).names == std::vector<std::string>{"Fixture library"} && w.listViewers(dll).folder == "fixture://");
     const auto wait = [&](size_t n) { std::unique_lock lock(mutex); CHECK(changed.wait_for(lock, 20s, [&] { return commands.size() >= n; })); CHECK(commands.size() == n); return commands; };
 
     PlayerState s;
     s.active = 1;
-    s.lists = {{1, "First", 0, true, {}}, {2, "Second", 2, true, {}}};
-    s.lists[1].addresses = {{1, {}}};
-    s.lists[1].addresses[0].second.path = "fixture://old";
+    s.number = 1;
+    s.lists = {{1, "First", 0, true, false, {}}, {2, "Second", 2, true, true, {}}};
+    full = s;
+    full.number = 2;
+    full.entries = true;
+    full.lists[1].addresses = {{1, {}}};
+    full.lists[1].addresses[0].second.path = "fixture://old";
     std::atomic<bool> closed{false};
     std::thread window([&] { w.openViewer(dll, "Fixture library", "Fixture"); closed = true; });
     w.setPlayer(s);
     const auto first = wait(8);
+    { std::lock_guard lock(mutex); CHECK(asked == 1); }
     const std::vector<uint32_t> kinds{Kind::Create, Kind::Insert, Kind::Erase, Kind::Insert, Kind::Rename, Kind::Activate, Kind::Focus, Kind::Play};
     for (size_t i = 0; i < kinds.size(); ++i) CHECK(first[i].kind == kinds[i] && first[i].list == first[0].list);
     const uint32_t key = first[0].list;
@@ -523,7 +537,9 @@ static void viewing(const WorkerOptions& opt, const std::string& dll) {
     CHECK(tracks.size() == 2 && tracks[0].path == "fixture://web/a" && tracks[0].known && tracks[0].length == 7 && tracks[1].path == "/tmp/b.lvt");
     CHECK(tracks[0].tags == (Fields{{"title", "Title of fixture://web/a"}}) || tracks[0].tags == (Fields{{"TITLE", "Title of fixture://web/a"}}));
 
-    s.lists.push_back({key, "New", 2, true, {}});
+    s.entries = true;
+    s.number = 3;
+    s.lists.push_back({key, "New", 2, true, true, {}});
     s.active = s.playing = key;
     s.index = 1;
     s.on = s.canSeek = true;
@@ -539,8 +555,9 @@ static void viewing(const WorkerOptions& opt, const std::string& dll) {
     w.setPlayer(s);
     const auto all = wait(9);
     CHECK(all[8].kind == Kind::Seek && all[8].seconds == 3);
-    const auto last = wait(10); // after its question and its work
-    CHECK(last[9].kind == Kind::Rename && last[9].name == "Worked");
+    const auto last = wait(11); // after its question and its work
+    CHECK(last[9].kind == Kind::Preferences && last[9].name == "Playback\nDecoding\nFixture page\nFixture below");
+    CHECK(last[10].kind == Kind::Rename && last[10].name == "Worked");
     window.join();
     CHECK(closed && w.alive());
 

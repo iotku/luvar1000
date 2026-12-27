@@ -130,9 +130,13 @@ class Mirror : public Handler {
             const HMONITOR on = MonitorFromRect(&r, MONITOR_DEFAULTTONULL);
             if (on) {
                 MONITORINFO info = {sizeof info};
-                if (self->known_.count(w) || on == monitorOfWindow(self->window, 0) || !GetMonitorInfoW(on, &info)) return TRUE;
+                if (self->known_.count(w) || !GetMonitorInfoW(on, &info)) return TRUE;
+                // Wine puts what belongs to the page at the edge of a screen that is nearest to it, which says nothing
+                const HWND owner = GetWindow(w, GW_OWNER);
+                const bool blocks = owner && !IsWindowEnabled(self->window) && self->contains(owner);
+                if (!blocks && on == monitorOfWindow(self->window, 0)) return TRUE;
                 const auto middle = [&](const RECT& all) { return std::abs(r.left + r.right - all.left - all.right) < 8 && std::abs(r.top + r.bottom - all.top - all.bottom) < 8; };
-                if (!middle(info.rcWork) && !middle(info.rcMonitor)) return TRUE; // where it was left, perhaps
+                if (!blocks && !middle(info.rcWork) && !middle(info.rcMonitor)) return TRUE; // where it was left, perhaps
             }
             const RECT screen = playerScreen();
             SetWindowPos(w, HWND_TOP, std::max(screen.left, (screen.left + screen.right - r.right + r.left) / 2), std::max(screen.top, (screen.top + screen.bottom - r.bottom + r.top) / 2), 0, 0, SWP_NOSIZE);
@@ -454,6 +458,7 @@ public:
             if (i.kind == PageInput::Press) if (const HWND w = GetLastActivePopup(window); w != window) SetForegroundWindow(w);
             return;
         }
+        if (i.kind == PageInput::Press && !IsWindowEnabled(window)) for (const HWND w : known_) if (IsWindow(w) && IsWindowEnabled(w)) toFront(w); // it waits for that one
         hold(i.held);
         if (i.kind <= PageInput::Wheel) mouse_ = {i.x, i.y};
         if (i.kind <= PageInput::Wheel) mouse(i); else key(i);

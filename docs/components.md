@@ -113,11 +113,14 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 - Needs version 0.1.2 of the player or a later one. Before, it was not offered, and its worker would have stopped.
 - Its editor and its messages keep the keyboard while they are open (tried with KWin on Wayland). Opened from the menu of a track, the
   editor takes a moment to appear, and what is typed until then goes to the playlist.
-- *Preferences* in its menu only says where they are: under *Preferences > Components*.
+- After version 0.1.2, with the new worker: *Preferences* in its menu opens its page, and Japanese, Chinese and Korean show if the
+  system has fonts for them, such as Noto Sans CJK. Tried with lyrics. Typing them with an input method in its search is not tried.
+- After version 0.1.2, with the new worker: *Open external window* shows the lyrics. Before, the window stayed white. It begins with the next
+  track, as OpenLyrics itself does it, and until then it has the artist and title. Its background cannot be see-through, as Wine
+  lacks what that takes, so its setting for that is always on when the worker starts.
 - Without lyrics in the file, it found them online, showed them, and saved them to
   `~/.local/share/luvar1000/component-settings/profile/lyrics/`.
-- Not tried: sources that are off at first, uploading lyrics, saving from its editor, the menu commands for tracks, and its external
-  window, which it calls experimental.
+- Not tried: sources that are off at first, uploading lyrics, saving from its editor, and the menu commands for tracks.
 - Among the sources that it asks at first are two online services. It sends them what they need to find a song, such as its artist and title;
   which sources it asks is in its settings.
 

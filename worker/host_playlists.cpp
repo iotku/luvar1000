@@ -11,7 +11,10 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <cstring>
+#include <mutex>
 #include <utility>
 
 using lv::bridge::kEnd;
@@ -25,6 +28,7 @@ struct List {
     uint32_t key = 0;
     std::string name;
     std::vector<metadb_handle_ptr> items; // null for files, which the player does not tell about
+    bool partial = false; // some that the player does tell about are missing
     size_t focus = SIZE_MAX;
     // What components noted about it. The player does not keep these, so they last until the worker ends.
     std::vector<std::pair<GUID, std::vector<uint8_t>>> notes;
@@ -47,6 +51,53 @@ size_t indexOf(uint32_t key) {
     return SIZE_MAX;
 }
 List* at(size_t i) { return i < g_lists.size() ? &g_lists[i] : nullptr; }
+
+// What is in the playlists can be much, and few components care. The player sends it once one does, which waits meanwhile
+std::mutex g_entriesMutex; // for these two
+bool g_waiting = false;
+std::vector<lv::bridge::Bytes> g_arrived;
+std::condition_variable g_arrival;
+uint32_t g_number = 0; // of the player's state that was used last
+void fillItems(List& to, const PlayerState::List& from) {
+    for (auto& [i, t] : from.addresses) if (i < to.items.size()) to.items[i] = trackAt(t.path.c_str(), t.subsong);
+}
+void needEntries(size_t list) {
+    static bool given_up = false;
+    if (!at(list) || !at(list)->partial || given_up || !core_api::is_main_thread()) return;
+    std::unique_lock<std::mutex> lock(g_entriesMutex);
+    g_arrived.clear();
+    g_waiting = true;
+    PlayerCommand c;
+    c.kind = PlayerCommand::Entries;
+    sendCommand(c); // which is not counted
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    for (bool done = false; !done;) {
+        if (!g_arrival.wait_until(lock, end, [] { return !g_arrived.empty(); })) {
+            fprintf(stderr, "worker: the player did not say what is in its playlists\n");
+            given_up = true; // it will, whenever something changes
+            break;
+        }
+        auto all = std::exchange(g_arrived, {});
+        for (auto& bytes : all) {
+            PlayerState s;
+            try { lv::bridge::Reader r(bytes); get(r, s); } catch (std::exception const& e) { fprintf(stderr, "worker: %s\n", e.what()); continue; }
+            bytes = {};
+            if (s.commands != g_sent) continue; // it writes again once it has done all that was asked here
+            for (auto& l : s.lists) {
+                const size_t i = indexOf(l.key);
+                if (i == SIZE_MAX) continue;
+                List& here = g_lists[i];
+                fillItems(here, l);
+                here.partial = here.items.size() != l.count; // it was changed there, so what is used later has the rest
+                if (!here.partial) { l.changed = false; l.addresses = {}; }
+            }
+            g_number = s.number;
+            postState(s); // for all else in it, as components may be told of that, which must not happen here
+            done = true;
+        }
+    }
+    g_waiting = false;
+}
 template <class T> T* find(std::vector<std::pair<GUID, T>>& all, const GUID& id) {
     for (auto& [key, value] : all) if (key == id) return &value;
     return nullptr;
@@ -105,7 +156,7 @@ public:
         c.list = g_nextKey++;
         c.index = uint32_t(index);
         c.name.assign(name, pfc::strlen_max(name, length));
-        g_lists.insert(g_lists.begin() + ptrdiff_t(index), List{c.list, c.name, {}, SIZE_MAX});
+        g_lists.insert(g_lists.begin() + ptrdiff_t(index), List{c.list, c.name, {}, false, SIZE_MAX});
         for (size_t* i : {&g_active, &g_start}) if (*i != SIZE_MAX && *i >= index) ++*i;
         tell(c);
         return index;
@@ -115,6 +166,7 @@ public:
     t_size playlist_get_item_count(t_size i) override { return at(i) ? at(i)->items.size() : 0; }
     void playlist_enum_items(t_size i, enum_items_callback& callback, const bit_array& mask) override {
         if (!at(i)) return;
+        needEntries(i);
         const auto items = at(i)->items;
         for (size_t n = 0; n < items.size(); ++n) if (mask[n] && items[n].is_valid() && !callback.on_item(n, items[n], false)) return;
     }
@@ -182,6 +234,7 @@ public:
     bool playlist_is_redo_available(t_size) override { return false; }
     void playlist_item_format_title(t_size list, t_size item, titleformat_hook* hook, pfc::string_base& out, const Script& script, titleformat_text_filter* filter, playback_control::t_display_level) override {
         out.reset();
+        needEntries(list);
         if (at(list) && item < at(list)->items.size() && at(list)->items[item].is_valid()) at(list)->items[item]->format_title(hook, out, script, filter);
     }
     bool get_playing_item_location(t_size* list, t_size* index) override {
@@ -413,6 +466,7 @@ service_factory_single_t<PlaybackCallbacks> g_playbackCallbacks;
 } // namespace
 
 void usePlayer(PlayerState state) {
+    if (state.number && state.number < g_number) return; // it waited here while a newer one was used
     if (state.commands != g_sent) return; // it does not know yet what was changed here, and will write again
     const double expected = playback_control::get()->playback_get_position();
     std::vector<List> fresh;
@@ -423,11 +477,13 @@ void usePlayer(PlayerState state) {
         now.key = l.key;
         now.name = l.name;
         if (l.changed) now.items.assign(l.count, metadb_handle_ptr());
+        if (l.changed || before == SIZE_MAX) now.partial = l.changed ? l.more && !state.entries : l.count > 0;
         now.items.resize(l.count);
-        for (auto& [i, t] : l.addresses) if (i < now.items.size()) now.items[i] = trackAt(t.path.c_str(), t.subsong);
+        fillItems(now, l);
         fresh.push_back(std::move(now));
     }
     g_lists = std::move(fresh);
+    g_number = state.number;
     g_active = indexOf(state.active);
     g_start = SIZE_MAX;
     state.lists.clear();
@@ -438,6 +494,13 @@ void usePlayer(PlayerState state) {
     report(expected);
 }
 
+bool takeEntries(lv::bridge::Bytes& state) {
+    std::lock_guard<std::mutex> lock(g_entriesMutex);
+    if (!g_waiting || state.size() < 4 || !lv::bridge::Reader(state).u32()) return false; // the first number in it: whether they are there
+    g_arrived.push_back(std::move(state));
+    g_arrival.notify_all();
+    return true;
+}
 void listenToPlayer(const std::vector<play_callback_static::ptr>& listeners) {
     for (auto& l : listeners) play_callback_manager::get()->register_callback(l.get_ptr(), l->get_flags(), false); // services stay
 }

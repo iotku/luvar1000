@@ -270,6 +270,7 @@ const Component& component(const std::string& path) {
                                                      : "cannot load component (Windows error " + std::to_string(e) + ")");
     }
     fillRuntime(dll);
+    awaitDrawing();
     using GetInterface = foobar2000_client*(__cdecl*)(foobar2000_api*, HINSTANCE);
     auto getInterface = (GetInterface)GetProcAddress(dll, "foobar2000_get_interface");
     if (!getInterface) { FreeLibrary(dll); throw RequestError("not an audio component"); }
@@ -1259,6 +1260,7 @@ void readerThread() {
                 r.end();
                 useSound(std::move(data));
             });
+        } else if (q->type == Msg::SetPlayer && takeEntries(q->payload)) {
         } else if (q->type == Msg::Answer) {
             guarded(*q, [](const Request& q) {
                 Reader r(q.payload);
@@ -1348,14 +1350,48 @@ void toFront(HWND w) {
     SetForegroundWindow(w);
 }
 
+std::vector<std::string> placeOfPage(const GUID& page) {
+    std::lock_guard<std::mutex> lock(g_componentsMutex);
+    for (auto& [path, c] : g_components)
+        for (size_t i = 0; i < c.settings.pages.size(); ++i)
+            if (c.settings.pages[i]->get_guid() == page) return c.settings.place(i);
+    return {};
+}
 void sendEvent(Msg type, const Bytes& payload) { send(type, 0, payload); }
+void postState(const PlayerState& state) {
+    Writer w;
+    put(w, state);
+    auto q = std::make_unique<Request>(Request{Msg::SetPlayer, 0, std::move(w.data)});
+    if (PostMessageW(g_window, WM_REQUEST, 0, LPARAM(q.get()))) q.release();
+}
 void sendCommand(const PlayerCommand& command) {
     Writer w;
     put(w, command);
     send(Msg::Command, 0, w.data);
 }
 
+// Does the work in a new process, and ends with it. The player notices nothing
+std::optional<int> startAnew() {
+    const wchar_t kOnce[] = L"LUVAR_STARTED_ANEW";
+    if (GetEnvironmentVariableW(kOnce, nullptr, 0)) return {};
+    SetEnvironmentVariableW(kOnce, L"1");
+    wchar_t file[MAX_PATH] = {};
+    if (!GetModuleFileNameW(nullptr, file, MAX_PATH - 1)) return {};
+    STARTUPINFOW with = {sizeof with};
+    with.dwFlags = STARTF_USESTDHANDLES;
+    const std::pair<HANDLE*, DWORD> all[] = {{&with.hStdInput, STD_INPUT_HANDLE}, {&with.hStdOutput, STD_OUTPUT_HANDLE}, {&with.hStdError, STD_ERROR_HANDLE}};
+    for (auto& [to, which] : all) SetHandleInformation(*to = GetStdHandle(which), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    PROCESS_INFORMATION other = {};
+    if (!CreateProcessW(file, nullptr, nullptr, nullptr, TRUE, 0, nullptr, nullptr, &with, &other)) return {};
+    for (auto& [handle, which] : all) if (which != STD_ERROR_HANDLE) CloseHandle(*handle); // or the player would not see that they are closed
+    WaitForSingleObject(other.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(other.hProcess, &code);
+    return int(code);
+}
+
 int main() {
+    if (chooseFonts()) if (const auto code = startAnew()) return *code;
     // Keep the protocol pipe private, so a component that prints cannot corrupt it.
     g_in = GetStdHandle(STD_INPUT_HANDLE);
     HANDLE self = GetCurrentProcess();

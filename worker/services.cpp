@@ -17,6 +17,7 @@
 #include <thread>
 #include <utility>
 
+using lv::bridge::PlayerCommand;
 using lv::bridge::SourceQuestion;
 
 namespace {
@@ -137,7 +138,12 @@ public:
     void hide() override {}
     fb2k::hicon_t get_main_icon() override { return LoadIconW(nullptr, IDI_APPLICATION); }
     fb2k::hicon_t load_main_icon(unsigned width, unsigned height) override { return HICON(CopyImage(LoadIconW(nullptr, IDI_APPLICATION), IMAGE_ICON, int(width), int(height), 0)); }
-    void show_preferences(const GUID&) override { console::print("Its preferences are under Preferences > Components"); }
+    void show_preferences(const GUID& page) override {
+        PlayerCommand c;
+        c.kind = PlayerCommand::Preferences;
+        for (auto& part : placeOfPage(page)) c.name += (c.name.empty() ? "" : "\n") + part;
+        if (!c.name.empty()) tellPlayer(c);
+    }
     bool override_status_text_create(service_ptr_t<ui_status_text_override>&) override { return false; }
     void register_status_host(fb2k::hwnd_t, ui_status_host::ptr) override {}
     void unregister_status_host(fb2k::hwnd_t) override {}

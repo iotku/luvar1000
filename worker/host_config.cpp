@@ -9,6 +9,7 @@
 #include <windows.h>
 
 #include <cstdio>
+#include <algorithm>
 #include <map>
 #include <mutex>
 #include <set>
@@ -170,7 +171,20 @@ void loadConfig(foobar2000_client* component, const std::string& name) {
         try { component->set_config(&in, fb2k::noAbort); }
         catch (std::exception const& e) { fprintf(stderr, "settings of %s: %s\n", name.c_str(), e.what()); }
     }
-    g_older.push_back({component, name, streamOf(component)});
+    Bytes now = streamOf(component);
+    // OpenLyrics' own window has a see-through background unless told otherwise. That takes DirectComposition, which Wine lacks:
+    // the background would be black, and so would the text
+    const GUID opaque = {0xd7937a05, 0xbf33, 0x4647, {0x8b, 0x24, 0xf4, 0x88, 0xb6, 0xc0, 0xca, 0x76}};
+    const auto* id = reinterpret_cast<const uint8_t*>(&opaque);
+    if (std::search(now.begin(), now.end(), id, id + sizeof opaque) != now.end()) {
+        const uint32_t rest[2] = {4, 1}; // size and value
+        Bytes one(id, id + sizeof opaque);
+        one.insert(one.end(), reinterpret_cast<const uint8_t*>(rest), reinterpret_cast<const uint8_t*>(rest) + sizeof rest);
+        stream_reader_memblock_ref in(one.data(), one.size());
+        try { component->set_config(&in, fb2k::noAbort); now = streamOf(component); }
+        catch (std::exception const& e) { fprintf(stderr, "settings of %s: %s\n", name.c_str(), e.what()); }
+    }
+    g_older.push_back({component, name, std::move(now)});
 }
 
 bool saveConfig() {

@@ -242,7 +242,7 @@ signals:
     void artworkChanged(); // where it is looked for, or pictures in files
     void proxyChanged(); // its password is known, or where that is kept
     void styleChanged(); // how playlists look, or what the viewers follow
-    void preferencesWanted(const QString& page);
+    void preferencesWanted(const QString& page); // one of ours by its name, a component's by all from the top, on a line each
     void stateChanged();
     void positionChanged();
     void optionsChanged();   // order, volume, stop after current
@@ -300,7 +300,8 @@ private:
         bool known = false; // follow() was called
         std::string listensFor; // the component, if it was started for that
         uint32_t skip = 0; // the track that an earlier worker heard of
-        uint32_t commands = 0, nextKey = 1;
+        bool entries = false;                  // a component there wants to know what is in the playlists
+        uint32_t commands = 0, nextKey = 1, number = 0;
         std::map<uint64_t, uint32_t> keys; // of playlists, by id
         std::map<uint64_t, uint64_t> told; // their revisions
         std::set<uint64_t> unsure;         // told, but perhaps ignored

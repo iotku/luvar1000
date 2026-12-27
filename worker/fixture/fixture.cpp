@@ -558,10 +558,39 @@ class Library : public ui_element_instance {
         void run(threaded_process_status& status, abort_callback&) override { status.set_item("something"); status.set_progress(1, 2); Sleep(50); ran = 1; }
         void on_done(ctx_t, bool aborted) override {
             auto lists = playlist_manager::get();
+            ui_control::get()->show_preferences(id(115));
             if (ran && !aborted) lists->playlist_rename(lists->get_active_playlist(), "Worked", SIZE_MAX);
             PostMessageW(GetAncestor(current()->window_, GA_ROOT), WM_CLOSE, 0, 0);
         }
     };
+    // Japanese is no box where the system has a font for it
+    static bool writes() {
+        const HDC dc = CreateCompatibleDC(nullptr);
+        LOGFONTW any = {};
+        any.lfCharSet = SHIFTJIS_CHARSET;
+        bool there = false;
+        EnumFontFamiliesExW(dc, &any, [](const LOGFONTW*, const TEXTMETRICW*, DWORD type, LPARAM to) { if (type != RASTER_FONTTYPE) *reinterpret_cast<bool*>(to) = true; return 1; }, LPARAM(&there), 0);
+        const HFONT font = CreateFontW(-24, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, L"Tahoma");
+        SelectObject(dc, font);
+        const auto draw = [&](wchar_t c) {
+            BITMAPINFO info = {};
+            info.bmiHeader = {sizeof(BITMAPINFOHEADER), 40, -40, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+            void* pixels = nullptr;
+            const HBITMAP b = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+            const HGDIOBJ before = SelectObject(dc, b);
+            TextOutW(dc, 2, 2, &c, 1);
+            GdiFlush();
+            std::vector<uint32_t> out(static_cast<uint32_t*>(pixels), static_cast<uint32_t*>(pixels) + 1600);
+            SelectObject(dc, before);
+            DeleteObject(b);
+            return out;
+        };
+        const bool good = !there || draw(0x3042) != draw(0xE123); // which no font has
+        fprintf(stderr, "fixture: %s\n", there ? good ? "Japanese is shown" : "Japanese is boxes" : "no Japanese font to test");
+        DeleteDC(dc);
+        DeleteObject(font);
+        return good;
+    }
     void next() {
         auto lists = playlist_manager::get();
         auto player = playback_control::get();
@@ -586,7 +615,7 @@ class Library : public ui_element_instance {
             hints->on_done();
             file_info_impl back;
             if (!tracks[0]->get_info(back) || strcmp(back.meta_get("title", 0), "Title of fixture://web/a")) return;
-            if (!formats(tracks[0]) || !keepsFiles() || !asks()) return;
+            if (!formats(tracks[0]) || !keepsFiles() || !asks() || !writes()) return;
             const t_size list = lists->create_playlist("Old", SIZE_MAX, SIZE_MAX);
             playlist_manager_v6::ptr newest; // MilkDrop asks for this one when it is loaded
             if (!(newest &= lists)) return;

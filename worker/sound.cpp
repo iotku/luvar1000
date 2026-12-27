@@ -30,6 +30,7 @@ std::deque<Piece> g_pieces; // a new one where the format changes or something i
 double g_time = 0, g_at = 0; // what was heard, and when
 bool g_running = false, g_any = false;
 std::atomic<double> g_kept{kKept};
+std::atomic<bool> g_wanted{false}; // most components never look at it, and it is much
 
 double timeNow() { return g_running ? g_time + std::min(seconds() - g_at, 1.0) : g_time; } // the player tells more often
 
@@ -181,7 +182,7 @@ public:
 
 class Manager : public visualisation_manager {
 public:
-    void create_stream(service_ptr_t<visualisation_stream>& out, unsigned flags) override { out = new service_impl_t<Stream>(flags); }
+    void create_stream(service_ptr_t<visualisation_stream>& out, unsigned flags) override { g_wanted = true; out = new service_impl_t<Stream>(flags); }
 };
 service_factory_single_t<Manager> g_manager;
 
@@ -205,9 +206,9 @@ void useSound(SoundData data) {
         else g_pieces.push_back({from, std::move(c)});
         from += length;
     }
-    const double oldest = g_time - g_kept;
+    const double oldest = g_time - (g_wanted ? g_kept.load() : 1);
     while (!g_pieces.empty() && g_pieces.front().end() < oldest) g_pieces.pop_front();
-    if (!g_pieces.empty() && g_pieces.front().from < oldest - 2) { // not each time, as the rest has to move
+    if (!g_pieces.empty() && g_pieces.front().from < oldest - (g_wanted ? 2 : 0.5)) { // not each time, as the rest has to move
         Piece& p = g_pieces.front();
         const size_t frames = size_t((oldest - p.from) * p.sound.rate);
         p.sound.samples.erase(p.sound.samples.begin(), p.sound.samples.begin() + ptrdiff_t(frames * p.sound.channels));

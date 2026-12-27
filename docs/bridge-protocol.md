@@ -1,4 +1,4 @@
-# Bridge protocol, version 16
+# Bridge protocol, version 17
 
 Framed messages over the worker's stdin (requests) and stdout (replies, events).
 stderr is free-form diagnostics. The single source of truth for constants is
@@ -11,7 +11,7 @@ version 6 the places of preferences pages,
 version 7 pages inside the player's own window, version 8 its colours,
 version 9 covers, version 10 names and versions, version 11 visualisations, menus and switching DSPs off,
 version 12 the player's screen, version 13 commands on tracks, version 14 covers for components, version 15 menus that components make for tracks,
-version 16 requests to servers.
+version 16 requests to servers, version 17 entries of playlists only on request.
 
 ## Frame
 
@@ -137,8 +137,17 @@ changes there is also sent as a Command, and the player sends SetPlayer whenever
 Playlists go by keys. The player chooses those below 2³¹, the worker the others, for playlists that a
 component creates. The state counts the commands carried out so far. The worker ignores a state that
 does not know of all it sent, so the player has to repeat, after a command, what it told since the one
-before. A playlist's entries are only given if it changed, and only those that are addresses: files
-count, but components do not see them. Playback time goes on in the worker by itself.
+before. The command Preferences, for a page of a component's settings, has the page's place in the tree as its
+name, one part on each line. A playlist's entries are only given if it changed, and only those that are addresses: files
+count, but components do not see them.
+
+Most components never look into playlists, and a long one takes much memory in the worker. So the player
+only says that a playlist has such entries (`more`) until a component wants to see them. The worker then
+sends the command Entries, which is not counted, and waits up to 10 seconds. The player answers with a state that has all
+of them (`entries`), and includes them from then on. States are numbered, so that one from before the
+answer is not used after it.
+
+Playback time goes on in the worker by itself.
 
 The worker derives what components are told of playback from one state to the next. `started` counts the
 tracks, so that a repeated one is new. If `reported` is set, another worker heard of this track already,

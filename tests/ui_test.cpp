@@ -3851,6 +3851,8 @@ static void componentPages() {
         CHECK(at("Tools/Fake/More") && at("Media Library/Fake") && at("Media Library/Library viewers") && at("Playback/Output"));
         CHECK(at("Advanced/Tools/Fake") && tree->indexOfTopLevelItem(at("Advanced")) == tree->topLevelItemCount() - 1);
         CHECK(at("Tools")->isExpanded() && !at("Tools/Fake")->isExpanded());
+        p.showPage("Tools\nFake\nMore"); // as the component asks for it
+        CHECK(tree->currentItem() == at("Tools/Fake/More"));
         bridge::setEnvironment("LUVAR_FAKE_PAGE", path("pages").c_str());
         tree->setCurrentItem(at("Tools"));
         CHECK(!p.findChild<QPushButton*>("open_page")->isVisible());

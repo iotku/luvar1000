@@ -41,6 +41,10 @@ void answered(lv::bridge::SourceAnswer answer);       // of the player. Any thre
 
 // runtime.cpp
 void fillRuntime(HMODULE component); // once it is loaded, and before anything in it is called
+void* replaceImport(HMODULE module, const char* from, const char* function, void* ours); // what it called until now, or null if it does not call that
+
+// fonts.cpp
+bool chooseFonts(); // for Japanese, Chinese and Korean. True if something is new, which only processes started afterwards know
 
 // formatting.cpp
 void formatTitle(pfc::string_base& out, const playable_location& location, const file_info* info, const t_filestats& stats, const titleformat_object::ptr& script, titleformat_hook* hook, titleformat_text_filter* filter);
@@ -65,6 +69,9 @@ void fill(file_info& out, const lv::bridge::TrackData& track); // the other way 
 void sendCommand(const lv::bridge::PlayerCommand& command); // to the player; main.cpp. Only for tellPlayer()
 void tellPlayer(const lv::bridge::PlayerCommand& command);  // the same, and counts it
 void usePlayer(lv::bridge::PlayerState state);              // what the player says of itself. Tells components what is new
+bool takeEntries(lv::bridge::Bytes& state);                // a SetPlayer, in the reader's thread: whether a component waits for just that
+std::vector<std::string> placeOfPage(const GUID& page);    // of a component's preferences, in the tree; empty if there is none. main.cpp
+void postState(const lv::bridge::PlayerState& state);      // as if the player had sent it; main.cpp
 void listenToPlayer(const std::vector<play_callback_static::ptr>& listeners); // these too, from now on
 void playerGone();                                         // tells them that playback stopped
 
@@ -128,6 +135,7 @@ bool changeTags(metadb_handle_list_cref tracks, const std::function<bool(size_t 
 
 // Pictures that components draw past the window. capture.cpp
 void watchDrawing(HWND window);          // in it, from now on. Again and again, as they may load what they draw with at any time
+void awaitDrawing();                     // once a component is loaded: notices when Direct3D is first used. Main thread only
 void addDrawing(HWND window, HDC to);    // the latest ones, where they belong
 BOOL WINAPI swapBuffers(HDC dc);         // for the component in place of that of Windows
 FARPROC WINAPI findFunction(HMODULE module, LPCSTR name); // likewise, for GetProcAddress. capture_vulkan.cpp

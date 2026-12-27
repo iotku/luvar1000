@@ -419,6 +419,11 @@ void Controller::rescanAddresses() {
 void Controller::obey(uint64_t from, const bridge::PlayerCommand& c, const std::shared_ptr<const components::Given>& given) {
     using Kind = bridge::PlayerCommand;
     Follower& w = followers_[from]; // the first command may be faster than follow()
+    if (c.kind == Kind::Entries) { // it waits for them
+        w.entries = true;
+        w.told.clear();
+        return tellFollowers();
+    }
     // Its worker ignores what was written before we knew of this, so that has to be told again
     ++w.commands;
     for (const uint64_t id : w.unsure) w.told.erase(id);
@@ -467,6 +472,8 @@ void Controller::obey(uint64_t from, const bridge::PlayerCommand& c, const std::
     case Kind::Random: return playRandom();
     case Kind::Tag: return changeTags(c, *given);
     case Kind::Seek: if (std::isfinite(c.seconds)) seek(c.seconds); return;
+    case Kind::Preferences: emit preferencesWanted(qt(c.name)); return;
+    case Kind::Entries: return; // above
     }
 }
 
@@ -542,6 +549,8 @@ void Controller::tellFollowers() {
         std::erase_if(f.keys, [&](auto& k) { return !lists_.find(k.first); });
         const auto keyOf = [&f = f](uint64_t list) { const auto i = f.keys.find(list); return i == f.keys.end() ? 0 : i->second; };
         bridge::PlayerState s;
+        s.entries = f.entries;
+        s.number = ++f.number;
         s.commands = f.commands;
         for (auto& p : lists_.all()) {
             if (!f.keys.count(p.id)) f.keys[p.id] = f.nextKey++;
@@ -554,9 +563,12 @@ void Controller::tellFollowers() {
                 l.changed = true;
                 f.told[p.id] = p.revision;
                 f.unsure.insert(p.id);
-                for (size_t i = 0; i < p.items.size(); ++i) {
+                for (size_t i = 0; i < p.items.size() && (f.entries || !l.more); ++i) {
                     const core::Track& t = *p.items[i].track;
-                    if (const std::string path = t.path; audio::isAddress(path)) l.add(uint32_t(i), path, t.subsong);
+                    const std::string path = t.path;
+                    if (!audio::isAddress(path)) continue;
+                    l.more = true;
+                    if (f.entries) l.add(uint32_t(i), path, t.subsong);
                 }
             }
             s.lists.push_back(std::move(l));

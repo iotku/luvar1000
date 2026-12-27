@@ -18,7 +18,7 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 16;
+constexpr uint32_t kVersion = 17;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
@@ -226,11 +226,14 @@ struct TrackData {
 };
 
 struct PlayerState {
+    bool entries = false; // the addresses are there
+    uint32_t number = 0;  // of what this worker was told, from 1 on
     struct List {
         uint32_t key = 0;
         std::string name;
         uint32_t count = 0;
         bool changed = false; // since the last time; only then addresses are given
+        bool more = false;    // it has some, which are only sent once a component wants to know them: see PlayerCommand::Entries
         std::vector<std::pair<uint32_t, TrackData>> addresses; // entries that are no files, by index
         // Those that add() took, as they are sent: a long playlist would take several times as much in addresses
         Bytes packed{};
@@ -249,7 +252,9 @@ struct PlayerState {
 };
 
 struct PlayerCommand {
-    enum Kind : uint32_t { Create = 1, Remove, Rename, Insert, Erase, Activate, Focus, Play, Resume, Stop, Pause, Next, Previous, Random, Seek, Tag };
+    enum Kind : uint32_t { Create = 1, Remove, Rename, Insert, Erase, Activate, Focus, Play, Resume, Stop, Pause, Next, Previous, Random, Seek, Tag,
+                          Preferences, // the page called name: its place in the tree, each part on a line of its own
+                          Entries }; // asks for all entries, now and whenever they change. Not counted in PlayerState::commands
     uint32_t kind = 0, list = 0;
     uint32_t index = kEnd;         // of the playlist (Create) or entry
     std::string name;              // Create, Rename
@@ -290,10 +295,10 @@ inline void PlayerState::List::add(uint32_t index, const std::string& path, uint
     ++packedCount;
 }
 inline void put(Writer& w, const PlayerState& s) {
-    w.u32(s.commands); w.u32(s.active);
+    w.u32(s.entries); w.u32(s.number); w.u32(s.commands); w.u32(s.active);
     w.u32(uint32_t(s.lists.size()));
     for (auto& l : s.lists) {
-        w.u32(l.key); w.str(l.name); w.u32(l.count); w.u32(l.changed);
+        w.u32(l.key); w.str(l.name); w.u32(l.count); w.u32(l.changed); w.u32(l.more);
         w.u32(uint32_t(l.addresses.size()) + l.packedCount);
         for (auto& [i, t] : l.addresses) { w.u32(i); put(w, t); }
         w.data.insert(w.data.end(), l.packed.begin(), l.packed.end());
@@ -302,10 +307,10 @@ inline void put(Writer& w, const PlayerState& s) {
     put(w, s.track);
 }
 inline void get(Reader& r, PlayerState& s) {
-    s.commands = r.u32(); s.active = r.u32();
-    s.lists.resize(r.count(20));
+    s.entries = r.u32() != 0; s.number = r.u32(); s.commands = r.u32(); s.active = r.u32();
+    s.lists.resize(r.count(24));
     for (auto& l : s.lists) {
-        l.key = r.u32(); l.name = r.str(); l.count = r.u32(); l.changed = r.u32() != 0;
+        l.key = r.u32(); l.name = r.str(); l.count = r.u32(); l.changed = r.u32() != 0; l.more = r.u32() != 0;
         l.addresses.resize(r.count(16));
         for (auto& [i, t] : l.addresses) { i = r.u32(); get(r, t); }
     }

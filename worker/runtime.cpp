@@ -1,6 +1,6 @@
 // Functions of Microsoft's C++ runtime that Wine only has as stubs, which end the process when a component
 // calls them. The component gets ours instead, and nobody has to install that runtime. Likewise menus, which would
-// open where nobody sees them, and pictures of OpenGL and Vulkan.
+// open where nobody sees them, pictures of OpenGL and Vulkan, and a library of Windows that Wine only pretends to have.
 #include "host.h"
 
 #include <cmath>
@@ -31,9 +31,24 @@ BOOL WINAPI trackMenu(HMENU menu, UINT flags, int x, int y, HWND owner, LPTPMPAR
 }
 BOOL WINAPI trackMenuOld(HMENU menu, UINT flags, int x, int y, int, HWND owner, const RECT*) { return trackMenu(menu, flags, x, y, owner, nullptr); }
 
+// Wine has DirectComposition in name only, so windows drawn with it stay white. Components that look for it, as it came with
+// Windows 8, do without it where it is missing
+bool isMissing(const wchar_t* path) {
+    if (!path) return false;
+    const wchar_t* name = path;
+    for (const wchar_t* p = path; *p; ++p) if (*p == L'\\' || *p == L'/') name = p + 1;
+    if (_wcsicmp(name, L"dcomp.dll") && _wcsicmp(name, L"dcomp")) return false;
+    SetLastError(ERROR_MOD_NOT_FOUND);
+    return true;
+}
+HMODULE WINAPI loadLibrary(const wchar_t* path) { return isMissing(path) ? nullptr : LoadLibraryW(path); }
+HMODULE WINAPI loadLibraryEx(const wchar_t* path, HANDLE file, DWORD flags) { return isMissing(path) ? nullptr : LoadLibraryExW(path, file, flags); }
+
 struct Ours { const char *library, *name; void* function; };
 const Ours kOurs[] = {
     {"kernel32.dll", "GetProcAddress", reinterpret_cast<void*>(&findFunction)},
+    {"kernel32.dll", "LoadLibraryW", reinterpret_cast<void*>(&loadLibrary)},
+    {"kernel32.dll", "LoadLibraryExW", reinterpret_cast<void*>(&loadLibraryEx)},
     {"gdi32.dll", "SwapBuffers", reinterpret_cast<void*>(&swapBuffers)},
     {"opengl32.dll", "wglSwapBuffers", reinterpret_cast<void*>(&swapBuffers)},
     {"user32.dll", "MonitorFromWindow", reinterpret_cast<void*>(&monitorOfWindow)},
@@ -52,26 +67,28 @@ const Ours kOurs[] = {
 
 } // namespace
 
-void fillRuntime(HMODULE component) {
-    const auto base = reinterpret_cast<uint8_t*>(component);
+void* replaceImport(HMODULE module, const char* from, const char* function, void* ours) {
+    const auto base = reinterpret_cast<uint8_t*>(module);
     const auto* headers = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
     const auto& imports = headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-    if (!imports.VirtualAddress) return;
-    for (auto* from = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + imports.VirtualAddress); from->Name; ++from) {
-        if (!from->OriginalFirstThunk) continue; // without names
-        const auto* library = reinterpret_cast<const char*>(base + from->Name);
-        const auto* wanted = reinterpret_cast<const IMAGE_THUNK_DATA*>(base + from->OriginalFirstThunk);
-        auto* used = reinterpret_cast<IMAGE_THUNK_DATA*>(base + from->FirstThunk);
+    if (!imports.VirtualAddress) return nullptr;
+    for (auto* i = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + imports.VirtualAddress); i->Name; ++i) {
+        if (!i->OriginalFirstThunk || _stricmp(reinterpret_cast<const char*>(base + i->Name), from)) continue;
+        const auto* wanted = reinterpret_cast<const IMAGE_THUNK_DATA*>(base + i->OriginalFirstThunk);
+        auto* used = reinterpret_cast<IMAGE_THUNK_DATA*>(base + i->FirstThunk);
         for (; wanted->u1.AddressOfData; ++wanted, ++used) {
-            if (IMAGE_SNAP_BY_ORDINAL(wanted->u1.Ordinal)) continue;
-            const char* name = reinterpret_cast<const IMAGE_IMPORT_BY_NAME*>(base + wanted->u1.AddressOfData)->Name;
-            for (auto& ours : kOurs) {
-                if (_stricmp(library, ours.library) || strcmp(name, ours.name)) continue;
-                DWORD before = 0;
-                if (!VirtualProtect(&used->u1.Function, sizeof used->u1.Function, PAGE_READWRITE, &before)) continue;
-                used->u1.Function = reinterpret_cast<ULONG_PTR>(ours.function);
-                VirtualProtect(&used->u1.Function, sizeof used->u1.Function, before, &before);
-            }
+            if (IMAGE_SNAP_BY_ORDINAL(wanted->u1.Ordinal) || strcmp(reinterpret_cast<const IMAGE_IMPORT_BY_NAME*>(base + wanted->u1.AddressOfData)->Name, function)) continue;
+            DWORD before = 0;
+            if (!VirtualProtect(&used->u1.Function, sizeof used->u1.Function, PAGE_READWRITE, &before)) return nullptr;
+            void* theirs = reinterpret_cast<void*>(used->u1.Function);
+            used->u1.Function = reinterpret_cast<ULONG_PTR>(ours);
+            VirtualProtect(&used->u1.Function, sizeof used->u1.Function, before, &before);
+            return theirs;
         }
     }
+    return nullptr;
+}
+
+void fillRuntime(HMODULE component) {
+    for (auto& ours : kOurs) replaceImport(component, ours.library, ours.name, ours.function);
 }
