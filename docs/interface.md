@@ -150,6 +150,26 @@ The *ReplayGain* tab has the gains and peaks of each track. A double-click chang
 - What a double-click (or *Enter*) and a middle click do: add to the current playlist, replace it, replace and play it, or make a new one.
 - A playlist that always holds what is selected, *Library selection* for Facets. The album list has one too, off at first.
 
+## The command line
+
+`luvar1000 [OPTIONS] [FILE...]` opens files, folders, playlists and addresses. If the player runs already, that one does what is
+asked for, so options such as these can be bound to keys of the desktop or used in scripts:
+
+| Option | Does |
+|---|---|
+| `--play`, `--pause`, `--play-pause`, `--stop`, `--next`, `--previous`, `--random` | as the buttons |
+| `--add` | only adds the files to the current playlist |
+| `--show`, `--hide` | the window. It goes to the notification area, or is minimised if there is none |
+| `--quit` | ends the player. If it does not run, nothing happens |
+| `--command NAME` | something from the main menu: `--command "Edit / Sort / Reverse"` |
+| `--playlist-command NAME` | something from the menu of tracks, for the selected ones: `"Convert / Phone"`, with a preset of that name |
+| `--playing-command NAME` | the same for the track that plays: `"Playback Statistics / Rating / 4"` |
+| `--track-command NAME` | the same for the files given, which are then not opened |
+| `--list-commands` | the names of all of them. A component's are there, too |
+
+Upper and lower case, the dots at the end and spaces around the slashes do not matter. An unknown command is an error, with exit code 1;
+one that asks something first, such as for a folder, opens its window. If the player does not run, it is started, and then does it.
+
 ## Files from other programs
 
 A file opened with the player from the file manager or the command line plays at once, in a playlist of its own, *Opened files*; the
@@ -486,7 +506,7 @@ What is ticked under *In all programs* also works while another program has the 
 the desktop for this (the GlobalShortcuts portal), as programs cannot see each other's keys under Wayland. The
 desktop may ask first, and has the last word on which key it is. The player proposes the key from the list, unless
 it is one that people type with, such as a letter alone. Desktops without this portal can bind their
-own keys to `playerctl` commands. Tried with a stand-in for a desktop only.
+own keys to [commands](#the-command-line), such as `luvar1000 --next`. Tried with a stand-in for a desktop only.
 
 ## How far it is
 

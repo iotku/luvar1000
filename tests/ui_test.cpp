@@ -2856,7 +2856,24 @@ static int trayIcon(bool shown) { // shown: on a platform where Qt can show it, 
         second.join();
         CHECK(taken && qgetenv("XDG_ACTIVATION_TOKEN") == "token");
         bridge::setEnvironment("XDG_ACTIVATION_TOKEN", nullptr);
+        { // It can also ask for commands
+            const auto ask = [&](const QStringList& arguments) {
+                std::optional<Answer> a;
+                std::atomic<bool> done = false;
+                std::thread t([&] { a = askElsewhere(readRequest(arguments), {}); done = true; });
+                CHECK(until([&] { return bool(done); }));
+                t.join();
+                CHECK(a);
+                return *a;
+            };
+            CHECK(!ask({"--pause"}).failed && c->state() != State::Playing);
+            CHECK(!ask({"--stop"}).failed && c->state() == State::Stopped);
+            const Answer wrong = ask({"--command", "No such / Thing"});
+            CHECK(wrong.failed && wrong.text.contains("No such / Thing"));
+            CHECK(ask({"--list-commands"}).text.contains("--command \"Edit / Sort / Reverse\""));
+        }
         delete mpris;
+        CHECK(!askElsewhere(readRequest({"--stop"}), {}));
 
         w->close();
         CHECK(ends == 1 && !w->isVisible() && c->state() == State::Stopped);

@@ -38,6 +38,24 @@ bool startElsewhere(const QStringList& files, const QString& token) {
     return bus.call(m, QDBus::Block, 5000).type() == QDBusMessage::ReplyMessage; // if it hangs, or is an older version, start as usual
 }
 
+QString RemoteStart::Do(const QStringList& files, const QStringList& orders, const QString& token, bool& failed) {
+    if (!token.isEmpty()) bridge::setEnvironment("XDG_ACTIVATION_TOKEN", token.toUtf8().constData());
+    const Answer a = carryOut({files, orders}, c_, window_);
+    failed = a.failed;
+    return a.text;
+}
+std::optional<Answer> askElsewhere(const Request& r, const QString& token) {
+    auto bus = QDBusConnection::sessionBus();
+    const QString name = QString("org.mpris.MediaPlayer2.") + APP_NAME;
+    if (!bus.isConnected() || !bus.interface()->isServiceRegistered(name)) return {};
+    auto m = QDBusMessage::createMethodCall(name, kPath, "io.github.iotku.player.Start", "Do");
+    m << r.files << r.orders << token;
+    const QDBusMessage answer = bus.call(m, QDBus::Block, 10000);
+    if (answer.type() != QDBusMessage::ReplyMessage || answer.arguments().size() < 2) // not to be started twice for this
+        return Answer{"The player that runs does not answer, or is of an older version: " + answer.errorMessage(), true};
+    return Answer{answer.arguments()[0].toString(), answer.arguments()[1].toBool()};
+}
+
 static QString coverFolder() {
     const QString base = QStandardPaths::writableLocation(QStandardPaths::CacheLocation); // which the desktop can read, also if we are in a Flatpak
     QDir().mkpath(base);

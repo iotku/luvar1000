@@ -44,6 +44,7 @@ public:
     QMenu* createPopupMenu() override; // of the toolbar: a lock, which parts are shown, and a way back
     void present();    // shows it, and brings it to the front
     void showOrHide();
+    void putAway(); // hides it
     bool wasShown() const { return wasShown_; } // ever
     bool leaves() const { return quitting_; }
     void quit();       // also if closing the window would not

@@ -270,9 +270,10 @@ void MainWindow::present() {
 void MainWindow::showOrHide() {
     // Under Wayland a window does not know that it is minimized, only that nobody sees it
     const bool seen = isVisible() && !isMinimized() && windowHandle()->isExposed();
-    if (isVisible()) { save(); hide(); }
+    putAway();
     if (!seen) present();
 }
+void MainWindow::putAway() { if (isVisible()) { save(); hide(); } }
 
 void MainWindow::drawIcons() {
     for (size_t i = 0; i < buttons_.size(); ++i) buttons_[i]->setIcon(icon(Symbol(i), palette().color(QPalette::ButtonText)));

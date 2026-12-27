@@ -35,4 +35,7 @@ that get the same name (`name`). With the name pattern `%album artist%/%album%`,
 - The file has the sample rate of the first track, and enough bits for all. Tracks with different channels cannot be joined.
 - If one track fails, no file is made.
 
-Not done yet: separate command-line encoders, and saved presets on the command line (the player has them).
+The player itself converts with a preset that was saved in it: `luvar1000 --track-command "Convert / NAME" FILE...`, see
+[its command line](interface.md#the-command-line).
+
+Not done yet: separate command-line encoders.

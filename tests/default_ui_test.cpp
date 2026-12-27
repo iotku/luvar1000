@@ -4,6 +4,7 @@
 #include "ui/layout.h"
 #include "ui/file_dialogs.h"
 #include "ui/properties.h"
+#include "ui/remote.h"
 #include "library/tag_file.h"
 #include "ui/main_window.h"
 #include "ui/panels.h"
@@ -73,8 +74,8 @@ template <class F> static bool until(F done, int milliseconds = 10000) {
     }
     return false;
 }
-static std::string wav(const std::string& name) { // half a second of silence
-    const uint32_t rate = 8000, bytes = rate;
+static std::string wav(const std::string& name, double seconds = 0.5) { // of silence
+    const uint32_t rate = 8000, bytes = uint32_t(seconds * rate) * 2;
     QByteArray b;
     const auto number = [&](uint32_t v, int n) { for (int i = 0; i < n; ++i) b.append(char(v >> (8 * i))); };
     b.append("RIFF"); number(36 + bytes, 4); b.append("WAVEfmt "); number(16, 4); number(1, 2); number(1, 2);
@@ -1099,6 +1100,53 @@ static void crossing() {
     }
 }
 
+static void commandLine() {
+    const auto wrong = [](const QStringList& a) { try { readRequest(a); return QString(); } catch (const std::exception& e) { return QString(e.what()); } };
+    CHECK(wrong({"--nonsense"}).contains("--nonsense") && wrong({"--command"}).contains("needs") && wrong({"--track-command", "Convert"}).contains("files") && !wrong({"--add"}).isEmpty() && !wrong({"--play=1"}).isEmpty());
+    const Request r = readRequest({"--next", "http://a.b/c", "--command=Edit / Clear", "--", "--odd.flac"});
+    CHECK(r.orders == QStringList({"next", "command=Edit / Clear"}) && r.files.size() == 2 && r.files[0] == "http://a.b/c" && r.files[1].endsWith("/--odd.flac") && !r.plain() && readRequest({"/x"}).plain());
+
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    const auto ask = [&](const QStringList& a) { return carryOut(readRequest(a), c.get(), &w); };
+    const auto count = [&] { return c->lists().find(c->active())->items.size(); };
+    c->lists().insert(c->active(), 0, someTracks(8));
+    c->edited();
+    // The main menu, whatever the case and the dots
+    CHECK(!ask({"--command", "edit/SELECT all..."}).failed && until([&] { return w.playlist()->selection().size() == 8; }));
+    CHECK(ask({"--command", "Edit / Nothing"}).failed && ask({"--command", "Edit"}).failed);
+    // The menu of tracks: of the selection, of files, of what plays
+    CHECK(!ask({"--playlist-command", "Add to playback queue"}).failed && until([&] { return c->lists().queue().size() == 8; }));
+    w.playlist()->clearSelection();
+    CHECK(ask({"--playlist-command", "Add to playback queue"}).failed && ask({"--playing-command", "Properties"}).text == "Nothing is played");
+    const std::string a = wav("cmd/a.wav"), b = wav("cmd/b.wav");
+    CHECK(!ask({"--track-command", "Properties", qt(a), qt(b)}).failed && until([&] { return !w.findChildren<PropertiesDialog*>().empty(); }) && count() == 8);
+    delete w.findChild<PropertiesDialog*>();
+    // Files with a preset of the converter
+    c->settings().setValue("converter/presets", QJsonDocument(QJsonObject{{"Phone & car", QJsonObject{{"format", "flac"}, {"folder", qt(path("out"))}, {"pattern", "%filename%"}}}}).toJson());
+    CHECK(!ask({"--track-command", "Convert / Phone & car", qt(a)}).failed && until([&] { return QFileInfo::exists(qt(path("out/a.flac"))); }));
+    CHECK(until([&] { const auto all = w.findChildren<ProgressDialog*>(); for (auto* p : all) p->close(); return all.isEmpty(); }));
+    QString said;
+    QObject::connect(c.get(), &Controller::message, [&](const QString& m) { said = m; });
+    CHECK(!ask({"--track-command", "Convert / Moon", qt(a)}).failed && until([&] { return said.contains("Convert / Moon"); }));
+    // Adding files, and playing
+    CHECK(!ask({"--add", qt(a)}).failed && until([&] { return count() == 9; }) && c->state() == Controller::State::Stopped);
+    c->lists().clearQueue();
+    c->openFiles({qt(wav("cmd/long.wav", 30))});
+    CHECK(until([&] { return c->state() == Controller::State::Playing; }));
+    CHECK(!ask({"--pause"}).failed && until([&] { return c->state() == Controller::State::Paused; }));
+    CHECK(!ask({"--pause"}).failed && c->state() == Controller::State::Paused && !ask({"--play"}).failed && until([&] { return c->state() == Controller::State::Playing; }));
+    CHECK(!ask({"--playing-command", "Playback Statistics / Rating / 4"}).failed);
+    const QString all = ask({"--list-commands"}).text;
+    CHECK(all.contains("--command \"Playback / Stop\"") && all.contains("--playing-command \"Convert / Phone & car\""));
+    CHECK(!ask({"--stop"}).failed && c->state() == Controller::State::Stopped);
+    CHECK(!ask({"--hide"}).failed && w.isMinimized() && !ask({"--show"}).failed && !w.isMinimized()); // without a notification area
+    bool ended = false;
+    QObject::connect(&w, &MainWindow::finished, [&] { ended = true; });
+    CHECK(!ask({"--quit"}).failed && until([&] { return ended; }));
+}
+
 int main(int argc, char** argv) {
     CHECK(argc >= 2);
     for (auto* name : {"XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "KDE_FULL_SESSION", "KDE_SESSION_VERSION", "GNOME_DESKTOP_SESSION_ID", "QT_QPA_PLATFORMTHEME", "QT_STYLE_OVERRIDE"}) qunsetenv(name);
@@ -1117,6 +1165,7 @@ int main(int argc, char** argv) {
     else if (t == "autoplaylists") autoplaylists();
     else if (t == "gains") gains();
     else if (t == "crossing") crossing();
+    else if (t == "commands") commandLine();
     else if (t == "file_pictures") filePictures();
     else return 2;
 }

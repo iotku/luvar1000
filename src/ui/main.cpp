@@ -4,15 +4,17 @@
 #include "mpris.h"
 #include "notifications.h"
 #include "places.h"
+#include "remote.h"
 
 #include <QApplication>
 #include <QDir>
-#include <QFileInfo>
 #include <QMessageBox>
 #include <QSocketNotifier>
+#include <QTimer>
 
 #include <csignal>
 #include <cstdio>
+#include <string_view>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -33,16 +35,30 @@ static void leaveOnSignals(QObject* parent) {
     }
 }
 
+static int say(const ui::Answer& a) {
+    if (!a.text.isEmpty()) std::fprintf(a.failed ? stderr : stdout, "%s\n", a.text.toUtf8().constData());
+    std::fflush(stdout);
+    return a.failed;
+}
+
 int main(int argc, char** argv) {
+    for (int i = 1; i < argc && std::string_view(argv[i]) != "--"; ++i) { // these need no display
+        if (std::string_view(argv[i]) == "--help") return std::fputs(ui::commandLineHelp(), stdout), 0;
+        if (std::string_view(argv[i]) == "--version") return std::puts(APP_NAME " " APP_VERSION), 0;
+    }
     ui::useDesktopFileDialog();
     const QString token = qEnvironmentVariable("XDG_ACTIVATION_TOKEN"); // before Qt takes it
     QApplication app(argc, argv);
     QApplication::setApplicationName(APP_NAME);
     QApplication::setDesktopFileName(APP_ID); // its icon and menu entry
     QApplication::setQuitOnLastWindowClosed(false); // it may go on in the notification area
-    QStringList files;
-    for (auto& a : QApplication::arguments().mid(1)) files.append(a.contains("://") ? a : QFileInfo(a).absoluteFilePath());
-    if (ui::startElsewhere(files, token)) {
+    ui::Request request;
+    try { request = ui::readRequest(QApplication::arguments().mid(1)); }
+    catch (const std::exception& e) { return std::fprintf(stderr, "%s\n", e.what()), 2; }
+    if (!request.plain()) {
+        if (const auto answer = ui::askElsewhere(request, token)) return say(*answer);
+        if (request.orders.contains("quit")) return 0;
+    } else if (ui::startElsewhere(request.files, token)) {
         std::puts(APP_NAME " is running already.");
         return 0;
     }
@@ -59,7 +75,10 @@ int main(int argc, char** argv) {
         new ui::Awake(&controller, &window);
         if (!controller.settings().contains("layout")) window.showQuickSetup(); // the first start
         if (controller.automatic() && !controller.library().folders().empty()) controller.rescan();
-        if (!controller.openFromOutside(files)) controller.resume();
+        if (!request.plain()) {
+            controller.resume();
+            QTimer::singleShot(0, &window, [&] { say(ui::carryOut(request, &controller, &window)); });
+        } else if (!controller.openFromOutside(request.files)) controller.resume();
         return QApplication::exec();
     } catch (const std::exception& e) {
         QMessageBox::critical(nullptr, APP_NAME, ui::qt(e.what()));

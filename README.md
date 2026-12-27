@@ -161,6 +161,7 @@ To start clean:
 Start the player, or play something from the command line:
 
     build/luvar1000                                      # also takes files and folders
+    build/luvar1000 --next                               # asks the running player; --help shows what else
     build/luvar-play song.flac another.flac              # through the sound server
     build/luvar-play --list-devices
     build/luvar-play -d jack song.flac

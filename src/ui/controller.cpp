@@ -394,6 +394,32 @@ void Controller::find(const QStringList& paths, std::function<void(const std::ve
     });
 }
 
+void Controller::gather(const QStringList& paths, std::function<void(const std::vector<TrackRef>&)> found) {
+    find(paths, [this, found = std::move(found)](auto& tracks, auto& unread) {
+        if (unread.empty()) return found(tracks);
+        readPool_.start([this, tracks, unread, found] {
+            std::vector<TrackRef> all;
+            QStringList problems;
+            for (auto& t : tracks) {
+                const auto u = std::find_if(unread.begin(), unread.end(), [&](auto& x) { return x.track == t; });
+                if (u == unread.end()) { all.push_back(t); continue; }
+                if (quit_) return;
+                try {
+                    const auto read = readTracks(t->path);
+                    std::vector<const Track*> inFile;
+                    for (auto& r : read) inFile.push_back(&r);
+                    if (const Track* one = u->one ? core::choose(inFile, *t) : nullptr) inFile = {one};
+                    for (const Track* r : inFile) all.push_back(std::make_shared<const Track>(*r));
+                } catch (const std::exception& e) { problems.append(qt(e.what())); }
+            }
+            QMetaObject::invokeMethod(this, [this, all, problems, found] {
+                for (auto& p : problems) report(p);
+                if (!all.empty()) found(all);
+            });
+        });
+    });
+}
+
 // Several at a time, as most of it is waiting. What is found shows up a few times a second.
 void Controller::read(const std::vector<Unread>& tracks) {
     unread_ += tracks.size();

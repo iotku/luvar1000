@@ -2,6 +2,7 @@
 // See https://specifications.freedesktop.org/mpris-spec/latest/
 #pragma once
 #include "controller.h"
+#include "remote.h"
 
 #include <QDBusAbstractAdaptor>
 #include <QDBusObjectPath>
@@ -53,6 +54,7 @@ public:
 
 public slots:
     void Start(const QStringList& files, const QString& token); // token: with which Wayland lets a window come to the front
+    QString Do(const QStringList& files, const QStringList& orders, const QString& token, bool& failed); // see remote.h
 
 private:
     Controller* c_;
@@ -60,6 +62,9 @@ private:
 };
 // True if the program runs already, and shows itself and adds these files instead of us.
 bool startElsewhere(const QStringList& files, const QString& token);
+
+// The same for what else the command line can ask for. Nothing if the program does not run
+std::optional<Answer> askElsewhere(const Request& request, const QString& token);
 
 // What it plays
 class MprisPlayer : public QDBusAbstractAdaptor {
