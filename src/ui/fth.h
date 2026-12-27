@@ -12,6 +12,7 @@ using fcl::Guid;
 namespace elements {
 inline const Guid kRow = Guid::of("6A6C6E86-3698-4FB7-BE37-647B885DB626"), kColumn = Guid::of("2E898E90-7868-4CE1-AB77-B48648F9330D"),
     kTabs = Guid::of("84758751-4EB0-4258-BF8C-4101D33A5499"), kPlaylistTabs = Guid::of("807F853B-ECBA-4756-8DC5-EDD2C41CB34C"),
+    kHeader = Guid::of("2BFEBB3E-7424-4D08-9D87-9530B2DBB8D3"), // toolbars above one element
     kPlaylistView = Guid::of("B0C1C629-A9F9-4754-AC30-85E2CAB50727"), kArtwork = Guid::of("9D84E85C-6FBF-4FA2-898C-3B7112CFB8CA"),
     kAlbumList = Guid::of("510E4C96-9908-4E0E-8A3F-067E758DC8E8"), kConsole = Guid::of("5B652D25-CE44-4737-99BB-A3CF2AEB35CC"),
     kEqualizer = Guid::of("18412765-4342-41BD-9416-6DCA4F999333"), kSearch = Guid::of("C13D5322-DD6E-4C10-B076-5F42A8A6D97F"),
@@ -29,11 +30,12 @@ struct Column {
 struct Element {
     Guid guid; // none: empty
     std::string title; // of its tab
-    std::vector<Element> children; // two of a splitter, all of tabs, one of playlist tabs
+    std::vector<Element> children; // two of a splitter, all of tabs, one of playlist tabs and of a toolbar header
     double share = 0.5; // of a splitter: that of the first part
     int locked[2] = {-1, -1}; // of a splitter: the size of a part that keeps it, at 96 DPI
     int active = 0; // of tabs
     std::vector<Column> columns; // of a playlist view
+    bool ungrouped = false;      // of one: it has no groups. false: it may have some, which are not read
     bool settingsRead = true;    // false: they are damaged or of a newer version
 };
 struct Colour { Guid of; uint32_t rgb; bool own; }; // own: chosen by the user, not the system's

@@ -22,7 +22,8 @@ const std::pair<fth::Guid, const char*> kSame[] = {
     {elements::kVuMeter, "vu_meter"}, {elements::kSpectrogram, "spectrogram"}, {elements::kSpectrum, "spectrum"}, {elements::kProperties, "properties"}};
 // Those that were in none of the files at hand, by the name in the file
 constexpr std::pair<const char*, const char*> kCalled[] = {{"Playlist Manager", "playlist_manager"}, {"Facets", "facets"}, {"ReFacets", "facets"}, {"Waveform Seekbar", "waveform"}, {"Waveform Minibar", "waveform"}, {"Scratchbox", "scratchbox"}};
-// The columns that every playlist view offers, as places in defaultColumns()
+const fth::Guid kNumber = fth::Guid::of("A7FAA27E-DAE4-425B-A15B-65548A4F8E09"); // the column with the place in the playlist
+// The other columns that every playlist view offers, as places in defaultColumns()
 const std::pair<fth::Guid, size_t> kColumns[] = {
     {fth::Guid::of("BE4DBEDE-FC6F-48EE-AB9C-BED6522974C7"), 0}, {fth::Guid::of("4913A329-9C25-488D-9EC2-7385CB29A4AF"), 1}, {fth::Guid::of("E8E73649-4F74-42BB-BA8C-0CA323D91183"), 2},
     {fth::Guid::of("E9E2CFC8-26E3-4835-833C-50321BFD3308"), 3}, {fth::Guid::of("9F954E49-50B5-4402-8038-8E804517C4D4"), 4}};
@@ -58,6 +59,7 @@ class Planner {
         if (std::exchange(seen_, true)) return lost("Playlist views in several places: all have the columns of the first one");
         std::vector<Column> all;
         for (auto& c : e.columns) {
+            if (c.guid == kNumber) { all.push_back({"Item", "%list_index%", c.width ? std::clamp(c.width, 20, 4000) : 50, true}); continue; }
             if (!c.guid.none()) {
                 const auto same = std::find_if(std::begin(kColumns), std::end(kColumns), [&](auto& k) { return k.first == c.guid; });
                 if (same == std::end(kColumns)) { lost("A column of the playlist that is not known here"); continue; }
@@ -75,7 +77,8 @@ class Planner {
         if (all.empty()) return e.columns.empty() ? void() : lost("Columns: none is left, so the present ones stay");
         out_.taken << QString("Columns of the playlist: %1").arg(all.size());
         out_.columns = std::move(all);
-        lost("How the playlist is grouped and sorted: the present groups stay");
+        if (e.ungrouped) out_.groups = "";
+        else lost("How the playlist is grouped: the present groups stay");
     }
     QJsonObject element(const fth::Element& e, QSize room, int depth) {
         const QString name = named(f_.nameOf(e.guid), "An element");
@@ -100,6 +103,10 @@ class Planner {
         }
         if (e.guid == elements::kPlaylistTabs)
             return {{"type", "playlist_tabs"}, {"children", QJsonArray{e.children.empty() ? QJsonObject{{"type", "empty"}} : element(e.children[0], room, depth + 1)}}};
+        if (e.guid == elements::kHeader && !e.children.empty()) {
+            lost("Toolbars within the layout: what is below them stays");
+            return element(e.children[0], room, depth + 1);
+        }
         const char* type = nullptr;
         for (auto& [guid, ours] : kSame) if (guid == e.guid) type = ours;
         if (!type) for (auto& [theirs, ours] : kCalled) if (!name.compare(theirs, Qt::CaseInsensitive)) type = ours;

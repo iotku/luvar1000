@@ -50,6 +50,10 @@ void contents(Element& e, std::span<const uint8_t> data, int depth) {
             e.children.back().title = std::move(title);
         }
         if (active < n) e.active = int(active);
+    } else if (e.guid == elements::kHeader) {
+        in.sized(); // the toolbars
+        const Guid guid = in.guid();
+        e.children = {element(guid, in.sized(), depth + 1)};
     } else if (e.guid == elements::kPlaylistTabs) {
         const Guid guid = in.guid();
         e.children = {element(guid, in.take(in.left()), depth + 1)};
@@ -66,6 +70,8 @@ void contents(Element& e, std::span<const uint8_t> data, int depth) {
             c.side = in.u32();
             e.columns.push_back(std::move(c));
         }
+        const auto rest = in.take(in.left());
+        e.ungrouped = rest.size() >= 12 && std::ranges::all_of(rest, [](uint8_t b) { return !b; });
     }
 }
 

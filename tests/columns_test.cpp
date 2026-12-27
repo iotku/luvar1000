@@ -494,14 +494,16 @@ static Node tabbed(const std::vector<std::pair<std::string, Node>>& all, uint32_
     return {kTabs, o.b};
 }
 static Node inTabs(const Node& n) { return {kPlaylistTabs, Out().guid(n.guid).raw(n.settings).b}; }
-static Node playlist() {
+static Node headed(const Node& n) { return {kHeader, Out().sized({1, 2, 3}).guid(n.guid).sized(n.settings).u32(0).b}; }
+static Node playlist(uint32_t groups = 0) {
     Out o;
-    o.u32(4).u32(0);
+    o.u32(5).u32(0);
+    o.guid(Guid::of("A7FAA27E-DAE4-425B-A15B-65548A4F8E09")).text("").text("").u32(44).u32(96).u32(0);
     o.guid(Guid::of("BE4DBEDE-FC6F-48EE-AB9C-BED6522974C7")).text("").text("").u32(30).u32(96).u32(5);
     o.guid({}).text("Rating").text("$rgb(255,0,0)[%rating%]").u32(120).u32(144).u32(0);
     o.guid(Guid::of("9F954E49-50B5-4402-8038-8E804517C4D4")).text("").text("").u32(55).u32(96).u32(0);
     o.guid(kStranger).text("").text("").u32(10).u32(96).u32(0);
-    return {kPlaylistView, o.u32(0).u32(0).u32(0).b};
+    return {kPlaylistView, o.u32(0).u32(groups).u32(0).b};
 }
 static Bytes file(const Node& root, const std::string& status = "%codec%!", bool own = true) {
     Out tree, names, layout, colours, fonts, all;
@@ -519,7 +521,7 @@ static Bytes file(const Node& root, const std::string& status = "%codec%!", bool
     return all.b;
 }
 static Node everything() {
-    const Node side = split(kColumn, {kArtwork, {1, 0, 0, 0}}, split(kColumn, tabbed({{"Library", {kAlbumList, {}}}, {"Mine", {kStranger, {9}}}, {"", {kManager, {}}}}, 1), {kSpectrum, {}}, 7500), 2000);
+    const Node side = split(kColumn, {kArtwork, {1, 0, 0, 0}}, split(kColumn, tabbed({{"Library", {kAlbumList, {}}}, {"Mine", {kStranger, {9}}}, {"", {kManager, {}}}}, 1), headed(tabbed({{"Bars", {kSpectrum, {}}}}, 0)), 7500), 2000);
     return split(kRow, side, split(kRow, inTabs(playlist()), {kProperties, {}}, 5000, -1, 150, 144), 2500);
 }
 static bool has(const QStringList& all, const char* what) { return std::any_of(all.begin(), all.end(), [&](auto& s) { return s.contains(what); }); }
@@ -538,18 +540,21 @@ static void themes() {
     CHECK(l["type"] == "horizontal" && l["sizes"].toArray() == QJsonArray({250, 650, 100}));
     const auto parts = l["children"].toArray();
     const QJsonObject side = parts[0].toObject(), middle = parts[1].toObject(), last = parts[2].toObject();
-    CHECK(side["type"] == "vertical" && side["sizes"].toArray() == QJsonArray({160, 480, 160}) && side["children"].toArray()[0].toObject()["type"] == "artwork" && side["children"].toArray()[2].toObject()["type"] == "spectrum");
+    CHECK(side["type"] == "vertical" && side["sizes"].toArray() == QJsonArray({160, 480, 160}) && side["children"].toArray()[0].toObject()["type"] == "artwork" && side["children"].toArray()[2].toObject()["children"].toArray()[0].toObject()["type"] == "spectrum");
     const QJsonObject tabs = side["children"].toArray()[1].toObject();
     CHECK(tabs["type"] == "tabs" && tabs["current"] == 1 && tabs["titles"].toArray() == QJsonArray({"Library", "Mine", ""}) && tabs["children"].toArray()[2].toObject()["type"] == "playlist_manager");
     CHECK(tabs["children"].toArray()[1].toObject() == QJsonObject({{"type", "empty"}, {"wanted", "Lyrics of a stranger"}}));
     CHECK(middle["type"] == "playlist_tabs" && middle["children"].toArray()[0].toObject()["type"] == "playlist" && !middle.contains("locked") && last == QJsonObject({{"type", "properties"}, {"locked", true}}));
-    CHECK(p.columns && p.columns->size() == 3 && (*p.columns)[0].format == defaultColumns()[0].format && (*p.columns)[0].width == 30 && (*p.columns)[2].width == 55 && (*p.columns)[2].right);
-    CHECK((*p.columns)[1].title == "Rating" && (*p.columns)[1].format == "$rgb(255,0,0)[%rating%]" && (*p.columns)[1].width == 80);
+    CHECK(p.columns && p.columns->size() == 4 && (*p.columns)[1].format == defaultColumns()[0].format && (*p.columns)[1].width == 30 && (*p.columns)[3].width == 55 && (*p.columns)[3].right);
+    CHECK((*p.columns)[0].format == "%list_index%" && (*p.columns)[0].width == 44 && (*p.columns)[0].right);
+    CHECK((*p.columns)[2].title == "Rating" && (*p.columns)[2].format == "$rgb(255,0,0)[%rating%]" && (*p.columns)[2].width == 80);
     CHECK(p.look && p.look->theme == "dark" && (p.look->colours == QMap<QString, QString>({{"text", "#c0d0e0"}, {"background", "#101820"}, {"selection", "#00dd00"}})) && p.look->fonts["general"] == "kept");
     QFont f;
     CHECK(f.fromString(p.look->fonts["playlist"]) && f.family() == "DejaVu Serif" && f.pointSize() == 12 && f.bold() && f.italic());
-    CHECK(p.statusBar == "%codec%!" && !p.groups && !p.bars && !p.windowTitle);
-    CHECK(has(p.taken, "Layout: 6 panels") && has(p.missing, "Lyrics of a stranger") && has(p.missing, "not known here") && has(p.missing, "highlights") && has(p.missing, "Toolbars") && has(p.missing, "grouped"));
+    CHECK(p.statusBar == "%codec%!" && p.groups == "" && !p.bars && !p.windowTitle);
+    CHECK(has(p.taken, "Layout: 6 panels") && has(p.missing, "Lyrics of a stranger") && has(p.missing, "not known here") && has(p.missing, "highlights") && has(p.missing, "Toolbars: ") && has(p.missing, "Toolbars within") && !has(p.missing, "grouped"));
+    const auto grouped = plan(fth::read(theme::file(playlist(1))), {}, {});
+    CHECK(!grouped.groups && has(grouped.missing, "grouped"));
 
     // What nobody chose is left as it is here
     const auto plain = plan(fth::read(theme::file(playlist(), "%codec% | %bitrate% kbps | %samplerate% Hz | %channels% | %playback_time%[ / %length%]", false)), {}, {});
@@ -602,7 +607,7 @@ static void themeImport(const QStringList& files) {
         until([] { return false; }, 300);
         picture(w, QFileInfo(file).completeBaseName().toUtf8().constData());
     };
-    if (!files.isEmpty()) { for (auto& f : files) import(f); return; }
+    if (!files.isEmpty()) { w.resize(qEnvironmentVariableIntValue("LV_WIDTH") ? qEnvironmentVariableIntValue("LV_WIDTH") : 1200, w.height()); for (auto& f : files) import(f); return; }
     const Bytes b = theme::file(theme::everything());
     QFile f(qt(path("mine.fth")));
     CHECK(f.open(QIODevice::WriteOnly) && f.write(reinterpret_cast<const char*>(b.data()), qint64(b.size())) == qint64(b.size()));
@@ -611,7 +616,7 @@ static void themeImport(const QStringList& files) {
     w.adoptInterface();
     const QJsonObject other = w.layout()->layout();
     import(f.fileName());
-    CHECK(!columns::active(s) && w.layout()->findChild<PlaylistManager*>() && loadColumns(s).size() == 3 && loadLook(s).theme == "dark" && s.value("status_bar") == "%codec%!" && s.value("playlist_group") == "%genre%");
+    CHECK(!columns::active(s) && w.layout()->findChild<PlaylistManager*>() && loadColumns(s).size() == 4 && loadLook(s).theme == "dark" && s.value("status_bar") == "%codec%!" && s.value("playlist_group") == "");
     CHECK(columns::canUndo(s) && w.layout()->layout()["children"].toArray().size() == 3);
     columns::switchTo(s, true);
     w.adoptInterface();
@@ -619,7 +624,7 @@ static void themeImport(const QStringList& files) {
     columns::switchTo(s, false);
     columns::undoImport(s);
     w.adoptInterface();
-    CHECK(sameLayout(w.layout()->layout(), before) && loadColumns(s)[0].width == 321 && loadLook(s) == Look{} && !columns::canUndo(s));
+    CHECK(sameLayout(w.layout()->layout(), before) && loadColumns(s)[0].width == 321 && s.value("playlist_group") == "%genre%" && loadLook(s) == Look{} && !columns::canUndo(s));
 }
 
 int main(int argc, char** argv) {

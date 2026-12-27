@@ -287,15 +287,15 @@ list says what is taken over and what is not. It goes into the Default interface
 | Of the file | Becomes |
 |---|---|
 | Splitters, with locked sizes; tabs with their titles; playlist tabs | The same. Splitters in splitters of the same direction become one |
-| Playlist view | Ours, with the columns: those that every playlist has, and those of one's own with name, pattern and width. Not: groups and sorting |
+| Playlist view | Ours, with the columns: those that every playlist has, and those of one's own with name, pattern and width. Groups are turned off if the file has none; others are not read |
 | Album list, artwork, selection properties, library search, console, equalizer, spectrum, spectrogram, oscilloscope, peak and VU meter | Our panels, with our options |
 | Other panels | An empty place with the panel's name |
 | Colours | Text, background and selection, with the light or dark theme, if any was chosen |
 | Fonts | Those of the playlist, of lists, of the playlist tabs, and the general one |
 | Status bar text | The same, unless it is what a new installation has |
-| Toolbars | Not yet |
+| Toolbars | Not yet. Of a *Toolbar header*, the element below the toolbars is taken |
 
-It is written from [notes about four real files](fth-format.md), which all open. No import was compared with the original's window yet.
+It is written from [notes about four real files](fth-format.md), which all open. The notes were checked against a picture of one of them in the original.
 
 ### Layouts from Columns UI
 
