@@ -396,10 +396,9 @@ private:
         std::chrono::steady_clock::time_point until{};
         ~Pending() { if (given) *given = true; }
         Pending(core::TrackRef t, double p, bool b) : track(std::move(t)), position(p), paused(b) {}
-        Pending(Pending&&) = default;
-        Pending& operator=(Pending&&) = delete;
+        Pending(const Pending&) = delete;
     };
-    std::optional<Pending> pending_; // plays once the DSPs are ready, or its component is
+    std::unique_ptr<Pending> pending_; // plays once the DSPs are ready, or its component is
     void await(const core::TrackRef& track, double position, bool paused);
     void tryPending();
 

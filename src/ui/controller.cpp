@@ -1296,8 +1296,7 @@ void Controller::resume() {
 // A component may still have to connect to its server, and until then knows none of its songs. To the player that would be
 // a file that does not play, and it would go on with the next.
 void Controller::await(const TrackRef& track, double position, bool paused) {
-    pending_.reset();
-    pending_.emplace(track, position, paused);
+    pending_ = std::make_unique<Pending>(track, position, paused);
     pending_->given = std::make_shared<std::atomic<bool>>(false);
     pending_->until = std::chrono::steady_clock::now() + std::chrono::minutes(1);
     log("Waiting until its component can play " + qt(track->path));
@@ -1433,7 +1432,7 @@ void Controller::start(const TrackRef& track, double position, bool paused) {
     if (!track) return ended();
     pending_.reset();
     if (chainStarting_ && !chain_ && !player_ && !bitPerfect()) { // rather than play a few seconds without them
-        pending_.emplace(track, position, paused);
+        pending_ = std::make_unique<Pending>(track, position, paused);
         report("Starting the DSP components...");
         return;
     }
