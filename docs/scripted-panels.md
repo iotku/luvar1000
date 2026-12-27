@@ -10,14 +10,20 @@ tests of our own, written from the component's public documentation.
 
 The panels need [QuickJS](https://bellard.org/quickjs/) (MIT licence) when the player is built; on Debian and Ubuntu that is the
 package `libquickjs`. It has to be from 2025 or later, since older ones cannot stop a regular expression that never ends, which
-would freeze the player. **The one of Ubuntu 24.04 is too old.** CMake looks for it and says what it found. Without it everything else works, scripts can be written
+would freeze the player. **The one of Ubuntu 24.04 is too old.** This builds one:
+
+    tools/build-quickjs.sh build-quickjs
+    cmake -S . -B build -DCMAKE_PREFIX_PATH="$PWD/build-quickjs"
+
+CMake looks for it and says what it found. Without it everything else works, scripts can be written
 and kept, and the panels say that they cannot run. `-DSCRIPTS=OFF` leaves it out on purpose.
 
 QuickJS was chosen because it can limit the memory of each script and stop one that does not end, in the player's own thread, and
 knows current JavaScript. The engine that comes with Qt has no limit for memory.
 
 The tests use QuickJS (tried: 2025-04-26 on ARM64, 2026-06-04 on x86-64), else `gjs`, GNOME's JavaScript, as a separate program, which tries everything
-but the engine. Without both they are skipped, as in CI for now. The Flatpak does not contain QuickJS yet.
+but the engine. Without both they are skipped. CI has QuickJS 2026-06-04, and so
+has the Flatpak from the next version on.
 
 ## Using one
 

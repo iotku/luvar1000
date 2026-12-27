@@ -33,7 +33,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dbus pkg-config libavformat-dev libavcodec-dev libavutil-dev libasound2-dev libdbus-1-dev libsoxr-dev libsqlite3-dev libtag1-dev zlib1g-dev qt6-base-dev ffmpeg libpipewire-0.3-dev libjack-jackd2-dev xvfb xauth
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo ${{ matrix.options }}
+      - run: tools/build-quickjs.sh build-quickjs # Ubuntu's is too old
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_PREFIX_PATH="$PWD/build-quickjs" ${{ matrix.options }}
+      - run: grep -q '^QUICKJS_LIBRARY:.*=/' build/CMakeCache.txt # or the tests of scripts would be skipped
       - run: cmake --build build -j4 # more at once need more memory than there is
       - run: ctest --test-dir build --output-on-failure -j4
 

@@ -41,7 +41,7 @@ double seconds(const Controller& c) { // of the track that plays
 } // namespace
 
 void Host::addPlayer(Members m) {
-    const auto does = [&](const char* name, auto what) { m.method("fb", name, [this, what](const Args&) { (c_->*what)(); return Value(); }); };
+    const auto does = [&m, c = c_](const char* name, auto what) { m.method("fb", name, [c, what](const Args&) { (c->*what)(); return Value(); }); }; // not with this, about which GCC 13's sanitizer is wrong here
     does("Play", &Controller::play);
     does("PlayOrPause", &Controller::playOrPause);
     does("Stop", &Controller::stop);

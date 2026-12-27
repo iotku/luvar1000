@@ -15,9 +15,10 @@ Only the folders the worker needs are included.
 
 ## In the Flatpak
 
-The Flatpak also contains these, unmodified, as separate files:
+The Flatpak also contains these, unmodified, as separate files unless noted:
 
 | What | From | License |
 |---|---|---|
 | Wine | Flathub's `org.winehq.Wine`, whose sources are in its `org.winehq.Wine.Sources` extension | LGPL 2.1 or later |
 | soxr 0.1.3 | https://downloads.sourceforge.net/project/soxr/ | LGPL 2.1 or later |
+| QuickJS 2026-06-04, © 2017-2021 Fabrice Bellard and Charlie Gordon | https://bellard.org/quickjs/, part of the player's own program file. Its license is in `/app/share/licenses/quickjs` | MIT |
