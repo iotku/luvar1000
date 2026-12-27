@@ -2176,9 +2176,13 @@ static void media() {
     CHECK(p.findChild<QTableWidget*>("columns")->rowCount() == 5);
     CHECK(p.findChild<QComboBox*>("pipewire_buffer")->currentData().toInt() == 0);
     p.findChild<QComboBox*>("pipewire_buffer")->setCurrentIndex(p.findChild<QComboBox*>("pipewire_buffer")->findData(256));
+    auto* dsd = p.findChild<QComboBox*>("dsd");
+    CHECK(dsd->currentIndex() == 0); // to PCM
+    dsd->setCurrentIndex(2);
     p.findChild<QCheckBox*>("automatic")->setChecked(false);
     p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
     CHECK(c->settings().value("pipewire_buffer").toInt() == 256 && !c->automatic());
+    CHECK(c->settings().value("dop").toBool() && c->settings().value("dop_only").toBool());
     wav("music/four.wav", 1); // nobody looks
     until([] { return false; }, 3000);
     CHECK(c->library().tracks()->size() == 3 && !c->scanning());

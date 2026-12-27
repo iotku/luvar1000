@@ -20,7 +20,7 @@ std::unique_ptr<Output> openJack();
 #else
 static std::unique_ptr<Output> openJack() { throw Error("built without JACK"); }
 #endif
-std::unique_ptr<Output> openAlsa(const std::string& device, uint32_t bits);
+std::unique_ptr<Output> openAlsa(const std::string& device, uint32_t bits, bool dopOnly);
 std::vector<Device> listAlsaDevices();
 std::string alsaCard(int number);
 
@@ -65,13 +65,13 @@ public:
 
 std::unique_ptr<Output> brokenOutput(const std::string& why) { return std::make_unique<BrokenOutput>(why); }
 
-std::unique_ptr<Output> openOutput(const std::string& device, int buffer, bool exclusive, uint32_t bits) {
-    if (device.empty()) return pipewireRuns() ? openPipewire("", buffer, exclusive) : openAlsa("default", bits);
+std::unique_ptr<Output> openOutput(const std::string& device, int buffer, bool exclusive, uint32_t bits, bool dopOnly) {
+    if (device.empty()) return pipewireRuns() ? openPipewire("", buffer, exclusive) : openAlsa("default", bits, dopOnly);
     if (device == "null") return std::make_unique<NullOutput>();
     if (device == "jack") return openJack();
     if (device == "pipewire") return openPipewire("", buffer, exclusive);
     if (device.rfind("pipewire:", 0) == 0) return openPipewire(device.substr(9), buffer, exclusive);
-    return openAlsa(device, bits);
+    return openAlsa(device, bits, dopOnly);
 }
 
 std::string withoutNumber(const std::string& sink) {

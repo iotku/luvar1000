@@ -4,7 +4,7 @@
     sudo modprobe snd-aloop
     tests/loopback_test.py build/luvar-play [WORKER_COMMAND DECODER_DLL FILE.dsf RAW]
 
-Needs ffmpeg, arecord and access to the sound devices. The optional arguments test DSD as DoP:
+Needs ffmpeg, arecord and access to the sound devices. The optional arguments test DSD, as DoP and raw:
 RAW holds the expected stereo DSD bytes, interleaved, most significant bit first.
 """
 import array, fcntl, math, os, pty, random, struct, subprocess, sys, tempfile, termios, time
@@ -32,10 +32,10 @@ def encode(path, s32, rate, bits):
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "s32le", "-ar", str(rate), "-ac", "2", "-i", "-", *fmt, path], input=s32, check=True)
 
 
-def capture(rate, args, keys=()):
+def capture(rate, args, keys=(), kind="S32_LE"):
     """Returns the captured audio and what the player printed. keys: (seconds, key) pairs."""
     out, log = tempfile.TemporaryFile(), tempfile.TemporaryFile()
-    recorder = subprocess.Popen(["arecord", "-D", CAPTURE, "-f", "S32_LE", "-r", str(rate), "-c", "2", "-t", "raw"], stdout=out, stderr=log)
+    recorder = subprocess.Popen(["arecord", "-D", CAPTURE, "-f", kind, "-r", str(rate), "-c", "2", "-t", "raw"], stdout=out, stderr=log)
     capture.recording = time.time()
     time.sleep(0.3)
     master, slave = pty.openpty()
@@ -175,13 +175,13 @@ with tempfile.TemporaryDirectory() as d:
     got, text = capture(44100, [f"{d}/album.cue"])
     report("the tracks of a cue sheet join exactly", long in got and "Second" in text, difference(long, got, 44100))
 
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", f"{d}/long.flac", "-c", "copy", "-metadata", "CUESHEET=" + sheet, f"{d}/tagged.flac"], check=True)
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", f"{d}/long.flac", "-c", "copy", "-metadata", "CUESHEET=" + sheet, f"{d}/tagged.flac"], check=True)
     got, text = capture(44100, [f"{d}/tagged.flac", "--track", "2"])
     report("one track of a cue sheet in a file's tags is exact", long[105 * 588 * 8 - 8:] not in got and long[105 * 588 * 8:] in got and "[1/1] Second" in text, difference(long[105 * 588 * 8:], got, 44100))
 
     if len(sys.argv) > 5:
         worker, decoder, dsf, raw = sys.argv[2:6]
-        got, text = capture(176400, ["--worker", worker, "--decoder", decoder, "--dsd", dsf])
+        got, text = capture(176400, ["--worker", worker, "--decoder", decoder, "--dop", dsf])
         raw = open(raw, "rb").read()
         frames = b"".join(struct.pack("<8B", 0, raw[i + 2], raw[i], m, 0, raw[i + 3], raw[i + 1], m)
                           for i, m in zip(range(0, len(raw), 4), (0x05, 0xFA) * (len(raw) // 8 + 1)))
@@ -190,6 +190,32 @@ with tempfile.TemporaryDirectory() as d:
             frames = b"".join(struct.pack("<8B", 0, raw[i + 2], raw[i], m, 0, raw[i + 3], raw[i + 1], m)
                               for i, m in zip(range(0, len(raw), 4), (0xFA, 0x05) * (len(raw) // 8 + 1)))
             ok = frames in got
-        report("DSD64 as DoP is bit-exact", ok and ", bit-perfect" in text, difference(frames, got, 176400))
+        report("DSD64 as DoP is bit-exact", ok and " as DoP, " in text and ", bit-perfect" in text, difference(frames, got, 176400))
+
+        # Raw, in every form that a device may ask for. The recorder has the card already, and so decides
+        frames = raw[:len(raw) // 8 * 8]
+        for kind, width in (("DSD_U32_BE", 4), ("DSD_U32_LE", 4), ("DSD_U16_BE", 2), ("DSD_U16_LE", 2), ("DSD_U8", 1)):
+            got, text = capture(352800 // width, ["--worker", worker, "--decoder", decoder, "--dsd", dsf], kind=kind)
+            if "raw" not in text and "Sample format non available" in details:
+                print("skip raw DSD: the loopback card of this kernel does not take it")
+                break
+            channels = []
+            for side in (0, 1):
+                part = frames[side::2]
+                channels.append(b"".join(part[i:i + width][::-1] for i in range(0, len(part), width)) if kind.endswith("LE") else part)
+            wanted = bytearray(len(frames))
+            for side in (0, 1):
+                for b in range(width):
+                    wanted[side * width + b::2 * width] = channels[side][b::width]
+            at = got.find(wanted)
+            rest = got[at + len(wanted):] if at >= 0 else b""
+            quiet = 0
+            while rest[quiet:quiet + 1] == b"\x69":
+                quiet += 1
+            report(f"DSD64 raw as {kind} is bit-exact, and ends in silence", at >= 0 and f"DSD64, raw ({kind})" in text and ", bit-perfect" in text and quiet > 2000,
+                   f"(found at {at}, {quiet} bytes of silence after it)")
+        # Pausing and seeking come upon it anywhere
+        got, text = capture(88200, ["--worker", worker, "--decoder", decoder, "--dsd", dsf, "--start", "0.5"], kind="DSD_U32_BE")
+        report("DSD64 raw: a start inside the track plays", "raw (DSD_U32_BE)" in text and ", bit-perfect" in text)
 
 sys.exit(failed)

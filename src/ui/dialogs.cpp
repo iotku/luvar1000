@@ -1150,9 +1150,17 @@ QWidget* PreferencesDialog::outputPage(const std::vector<audio::Device>& found, 
     const auto usesPipewire = [device, bufferRow] { bufferRow->setVisible(device->pipewire()); };
     connect(device, &DevicePicker::changed, bufferRow, usesPipewire);
     usesPipewire();
-    auto* dop = new QCheckBox("Send DSD as DoP. Only for devices that support it, others play noise");
-    dop->setChecked(c_->settings().value("dop", false).toBool());
-    layout->addWidget(dop);
+    auto* dsd = new QComboBox;
+    dsd->setObjectName("dsd");
+    dsd->addItems({"Convert to PCM", "Send as it is: raw if the device takes that, else as DoP", "Send as it is: as DoP"});
+    dsd->setCurrentIndex(!c_->settings().value("dop", false).toBool() ? 0 : c_->settings().value("dop_only", false).toBool() ? 2 : 1);
+    dsd->setToolTip("DSD files can only go to the device as they are through ALSA. Whether it takes raw DSD is known, but not whether it understands DoP:\n"
+                    "one that does not plays noise, so turn it down first. Volume, DSPs and ReplayGain have no effect on DSD that is sent as it is.");
+    auto* dsdRow = new QHBoxLayout;
+    dsdRow->addWidget(new QLabel("DSD"));
+    dsdRow->addWidget(dsd);
+    dsdRow->addStretch();
+    layout->addLayout(dsdRow);
     auto* exact = new QCheckBox("Attempt bit-perfect output (exclusive mode)");
     exact->setObjectName("bit_perfect");
     exact->setChecked(c_->bitPerfect());
@@ -1234,7 +1242,8 @@ QWidget* PreferencesDialog::outputPage(const std::vector<audio::Device>& found, 
     reset_[page] = [=] {
         device->choose("");
         buffer->setCurrentIndex(0);
-        for (auto* b : {dop, exact}) b->setChecked(false);
+        dsd->setCurrentIndex(0);
+        exact->setChecked(false);
         enabled->setChecked(true);
         for (int i = 0; i < events->topLevelItemCount(); ++i) for (int column : {1, 2}) show(events->topLevelItem(i), column, kFades[i].usual);
         events->setCurrentItem(events->topLevelItem(1));
@@ -1248,8 +1257,9 @@ QWidget* PreferencesDialog::outputPage(const std::vector<audio::Device>& found, 
         }
         c_->applyFades();
     });
-    apply_.push_back([this, device, dop, buffer, exact, showState] {
-        c_->settings().setValue("dop", dop->isChecked());
+    apply_.push_back([this, device, dsd, buffer, exact, showState] {
+        c_->settings().setValue("dop", dsd->currentIndex() > 0);
+        c_->settings().setValue("dop_only", dsd->currentIndex() == 2);
         c_->applyDop();
         const QString now = device->name();
         const int size = buffer->currentData().toInt();

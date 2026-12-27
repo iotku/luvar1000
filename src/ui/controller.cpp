@@ -95,6 +95,7 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     connect(this, &Controller::positionChanged, this, &Controller::followPlayback);
     stopAfter_ = settings_->value("stop_after_current", false).toBool();
     dop_ = settings_->value("dop", false).toBool();
+    dopOnly_ = settings_->value("dop_only", false).toBool();
     log(QString(APP_NAME " " APP_VERSION ", Qt %1, %2, %3").arg(qVersion(), QGuiApplication::platformName(), QSysInfo::prettyProductName()));
     moveProxyPassword();
     applyAdvanced();
@@ -1011,7 +1012,11 @@ std::function<std::unique_ptr<audio::Source>(const audio::Track&)> Controller::o
 }
 void Controller::applyDop() {
     const bool now = settings_->value("dop", false).toBool();
-    if (dop_.exchange(now) != now) { log(now ? "DSD is sent as DoP" : "DSD is sent as PCM"); restartOutput(); }
+    const bool only = settings_->value("dop_only", false).toBool();
+    const bool other = dop_.exchange(now) != now;
+    if (std::exchange(dopOnly_, only) == only && !other) return;
+    log(!now ? "DSD is converted to PCM" : only ? "DSD is sent as DoP" : "DSD is sent raw, or as DoP");
+    restartOutput();
 }
 
 void Controller::fetch(const QStringList& servers, const QString& what, std::shared_ptr<std::atomic<bool>> stop, std::function<void(const QByteArray&, const QString&)> then) {
@@ -1317,7 +1322,7 @@ audio::Player* Controller::player() {
         const auto options = deviceOptions();
         const auto o = options.find(settings_->value("device").toString());
         openedBits_ = o == options.end() ? 0 : o->second.bits;
-        try { output = audio::openOutput(std8(settings_->value("device").toString()), settings_->value("pipewire_buffer", 0).toInt(), bitPerfect(), openedBits_); }
+        try { output = audio::openOutput(std8(settings_->value("device").toString()), settings_->value("pipewire_buffer", 0).toInt(), bitPerfect(), openedBits_, dopOnly_); }
         catch (const std::exception& e) { output = audio::brokenOutput(e.what()); }
         player_ = std::make_unique<audio::Player>([this](const audio::Track& t) { return openTrack(t); }, std::move(output), audible());
         errors_ = 0;

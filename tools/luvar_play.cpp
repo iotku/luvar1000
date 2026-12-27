@@ -41,7 +41,8 @@ volatile std::sig_atomic_t g_stop = 0;
                "      --dsp DLL[#N]     DSP component; may be repeated\n"
                "      --proxy SERVER:PORT  for web addresses; none to use none\n"
                "      --any-certificate trust each https server\n"
-               "      --dsd             keep DSD as DoP, for a DAC that supports it\n"
+               "      --dsd             keep DSD, for a DAC that supports it: raw if it takes that, else as DoP\n"
+               "      --dop             keep DSD, always as DoP\n"
                "Keys: space pause, left/right seek 10 s, +/- volume, n next, p previous, q quit\n", code ? stderr : stdout);
     std::exit(code);
 }
@@ -62,7 +63,7 @@ std::string clock(double s) {
 std::string describe(const TrackInfo& i) {
     const Format& f = i.format;
     std::string text = i.codec.empty() ? "" : i.codec + ", ";
-    if (f.dop) return text + "DSD" + std::to_string(f.rate * 16 / 44100) + " as DoP";
+    if (f.dop) return text + "DSD" + std::to_string(f.rate * 16 / 44100);
     if (f.bits) text += std::to_string(f.bits) + "-bit ";
     text += rateName(f.rate);
     return f.channels == 2 ? text : text + ", " + std::to_string(f.channels) + (f.channels == 1 ? " channel" : " channels");
@@ -110,7 +111,7 @@ int main(int argc, char** argv) try {
     int buffer = 0;
     uint32_t bits = 0;
     bool exclusive = false;
-    bool dsd = false;
+    bool dsd = false, dop = false;
     Network network;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -140,6 +141,7 @@ int main(int argc, char** argv) try {
         else if (a == "--decoder") decoders.push_back(absolute(value()));
         else if (a == "--dsp") dsps.push_back(value());
         else if (a == "--dsd") dsd = true;
+        else if (a == "--dop") dsd = dop = true;
         else if (a.size() > 1 && a[0] == '-') usage(2);
         else files.push_back(absolute(a));
     }
@@ -179,7 +181,7 @@ int main(int argc, char** argv) try {
     }
 
     Player player([&](const Track& t) { return components.handles(t.path) ? components.open(t, dsd) : openNative(t); },
-                  openOutput(device, buffer, exclusive, bits), chain);
+                  openOutput(device, buffer, exclusive, bits, dop), chain);
     player.setGain(gain);
     player.setReplayGain(replayGain);
     player.setFades({{fade, fade}, {fade, fade}, {fade, fade}, {}});

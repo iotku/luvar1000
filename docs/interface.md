@@ -397,7 +397,8 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
   chain preset that becomes active on switching to that device; "Off" is always there and has no DSPs. *Bits* limits what ALSA devices get, with dither; PipeWire
   and JACK take floating point and choose what the device gets.
 - *Playback > Output* chooses the sound server, PipeWire, ALSA or JACK, and one of its devices. *System default* is what the desktop
-  uses. ALSA goes straight to the device, which other programs cannot use meanwhile. There is also the option to send DSD as DoP.
+  uses. ALSA goes straight to the device, which other programs cannot use meanwhile. *DSD* chooses what happens to DSD files there:
+  they are converted to PCM, or sent as they are, raw or as DoP. For that a component has to decode them, such as those in [components.md](components.md).
 - *Fading*, on the same page, sets how long the sound fades out and in at pausing and stopping, seeking, and changing tracks
   by hand, 100 ms each at first. Between tracks that follow by themselves there is none until it is set there, as it would
   break up albums that play without a gap. Everything outside a fade stays bit-perfect; DSD sent as DoP never fades.

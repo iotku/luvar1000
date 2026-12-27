@@ -406,7 +406,8 @@ private:
     std::shared_ptr<components::Decoders> decoders_;
     std::shared_ptr<const Own> own_ = std::make_shared<Own>();
     std::string decoderNames_; // changes when they do
-    std::atomic<bool> dop_{false};
+    std::atomic<bool> dop_{false}; // DSD goes to the device as it is, raw or as DoP
+    bool dopOnly_ = false;
     std::vector<components::Dsp> dsps_;
     std::shared_ptr<components::Chain> chain_; // null while there is none
     std::vector<size_t> inChain_;              // its DSPs, as indexes of dsps_

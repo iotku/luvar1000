@@ -400,7 +400,8 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
         linked there, it arrives there once too
   - [ ] Songs heard while the server cannot be reached are reported later
   - [ ] The window comes back where it was, and changing the component's settings opens it anew
-- [ ] With a DAC that supports DoP: the option under Preferences > Output
+- [ ] With a DAC that supports DSD, over a `hw:` device: *DSD* under Preferences > Output, as raw and as DoP. The status says which it is,
+      and there is no noise at the start, at track changes, when seeking or when pausing
 - [ ] Pausing, stopping, seeking and next track fade shortly instead of cutting off, without a click, through PipeWire and
       with `hw:`; try longer times under Preferences > Output > Fading. An album without gaps still has none
 - [ ] **Turn the amplifier down first.** "Attempt bit-perfect output (exclusive mode)" there: the volume slider is grey and its tooltip

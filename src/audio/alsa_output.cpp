@@ -21,6 +21,11 @@ constexpr Encoding kEncodings[] = {
     {SND_PCM_FORMAT_S32_LE, 32, 4}, {SND_PCM_FORMAT_S24_LE, 24, 4},
     {SND_PCM_FORMAT_S24_3LE, 24, 3}, {SND_PCM_FORMAT_S16_LE, 16, 2}};
 
+// Raw DSD, eight of its bits to a byte. The most common first
+constexpr Encoding kDsd[] = {
+    {SND_PCM_FORMAT_DSD_U32_BE, 24, 4}, {SND_PCM_FORMAT_DSD_U32_LE, 24, 4}, {SND_PCM_FORMAT_DSD_U16_BE, 24, 2},
+    {SND_PCM_FORMAT_DSD_U16_LE, 24, 2}, {SND_PCM_FORMAT_DSD_U8, 24, 1}}; // the 24 are those of DoP, all of which are used
+
 struct Speaker { uint32_t bit; unsigned alsa; };
 constexpr Speaker kSpeakers[] = {
     {0x1, SND_CHMAP_FL}, {0x2, SND_CHMAP_FR}, {0x4, SND_CHMAP_FC}, {0x8, SND_CHMAP_LFE}, {0x10, SND_CHMAP_RL}, {0x20, SND_CHMAP_RR},
@@ -55,10 +60,13 @@ class AlsaOutput : public Output {
 
     const std::string device_;
     const uint32_t most_; // bits to use; 0: all
+    const bool dopOnly_;
     snd_pcm_t* pcm_ = nullptr;
     Format format_;
     std::unique_ptr<Reservation> reservation_; // held until the player is done with the device
     const Encoding* encoding_ = nullptr;
+    bool raw_ = false;             // DoP is taken apart for the device, so that its frames hold more or less of DSD than ours
+    std::vector<uint16_t> words_;  // of DSD, that wait until a frame of the device is full
     uint32_t bits_ = 0; // that the device uses, which may be fewer than the encoding has
     snd_pcm_uframes_t period_ = 0;
     uint32_t channels_ = 0;  // of the device; more than the file has if it takes no fewer
@@ -131,6 +139,23 @@ class AlsaOutput : public Output {
         channels_ = least;
     }
 
+    // Our frames in so many of the device's
+    snd_pcm_sframes_t ours(snd_pcm_sframes_t frames) const { return raw_ ? frames * long(encoding_->bytes) / 2 : frames; }
+
+    bool chooseRaw(snd_pcm_hw_params_t* hw, const Format& f) {
+        if (!f.dop || dopOnly_ || !direct()) return false;
+        snd_pcm_hw_params_t* trial;
+        snd_pcm_hw_params_alloca(&trial);
+        for (auto& e : kDsd) {
+            snd_pcm_hw_params_copy(trial, hw);
+            if (snd_pcm_hw_params_set_format(pcm_, trial, e.format) < 0 || snd_pcm_hw_params_set_rate(pcm_, trial, f.rate * 2 / e.bytes, 0) < 0) continue;
+            snd_pcm_hw_params_copy(hw, trial);
+            encoding_ = &e;
+            return true;
+        }
+        return false;
+    }
+
     void openDevice() {
         // The sound server lets go of an idle device after a few seconds.
         for (int tries = 0;; ++tries) {
@@ -176,8 +201,9 @@ class AlsaOutput : public Output {
         const uint32_t channels = channels_, width = encoding_->bytes;
         quantiser_.convert(block, bits_, integers_);
         const size_t count = block.frames() * channels;
-        bytes_.resize(count * width);
-        for (size_t i = 0; i < count; ++i) {
+        if (raw_) takeApart(block.frames());
+        else bytes_.resize(count * width);
+        for (size_t i = 0; i < count && !raw_; ++i) {
             const int ours = order_.empty() ? int(i % channels) : order_[i % channels];
             int32_t v = ours < 0 ? 0 : integers_[i / channels * format_.channels + size_t(ours)];
             if (encoding_->format == SND_PCM_FORMAT_S24_LE) v >>= 8;
@@ -185,7 +211,7 @@ class AlsaOutput : public Output {
             memcpy(&bytes_[i * width], &v, width);
         }
         const uint8_t* p = bytes_.data();
-        for (size_t left = block.frames(); left;) {
+        for (size_t left = bytes_.size() / (channels * width); left;) {
             const snd_pcm_sframes_t n = snd_pcm_writei(pcm_, p, left);
             if (n < 0) {
                 if (n == -EPIPE) ++underruns_;
@@ -197,8 +223,29 @@ class AlsaOutput : public Output {
         }
     }
 
+    // The DSD in DoP: the 16 bits below the marker, the oldest first
+    void takeApart(size_t frames) {
+        const size_t channels = channels_, width = encoding_->bytes;
+        for (size_t i = 0; i < frames; ++i)
+            for (size_t c = 0; c < channels; ++c) {
+                const int from = order_.empty() ? int(c) : order_[c];
+                words_.push_back(from < 0 ? 0x6969 : uint16_t(uint32_t(integers_[i * format_.channels + size_t(from)]) >> 8));
+            }
+        const size_t full = words_.size() / channels * 2 / width;
+        const bool little = encoding_->format == SND_PCM_FORMAT_DSD_U32_LE || encoding_->format == SND_PCM_FORMAT_DSD_U16_LE;
+        bytes_.resize(full * channels * width);
+        for (size_t i = 0; i < full; ++i)
+            for (size_t c = 0; c < channels; ++c)
+                for (size_t b = 0; b < width; ++b) {
+                    const size_t at = i * width + b; // of the channel's bytes
+                    const uint16_t word = words_[at / 2 * channels + c];
+                    bytes_[(i * channels + c) * width + (little ? width - 1 - b : b)] = uint8_t(at % 2 ? word : word >> 8);
+                }
+        words_.erase(words_.begin(), words_.begin() + long(full * width / 2 * channels));
+    }
+
 public:
-    AlsaOutput(std::string device, uint32_t most) : device_(std::move(device)), most_(most) {}
+    AlsaOutput(std::string device, uint32_t most, bool dopOnly) : device_(std::move(device)), most_(most), dopOnly_(dopOnly) {}
     ~AlsaOutput() override { close(); }
 
     Format open(const Format& f) override {
@@ -230,6 +277,7 @@ private:
         openDevice();
         format_ = f;
         encoding_ = nullptr;
+        words_.clear();
         last_ = {};
         forget();
 
@@ -240,7 +288,9 @@ private:
         if (const int off = snd_pcm_hw_params_set_rate_resample(pcm_, hw, 0); direct()) check(off, "cannot turn off resampling");
         check(snd_pcm_hw_params_set_access(pcm_, hw, SND_PCM_ACCESS_RW_INTERLEAVED), "no interleaved access");
         setChannels(hw, f.channels);
-        format_.rate = setRate(hw, f, wait);
+        rateReason_.clear();
+        raw_ = chooseRaw(hw, f);
+        if (!raw_) format_.rate = setRate(hw, f, wait);
         if (format_.rate != f.rate) format_.bits = 0;
         for (const bool exact : {true, false}) // one of just that size first, if one is wanted
             for (auto& e : kEncodings) {
@@ -255,7 +305,8 @@ private:
         check(snd_pcm_hw_params(pcm_, hw), "refused the settings");
         const int used = snd_pcm_hw_params_get_sbits(hw); // many DACs use 24 bits of 32
         bits_ = used >= 16 ? std::min(uint32_t(used), encoding_->bits) : encoding_->bits;
-        if (direct()) {
+        if (raw_) bits_ = encoding_->bits;
+        else if (direct()) {
             snd_pcm_info_t* info;
             snd_pcm_info_alloca(&info);
             snd_pcm_info(pcm_, info);
@@ -273,6 +324,7 @@ private:
         check(snd_pcm_sw_params_current(pcm_, sw), "cannot read the settings");
         check(snd_pcm_sw_params_set_start_threshold(pcm_, sw, size / period_ * period_), "cannot set the start threshold");
         check(snd_pcm_sw_params(pcm_, sw), "cannot apply the settings");
+        period_ = snd_pcm_uframes_t(ours(snd_pcm_sframes_t(period_)));
         findChannelOrder();
     }
 
@@ -341,7 +393,7 @@ public:
             send(silence(format_, tail, last_));
             if (snd_pcm_state(pcm_) == SND_PCM_STATE_PREPARED) snd_pcm_start(pcm_);
             snd_pcm_sframes_t left = 0;
-            while (snd_pcm_state(pcm_) == SND_PCM_STATE_RUNNING && snd_pcm_delay(pcm_, &left) >= 0 && left > snd_pcm_sframes_t(tail))
+            while (snd_pcm_state(pcm_) == SND_PCM_STATE_RUNNING && snd_pcm_delay(pcm_, &left) >= 0 && ours(left) > snd_pcm_sframes_t(tail))
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             if (!direct()) snd_pcm_drain(pcm_); // a sound server reports the delay less precisely
         }
@@ -351,6 +403,7 @@ public:
         if (!pcm_) return;
         snd_pcm_drop(pcm_);
         snd_pcm_prepare(pcm_);
+        words_.clear();
         last_ = {};
         forget();
     }
@@ -363,7 +416,7 @@ public:
     double delay() override {
         snd_pcm_sframes_t frames = 0;
         if (!pcm_ || snd_pcm_delay(pcm_, &frames) < 0 || frames < 0) return 0;
-        return double(frames) / format_.rate;
+        return double(ours(frames)) / format_.rate;
     }
     std::string rateReason() const override { return rateReason_; }
     std::vector<Condition> conditions(const Format& f) const override {
@@ -380,20 +433,21 @@ public:
     }
     std::string description() const override {
         if (!encoding_) return device_;
+        if (format_.dop) return brief() + ", " + (direct() ? device_ + ", " : "") + "DSD" + std::to_string(format_.rate * 16 / 44100) + (raw_ ? std::string(", raw (") + snd_pcm_format_name(encoding_->format) + ")" : " as DoP, " + rateName(format_.rate));
         const std::string container = std::to_string(encoding_->bits) + "-bit container";
         return brief() + ", " + (direct() ? device_ + ", " : "") + rateName(format_.rate) + ", " + container + (bits_ < encoding_->bits ? " (" + std::to_string(bits_) + " used)" : "");
     }
-    uint32_t deviceRate() const override { return direct() && encoding_ ? format_.rate : 0; } // whatever is behind another name may convert
+    uint32_t deviceRate() const override { return direct() && encoding_ ? format_.rate * (raw_ ? 16 : 1) : 0; } // whatever is behind another name may convert
     unsigned underruns() const override { return underruns_; }
 };
 
 } // namespace
 
-std::unique_ptr<Output> openAlsa(const std::string& device, uint32_t bits);
+std::unique_ptr<Output> openAlsa(const std::string& device, uint32_t bits, bool dopOnly);
 std::vector<Device> listAlsaDevices();
 std::string alsaCard(int number); // its name; empty if there is none
 
-std::unique_ptr<Output> openAlsa(const std::string& device, uint32_t bits) { return std::make_unique<AlsaOutput>(device, bits); }
+std::unique_ptr<Output> openAlsa(const std::string& device, uint32_t bits, bool dopOnly) { return std::make_unique<AlsaOutput>(device, bits, dopOnly); }
 
 std::string alsaCard(int number) {
     snd_ctl_t* control = nullptr;

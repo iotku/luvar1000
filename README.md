@@ -176,7 +176,8 @@ Start the player, or play something from the command line:
     build/luvar-library move ~/Music '%album artist%/%album%/%tracknumber%. %title%' 'genre IS jazz'   # shows; --go does it
     build/luvar-library play 'genre IS jazz' | xargs -o -d '\n' build/luvar-play
 
-`--dsd` sends DSD as DoP. Use it only with a DAC that supports DoP; others play it as noise.
+`--dsd` sends DSD as it is: raw if the device takes that, else as DoP, which DACs that do not support it play as noise.
+`--dop` always sends DoP.
 
 Test the result under Wine:
 
