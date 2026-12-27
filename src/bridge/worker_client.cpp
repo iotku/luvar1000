@@ -546,7 +546,7 @@ std::vector<VisualInfo> WorkerClient::listVisuals(const std::string& component) 
     const Bytes b = call(Msg::ListVisuals, w.data, Msg::VisualList, opt_.callTimeout);
     Reader r(b);
     std::vector<VisualInfo> out(r.count(12));
-    for (auto& v : out) { v.id = r.str(); v.name = r.str(); v.panel = r.u32() != 0; }
+    for (auto& v : out) { v.id = r.str(); v.name = r.str(); const uint32_t kind = r.u32(); v.panel = kind; v.visual = kind != 2; }
     r.end();
     return out;
 }

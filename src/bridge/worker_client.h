@@ -67,6 +67,7 @@ struct VisualInfo {
     std::string id;     // 32 hex digits
     std::string name;
     bool panel = true; // for a window of ours; otherwise it opens one itself
+    bool visual = true; // a visualisation; a panel may also show something else, such as lyrics
 };
 struct ViewerList { std::vector<std::string> names; std::string folder; };
 

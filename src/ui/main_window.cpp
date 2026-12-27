@@ -415,13 +415,18 @@ void MainWindow::makeMenus() {
             l->addWidget(v);
             d->show();
         });
-    const auto showVisuals = [this, visualisations] { // those of components
+    QMenu* dsp = view->addMenu("&DSP");
+    const auto showVisuals = [this, view, visualisations, before = dsp->menuAction()] { // those of components
         qDeleteAll(visuals_);
         visuals_.clear();
+        bool separated = false;
         for (auto& o : c_->offers())
             for (auto& v : o.visuals) {
-                if (visuals_.isEmpty()) visuals_.append(visualisations->addSeparator());
-                visuals_.append(visualisations->addAction(qt(v.name).replace("&", "&&")));
+                if (v.visual && !separated) visuals_.append(visualisations->addSeparator());
+                separated = separated || v.visual;
+                visuals_.append(new QAction(qt(v.name).replace("&", "&&"), this));
+                if (v.visual) visualisations->addAction(visuals_.back());
+                else view->insertAction(before, visuals_.back()); // where other panels have their windows
                 connect(visuals_.back(), &QAction::triggered, this, [this, component = qt(o.component.name), id = qt(v.id), name = qt(v.name), panel = v.panel] {
                     if (panel) showVisual(component, id, name);
                     else c_->openVisual(component, id);
@@ -430,7 +435,7 @@ void MainWindow::makeMenus() {
     };
     connect(c_, &Controller::componentsChanged, visualisations, showVisuals);
     showVisuals();
-    add(view->addMenu("&DSP"), "&Equalizer", "", [this] { EqualizerWindow::open(c_, this); });
+    add(dsp, "&Equalizer", "", [this] { EqualizerWindow::open(c_, this); });
     add(view, "&Console", "", &MainWindow::showConsole);
     add(view, "&Internet radio", "", [this] {
         if (auto* open = findChild<RadioWindow*>()) { open->raise(); open->activateWindow(); }

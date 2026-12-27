@@ -1,7 +1,7 @@
 # Tested components
 
 What has been tried with real foobar2000 components, and how far. A component that is not here is not known to fail:
-nobody has written down how it went. As of 2026-12-26, with the current source; older releases may do less.
+nobody has written down how it went. As of 2026-12-27, with the current source; older releases may do less.
 
 Components are not part of this project and are not distributed with it. Get them from their authors.
 
@@ -28,6 +28,7 @@ Components are not part of this project and are not distributed with it. Get the
 | [Geiss](#geiss) (`foo_vis_geiss`) | 0.0.6 | Visualisation | Works | 64-bit |
 | [Matrix](#matrix) (`foo_vis_matrix`) | 0.0.7 | Visualisation | Works | 64-bit |
 | [MilkDrop 2](#milkdrop-2) (`foo_vis_milk2`) | 0.10.5 | Visualisation | - | 64-bit |
+| [OpenLyrics](#openlyrics) (`foo_openlyrics`) | 1.14 | Panel: lyrics | - | 64-bit |
 | [BPM Analyser](#bpm-analyser) (`foo_bpm`) | 0.2.4.10 | Commands for tracks | - | 64-bit |
 | [Navidrome](#navidrome) (`foo_navidrome`) | 1.50.0 | Music server | Works very well | In part, without a real server |
 
@@ -102,6 +103,18 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 - Automated testing: a 20 s fade-out and a 40 s fade-in were mixed, 60 s in all, and became 50.55 s. Its window opens.
 - It only mixes what is quieter than its threshold. Tracks that end louder pass through as they are.
 - With the 32-bit version, only a single track was passed through, which does not mix anything.
+
+## Panels
+
+### OpenLyrics
+
+- Automated testing: as the only panel of a layout, it shows the timed lyrics from a FLAC file's tags and moves with the music.
+  Its right-click menu has all its entries, and *Edit lyrics* there opens its editor.
+- Needs a version of the player after 0.1.1. Before, it was not offered, and its worker would have stopped.
+- *Preferences* in its menu only says where they are: under *Preferences > Components*.
+- Not tried: searching for lyrics online, saving them, the menu commands for tracks, and its external window, which it calls experimental.
+- Among the sources that it asks at first are two online services. It sends them what they need to find a song, such as its artist and title;
+  which sources it asks is in its settings.
 
 ## Visualisations
 

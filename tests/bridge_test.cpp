@@ -123,7 +123,7 @@ static void panels() {
     const auto wait = [&](auto done) { std::unique_lock l(m); return cv.wait_for(l, 3s, done); };
     CHECK(c.listVisuals("plain.dll").empty());
     const auto all = c.listVisuals("foo_fake.dll");
-    CHECK(all.size() == 2 && all[0].name == "Fake visualisation" && all[0].panel && !all[1].panel);
+    CHECK(all.size() == 3 && all[0].name == "Fake visualisation" && all[0].panel && all[0].visual && !all[1].panel && all[2].panel && !all[2].visual);
     CHECK_THROWS(c.showPanel("foo_fake.dll", all[1].id, {}, 100, 60), WorkerError);
     CHECK(c.showPanel("foo_fake.dll", all[0].id, {}, 100, 60) == std::pair(50u, 30u));
     CHECK(wait([&] { return pictures.size() == 1 && pictures[0].width == 100; }));

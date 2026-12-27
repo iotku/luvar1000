@@ -233,7 +233,7 @@ splitters and tabs do. *Done* in the bar or Escape ends it.
 | Console | As *View > Console*. Right-click to copy or clear what is shown. |
 | Scratchbox | Room for notes. The text is kept with the settings, not in the layout, so it is not part of an exported theme, and every Scratchbox shows the same. |
 | Scripted panel | Drawn and run by a JavaScript program, in the way of the Spider Monkey Panel component. See [scripted panels](scripted-panels.md). |
-| Those of components | Visualisations of installed components, by their names, after ours. |
+| Those of components | Visualisations of installed components, by their names, after ours, and at the end their other panels, such as one with lyrics. |
 
 Own columns of the playlist manager are [title formatting](titleformat.md) with fields of the playlist: `%name%`, `%tracks%`, `%duration%`,
 `%duration_seconds%`, `%size%`, `%size_bytes%`, `%index%`, `%is_active%`, `%is_playing%` and `%is_automatic%`. For example,
@@ -246,9 +246,10 @@ A double-click shows a visualisation on the whole screen, until another double-c
 also works in the toolbar and in the windows from *View > Visualisations*. All show the sound
 before the volume slider, and nothing for DSD sent as DoP.
 
-### Visualisations of components
+### Visualisations and panels of components
 
-They are in *View > Visualisations*, below ours, and among the elements of a layout. Each panel or window has a worker of its
+Visualisations are in *View > Visualisations*, below ours, and among the elements of a layout. Other panels, such as one with lyrics,
+are in *View* itself, and come last among the elements. Each panel or window has a worker of its
 own, which draws where nobody sees it and sends pictures, so this works under Wayland, too. While a panel cannot be seen, its worker rests.
 Mouse and keys go to the component, but the player's shortcuts stay the player's. F11 shows it on the whole screen, as does
 the last entry of the component's own menu; F11 or Escape leaves it.
@@ -305,7 +306,7 @@ In a layout file, a panel in a splitter can have `caption`, `hidden`, `locked` (
 ## Components
 
 *Preferences > Components* installs Windows components (`.fb2k-component`, `.zip` or `.dll`) into
-`~/.local/share/luvar1000/components/`. DSPs, decoders, library viewers, visualisations and commands for tracks are supported; others are listed as unsupported.
+`~/.local/share/luvar1000/components/`. DSPs, decoders, library viewers, panels (visualisations and others) and commands for tracks are supported; others are listed as unsupported.
 This needs Wine and the workers from `tools/build-worker.sh`, which are looked for in
 `$LUVAR_WORKERS`, then `../lib/luvar1000/worker`, then `../worker/build`, from the program's folder.
 A component's 64-bit version is used if it has one, else its 32-bit one. Both kinds can be mixed.

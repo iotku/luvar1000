@@ -1,4 +1,4 @@
-// Visualisations of components: panels, which the player shows as pictures, and commands that open a window.
+// Visualisations and other panels of components: panels, which the player shows as pictures, and commands that open a window.
 #include "host.h"
 #include "window.h"
 
@@ -121,7 +121,7 @@ std::vector<Entry> entriesOf(const Visuals& v) {
 
 std::vector<Visual> Visuals::list() const {
     std::vector<Visual> out;
-    for (auto& e : entriesOf(*this)) out.push_back({e.id, e.name, e.panel.is_valid()});
+    for (auto& e : entriesOf(*this)) out.push_back({e.id, e.name, e.panel.is_valid(), !e.panel.is_valid() || e.panel->get_subclass() == ui_element_subclass_playback_visualisation});
     return out;
 }
 
@@ -131,18 +131,18 @@ void Visuals::open(const std::string& id) const {
 }
 
 SIZE Visuals::show(const std::string& id, const Bytes& settings, SIZE size) const {
-    if (g_panel) throw exception_io_data("a visualisation is already shown");
+    if (g_panel) throw exception_io_data("a panel is already shown");
     for (auto& e : entriesOf(*this)) {
         if (e.id != id || e.panel.is_empty()) continue;
         mirrorPanel([&](HWND parent) { g_panel = new Panel(e.panel, settings, parent); return g_panel->window; }, size);
         return g_panel->least();
     }
-    throw exception_io_data("the component has no such visualisation");
+    throw exception_io_data("the component has no such panel");
 }
 
 void keepPanel() {
     if (!g_panel) return;
-    try { g_panel->keep(); } catch (std::exception const& e) { fprintf(stderr, "visualisation: %s\n", e.what()); }
+    try { g_panel->keep(); } catch (std::exception const& e) { fprintf(stderr, "panel: %s\n", e.what()); }
     saveConfig();
 }
 void seePanel(bool on) { if (g_panel) g_panel->see(on); }

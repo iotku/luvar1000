@@ -533,12 +533,15 @@ void LayoutView::fillMenu(QMenu* menu, const Path& at) {
     menu->addSeparator();
     const auto types = [&](const QString& name, auto action, auto theirs) {
         QMenu* m = menu->addMenu(name);
+        const auto ofComponents = [&](bool visual) {
+            for (auto& o : c_->offers())
+                for (auto& v : o.visuals) if (v.panel && v.visual == visual) m->addAction(qt(v.name).replace('&', "&&"), this, [theirs, node = panelOf(o, v)] { theirs(node); });
+        };
         for (auto& t : kTypes) {
             m->addAction(t.name, this, [action, id = QString(t.id)] { action(id); });
-            if (QString(t.id) != Visualisation::kinds().back().id) continue;
-            for (auto& o : c_->offers()) // those of components come after ours
-                for (auto& v : o.visuals) if (v.panel) m->addAction(qt(v.name).replace('&', "&&"), this, [theirs, node = panelOf(o, v)] { theirs(node); });
+            if (QString(t.id) == Visualisation::kinds().back().id) ofComponents(true); // they come after ours
         }
+        ofComponents(false);
     };
     types("Replace UI element", [this, at](const QString& id) { replace(at, id); }, [this, at](const QJsonObject& node) { paste(at, node); });
     if (type && type->kind == Type::Container) types("Add UI element", [this, at](const QString& id) { add(at, id); }, [this, at](const QJsonObject& node) { add(at, node); });

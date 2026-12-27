@@ -1,6 +1,7 @@
 // A real component with small, predictable DSPs, one per behaviour the bridge must handle,
 // a decoder for a trivial file format, and a library of tracks that are elsewhere.
 #include <cmath>
+#include <fstream>
 #include <SDK/foobar2000.h>
 #include <SDK/album_art.h>
 #include <SDK/album_art_helpers.h>
@@ -397,7 +398,18 @@ service_factory_single_t<Covers> g_covers;
 // A library that is shown in a window, and there does what a user might: plays two of its tracks in a new
 // playlist, seeks, works in the background, and closes. Each step has a reason to wait.
 bool g_started = false;
-class Init : public initquit { void on_init() override { g_started = true; } };
+class Init : public initquit {
+    void on_init() override {
+        g_started = true;
+        char to[MAX_PATH] = {}; // a file that a task writes after it was asked to stop
+        if (!GetEnvironmentVariableA("LUVAR_FIXTURE_END", to, MAX_PATH)) return;
+        fb2k::splitTask([to = std::string(to)] {
+            while (!fb2k::mainAborter().is_aborting()) Sleep(5);
+            Sleep(200);
+            std::ofstream(to) << "finished";
+        });
+    }
+};
 initquit_factory_t<Init> g_init;
 
 // A server's music as a folder: "fixture://<any name>/". 1500 files in two folders, one of them within the other

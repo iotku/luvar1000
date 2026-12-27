@@ -231,6 +231,12 @@ bypasses the desktop volume.
 - [ ] After quitting and starting again, playlists and window size are as before
 - [ ] Editing tags in Properties (on a copy)
 
+## Panels of components
+
+- [ ] foo_openlyrics: layout editing > *Replace UI element* or *Add UI element* > *OpenLyrics Panel* (at the end), and *View > OpenLyrics Panel* for a window. Needs the new worker
+- [ ] There: lyrics follow the music, also for tracks of a server; searching online, editing and saving them; colours in a dark theme
+- [ ] The same in the Columns interface
+
 ## Memory
 
 - [x] Far less than the 1 GB it was: 323 MB with a large library (2026-12-24)

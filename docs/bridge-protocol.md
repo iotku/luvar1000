@@ -59,7 +59,7 @@ payload gets an `Error` reply and the stream carries on.
 | RunCommand | string component, string id, u32 n, n × track (`TrackData`), u32 k, k × (u32 number, string name): the way to an entry of a menu, from the outside; 0 for a command | Ok, once its windows are closed and its work in the background is done. Others may run meanwhile |
 | Answer | u32 number of the Question, string problem (empty if it went well), u32 1 if it can seek, track, chunks, blob picture (`SourceAnswer`). No chunks after a Read means the end | none |
 | ListViewers | string component | ViewerList: u32 n, n × string name of a library it can show, string how addresses begin that ListFolder takes (empty if unknown) |
-| ListVisuals | string component | VisualList: u32 n, n × (string id, string name, u32 panel). Those that are no panels open a window themselves |
+| ListVisuals | string component | VisualList: u32 n, n × (string id, string name, u32 kind: 0 opens a window itself, 1 a visualisation as a panel, 2 another panel) |
 | OpenVisual | string component, string id | Ok, once the window closes |
 | ShowPanel | string component, string id, blob settings (empty: the usual ones), u32 width, u32 height | PageShown: as with ShowPage. The worker shows this panel from then on. Its page is 0. It sends one picture, and the next that differs only after PageInput Drawn. After a change of size the whole picture comes, also without that |
 | Sound | f64 now, u32 running, f64 from, chunks (see `SoundData`) | none. What visualisations show; also sound that is not heard yet |

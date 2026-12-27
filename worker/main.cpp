@@ -307,7 +307,10 @@ const Component& component(const std::string& path) {
     collect(c.pictures);
     collect(c.versions);
     auto& panels = c.viewers.panels;
-    for (auto& p : panels) if (p->get_subclass() == ui_element_subclass_playback_visualisation && p->is_user_addable()) c.visuals.panels.push_back(p);
+    for (auto& p : panels) { // library viewers have windows of their own, and what holds other panels is ours
+        const GUID kind = p->get_subclass();
+        if (kind != ui_element_subclass_media_library_viewers && kind != ui_element_subclass_containers && p->is_user_addable()) c.visuals.panels.push_back(p);
+    }
     std::vector<GUID> groups{mainmenu_groups::view_visualisations}; // and those in it
     std::vector<mainmenu_group::ptr> own;
     collect(own);
@@ -577,6 +580,7 @@ void announceEnd() {
     if (!g_started.exchange(false)) return;
     for (auto s : initquit::enumerate()) guarded([&] { s->on_quit(); });
     saveConfig();
+    endTasks();
 }
 
 void configure(uint32_t id, uint32_t stage) {
@@ -809,7 +813,7 @@ void handleOnMain(const Request& q) {
         const auto all = component(r.str()).visuals.list();
         r.end();
         w.u32(uint32_t(all.size()));
-        for (auto& v : all) { w.str(v.id); w.str(v.name); w.u32(v.panel); }
+        for (auto& v : all) { w.str(v.id); w.str(v.name); w.u32(!v.panel ? 0 : v.visual ? 1 : 2); }
         send(Msg::VisualList, q.id, w.data);
         return;
     }

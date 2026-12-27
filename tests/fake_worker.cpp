@@ -294,9 +294,10 @@ int main(int argc, char** argv) {
                 w.u32(1); w.str("Fake library"); w.str("fake://"); send(Msg::ViewerList, h.id, w.data); break;
             case Msg::ListVisuals:
                 if (r.str().find("foo_fake") == std::string::npos) { w.u32(0); send(Msg::VisualList, h.id, w.data); break; }
-                w.u32(2);
+                w.u32(3);
                 w.str("0123456789abcdef0123456789abcdef"); w.str("Fake visualisation"); w.u32(1);
                 w.str("fedcba9876543210fedcba9876543210"); w.str("Fake window"); w.u32(0);
+                w.str("0123456789abcdef0123456789abcdf0"); w.str("Fake words"); w.u32(2);
                 send(Msg::VisualList, h.id, w.data);
                 break;
             case Msg::ListCommands:

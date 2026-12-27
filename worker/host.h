@@ -35,6 +35,7 @@ service_ptr leaveToPlayer(file::ptr hint, const char* path, bool decodable, abor
 bool isStandIn(const file::ptr& f); // for an address that is no file. It says nothing about what is there
 input_decoder::ptr playersDecoder(const char* path); // the sound comes from the player, when it is asked for
 std::vector<uint8_t> playersCover(const metadb_handle_ptr& track, uint32_t which, abort_callback& abort); // a picture file, empty if there is none. which: as SourceQuestion
+void endTasks(); // of components, in the background: asks them to stop, and waits a little. services.cpp
 void coverChanged(); // as another track plays, or none. services.cpp, main thread only
 void answered(lv::bridge::SourceAnswer answer);       // of the player. Any thread
 
@@ -152,9 +153,9 @@ bool mirrorMouse(POINT& p);   // where the mouse is, if it is in what the player
 void addComponentFolder(const char* dll); // before it is used. host_files.cpp
 void toFront(HWND window); // also where the desktop ignores a window that merely asks for that. main.cpp
 
-// Visualisations. visual.cpp
+// Visualisations and other panels. visual.cpp
 std::string idOf(const GUID& id); // as the player gets it
-struct Visual { std::string id, name; bool panel; };
+struct Visual { std::string id, name; bool panel, visual; }; // visual: a visualisation
 struct Visuals {
     std::vector<ui_element::ptr> panels;
     std::vector<mainmenu_commands::ptr> commands; // that open a window

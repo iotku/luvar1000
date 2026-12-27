@@ -3,12 +3,14 @@
 
 #include <SDK/album_art.h>
 #include <SDK/album_art_helpers.h>
+#include <SDK/app_close_blocker.h>
 #include <SDK/config_object.h>
 #include <SDK/modeless_dialog.h>
 #include <SDK/playback_control.h>
 #include <SDK/ui.h>
 
 #include <algorithm>
+#include <atomic>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -142,10 +144,32 @@ public:
 };
 service_factory_single_t<NoWindow> g_control;
 
+// Work in the background that should not be cut off when the program ends
+class Tasks : public async_task_manager {
+    struct Task : service_base {
+        Tasks& all;
+        explicit Task(Tasks& t) : all(t) { ++all.count_; }
+        ~Task() { --all.count_; }
+    };
+    abort_callback_impl ending_;
+    std::atomic<int> count_{0};
+
+public:
+    abort_callback& get_aborter() override { return ending_; }
+    service_ptr acquire() override { return fb2k::service_new<Task>(*this); }
+    void end() {
+        ending_.abort();
+        for (const ULONGLONG until = GetTickCount64() + 1000; count_ && GetTickCount64() < until;) Sleep(5); // the reader thread does not wait much longer
+    }
+};
+service_factory_single_t<Tasks> g_tasks;
+
 service_factory_single_t<PlayingCover> g_playingCover;
 service_factory_single_t<Covers> g_covers;
 
 } // namespace
+
+void endTasks() { g_tasks.get_static_instance().end(); }
 
 bool isForDialog(MSG& m) {
     const auto all = g_waiting; // it may close

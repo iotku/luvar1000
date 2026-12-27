@@ -276,11 +276,14 @@ static void visualising(const WorkerOptions& opt, const std::string& dll) {
     using I = PageInput;
     const auto all = [&] { WorkerClient w(opt); return w.listVisuals(dll); }();
     const auto named = [&](const std::string& name) { const auto i = std::find_if(all.begin(), all.end(), [&](auto& v) { return v.name == name; }); CHECK(i != all.end()); return *i; };
-    CHECK(all.size() == 8 && named("Fixture GDI").panel && !named("Fixture window").panel);
+    CHECK(all.size() == 9 && named("Fixture GDI").panel && named("Fixture GDI").visual && !named("Fixture window").panel && named("Fixture facts").panel && !named("Fixture facts").visual);
     int kind = -1;
     std::vector<std::string> failed;
-    for (const char* name : {"Fixture GDI", "Fixture Direct2D", "Fixture Direct3D 11", "Fixture Direct3D 9", "Fixture OpenGL", "Fixture Vulkan"}) {
-        if (++kind && std::getenv("LUVAR_ONLY_GDI")) { std::fprintf(stderr, "%s: skipped, as LUVAR_ONLY_GDI is set\n", name); continue; } // where Wine finds no graphics driver
+    const char* const finished = "/tmp/luvar-finished.txt";
+    std::remove(finished);
+    setenv("LUVAR_FIXTURE_END", "Z:\\tmp\\luvar-finished.txt", 1);
+    for (const char* name : {"Fixture GDI", "Fixture Direct2D", "Fixture Direct3D 11", "Fixture Direct3D 9", "Fixture OpenGL", "Fixture Vulkan", "Fixture facts"}) {
+        if (++kind && kind != 6 && std::getenv("LUVAR_ONLY_GDI")) { std::fprintf(stderr, "%s: skipped, as LUVAR_ONLY_GDI is set\n", name); continue; } // where Wine finds no graphics driver
         std::mutex mutex;
         std::condition_variable changed;
         std::vector<uint32_t> shown;
@@ -323,7 +326,7 @@ static void visualising(const WorkerOptions& opt, const std::string& dll) {
         const auto is = [&](int green, int blue) { // everywhere
             return !shown.empty() && [&](auto... at) { return ((std::abs(int(at >> 8 & 255) - green) < 3 && std::abs(int(at & 255) - blue) < 4) && ...); }(shown[0], shown[width - 1], shown[shown.size() / 2], shown[shown.size() - 1]);
         };
-        const int green = 40 + kind * 40;
+        const int green = 40 + kind % 6 * 40;
         const bool drawn = wait([&] { return is(green, 128); });
         uint32_t before, after;
         { std::lock_guard lock(mutex); before = pictures; }
@@ -381,6 +384,9 @@ static void visualising(const WorkerOptions& opt, const std::string& dll) {
     }
     for (auto& f : failed) std::fprintf(stderr, "not shown: %s\n", f.c_str());
     CHECK(failed.empty());
+    unsetenv("LUVAR_FIXTURE_END");
+    CHECK(std::filesystem::file_size(finished) == 8); // what it did in the background was not cut off as its worker ended
+    std::remove(finished);
     WorkerClient w(opt);
     CHECK_THROWS(w.showPanel(dll, named("Fixture window").id, {}, 100, 100), WorkerError);
     std::thread window([&] { w.openVisual(dll, named("Fixture window").id); });

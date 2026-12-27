@@ -50,7 +50,7 @@ struct Offer {
     std::vector<std::string> decoders;   // names
     std::vector<bridge::SettingsPage> settings; // its preferences
     std::vector<std::string> viewers;    // names of the libraries it can show
-    std::vector<bridge::VisualInfo> visuals; // visualisations
+    std::vector<bridge::VisualInfo> visuals; // visualisations and other panels
     std::vector<bridge::TrackCommand> commands; // for the menu of tracks
     std::string folder;                  // how addresses of its own folders begin, for the library; empty if unknown
     bool listens = false;                // wants to know what is played

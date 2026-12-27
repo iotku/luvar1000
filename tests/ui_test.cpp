@@ -4171,6 +4171,7 @@ static void componentVisuals() {
         c->installComponents({dll});
         CHECK(until([&] { return shown(all(*l)[0]); }) && noted("panel ") && l->layout() == node);
         CHECK(visualisations(w)->actions().size() == usual + 3 && entry(w, "Fake visualisation") && entry(w, "Fake window"));
+        CHECK(!entry(w, "Fake words") && action(w, "View", "Fake words")); // it has a window, too
         auto* first = all(*l)[0];
         w.resize(900, 600);
         CHECK(until([&] { return shown(first); }) && noted(qPrintable(QString("size%1x%2 ").arg(first->width()).arg(first->height()))));
@@ -4185,6 +4186,7 @@ static void componentVisuals() {
             QAction* it = nullptr;
             for (auto* a : m.actions()) if (a->text() == "Replace UI element") for (auto* b : a->menu()->actions()) { CHECK(b->text() != "Fake window"); if (b->text() == "Fake visualisation") it = b; }
             CHECK(it);
+            CHECK(m.actions()[2]->text() == "Replace UI element" && m.actions()[2]->menu()->actions().last()->text() == "Fake words"); // no visualisation, so after all others
             it->trigger();
         }
         CHECK(all(*l).size() == 2 && until([&] { return shown(all(*l)[0]) && shown(all(*l)[1]); }) && workers().size() == before.size() + 1);
@@ -4329,6 +4331,7 @@ static void componentVisuals() {
         // One that opens a window itself. Asked for again it comes to the front, on which the fake one closes
         entry(w, "Fake window")->trigger();
         CHECK(until([&] { return noted("visual-fedc "); }) && c->openWindows() == 1);
+        QApplication::processEvents(); // the player hears of its worker just before that, but perhaps after until() looked
         entry(w, "Fake window")->trigger();
         CHECK(until([&] { return !c->openWindows(); }) && c->messages().isEmpty());
         entry(w, "Fake window")->trigger();
@@ -6002,7 +6005,7 @@ static void realVisuals() {
     w.show();
     c->installComponents({qEnvironmentVariable("LV_COMPONENT")});
     CHECK(until([&] { return !c->examining() && c->offers().size() == 1; }, 120000));
-    c->addFiles({file}, c->active(), 0);
+    c->addFiles({qEnvironmentVariable("LV_MUSIC", file)}, c->active(), 0);
     CHECK(until([&] { return count(*c) == 1 && !c->unread(); }));
     if (const auto& o = c->offers()[0]; o.visuals.empty()) { std::printf("no visualisations: %s\n", o.problem.c_str()); CHECK(false); }
     bool good = true;
@@ -6033,6 +6036,26 @@ static void realVisuals() {
                     const QSize from = w.size(), by = QSize(wanted[0].toInt(), wanted[1].toInt()) - from;
                     for (int i = 1; i <= 20; ++i) { w.resize(from + by * i / 20); until([] { return false; }, 15); }
                     std::printf(" [%dx%d]", panel->view()->width(), panel->view()->height());
+                }
+                if (n == 4 && qEnvironmentVariableIsSet("LV_MENU")) { // what its menu has, and that entry of it
+                    click(panel->view(), Qt::RightButton, panel->view()->rect().center());
+                    QMenu* m = nullptr;
+                    if (!until([&] { return (m = panel->view()->findChild<QMenu*>("page_menu")) && m->isVisible(); })) { std::printf(" [no menu]"); continue; }
+                    QAction* wanted = nullptr;
+                    const std::function<void(QMenu*)> look = [&](QMenu* in) {
+                        for (auto* a : in->actions()) {
+                            if (a->menu()) look(a->menu());
+                            else if (!a->isSeparator()) std::printf(" [%s]", qPrintable(a->text()));
+                            if (!wanted && a->text().contains(qEnvironmentVariable("LV_MENU"))) wanted = a;
+                        }
+                    };
+                    look(m);
+                    if (const QString to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) m->grab().save(to + "/real-menu.png");
+                    if (wanted && !qEnvironmentVariable("LV_MENU").isEmpty()) wanted->trigger();
+                    m->close();
+                    until([] { return false; }, 3000);
+                    std::fflush(stdout);
+                    if (std::system("xwininfo -root -tree 2>/dev/null | grep '\"' | head -12")) std::printf(" [no xwininfo]");
                 }
                 if (n == 4 && qEnvironmentVariableIsSet("LV_DOUBLE")) {
                     const QPointF at(panel->view()->rect().center());

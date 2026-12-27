@@ -211,7 +211,7 @@ struct Vulkan : Painter { // found by name, as most do
         on("vkQueueWaitIdle", queue);
     }
 };
-const char* const kNames[] = {"Fixture GDI", "Fixture Direct2D", "Fixture Direct3D 11", "Fixture Direct3D 9", "Fixture OpenGL", "Fixture Vulkan"};
+const char* const kNames[] = {"Fixture GDI", "Fixture Direct2D", "Fixture Direct3D 11", "Fixture Direct3D 9", "Fixture OpenGL", "Fixture Vulkan", "Fixture facts"}; // the last is no visualisation
 
 class Instance : public ui_element_instance {
     const int kind_;
@@ -233,7 +233,7 @@ class Instance : public ui_element_instance {
             if (!stream_->get_spectrum_absolute(s, now - 0.05, 1024) || s.get_sample_count() != 512 || s.get_channels() != c.get_channels() || std::abs(s.get_data()[0] - loud) > 0.02 || s.get_data()[c.get_channels() * 20] > 0.01) loud = 1;
         }
         const float red = choice_ ? choice_ / 255.f : (++pictures_ % 2 ? 0.f : 1.f);
-        try { painter_->fill(window_, red, float(40 + kind_ * 40) / 255, float(loud)); }
+        try { painter_->fill(window_, red, float(40 + kind_ % 6 * 40) / 255, float(loud)); }
         catch (std::exception const& e) { failed_ = true; fprintf(stderr, "%s: %s\n", kNames[kind_], e.what()); }
     }
     static HMENU menu() {
@@ -280,7 +280,7 @@ public:
         }();
         (void)once;
         if (config->get_data_size() == 1) choice_ = *static_cast<const uint8_t*>(config->get_data());
-        if (kind == 0) painter_ = std::make_unique<Gdi>();
+        if (kind == 0 || kind == 6) painter_ = std::make_unique<Gdi>();
         if (kind == 1) painter_ = std::make_unique<Direct2D>();
         if (kind == 2) painter_ = std::make_unique<Direct3D11>();
         if (kind == 3) painter_ = std::make_unique<Direct3D9>();
@@ -295,13 +295,13 @@ public:
     void set_configuration(ui_element_config::ptr) override {}
     ui_element_config::ptr get_configuration() override { return ui_element_config::g_create(get_guid(), &choice_, 1); }
     GUID get_guid() override { return id(uint8_t(kind_)); }
-    GUID get_subclass() override { return ui_element_subclass_playback_visualisation; }
+    GUID get_subclass() override { return kind_ == 6 ? ui_element_subclass_utility : ui_element_subclass_playback_visualisation; }
     ui_element_min_max_info get_min_max_info() override { ui_element_min_max_info i; i.m_min_width = 60; i.m_min_height = 40; return i; }
 };
 template <int kind> class Element : public ui_element {
 public:
     GUID get_guid() override { return id(kind); }
-    GUID get_subclass() override { return ui_element_subclass_playback_visualisation; }
+    GUID get_subclass() override { return kind == 6 ? ui_element_subclass_utility : ui_element_subclass_playback_visualisation; }
     void get_name(pfc::string_base& out) override { out = kNames[kind]; }
     ui_element_instance_ptr instantiate(fb2k::hwnd_t parent, ui_element_config::ptr config, ui_element_instance_callback_ptr) override { return new service_impl_t<Instance>(kind, HWND(parent), config); }
     ui_element_config::ptr get_default_configuration() override { return ui_element_config::g_create_empty(get_guid()); }
@@ -313,6 +313,7 @@ service_factory_single_t<Element<2>> g2;
 service_factory_single_t<Element<3>> g3;
 service_factory_single_t<Element<4>> g4;
 service_factory_single_t<Element<5>> g5;
+service_factory_single_t<Element<6>> g6;
 
 class Command : public mainmenu_commands { // a window that the component opens, and what an "enabled" box in one does
 public:
