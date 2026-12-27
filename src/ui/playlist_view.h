@@ -64,6 +64,7 @@ public:
     size_t item(int row) const;              // SIZE_MAX if this is no track
     size_t itemFrom(int row) const;          // the first at or after it
     int row(size_t item) const { return grouped() ? rowOf_[item] : int(item); }
+    std::vector<core::TitleFormat> grouping() const; // what the headers go by, the outermost first; none without headers
     bool grouped() const { return !groups_.empty(); }
     int coverColumn() const;                 // -1 if there is none
     const std::vector<core::Item>& items() const { return items_; }

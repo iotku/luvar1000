@@ -144,6 +144,12 @@ std::string TrackModel::titlesOf(const core::Track& t) const { // of all levels,
     if (!levels_.empty()) std::erase(last, kLevel);
     return all + last;
 }
+std::vector<core::TitleFormat> TrackModel::grouping() const {
+    if (pattern_.isEmpty()) return {};
+    auto all = levels_;
+    all.push_back(groupFormat_);
+    return all;
+}
 int TrackModel::rowsWith(const CoverSpace& covers) const {
     int rows = rowCount();
     for (auto& g : groups_) rows += padded(g.first, g.count, covers) - g.rows;
@@ -379,7 +385,7 @@ TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent) : S
         static bool descending = false;
         descending = last == i && !descending;
         last = i;
-        if (c_->lists().sort(model_->list(), core::TitleFormat(std8(model_->columns()[size_t(i)].format)), descending)) c_->edited();
+        if (c_->lists().sort(model_->list(), core::TitleFormat(std8(model_->columns()[size_t(i)].format)), descending, {}, model_->grouping())) c_->edited();
     });
     // Panels that show the selection need not follow every step of a fast change.
     selected_.setSingleShot(true);

@@ -10,7 +10,7 @@ active playlist. `cmake -DUI=OFF` builds without it, and then without Qt.
 | Album list | The library as a tree, in one of six views. View and filter are below it. The filter takes the same queries as the search. Double-click a track to add it; right-click or drag anything. The numbers count files, however many tracks a cue sheet makes of one. |
 | Facets | The library as columns of values, such as genre, album artist and album. Each column shows what is left by those before it; Ctrl and Shift choose several values. What is chosen appears in the playlist "Library selection", which is replaced each time; other playlists stay as they are. Double-click or Enter plays it. Right-click a column's header to change, add or remove columns, also with a pattern of your own, or to do without that playlist: a double-click then adds to the active one. A file with several genres or artists counts for each. In the *Library* menu, in *Quick setup*, or as a panel. |
 | Tabs | One per playlist. Drag to reorder, double-click to rename, right-click for the rest. Tracks and files can be dropped on a tab, or beside the tabs for a new playlist. While they are held over a tab, its playlist opens. The right-click menu also makes an autoplaylist of a playlist, changes what one looks for, and makes copies. |
-| Playlist | Double-click plays. Drag to reorder, or drop files on it. Clicking a column's header sorts the playlist, which Undo reverts. Drag a header to move the column. Right-click the headers to choose columns, their alignment, album headers and covers. |
+| Playlist | Double-click plays. Drag to reorder, or drop files on it. Clicking a column's header sorts the playlist, or with album headers and the like, the tracks below each header. Undo reverts it. Drag a header to move the column. Right-click the headers to choose columns, their alignment, album headers and covers. |
 | Status bar | The track, its decoder, and the output: sound server, device, "exclusive" or "direct" if no other program shares it, the rate that the device runs at now, and "bit-perfect" whenever it is. The rate is left out for ALSA names such as `default`, as what is behind them may convert. The tooltip has what the device is given, the buffer size PipeWire uses, and why it is not bit-perfect. Clicking the decoder opens its settings, or the list of decoders for the built-in one. Clicking the output opens its preferences. A double-click on the text shows the playing track in its playlist. A right-click can add how long what is selected is (or the whole playlist), and the volume. |
 
 *File > Open...* puts the files in place of what is in the active playlist and plays them at once; Undo brings the
@@ -124,7 +124,8 @@ these characters in quotes, `'<'`, to show them. In tags they are only text. `$r
 [colour functions](titleformat.md#colours) work, too.
 
 Headers and covers only show the playlist's order and never change it, so an album whose tracks are apart appears
-more than once.
+more than once. Clicking a column's header then sorts within each album, or whatever the headers go by: the groups keep their order, and
+tracks that were apart come together where the group first appears. *Edit > Sort* always sorts the whole playlist.
 
 ## Properties
 

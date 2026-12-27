@@ -2,6 +2,7 @@
 #include "text.h"
 
 #include <algorithm>
+#include <map>
 #include <numeric>
 #include <unordered_map>
 #include <unordered_set>
@@ -190,15 +191,23 @@ template <class F> bool Playlists::rearrange(uint64_t list, std::vector<size_t> 
     for (size_t i = 0; i < which.size(); ++i) items[which[i]] = part[i];
     return change(list, std::move(items));
 }
-bool Playlists::sort(uint64_t list, const TitleFormat& by, bool descending, std::vector<size_t> which) {
+bool Playlists::sort(uint64_t list, const TitleFormat& by, bool descending, std::vector<size_t> which, const std::vector<TitleFormat>& within) {
     return rearrange(list, std::move(which), [&](std::vector<Item>& items) {
-        std::vector<std::pair<std::string, Item>> keyed;
-        for (auto& i : items) keyed.emplace_back(by(*i.track), i);
+        struct Keyed { std::string key; std::vector<size_t> groups; Item item; };
+        std::vector<Keyed> keyed;
+        keyed.reserve(items.size());
+        std::map<std::pair<size_t, std::string>, size_t> first; // of each group: where it begins, by that of the one around it
+        for (auto& i : items) {
+            std::vector<size_t> groups;
+            for (auto& level : within) groups.push_back(first.try_emplace({groups.empty() ? 0 : groups.back(), std::to_string(groups.size()) + ' ' + level(*i.track)}, keyed.size()).first->second);
+            keyed.push_back({by(*i.track), std::move(groups), i});
+        }
         std::stable_sort(keyed.begin(), keyed.end(), [descending](auto& a, auto& b) {
-            const int c = compareNatural(a.first, b.first);
+            if (a.groups != b.groups) return a.groups < b.groups;
+            const int c = compareNatural(a.key, b.key);
             return descending ? c > 0 : c < 0;
         });
-        for (size_t i = 0; i < items.size(); ++i) items[i] = keyed[i].second;
+        for (size_t i = 0; i < items.size(); ++i) items[i] = keyed[i].item;
     });
 }
 bool Playlists::shuffle(uint64_t list, std::vector<size_t> which) {

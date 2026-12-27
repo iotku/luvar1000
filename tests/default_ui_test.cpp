@@ -209,6 +209,30 @@ static void columns() {
     press({"Fit columns to the window"});
     CHECK(v->columnWidth(1) == 200);
 
+    { // A click on a header sorts below each header of a group, and all of it without those
+        const auto stored = loadColumns(c->settings());
+        const auto order = [&] { std::string out; for (auto& i : c->lists().find(c->active())->items) out += i.track->values("album")[0].back() + i.track->values("tracknumber")[0] + " "; return out; };
+        const auto was = order();
+        CHECK(was == "11 12 13 14 21 22 23 24 31 32 33 34 ");
+        setPlaylistStyle(c.get(), {{"No", "%tracknumber%", 50, false}, {"Song", "%title%", 200, false}}, "%artist%\n%album%");
+        emit v->header()->sectionClicked(0);
+        CHECK(order() == "11 12 13 14 31 32 33 34 21 22 23 24 "); // the two of one artist together
+        emit v->header()->sectionClicked(0);
+        CHECK(order() == "14 13 12 11 34 33 32 31 24 23 22 21 " && v->model()->rowCount() == 12 + 5);
+        CHECK(c->lists().undo(c->active()) && c->lists().undo(c->active()) && order() == was);
+        setPlaylistStyle(c.get(), {{"No", "%tracknumber%", 50, false}, {"Song", "%title%", 200, false}}, "%album%");
+        emit v->header()->sectionClicked(1);
+        emit v->header()->sectionClicked(1);
+        CHECK(order() == "14 13 12 11 24 23 22 21 34 33 32 31 ");
+        setPlaylistStyle(c.get(), {{"No", "%tracknumber%", 50, false}, {"Song", "%title%", 200, false}}, "");
+        emit v->header()->sectionClicked(0);
+        CHECK(order() == "11 21 31 12 22 32 13 23 33 14 24 34 ");
+        setPlaylistStyle(c.get(), {{"No", "%tracknumber%", 50, false}, {"Song", "%title%", 200, false}}, "%album%"); // apart by now
+        emit v->header()->sectionClicked(1);
+        CHECK(order() == was && v->model()->rowCount() == 12 + 3);
+        setPlaylistStyle(c.get(), stored, "");
+    }
+
     { // A cover takes what the others leave, and gives it back, down to the width that it was given
         const auto stored = loadColumns(c->settings());
         auto columns = stored;

@@ -217,6 +217,24 @@ static void playlists() {
     CHECK(p.moveItems(a, {0}, 4) && titles(p, a) == "cbaX" && p.moveItems(a, {2, 3}, 0) && titles(p, a) == "aXcb");
     CHECK(p.sort(a, TitleFormat("%title%")) && titles(p, a) == "abcX" && p.sort(a, TitleFormat("%title%"), true, {0, 2}) && titles(p, a) == "cbaX");
     CHECK(p.reverse(a) && titles(p, a) == "Xabc" && p.shuffle(a, {0, 1}) && titles(p, a).substr(2) == "bc");
+    { // Within groups, which come together where they begin
+        Playlists p(1);
+        const auto g = p.create("G");
+        std::vector<TrackRef> all;
+        for (const char* s : {"b1x", "a2y", "b1y", "a1x", "b2x", "b1a", "a2b"}) { // title: all, album: the first letter, disc: the second
+            Track t;
+            t.tags = {{"title", s}, {"album", std::string(1, s[0])}, {"discnumber", std::string(1, s[1])}};
+            all.push_back(std::make_shared<const Track>(t));
+        }
+        const auto names = [&] { std::string out; for (auto& i : p.find(g)->items) out += name(i.track) + " "; return out; };
+        const std::vector<TitleFormat> album{TitleFormat("%album%")}, both{TitleFormat("%album%"), TitleFormat("%discnumber%")};
+        p.insert(g, 0, all);
+        CHECK(p.sort(g, TitleFormat("$right(%title%,1)"), false, {}, album) && names() == "b1a b1x b2x b1y a2b a1x a2y ");
+        CHECK(p.sort(g, TitleFormat("$right(%title%,1)"), true, {}, both) && names() == "b1y b1x b1a b2x a2y a2b a1x ");
+        CHECK(p.sort(g, TitleFormat("%album%"), false, {}, album) && names() == "b1y b1x b1a b2x a2y a2b a1x "); // the same in each group
+        p.undo(g); p.undo(g);
+        CHECK(names() == "b1a b1x b2x b1y a2b a1x a2y ");
+    }
     p.move(b, 0);
     p.rename(b, "Bee");
     CHECK(p.all()[0].name == "Bee");

@@ -44,7 +44,7 @@ public:
     bool replace(uint64_t list, const std::vector<TrackRef>& tracks);           // everything in it
     bool erase(uint64_t list, std::vector<size_t> which);
     bool moveItems(uint64_t list, std::vector<size_t> which, size_t before); // as by dragging; before: an index as it is now
-    bool sort(uint64_t list, const TitleFormat& by, bool descending = false, std::vector<size_t> which = {}); // which: only these, in their places
+    bool sort(uint64_t list, const TitleFormat& by, bool descending = false, std::vector<size_t> which = {}, const std::vector<TitleFormat>& within = {}); // which: only these, in their places. within: each group of tracks that are the same by these (the outermost first), which comes together where its first track is
     bool shuffle(uint64_t list, std::vector<size_t> which = {});
     bool reverse(uint64_t list, std::vector<size_t> which = {});
     bool undo(uint64_t list);
