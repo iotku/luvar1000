@@ -521,7 +521,13 @@ ProgressDialog* writeStatistics(Controller* c, const Tracks& tracks, QWidget* pa
 void readStatistics(Controller* c, const Tracks& tracks) {
     c->changeStatistics(tracks, [](core::Statistic& s, const core::Track& t) {
         const auto tag = [&](const char* name) { const auto v = t.values(name); return v.empty() ? QString() : qt(v[0]); };
-        const auto when = [&](const char* name) { const auto d = QDateTime::fromString(tag(name), "yyyy-MM-dd HH:mm:ss"); return d.isValid() ? int64_t(d.toSecsSinceEpoch()) : 0; };
+        const auto when = [&](const std::string& name) {
+            if (const auto d = QDateTime::fromString(tag(name.c_str()), "yyyy-MM-dd HH:mm:ss"); d.isValid()) return int64_t(d.toSecsSinceEpoch());
+            // As foobar2000 writes it: tenths of microseconds since 1601. Some components write seconds since 1970
+            int64_t n = tag((name + "_timestamp").c_str()).toLongLong();
+            if (n > 10'000'000'000'000'000) n = n / 10'000'000 - 11'644'473'600;
+            return n > 0 && n <= QDateTime::currentSecsSinceEpoch() ? n : 0;
+        };
         s.plays = std::max<int64_t>(s.plays, tag("play_count").toInt());
         if (const auto first = when("first_played"); first > 0 && (!s.first || first < s.first)) s.first = first;
         s.last = std::max(s.last, when("last_played"));
@@ -544,7 +550,7 @@ void addStatisticsActions(QMenu* menu, Controller* c, const Tracks& tracks, QWid
     const auto file = [](auto& t) { return !audio::isAddress(t->path) && t->sheet.empty() && t->start <= 0 && t->end <= 0; };
     menu->addAction("Write to file tags", c, [=] { writeStatistics(c, tracks, parent); })->setEnabled(any && std::any_of(tracks.begin(), tracks.end(), file));
     menu->addAction("Read from file tags", c, [=] { readStatistics(c, tracks); })
-        ->setEnabled(std::any_of(tracks.begin(), tracks.end(), [](auto& t) { return t->has("play_count") || t->has("rating"); }));
+        ->setEnabled(std::any_of(tracks.begin(), tracks.end(), [](auto& t) { for (auto* name : {"play_count", "rating", "first_played", "last_played", "first_played_timestamp", "last_played_timestamp"}) if (t->has(name)) return true; return false; }));
     menu->addSeparator();
     menu->addAction("Reset...", c, [=] {
         auto* ask = new QMessageBox(QMessageBox::Question, "Playback statistics", tracks.size() == 1 ? QString("Forget how often this track was played, and its rating?")

@@ -5046,6 +5046,16 @@ static void statisticsOfTracks() {
     CHECK(field(*item(1), "%rating%") == "4"); // the file's own
     run(item(1), "Read from file tags");
     CHECK(core::statistics().get(*item(1)) == before);
+    // and what foobar2000 wrote
+    c->writeTags({*item(1)}, {{"play_count", {"7"}}, {"first_played", {}}, {"last_played", {}}, {"first_played_timestamp", {"131033416121521000"}}, {"last_played_timestamp", {"133487317358187961"}}});
+    CHECK(until([&] { return item(1)->has("last_played_timestamp") && !c->scanning(); }));
+    c->changeStatistics({item(1)}, [](core::Statistic& s, auto&) { s = {}; });
+    run(item(1), "Read from file tags");
+    CHECK((core::statistics().get(*item(1)) == core::Statistic{7, 1458868012, 1704258135, 4}));
+    c->writeTags({*item(1)}, {{"first_played_timestamp", {"1400000000"}}, {"last_played_timestamp", {"999999999999999999"}}}); // the other form, and nonsense
+    CHECK(until([&] { return item(1)->has("last_played_timestamp") && item(1)->values("first_played_timestamp")[0] == "1400000000" && !c->scanning(); }));
+    run(item(1), "Read from file tags");
+    CHECK((core::statistics().get(*item(1)) == core::Statistic{7, 1400000000, 1704258135, 4}));
     c->rate({item(1)}, 5);
 
     // They are there again at the next start

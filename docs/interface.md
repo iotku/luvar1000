@@ -451,7 +451,8 @@ Jumping ahead does not count as listening, and radio stations are not counted.
   same track in another format or place shares them. Files without such tags go by their path.
 - They stay with a track whose tags are changed, or which is moved, in the player. Changes by other programs are not followed.
 - *Write to file tags* puts them into the tags `play_count`, `first_played`, `last_played` and `rating`; *Read from file tags* takes them from
-  there, where they are higher, earlier or later. *Reset...* forgets them. Statistics that other players wrote under other names are not read.
+  there, where they are higher, earlier or later. *Reset...* forgets them. The dates that foobar2000 writes,
+  `first_played_timestamp` and `last_played_timestamp`, are read as well, and left as they are. Its `added_timestamp` is not used.
 
 ## Undoing file changes
 
