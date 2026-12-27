@@ -459,6 +459,10 @@ static void replace(const std::string& path, const std::function<void(const std:
         const bool stored = fd >= 0 && fchmod(fd, s.st_mode & 07777) == 0 && fsync(fd) == 0;
         if (fd >= 0) close(fd);
         if (!stored) throw Error("cannot write beside " + path + ": " + std::strerror(errno));
+        { // Its name has to be on the disk as well, before the file is touched. Some network drives cannot do this
+            const Descriptor folder(open(p.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+            if (folder.fd >= 0) fsync(folder.fd);
+        }
         if (update(real, copy, s.st_nlink > 1, begun)) unlink(copy.c_str()); // another file would be parted from its other names
         else if (rename(copy.c_str(), real.c_str())) throw Error("cannot replace " + path + ": " + std::strerror(errno));
     } catch (const std::system_error& e) {
