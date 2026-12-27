@@ -8,6 +8,7 @@
 #include <QDialog>
 #include <QJsonObject>
 
+#include <functional>
 #include <optional>
 
 class QListWidget;
@@ -28,20 +29,33 @@ struct Plan {
 Plan plan(const fcl::File& file, size_t preset, bool dark, const Look& now);
 void take(QSettings& settings, const Plan& plan); // into what is in use. "window/bars" is for MainWindow::adoptInterface()
 
-fcl::File readFile(const QString& path); // throws std::runtime_error
+// For readers of other files, too
+void check(const QString& what, const QString& pattern, QStringList& missing); // for functions that would show as a mistake
+QString named(const std::string& text, const QString& otherwise);
+QString patternOf(const QString& what, const QString& pattern, QStringList& missing, const QString& variables = ""); // without colours and fonts
+QString fontOf(const QString& family, double points, int weight, bool italic, QStringList& missing);
+
+fcl::Bytes bytesOf(const QString& path); // throws std::runtime_error
+
+struct Source { // a file, for the dialog
+    QString heading, where; // where: what is changed
+    QStringList presets;    // if there is a choice
+    size_t active = 0;
+    std::function<Plan(size_t preset)> plan;
+};
+Source sourceOf(const QString& name, fcl::File file, const Look& now);
 
 // Shows what would be taken over and what not
 class ImportDialog : public QDialog {
     Q_OBJECT
 
 public:
-    ImportDialog(const QString& name, fcl::File file, const Look& now, QWidget* parent = nullptr);
+    explicit ImportDialog(Source source, QWidget* parent = nullptr);
     const Plan& chosen() const { return plan_; }
 
 private:
     void showPlan(size_t preset);
-    const fcl::File file_;
-    const Look now_;
+    const Source source_;
     Plan plan_;
     QListWidget *taken_, *missing_;
 };

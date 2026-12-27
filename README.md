@@ -65,7 +65,7 @@ The difference is the components: if you have some that you would miss, this pla
 Not every component works. [This list](docs/components.md) says which were tried, and how far. Visualisations and
 other panels can be part of the layout. If one that you rely on fails, [open an issue](https://github.com/iotku/luvar1000/issues).
 
-It is young and developed quickly. Layouts of Columns UI (`.fcl`) can be imported, but not every part of them is taken over.
+It is young and developed quickly. Themes of the default interface (`.fth`) and layouts of Columns UI (`.fcl`) can be imported, but not every part of them [is taken over](docs/interface.md#themes-of-the-originals-default-interface).
 [Scripted panels](docs/scripted-panels.md) are new, need QuickJS from 2025 or later when building (`tools/build-quickjs.sh` builds it where the system's is older), and were not tried with scripts by others.
 The music and covers in the pictures are made up.
 

@@ -1,4 +1,4 @@
-// Makes .fcl files for the tests, from the notes in docs/fcl-format.md. No real one was at hand.
+// Makes .fcl files for the tests, from the notes in docs/fcl-format.md.
 #pragma once
 #include "ui/columns/fcl.h"
 

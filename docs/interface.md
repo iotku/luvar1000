@@ -196,7 +196,7 @@ keeps the theme's. The playlist, the album list with Facets, the playlist tabs a
 
 *Import...* and *Export...* in *Preferences > Display > Default User Interface* read and write a file with the layout, colours and fonts,
 and the columns and grouping of playlists. When importing, one chooses which of them to use. Files from *View > Layout > Export
-layout* have only the first, and *Import layout* there takes only that from a theme. Themes of foobar2000 (`.fth`) cannot be read.
+layout* have only the first, and *Import layout* there takes only that from a theme. Themes of foobar2000 (`.fth`) go through *Import layout*, see below.
 
 ## Advanced options
 
@@ -279,10 +279,28 @@ everything back as it was.
 - **Item details** understands `$rgb(200,80,0)`, `$set_format(font-size: 14; font-weight: bold)`, `$reset_format()`, `$set_font(Sans,14,bold;italic)` and
   `$reset_font()` in its pattern, and `%default_font_size%` and `%default_font_face%`. Columns and headers of the playlist do not: there, one colour and font is used.
 
+### Themes of the original's default interface
+
+*View > Layout > Import layout* and *Preferences > Display* take the `.fth` files that foobar2000 exports from its Default User Interface. Before anything changes, a
+list says what is taken over and what is not. It goes into the Default interface; *Undo the last import* in *Preferences > Display* brings back how that was before.
+
+| Of the file | Becomes |
+|---|---|
+| Splitters, with locked sizes; tabs with their titles; playlist tabs | The same. Splitters in splitters of the same direction become one |
+| Playlist view | Ours, with the columns: those that every playlist has, and those of one's own with name, pattern and width. Not: groups and sorting |
+| Album list, artwork, selection properties, library search, console, equalizer, spectrum, spectrogram, oscilloscope, peak and VU meter | Our panels, with our options |
+| Other panels | An empty place with the panel's name |
+| Colours | Text, background and selection, with the light or dark theme, if any was chosen |
+| Fonts | Those of the playlist, of lists, of the playlist tabs, and the general one |
+| Status bar text | The same, unless it is what a new installation has |
+| Toolbars | Not yet |
+
+It is written from [notes about four real files](fth-format.md), which all open. No import was compared with the original's window yet.
+
 ### Layouts from Columns UI
 
 *View > Layout > Import layout* and *Preferences > Display* also take the `.fcl` files that Columns UI exports. The reader was written from
-[notes about them](fcl-format.md) and tested with files made from the same notes. **It was never tried with a real one.**
+[notes about them](fcl-format.md). Five real ones open, but their themes are made of components that are missing here, so little of their look arrives.
 
 Before anything changes, a list says what is taken over and what is not. A file may hold several layouts, of which one is chosen. All of it goes into the
 Columns interface; *Undo the last import* in *Preferences > Display* brings back how that was before.

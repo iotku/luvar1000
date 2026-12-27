@@ -100,7 +100,7 @@ if(AUDIO)
                           src/ui/file_dialogs.cpp src/ui/file_history.cpp src/ui/file_pictures.cpp src/ui/gain_page.cpp src/ui/context_menu.cpp src/ui/menus.cpp src/ui/shortcuts.cpp src/ui/layout.cpp src/ui/main_window.cpp
                           src/ui/places.cpp src/ui/mpris.cpp src/ui/tray.cpp src/ui/global_keys.cpp src/ui/look.cpp src/ui/theme.cpp src/ui/notifications.cpp src/ui/awake.cpp src/ui/advanced.cpp src/ui/preference_pages.cpp src/ui/file_types.cpp src/ui/secrets.cpp
                           src/ui/columns/fcl.cpp src/ui/columns/frame.cpp src/ui/columns/import.cpp src/ui/columns/interface.cpp src/ui/columns/item_details.cpp
-                          src/ui/columns/styling.cpp)
+                          src/ui/columns/styling.cpp src/ui/fth.cpp src/ui/fth_import.cpp)
     include(src/ui/script/script.cmake)
     set_target_properties(ui PROPERTIES AUTOMOC ON)
     qt_add_resources(ui pictures PREFIX / BASE packaging FILES packaging/icon.png) # made from icon.svg
@@ -186,7 +186,7 @@ endif()
 if(AUDIO AND UI AND NOT SANITIZE_THREAD)
   add_executable(columns-test tests/columns_test.cpp)
   target_link_libraries(columns-test PRIVATE ui)
-  foreach(t reading refusing styling levels frames switching planning importing)
+  foreach(t reading refusing styling levels frames switching planning importing themes theme_import)
     add_test(NAME columns.${t} COMMAND columns-test ${t})
     set_tests_properties(columns.${t} PROPERTIES TIMEOUT 60 ENVIRONMENT
       "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")

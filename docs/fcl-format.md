@@ -4,8 +4,8 @@ People who used foobar2000 with the Columns UI component can export their layout
 such files, so that this player can import them. They are facts only, written down here in our own words; the
 reader (`src/ui/columns/fcl.cpp`) is written from these notes.
 
-**Not checked with a real file.** There was none to test with. The files in the tests are made by the tests themselves,
-from these notes, so a mistake in the notes would be in both. Trying a real one is in [to-verify.md](to-verify.md).
+**Checked with five real files** from public themes in December 2026: all open without a damaged part. None was compared with the original's
+window. The files in the tests are made by the tests themselves, from these notes. Trying more is in [to-verify.md](to-verify.md).
 
 Sources, read in December 2026: the public repositories of [Columns UI](https://github.com/reupen/columns_ui) (LGPL, for
 field orders, sizes and numbers only) and of [its SDK](https://github.com/reupen/columns_ui-sdk) (0BSD, for the GUIDs), and its

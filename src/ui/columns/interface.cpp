@@ -8,7 +8,8 @@ namespace lv::ui::columns {
 
 namespace {
 constexpr const char* kKeys[] = {"layout", "columns", "playlist_group", "playlist_cover", "playlist_cover_width", "colours", "own_colours", "fonts", "window_title", "status_bar", "window/toolbars", "facets/columns"};
-constexpr char kStandard[] = "interfaces/default", kColumns[] = "interfaces/columns", kBefore[] = "interfaces/before_import";
+constexpr char kStandard[] = "interfaces/default", kColumns[] = "interfaces/columns";
+QString before(const QSettings& s) { return active(s) ? "interfaces/before_import" : "interfaces/default_before_import"; }
 
 bool ours(const QString& key) { return std::any_of(std::begin(kKeys), std::end(kKeys), [&](const char* k) { return key == k || key.startsWith(QString(k) + '/'); }); }
 void clear(QSettings& s) { for (auto& k : s.allKeys()) if (ours(k)) s.remove(k); }
@@ -49,8 +50,8 @@ void switchTo(QSettings& s, bool columns) {
     s.setValue("interface", columns ? "columns" : "");
 }
 
-void keepForUndo(QSettings& s) { keep(s, kBefore); }
-bool canUndo(const QSettings& s) { return active(s) && s.value(QString(kBefore) + "/kept").toBool(); }
-void undoImport(QSettings& s) { if (canUndo(s)) bringBack(s, kBefore); }
+void keepForUndo(QSettings& s) { keep(s, before(s)); }
+bool canUndo(const QSettings& s) { return s.value(before(s) + "/kept").toBool(); }
+void undoImport(QSettings& s) { if (canUndo(s)) bringBack(s, before(s)); }
 
 } // namespace lv::ui::columns

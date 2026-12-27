@@ -449,9 +449,9 @@ QWidget* PreferencesDialog::displayPage() {
     for (QWidget* w : std::initializer_list<QWidget*>{standard, columns, each}) choices->addWidget(w);
     auto *import = new QPushButton("Import a layout..."), *undo = new QPushButton("Undo the last import");
     import->setObjectName("import_layout");
-    import->setToolTip("From this player (.json), or from Columns UI (.fcl). Shows first what a .fcl file brings");
+    import->setToolTip("From this player (.json), or from the original: its Default User Interface (.fth) or Columns UI (.fcl). Shows first what such a file brings");
     undo->setObjectName("undo_import");
-    undo->setToolTip("Brings back how the Columns interface was before a .fcl file was imported");
+    undo->setToolTip("Brings back how this interface was before a file of the original was imported");
     undo->setEnabled(columns::canUndo(c_->settings()));
     connect(import, &QPushButton::clicked, this, &PreferencesDialog::importWanted);
     connect(undo, &QPushButton::clicked, this, &PreferencesDialog::undoImportWanted);

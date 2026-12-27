@@ -1,6 +1,7 @@
 #include "main_window.h"
 #include "look.h"
 #include "columns/import.h"
+#include "fth_import.h"
 #include "columns/interface.h"
 #include "menus.h"
 #include "album_list.h"
@@ -841,24 +842,29 @@ void MainWindow::showFacets() { showView(new Facets(c_), "Facets", {720, 420}); 
 void MainWindow::showQuickSetup() { (new QuickSetup(c_, layout_, this))->show(); }
 
 void MainWindow::importLayout() {
-    const QString path = QFileDialog::getOpenFileName(this, "Import layout", {}, "Layouts (*.json *.fcl)");
+    const QString path = QFileDialog::getOpenFileName(this, "Import layout", {}, "Layouts (*.json *.fth *.fcl)");
     if (path.isEmpty()) return;
-    if (path.endsWith(".fcl", Qt::CaseInsensitive)) return importColumns(path);
+    if (path.endsWith(".fcl", Qt::CaseInsensitive) || path.endsWith(".fth", Qt::CaseInsensitive)) return importForeign(path);
     QFile f(path);
     try {
         if (!f.open(QIODevice::ReadOnly)) throw std::runtime_error(std8(f.errorString()));
         layout_->setLayout(readLayout(f.readAll()));
     } catch (const std::exception& e) { QMessageBox::warning(this, "Import layout", qt(e.what())); }
 }
-void MainWindow::importColumns(const QString& path) {
+void MainWindow::importForeign(const QString& path) {
+    const bool forColumns = path.endsWith(".fcl", Qt::CaseInsensitive);
     std::optional<columns::ImportDialog> d;
-    try { d.emplace(QFileInfo(path).fileName(), columns::readFile(path), loadLook(c_->settings()), preferences_ && preferences_->isVisible() ? static_cast<QWidget*>(preferences_) : this); }
-    catch (const std::exception& e) { QMessageBox::warning(this, "Import layout", qt(e.what())); return; }
+    try {
+        const auto bytes = columns::bytesOf(path);
+        const QString name = QFileInfo(path).fileName();
+        const Look now = loadLook(c_->settings());
+        d.emplace(forColumns ? columns::sourceOf(name, fcl::read(bytes), now) : sourceOf(name, fth::read(bytes), now, layout_->size()), preferences_ && preferences_->isVisible() ? static_cast<QWidget*>(preferences_) : this);
+    } catch (const std::exception& e) { QMessageBox::warning(this, "Import layout", qt(e.what())); return; }
     if (d->exec() != QDialog::Accepted) return;
     const columns::Plan plan = d->chosen();
     d.reset(); // before Preferences, which it may belong to
     leavePreferences([&] {
-        columns::switchTo(c_->settings(), true);
+        columns::switchTo(c_->settings(), forColumns);
         columns::keepForUndo(c_->settings());
         columns::take(c_->settings(), plan);
     });

@@ -1,0 +1,43 @@
+# Theme files of the Default User Interface (`.fth`)
+
+foobar2000 can export the look of its Default User Interface as an `.fth` file. These notes describe such files, so that this
+player can import them. They are facts only, in our own words; the reader (`src/ui/fth.cpp`) is written from them.
+
+**Sources:** four files from public themes, looked at in December 2026, and the public SDK (BSD-style license) for the numbers of colours and
+fonts, and for how a font is described. Only files were examined, never the program. Those files are not in this repository, and the tests make their own.
+
+**Not confirmed:** nobody has compared an import with the original's window yet. Which part of a splitter comes first, and what its share means, are what
+makes sense in the four files. Marked with *(guess)* below.
+
+## Basics
+
+As in [`.fcl` files](fcl-format.md#basics): little-endian numbers, a GUID is 16 bytes, a **string** is `u32` length and UTF-8.
+
+## The file
+
+GUID `ADA0BA98-36D4-4A16-8E14-415F73B4CB21`, `u32` count of parts, and for each: GUID, `u32` size, another GUID that differs between files, and so many bytes.
+
+| Part | Contents |
+|---|---|
+| `16691D51-440B-4E55-A459-F1AFA3EBF343` | Layout: `u32` count, each: GUID, `u32` size, bytes. See below |
+| `3670C62D-2CC8-4762-97A0-2440ABE8518D` | Status bar: two `u32` that are not understood, string with its pattern |
+| `4F958346-B4D5-484C-AACA-2EB6FE004A49` | Toolbars. Not understood |
+| `598CEE8C-8A8D-488D-AA95-CA5BDA02622D` | Colours: `u32` count, each: GUID, red, green, blue, and a byte: 0 if the user chose it, 128 if it is the system's *(guess)* |
+| `779E8557-2F11-4099-A04D-527D1B61742A` | Fonts: `u32` count, each: GUID, `u32` height in pixels at 480 DPI, `u32` weight, a byte for italic, a byte for the character set, string with the family |
+
+Of the layout, `6872CAFD-F704-4A1F-9223-B1249C4EE2F5` is the outermost element: its GUID, and its settings up to the end.
+`9CF8150D-F2E6-420C-85EE-13256771D0DD` has the names of the elements that are used: `u32` count, each: GUID, string.
+
+## Settings of elements
+
+They may be empty, for an element that is as it was at first.
+
+| Element | Settings |
+|---|---|
+| Splitter, left/right (`6A6C6E86-…`) and top/bottom (`2E898E90-…`) | GUIDs of the first (left or upper, *guess*) and the second part, `u32` size of the settings of each, `u32` share of the first in ten-thousandths *(guess)*, both settings, `u32` DPI, for each part the size that is locked, or -1. Newer files have one more `u32`. Always two parts: more beside each other are splitters in splitters |
+| Tabs (`84758751-…`) | `u32` count, `u32` the active one, each: GUID, string with the title, `u32` size, settings |
+| Playlist tabs (`807F853B-…`) | GUID of the element in them, and its settings up to the end |
+| Playlist view (`B0C1C629-…`) | `u32` count of columns, `u32`, each: GUID, strings with name and pattern, `u32` width, `u32` DPI, `u32` that is 0 in most (perhaps the side). A column of the user's own has a GUID of zeros; the others have no name or pattern. Then something that is not understood, perhaps groups and sorting |
+| Empty | A GUID of zeros |
+
+All GUIDs that the reader knows are in `src/ui/fth.h` and `src/ui/fth_import.cpp`. The settings of other elements are not understood.

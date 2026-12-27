@@ -25,8 +25,8 @@ namespace panels = fcl::panels;
 const Guid kPlaylistColours = Guid::of("C882D3AC-C014-44DF-9C7E-2DADF37645A0"), kPlaylistFont = Guid::of("19F8E0B3-E822-4F07-B200-D4A67E4872F9"),
            kTabsFont = Guid::of("942C36A4-4E28-4CEA-9644-F223C9A838EC"), kFilterFont = Guid::of("D93F1EF3-4AEE-4632-B5BF-0220CEC76DED");
 
-QString named(const std::string& text, const QString& otherwise) { const QString s = qt(text).simplified().left(60); return s.isEmpty() ? otherwise : s; }
 QString oneLine(QString s) { return s.remove('\r').remove('\n'); }
+void add(QStringList& missing, const QString& what) { if (!missing.contains(what)) missing.append(what); }
 
 class Planner {
     const fcl::File& f_;
@@ -35,25 +35,8 @@ class Planner {
     bool filters_ = false; // they have their place
     bool beside_ = false, hiding_ = false, spread_ = false;
 
-    void lost(const QString& what) { if (!out_.missing.contains(what)) out_.missing.append(what); }
-    void check(const QString& what, const QString& pattern) { // for functions that would show as a mistake
-        if (core::TitleFormat(std8(pattern))(core::Track{}).find("[UNKNOWN FUNCTION]") != std::string::npos) lost(what + ": uses functions that are not known here, and shows that in their place");
-    }
-    // Without colours and fonts, and with the variables that it takes from the playlist view's script
-    QString text(const QString& what, const std::string& pattern) {
-        const QString old = qt(pattern);
-        QString now = plain(old);
-        if (old.contains("$get_global(", Qt::CaseInsensitive)) {
-            const QString all = plain(qt(f_.variables));
-            if (core::TitleFormat(std8(all))(core::Track{}).empty()) now = all + now;
-            else lost(what + ": the variables that it uses");
-        }
-        for (auto* name : {"$rgb(", "$hsl(", "$blend(", "$transition(", "$set_font(", "$set_format(", "$set_style("})
-            if (old.contains(name, Qt::CaseInsensitive)) { lost(what + ": colours and fonts within its text"); break; }
-        now = oneLine(now);
-        check(what, now);
-        return now;
-    }
+    void lost(const QString& what) { add(out_.missing, what); }
+    QString text(const QString& what, const std::string& pattern) { return patternOf(what, qt(pattern), out_.missing, qt(f_.variables)); }
 
     void filter(const fcl::Panel& p) {
         const QString name = qt(p.text).trimmed();
@@ -144,7 +127,7 @@ public:
             QJsonObject o{{"type", "item_details"}, {"across", p.across}, {"down", p.down}, {"wraps", p.wraps}};
             if (!p.text.empty()) {
                 o["pattern"] = qt(p.text);
-                check("Item details", plain(qt(p.text)));
+                check("Item details", plain(qt(p.text)), out_.missing);
                 for (auto* name : {"$hsl(", "$blend(", "$transition("}) if (qt(p.text).contains(name, Qt::CaseInsensitive)) lost("Item details: calculated colours");
             }
             return o;
@@ -264,12 +247,7 @@ public:
             for (auto& [name, font] : {std::pair{"playlist", find(kPlaylistFont, 0)}, {"album_list", find(kFilterFont, 0)}, {"tabs", find(kTabsFont, 1)}}) {
                 if (font->kind != 2 || font->family.empty() || font->points < 3 || font->points > 200) continue;
                 const QString family = qt(font->family).simplified().left(100);
-                QFont f(family);
-                f.setPointSizeF(font->points);
-                f.setWeight(QFont::Weight(std::clamp(font->weight, 1, 1000)));
-                f.setItalic(font->italic);
-                look.fonts[name] = f.toString();
-                if (!QFontDatabase::families().contains(family, Qt::CaseInsensitive)) lost("Font " + family + ": it is not installed, so another one is seen");
+                look.fonts[name] = fontOf(family, font->points, font->weight, font->italic, out_.missing);
                 if (const QString one = QString("%1 %2").arg(family).arg(font->points); !names.contains(one)) names << one;
                 any = true;
             }
@@ -287,6 +265,32 @@ public:
     }
 };
 } // namespace
+
+void check(const QString& what, const QString& pattern, QStringList& missing) {
+    if (core::TitleFormat(std8(pattern))(core::Track{}).find("[UNKNOWN FUNCTION]") != std::string::npos) add(missing, what + ": uses functions that are not known here, and shows that in their place");
+}
+QString named(const std::string& text, const QString& otherwise) { const QString s = qt(text).simplified().left(60); return s.isEmpty() ? otherwise : s; }
+QString patternOf(const QString& what, const QString& old, QStringList& missing, const QString& variables) {
+    QString now = plain(old);
+    if (old.contains("$get_global(", Qt::CaseInsensitive)) { // from the playlist view's script
+        const QString all = plain(variables);
+        if (core::TitleFormat(std8(all))(core::Track{}).empty()) now = all + now;
+        else add(missing, what + ": the variables that it uses");
+    }
+    for (auto* name : {"$rgb(", "$hsl(", "$blend(", "$transition(", "$set_font(", "$set_format(", "$set_style("})
+        if (old.contains(name, Qt::CaseInsensitive)) { add(missing, what + ": colours and fonts within its text"); break; }
+    now = oneLine(now);
+    check(what, now, missing);
+    return now;
+}
+QString fontOf(const QString& family, double points, int weight, bool italic, QStringList& missing) {
+    QFont f(family);
+    f.setPointSizeF(points);
+    f.setWeight(QFont::Weight(std::clamp(weight, 1, 1000)));
+    f.setItalic(italic);
+    if (!QFontDatabase::families().contains(family, Qt::CaseInsensitive)) add(missing, "Font " + family + ": it is not installed, so another one is seen");
+    return f.toString();
+}
 
 Plan plan(const fcl::File& file, size_t preset, bool dark, const Look& now) {
     Plan out;
@@ -311,26 +315,35 @@ void take(QSettings& s, const Plan& p) {
     if (!p.filters.empty()) Facets::store(s, p.filters);
 }
 
-fcl::File readFile(const QString& path) {
+fcl::Bytes bytesOf(const QString& path) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) throw std::runtime_error(std8(f.errorString()));
     if (f.size() > 64 << 20) throw std::runtime_error("This file is too large for a layout.");
     const QByteArray all = f.readAll();
-    return fcl::read({reinterpret_cast<const uint8_t*>(all.data()), size_t(all.size())});
+    return {all.begin(), all.end()};
+}
+Source sourceOf(const QString& name, fcl::File file, const Look& now) {
+    QStringList presets;
+    for (auto& p : file.presets) presets << named(p.name, "Without a name");
+    const size_t active = file.active;
+    const bool dark = QApplication::palette().color(QPalette::Window).lightness() < 128;
+    return {name + ", a layout from Columns UI",
+            "It goes into the Columns interface, which is then in use. The Default interface stays as it is. Preferences > Display goes back to it, or to how Columns was before.",
+            presets, active, [file = std::move(file), now, dark](size_t preset) { return plan(file, preset, dark, now); }};
 }
 
-ImportDialog::ImportDialog(const QString& name, fcl::File file, const Look& now, QWidget* parent) : QDialog(parent), file_(std::move(file)), now_(now), taken_(new QListWidget), missing_(new QListWidget) {
+ImportDialog::ImportDialog(Source source, QWidget* parent) : QDialog(parent), source_(std::move(source)), taken_(new QListWidget), missing_(new QListWidget) {
     setObjectName("import_columns");
     setWindowTitle("Import layout");
     resize(620, 560);
     auto* all = new QVBoxLayout(this);
     const auto label = [&](const QString& text) { auto* l = new QLabel(text); l->setTextFormat(Qt::PlainText); l->setWordWrap(true); all->addWidget(l); };
-    label(name + ", a layout from Columns UI");
-    if (file_.presets.size() > 1) {
+    label(source_.heading);
+    if (source_.presets.size() > 1) {
         auto* presets = new QComboBox;
         presets->setObjectName("presets");
-        for (auto& p : file_.presets) presets->addItem(named(p.name, "Without a name"));
-        presets->setCurrentIndex(int(file_.active));
+        presets->addItems(source_.presets);
+        presets->setCurrentIndex(int(source_.active));
         all->addWidget(presets);
         connect(presets, &QComboBox::currentIndexChanged, this, [this](int i) { if (i >= 0) showPlan(size_t(i)); });
     }
@@ -342,7 +355,7 @@ ImportDialog::ImportDialog(const QString& name, fcl::File file, const Look& now,
         list->setFocusPolicy(Qt::NoFocus);
         all->addWidget(list, list == missing_ ? 3 : 2);
     }
-    label("It goes into the Columns interface, which is then in use. The Default interface stays as it is. Preferences > Display goes back to it, or to how Columns was before.");
+    label(source_.where);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
     auto* import = buttons->addButton("Import", QDialogButtonBox::AcceptRole);
     buttons->button(QDialogButtonBox::Cancel)->setAutoDefault(false);
@@ -351,10 +364,10 @@ ImportDialog::ImportDialog(const QString& name, fcl::File file, const Look& now,
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     all->addWidget(buttons);
-    showPlan(file_.active);
+    showPlan(source_.active);
 }
 void ImportDialog::showPlan(size_t preset) {
-    plan_ = plan(file_, preset, QApplication::palette().color(QPalette::Window).lightness() < 128, now_);
+    plan_ = source_.plan(preset);
     for (auto& [list, lines] : {std::pair{taken_, plan_.taken}, {missing_, plan_.missing}}) {
         list->clear();
         list->addItems(lines);

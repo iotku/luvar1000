@@ -388,9 +388,15 @@ bypasses the desktop volume.
 - [ ] File > Load playlist... with an `.fpl` saved by the original, best by version 2: the same tracks in the same order,
       and files that have a different path here are found if they are in the library
 
+## A theme from the Default User Interface
+
+- [ ] Export a theme in foobar2000 (Preferences > Display > Default User Interface), and import the `.fth` file here with View > Layout > Import layout.
+      Beside the original: is every panel on the same side, with about the same share of the window? Columns, colours and fonts?
+- [ ] Preferences > Display > Undo the last import
+
 ## A layout from Columns UI
 
-- [ ] **Never tried with a real file:** export your layout in Columns UI (its preferences can do that), and
+- [ ] Only tried with files from public themes: export your layout in Columns UI (its preferences can do that), and
       import the `.fcl` file with View > Layout > Import layout. Does it open, and does the list of what is taken over fit? If it is refused, or
       something is wrong in it, that file helps to correct [the notes](fcl-format.md)
 - [ ] The imported layout beside the original: sizes, captions, columns, groups, colours, fonts and toolbars

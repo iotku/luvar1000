@@ -8,6 +8,7 @@
 #include "ui/columns/styling.h"
 #include "ui/dialogs.h"
 #include "ui/facets.h"
+#include "ui/fth_import.h"
 #include "ui/layout.h"
 #include "ui/look.h"
 #include "ui/main_window.h"
@@ -478,6 +479,149 @@ static void importing() {
     CHECK(sameLayout(w.layout()->layout(), before) && loadColumns(s)[0].width == 321 && s.value("playlist_group") == "%genre%" && loadLook(s) == Look{} && Facets::stored(s) == Facets::usual());
 }
 
+// Themes of the original's Default User Interface, made here from the notes in docs/fth-format.md
+namespace theme {
+using namespace fth::elements;
+struct Node { Guid guid; Bytes settings; };
+static const Guid kStranger = Guid::of("11111111-2222-3333-4444-555555555555"), kManager = Guid::of("11111111-2222-3333-4444-555555555556");
+static Node split(const Guid& way, const Node& a, const Node& b, uint32_t share, int32_t one = -1, int32_t two = -1, uint32_t dpi = 96) {
+    return {way, Out().guid(a.guid).guid(b.guid).u32(uint32_t(a.settings.size())).u32(uint32_t(b.settings.size())).u32(share).raw(a.settings).raw(b.settings).u32(dpi).u32(uint32_t(one)).u32(uint32_t(two)).u32(0).b};
+}
+static Node tabbed(const std::vector<std::pair<std::string, Node>>& all, uint32_t active) {
+    Out o;
+    o.u32(uint32_t(all.size())).u32(active);
+    for (auto& [title, n] : all) o.guid(n.guid).text(title).sized(n.settings);
+    return {kTabs, o.b};
+}
+static Node inTabs(const Node& n) { return {kPlaylistTabs, Out().guid(n.guid).raw(n.settings).b}; }
+static Node playlist() {
+    Out o;
+    o.u32(4).u32(0);
+    o.guid(Guid::of("BE4DBEDE-FC6F-48EE-AB9C-BED6522974C7")).text("").text("").u32(30).u32(96).u32(5);
+    o.guid({}).text("Rating").text("$rgb(255,0,0)[%rating%]").u32(120).u32(144).u32(0);
+    o.guid(Guid::of("9F954E49-50B5-4402-8038-8E804517C4D4")).text("").text("").u32(55).u32(96).u32(0);
+    o.guid(kStranger).text("").text("").u32(10).u32(96).u32(0);
+    return {kPlaylistView, o.u32(0).u32(0).u32(0).b};
+}
+static Bytes file(const Node& root, const std::string& status = "%codec%!", bool own = true) {
+    Out tree, names, layout, colours, fonts, all;
+    tree.guid(root.guid).raw(root.settings);
+    names.u32(3).guid(kStranger).text("Lyrics of a stranger").guid(kManager).text("Playlist Manager").guid(kPlaylistView).text("Playlist View");
+    layout.u32(2).guid(Guid::of("6872CAFD-F704-4A1F-9223-B1249C4EE2F5")).sized(tree.b).guid(Guid::of("9CF8150D-F2E6-420C-85EE-13256771D0DD")).sized(names.b);
+    colours.u32(4);
+    for (auto& [of, rgb, chosen] : {std::tuple{fth::colours::kText, 0xC0D0E0, true}, {fth::colours::kBackground, 0x101820, false}, {fth::colours::kHighlight, 0xFF0000, true}, {fth::colours::kSelection, 0x00DD00, true}})
+        colours.guid(of).u8(uint8_t(rgb >> 16)).u8(uint8_t(rgb >> 8)).u8(uint8_t(rgb)).u8(own && chosen ? 0 : 128);
+    fonts.u32(1).guid(fth::fonts::kPlaylists).u32(80).u32(700).u8(1).u8(238).text("DejaVu Serif");
+    const std::pair<const char*, Bytes> parts[] = {{"3670C62D-2CC8-4762-97A0-2440ABE8518D", Out().u32(1).u32(0).text(status).b}, {"4F958346-B4D5-484C-AACA-2EB6FE004A49", Out().u32(0).b},
+        {"16691D51-440B-4E55-A459-F1AFA3EBF343", layout.b}, {"779E8557-2F11-4099-A04D-527D1B61742A", fonts.b}, {"598CEE8C-8A8D-488D-AA95-CA5BDA02622D", colours.b}};
+    all.guid(Guid::of("ADA0BA98-36D4-4A16-8E14-415F73B4CB21")).u32(5);
+    for (auto& [guid, bytes] : parts) all.guid(Guid::of(guid)).u32(uint32_t(bytes.size())).guid(kStranger).raw(bytes);
+    return all.b;
+}
+static Node everything() {
+    const Node side = split(kColumn, {kArtwork, {1, 0, 0, 0}}, split(kColumn, tabbed({{"Library", {kAlbumList, {}}}, {"Mine", {kStranger, {9}}}, {"", {kManager, {}}}}, 1), {kSpectrum, {}}, 7500), 2000);
+    return split(kRow, side, split(kRow, inTabs(playlist()), {kProperties, {}}, 5000, -1, 150, 144), 2500);
+}
+static bool has(const QStringList& all, const char* what) { return std::any_of(all.begin(), all.end(), [&](auto& s) { return s.contains(what); }); }
+} // namespace theme
+
+static void themes() {
+    using namespace theme;
+    const auto refused = [](const Bytes& b) { try { fth::read(b); return std::string(); } catch (const std::runtime_error& e) { return std::string(e.what()); } };
+    const Bytes good = theme::file(theme::everything());
+    CHECK(refused(good).empty() && refused({}).starts_with("This is not a theme") && refused(::everything()).starts_with("This is not a theme"));
+    for (size_t n = 16; n < good.size(); n += 7) CHECK(refused({good.begin(), good.begin() + long(n)}) == "This file is damaged or incomplete.");
+
+    const auto p = plan(fth::read(good), {"", {}, {{"general", "kept"}}}, {1000, 800});
+    // Three beside each other, and three below each other, are one splitter each
+    const auto& l = p.layout;
+    CHECK(l["type"] == "horizontal" && l["sizes"].toArray() == QJsonArray({250, 650, 100}));
+    const auto parts = l["children"].toArray();
+    const QJsonObject side = parts[0].toObject(), middle = parts[1].toObject(), last = parts[2].toObject();
+    CHECK(side["type"] == "vertical" && side["sizes"].toArray() == QJsonArray({160, 480, 160}) && side["children"].toArray()[0].toObject()["type"] == "artwork" && side["children"].toArray()[2].toObject()["type"] == "spectrum");
+    const QJsonObject tabs = side["children"].toArray()[1].toObject();
+    CHECK(tabs["type"] == "tabs" && tabs["current"] == 1 && tabs["titles"].toArray() == QJsonArray({"Library", "Mine", ""}) && tabs["children"].toArray()[2].toObject()["type"] == "playlist_manager");
+    CHECK(tabs["children"].toArray()[1].toObject() == QJsonObject({{"type", "empty"}, {"wanted", "Lyrics of a stranger"}}));
+    CHECK(middle["type"] == "playlist_tabs" && middle["children"].toArray()[0].toObject()["type"] == "playlist" && !middle.contains("locked") && last == QJsonObject({{"type", "properties"}, {"locked", true}}));
+    CHECK(p.columns && p.columns->size() == 3 && (*p.columns)[0].format == defaultColumns()[0].format && (*p.columns)[0].width == 30 && (*p.columns)[2].width == 55 && (*p.columns)[2].right);
+    CHECK((*p.columns)[1].title == "Rating" && (*p.columns)[1].format == "$rgb(255,0,0)[%rating%]" && (*p.columns)[1].width == 80);
+    CHECK(p.look && p.look->theme == "dark" && (p.look->colours == QMap<QString, QString>({{"text", "#c0d0e0"}, {"background", "#101820"}, {"selection", "#00dd00"}})) && p.look->fonts["general"] == "kept");
+    QFont f;
+    CHECK(f.fromString(p.look->fonts["playlist"]) && f.family() == "DejaVu Serif" && f.pointSize() == 12 && f.bold() && f.italic());
+    CHECK(p.statusBar == "%codec%!" && !p.groups && !p.bars && !p.windowTitle);
+    CHECK(has(p.taken, "Layout: 6 panels") && has(p.missing, "Lyrics of a stranger") && has(p.missing, "not known here") && has(p.missing, "highlights") && has(p.missing, "Toolbars") && has(p.missing, "grouped"));
+
+    // What nobody chose is left as it is here
+    const auto plain = plan(fth::read(theme::file(playlist(), "%codec% | %bitrate% kbps | %samplerate% Hz | %channels% | %playback_time%[ / %length%]", false)), {}, {});
+    CHECK(plain.layout["type"] == "playlist" && !plain.statusBar && plain.look && plain.look->theme.isEmpty() && plain.look->colours.isEmpty());
+    // Damage in one panel is not felt by the others
+    const auto half = plan(fth::read(theme::file(split(kRow, {kPlaylistView, {9, 9}}, {kConsole, {}}, 5000))), {}, {});
+    CHECK(half.layout["children"].toArray().size() == 2 && !half.columns && has(half.missing, "Playlist View: its settings could not be read"));
+    CHECK(plan(fth::read(theme::file({kRow, {}})), {}, {}).layout["children"].toArray().size() == 2);
+    Node deep{kConsole, {}};
+    for (int i = 0; i < 200; ++i) deep = split(i % 2 ? kRow : kColumn, deep, {kConsole, {}}, 5000);
+    CHECK(!plan(fth::read(theme::file(deep)), {}, {}).layout.isEmpty());
+
+    std::mt19937 random(3);
+    int read = 0;
+    for (int i = 0; i < 3000; ++i) {
+        Bytes b = good;
+        for (int n = 1 + int(random() % 4); n--;) b[random() % b.size()] = random() % 3 ? uint8_t(random()) : random() % 2 ? 0xFF : 0;
+        try { const auto x = fth::read(b); ++read; plan(x, {}, {900, 600}); } catch (const std::runtime_error&) {}
+    }
+    CHECK(read > 1000);
+}
+
+// Into the window and back. files: real ones, only for looking at; else one made here
+static void themeImport(const QStringList& files) {
+    auto c = open();
+    QSettings& s = c->settings();
+    MainWindow w(c.get());
+    w.resize(1200, 800);
+    w.show();
+    fill(c.get());
+    setPlaylistStyle(c.get(), {{"Mine", "%title%", 321}}, "%genre%");
+    QApplication::processEvents();
+    const QJsonObject before = w.layout()->layout();
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    const auto import = [&](const QString& file) {
+        QTimer::singleShot(0, &w, [&] {
+            QFileDialog* dialog = nullptr;
+            CHECK(until([&] { dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget()); return dialog; }));
+            QTimer::singleShot(0, &w, [&] {
+                CHECK(until([&] { return qobject_cast<columns::ImportDialog*>(QApplication::activeModalWidget()); }));
+                auto* d = qobject_cast<columns::ImportDialog*>(QApplication::activeModalWidget());
+                QApplication::processEvents();
+                picture(*d, (QFileInfo(file).completeBaseName() + "-report").toUtf8().constData());
+                d->accept();
+            });
+            dialog->findChild<QLineEdit*>("fileNameEdit")->setText(file);
+            QMetaObject::invokeMethod(dialog, "accept");
+        });
+        for (auto* a : w.findChildren<QAction*>()) if (a->text() == "Import layout...") { a->trigger(); break; }
+        until([] { return false; }, 300);
+        picture(w, QFileInfo(file).completeBaseName().toUtf8().constData());
+    };
+    if (!files.isEmpty()) { for (auto& f : files) import(f); return; }
+    const Bytes b = theme::file(theme::everything());
+    QFile f(qt(path("mine.fth")));
+    CHECK(f.open(QIODevice::WriteOnly) && f.write(reinterpret_cast<const char*>(b.data()), qint64(b.size())) == qint64(b.size()));
+    f.close();
+    columns::switchTo(s, true); // it goes into the other one
+    w.adoptInterface();
+    const QJsonObject other = w.layout()->layout();
+    import(f.fileName());
+    CHECK(!columns::active(s) && w.layout()->findChild<PlaylistManager*>() && loadColumns(s).size() == 3 && loadLook(s).theme == "dark" && s.value("status_bar") == "%codec%!" && s.value("playlist_group") == "%genre%");
+    CHECK(columns::canUndo(s) && w.layout()->layout()["children"].toArray().size() == 3);
+    columns::switchTo(s, true);
+    w.adoptInterface();
+    CHECK(sameLayout(w.layout()->layout(), other) && !columns::canUndo(s)); // each has its own
+    columns::switchTo(s, false);
+    columns::undoImport(s);
+    w.adoptInterface();
+    CHECK(sameLayout(w.layout()->layout(), before) && loadColumns(s)[0].width == 321 && loadLook(s) == Look{} && !columns::canUndo(s));
+}
+
 int main(int argc, char** argv) {
     const std::string t = argc > 1 ? argv[1] : "";
     if (t == "reading") reading();
@@ -492,6 +636,8 @@ int main(int argc, char** argv) {
         else if (t == "switching") switching();
         else if (t == "planning") planning();
         else if (t == "importing") importing();
+        else if (t == "themes") themes();
+        else if (t == "theme_import") themeImport(QApplication::arguments().mid(2));
         else return 2;
     }
 }

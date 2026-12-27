@@ -71,7 +71,7 @@ private:
     void showAlbumList();
     void showFacets();
     void importLayout();
-    void importColumns(const QString& path); // a file of Columns UI, after asking
+    void importForeign(const QString& path); // a file of the original, after asking
     void leavePreferences(const std::function<void()>& change); // whose pages have what is changed
     void exportLayout();
     void showTitle();

@@ -12,9 +12,9 @@ bool active(const QSettings& settings);
 void switchTo(QSettings& settings, bool columns);
 void begin(QSettings& settings); // as Columns is at first
 
-// Before an import, and back
+// Before an import into the interface in use, and back. Each has its own
 void keepForUndo(QSettings& settings);
 bool canUndo(const QSettings& settings);
-void undoImport(QSettings& settings); // only while Columns is in use
+void undoImport(QSettings& settings);
 
 } // namespace lv::ui::columns
