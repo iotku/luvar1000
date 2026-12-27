@@ -17,8 +17,10 @@ Tray::Tray(Controller* controller, MainWindow* window) : QObject(window), c_(con
     menu_.addSeparator();
     now_ = menu_.addMenu("");
     line_ = menu_.addSeparator();
-    menu_.addAction("Stop", c_, &Controller::stop);
-    play_ = menu_.addAction("Play", c_, &Controller::playOrPause);
+    // A click turns their marks over, so they are set again
+    stop_ = menu_.addAction("Stop", c_, [this] { c_->stop(); showTrack(); });
+    play_ = menu_.addAction("Play", c_, [this] { c_->playOrPause(); showTrack(); });
+    for (auto* a : {stop_, play_}) a->setCheckable(true);
     menu_.addAction("Previous", c_, [this] { c_->previous(); });
     menu_.addAction("Next", c_, [this] { c_->next(); });
     menu_.addAction("Random", c_, [this] { c_->playRandom(); });
@@ -57,13 +59,16 @@ void Tray::showTrack() {
     QString text = APP_NAME;
     if (c_->track()) text = qt(name(*c_->track(), c_->extra())) + (c_->state() == Controller::State::Paused ? " (paused)" : "");
     if (icon_.toolTip() != text) icon_.setToolTip(text);
-    play_->setText(c_->state() == Controller::State::Playing ? "Pause" : "Play");
+    // The marks say what goes on now
+    play_->setText(c_->state() == Controller::State::Paused ? "Pause" : "Play");
+    play_->setChecked(c_->state() != Controller::State::Stopped);
+    stop_->setChecked(c_->state() == Controller::State::Stopped);
     const bool any = c_->track() && c_->state() != Controller::State::Stopped;
     if (any) { // short, as the longest line makes the whole menu as wide
         const QFontMetrics m(menu_.font());
         // Plasma draws this menu itself, and puts the arrow over the end of the longest line (see menus.h)
         const QChar space(0x00A0);
-        const QString room(1 + 24 / std::max(1, m.horizontalAdvance(space)), space);
+        const QString room(std::max(2, 8 / std::max(1, m.horizontalAdvance(space))), space);
         now_->setTitle(m.elidedText("Now Playing: " + qt(name(*c_->track(), c_->extra())), Qt::ElideRight, m.averageCharWidth() * 45).replace("&", "&&") + room);
     }
     now_->menuAction()->setVisible(any);

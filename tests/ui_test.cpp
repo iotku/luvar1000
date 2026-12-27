@@ -3065,17 +3065,25 @@ static int trayIcon(bool shown) { // shown: on a platform where Qt can show it, 
         QStringList names;
         for (auto* a : w->tray()->menu()->actions()) names.append(a->isSeparator() ? "-" : a->text());
         CHECK(names.mid(1) == QStringList({"-", "", "-", "Stop", "Play", "Previous", "Next", "Random", "-", "Preferences", "-", "Exit"}));
-        for (auto* a : w->tray()->menu()->actions()) CHECK(!a->isCheckable()); // room for marks would make it wider
+        auto* play = w->tray()->menu()->actions().at(5); // marked, as Stop is, by what goes on now
+        const auto marks = [&] { return play->text() + (play->isChecked() ? "+" : "-") + " Stop" + (item("Stop")->isChecked() ? "+" : "-"); };
+        CHECK(marks() == "Play- Stop+");
+        item("Stop")->trigger();
+        CHECK(marks() == "Play- Stop+"); // still
         auto* now = w->tray()->menu()->actions().at(2);
         CHECK(now->menu() && !now->isVisible() && !w->tray()->menu()->actions().at(3)->isVisible() && now->menu()->isEmpty());
-        item("Play")->trigger(); // which is then Pause
+        play->trigger();
         CHECK(c->state() == State::Playing && until([&] { return w->tray()->icon()->toolTip() == "a"; }));
+        CHECK(marks() == "Play+ Stop-");
+        play->trigger();
+        CHECK(until([&] { return c->state() == State::Paused && marks() == "Pause+ Stop-"; }));
+        play->trigger();
+        CHECK(until([&] { return c->state() == State::Playing && marks() == "Play+ Stop-"; }));
         item("Next")->trigger();
         CHECK(until([&] { return w->tray()->icon()->toolTip() == "b"; }));
-        CHECK(!item("Play"));
         { // What can be done with it
             const auto entry = [&](const QString& name) -> QAction* { for (auto* a : now->menu()->actions()) if (a->text() == name) return a; return nullptr; };
-            CHECK(now->isVisible() && now->text().startsWith("Now Playing: b") && now->text().endsWith(QString(4, QChar(0x00A0))));
+            CHECK(now->isVisible() && now->text().startsWith("Now Playing: b") && now->text().endsWith(QString(2, QChar(0x00A0))));
             QStringList entries;
             for (auto* a : now->menu()->actions()) entries.append(a->isSeparator() ? "-" : a->text());
             CHECK(entries == QStringList({"Add to playback queue", "Play", "Open containing folder", "Tagging", "File Operations", "Convert", "ReplayGain", "Playback Statistics", "-", "Properties"}));
@@ -3097,13 +3105,13 @@ static int trayIcon(bool shown) { // shown: on a platform where Qt can show it, 
             CHECK(d && d->isVisible());
             d->close();
         }
-        item("Pause")->trigger();
-        CHECK(!item("Pause") && c->state() == State::Paused && w->tray()->icon()->toolTip() == "b (paused)");
-        item("Play")->trigger();
+        play->trigger();
+        CHECK(item("Pause") && c->state() == State::Paused && w->tray()->icon()->toolTip() == "b (paused)");
+        play->trigger();
         CHECK(c->state() == State::Playing);
         item("Stop")->trigger();
         CHECK(c->state() == State::Stopped && !now->isVisible() && now->menu()->isEmpty());
-        item("Play")->trigger();
+        play->trigger();
         CHECK(until([&] { return c->state() == State::Playing && now->isVisible(); }));
 
         CHECK(until([&] { return w->windowHandle()->isExposed(); }));

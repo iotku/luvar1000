@@ -473,7 +473,7 @@ and the pictures that were there before and after, each once however many files 
 *Preferences > Display > Default User Interface > Background and Notifications* has the choices.
 
 - The icon's menu shows or hides the window, and has *Now Playing* while there is a track, with
-  what can be done with that (queue, play from the start, folder, tags, files, converting, ReplayGain, properties), *Stop*, one entry that is *Play* or *Pause*, *Previous*, *Next*, *Random*,
+  what can be done with that (queue, play from the start, folder, tags, files, converting, ReplayGain, properties), *Stop* and *Play*, marked by what goes on (*Play* is *Pause* with a mark while paused; a click on it pauses or goes on), *Previous*, *Next*, *Random*,
   *Preferences* and *Exit*. A click shows or hides the window, a middle click pauses. The icon is always there, or only while
   the window is hidden, and may be a picture of one's own.
 - The window's close button ends the program, or only hides it. *File > Exit* always ends it. So does closing where the desktop
