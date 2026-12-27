@@ -43,6 +43,7 @@
 #include "ui/web.h"
 
 #include <QInputDialog>
+#include <QTest>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -3371,7 +3372,9 @@ static void gaps() {
     CHECK(click(last) == Rows({1}) && click(last + 2).empty());
     for (const auto key : {Qt::ControlModifier, Qt::ShiftModifier}) CHECK(click(last) == Rows({1}) && click(last + 2, Qt::LeftButton, key) == Rows({1})); // as below the list
     CHECK(click(last + 2, Qt::RightButton) == Rows({1})); // its menu is for the selection
-    CHECK(click(m->row(3), Qt::LeftButton, Qt::ShiftModifier) == Rows({1, 2, 3}));
+    // From the window system, as newer versions of Qt do not extend a selection for events that are only sent
+    const auto real = [&](int row, Qt::KeyboardModifiers keys) { QTest::mouseClick(v.windowHandle(), Qt::LeftButton, keys, v.viewport()->mapTo(&v, at(row))); QApplication::processEvents(); return v.selection(); };
+    CHECK(real(last, {}) == Rows({1}) && real(m->row(3), Qt::ShiftModifier) == Rows({1, 2, 3}));
     click(last + 2);
 
     // The line where something would be dropped, and where it then goes

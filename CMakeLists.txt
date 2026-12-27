@@ -158,7 +158,8 @@ endif()
 # Qt is not built with the thread sanitizer, which then cannot see how it passes data between threads.
 if(AUDIO AND UI AND NOT SANITIZE_THREAD)
   add_executable(ui-test tests/ui_test.cpp)
-  target_link_libraries(ui-test PRIVATE ui)
+  find_package(Qt6 6.4 REQUIRED COMPONENTS Test)
+  target_link_libraries(ui-test PRIVATE ui Qt6::Test)
   set_target_properties(ui-test PROPERTIES AUTOMOC ON)
   add_executable(default-ui-test tests/default_ui_test.cpp) # columns, playlists, properties and the elements of layouts
   target_link_libraries(default-ui-test PRIVATE ui)

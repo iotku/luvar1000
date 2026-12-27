@@ -1,2 +1,3 @@
 leak:vorbis_encode_setup_init
 leak:libfontconfig
+leak:libpxbackend
