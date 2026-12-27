@@ -120,7 +120,8 @@ Right-click the column headers for more:
   and from the album cover if there is nothing else.
 
 In the pattern of a column, `<text>` is dimmed and `>text<` is highlighted; `<<` and `<<<`, or `>>` and `>>>`, make it stronger. Put
-these characters in quotes, `'<'`, to show them. In tags they are only text.
+these characters in quotes, `'<'`, to show them. In tags they are only text. `$rgb(255,128,0)` and the other
+[colour functions](titleformat.md#colours) work, too.
 
 Headers and covers only show the playlist's order and never change it, so an album whose tracks are apart appears
 more than once.

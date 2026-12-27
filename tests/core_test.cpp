@@ -56,6 +56,19 @@ static void titleformat() {
     format("a // b", "a // b");
     format("a,b)", "a,b)");
     format("$upper($lower(ABC)d)", "ABCD");
+    // Colours: nothing, unless someone can show them
+    format("$rgb(1,2,3)a$rgb()", "a", 0);
+    format("[$rgb(1,2,3)]$transition(%album%,$rgb(0,0,0),$rgb(9,9,9))$blend($rgb(),$rgb(),1,2)$hsl(1,2,3)", "Best Of", 1);
+    format("$rgb(", "[SYNTAX ERROR IN FORMATTING STRING]");
+    const auto shown = [](const char* pattern) {
+        std::string s = TitleFormat(pattern)(Track{}, [](std::string_view name) { return name == TitleFormat::kColours ? std::optional(Value{"", true}) : std::nullopt; });
+        for (char& c : s) if (c == 3) c = '#';
+        return s;
+    };
+    CHECK(shown("$rgb(255,128,0)a$rgb()b") == "#0080FF#a##b" && shown("$rgb(300,-1,0,1,2,3)") == "#0000FF|030201#" && shown("[$rgb(1,2,3)x]").empty());
+    CHECK(shown("$hsl(0,240,120)$hsl(80,240,120)$hsl(160,240,120)$hsl(9,0,240)") == "#0000FF##00FF00##FF0000##FFFFFF#");
+    CHECK(shown("$blend($rgb(0,0,0),$rgb(200,100,50),1,2)") == "#193264#" && shown("$blend($rgb(1,1,1),$rgb(2,2,2),9,3)") == "#020202#" && shown("$blend($rgb(1,1,1),$rgb(2,2,2),1,0)") == "#010101#");
+    CHECK(shown("$transition(abc,$rgb(0,0,0),$rgb(2,4,6))") == "#000000#a#030201#b#060402#c" && shown("$transition(a,$rgb(1,1,1),$rgb(2,2,2))") == "#010101#a" && shown("$transition(ab,x,$rgb(2,2,2))") == "ab");
     for (const char* bad : {"[a", "a]", "%a", "'a", "$upper(a", "$upper", "$if(a,b", "$"}) format(bad, "[SYNTAX ERROR IN FORMATTING STRING]");
     format("x$nosuch(a)y", "x[UNKNOWN FUNCTION]y");
     format("$left(a)", "[INVALID $LEFT SYNTAX]");

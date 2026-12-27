@@ -208,6 +208,8 @@ bypasses the desktop volume.
 - [ ] The bar while the layout is edited is easy to notice in your colours, its text can be read, a left click on a
       panel tells what is going on, and Done and Escape end it
 - [ ] Artwork shows for files with embedded pictures and for folders with cover.jpg
+- [ ] A column of your own with `$rgb(255,128,0)%title%$rgb()`, or `$transition(%title%,$rgb(0,160,0),$rgb(0,0,255))`, is in these
+      colours, can be read when selected, and sorts and copies as before. Is `$rgb` drawn as you know it from the original?
 - [ ] Right-click the playlist's column headers: "Group by album" and "Album cover" on your own albums.
       Are the headers right, and do covers appear quickly while scrolling?
       Tracks without a cover should leave no gap

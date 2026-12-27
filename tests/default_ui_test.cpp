@@ -122,6 +122,9 @@ static void columns() {
     CHECK(marked("%title%") == "%title%" && unmarked(marked("a<b>")) == "ab" && marked("'<'a") == "'<'a");
     const Marked m = readMarks(marked("a<<b>c>>>d<<e"));
     CHECK(m.text == "abcde" && m.levels == (std::vector<int>{0, -2, -1, 2, 0}));
+    const Marked k = readMarks(QString("a\3" "0080FF\3b\3" "000001|000002\3c\3\3d\3" "e"));
+    CHECK(k.text == "abcd\3e" && k.colours.size() == 6 && !k.colours[0].first.isValid() && k.colours[1].first == QColor(255, 128, 0) && !k.colours[1].second.isValid());
+    CHECK(k.colours[2].second == QColor(2, 0, 0) && !k.colours[3].first.isValid() && isColoured("a$RGB(1,2,3)") && !isColoured("%title%"));
 
     auto c = open();
     MainWindow w(c.get());
@@ -146,6 +149,29 @@ static void columns() {
     setPlaylistStyle(c.get(), now, "");
     CHECK(v->model()->index(0, 5).data() == "1990 - Song <0>"); // those of a tag are only text
     picture(w, "columns-marked");
+    { // Colours, which only the picture has
+        auto coloured = now;
+        coloured.back().format = "$rgb(250,0,0)%title%$rgb() - <$transition(%album%,$rgb(0,200,0),$rgb(0,0,250))>";
+        setPlaylistStyle(c.get(), coloured, "");
+        CHECK(v->model()->index(0, 5).data() == "Song <0> - Album 1" && v->model()->index(0, 5).data(Qt::ToolTipRole) == "Song <0> - Album 1");
+        const auto reds = [&](int row) { // clearly red pixels
+            const QImage i = v->viewport()->grab(v->visualRect(v->model()->index(row, 5))).toImage();
+            int n = 0;
+            for (int y = 0; y < i.height(); ++y) for (int x = 0; x < i.width(); ++x) { const QColor p = i.pixelColor(x, y); n += p.red() > p.green() + 90 && p.red() > p.blue() + 90; }
+            return n;
+        };
+        v->clearSelection();
+        v->setCurrentIndex({});
+        v->horizontalScrollBar()->setValue(v->horizontalScrollBar()->maximum());
+        picture(w, "columns-coloured");
+        CHECK(reds(3) > 20);
+        v->selectionModel()->select(v->model()->index(3, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        CHECK(reds(3) == 0 && reds(4) > 20); // it was made for the usual background
+        picture(w, "columns-coloured-selected");
+        v->clearSelection();
+        v->horizontalScrollBar()->setValue(0);
+        setPlaylistStyle(c.get(), now, "");
+    }
     press({"Columns", "Mine"});
     CHECK(titles() == "Artist/album|Track no|Title / track artist|Duration|Genre" && !ticked({"Columns", "Mine"}));
     press({"Columns", "Mine"});

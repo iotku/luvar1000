@@ -4,6 +4,7 @@
 #include "library_actions.h"
 #include "playlist_view.h"
 
+#include <QColor>
 #include <QStyledItemDelegate>
 
 namespace lv::ui {
@@ -24,7 +25,12 @@ void storeOwnGroupings(QSettings& settings, const std::vector<Pattern>& grouping
 // quotes these are ordinary characters, as they are in tags.
 QString marked(const QString& pattern);  // with marks in their place, which no tag has
 QString unmarked(QString text);          // what a pattern gave, without them
-struct Marked { QString text; std::vector<int> levels; }; // of each character: below 0 dimmed, above highlighted
+bool isColoured(const QString& pattern); // whether it has $rgb() or the like, see core::TitleFormat::kColours
+struct Marked {
+    QString text;
+    std::vector<int> levels; // of each character: below 0 dimmed, above highlighted
+    std::vector<std::pair<QColor, QColor>> colours; // also of each: usual and selected, not valid if there is none
+};
 Marked readMarks(const QString& text);
 
 class MarkedDelegate : public QStyledItemDelegate { // draws them

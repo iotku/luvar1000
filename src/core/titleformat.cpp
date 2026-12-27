@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <cctype>
 #include <climits>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <random>
 #include <unordered_map>
 
@@ -213,6 +215,48 @@ Value datePart(Context& c, const Nodes& a, size_t from, size_t size) {
     return {v.text.substr(from, size), v.truth};
 }
 
+// Colours: 0xBBGGRR for ordinary and for selected text, see TitleFormat::kColours
+struct Colour { uint32_t usual = 0; std::optional<uint32_t> selected; };
+bool coloured(const Context& c) { return c.extra && c.extra(TitleFormat::kColours); }
+std::string write(const Colour& c) {
+    char s[24];
+    if (c.selected) std::snprintf(s, sizeof s, "\3%06X|%06X\3", unsigned(c.usual), unsigned(*c.selected));
+    else std::snprintf(s, sizeof s, "\3%06X\3", unsigned(c.usual));
+    return s;
+}
+std::optional<Colour> readColour(const std::string& s) { // as written above
+    if ((s.size() != 8 && s.size() != 15) || s[0] != 3 || s.back() != 3) return {};
+    Colour c;
+    c.usual = uint32_t(std::strtoul(s.c_str() + 1, nullptr, 16));
+    if (s.size() == 15) c.selected = uint32_t(std::strtoul(s.c_str() + 8, nullptr, 16));
+    return c;
+}
+uint32_t mix(uint32_t a, uint32_t b, long long part, long long total) {
+    if (total <= 0 || part <= 0) return a;
+    if (part >= total) return b;
+    uint32_t out = 0;
+    for (int shift = 0; shift < 24; shift += 8) {
+        const int x = a >> shift & 255, y = b >> shift & 255;
+        out |= uint32_t(std::lround(x + (y - x) * (double(part) / double(total)))) << shift;
+    }
+    return out;
+}
+Colour mix(const Colour& a, const Colour& b, long long part, long long total) {
+    Colour c{mix(a.usual, b.usual, part, total), {}};
+    if (a.selected || b.selected) c.selected = mix(a.selected.value_or(a.usual), b.selected.value_or(b.usual), part, total);
+    return c;
+}
+uint32_t part(Context& c, const Nodes& a, size_t i, long long most) { return uint32_t(std::clamp<long long>(number(c, a, i), 0, most)); }
+uint32_t fromHsl(double h, double s, double l) { // each 0..1
+    const double range = s * std::min(l, 1 - l);
+    uint32_t out = 0;
+    for (const double at : {4.0, 8.0, 0.0}) { // blue, green, red
+        const double k = std::fmod(at + h * 12, 12);
+        out = out << 8 | uint32_t(std::lround(255 * (l - range * std::max(-1.0, std::min({k - 3, 9 - k, 1.0})))));
+    }
+    return out;
+}
+
 std::vector<std::string> meta(Context& c, const Nodes& a) { return c.track.values(lower(text(c, a, 0))); }
 
 const std::unordered_map<std::string, Function>& functions() {
@@ -346,6 +390,34 @@ const std::unordered_map<std::string, Function>& functions() {
         }}},
         {"progress", {5, 5, F { return progress(c, a, false); }}},
         {"progress2", {5, 5, F { return progress(c, a, true); }}},
+
+        // Colours, where they can be shown. They count as false, so that [...] is not shown for them alone
+        {"rgb", {0, 6, F {
+            if (!coloured(c)) return {};
+            const auto one = [&](size_t i) { return part(c, a, i, 255) | part(c, a, i + 1, 255) << 8 | part(c, a, i + 2, 255) << 16; };
+            if (a.size() >= 6) return {write({one(0), one(3)}), false};
+            return {a.size() >= 3 ? write({one(0), {}}) : "\3\3", false};
+        }}},
+        {"hsl", {0, 3, F {
+            if (!coloured(c)) return {};
+            return {a.size() == 3 ? write({fromHsl(part(c, a, 0, 240) / 240.0, part(c, a, 1, 240) / 240.0, part(c, a, 2, 240) / 240.0), {}}) : "\3\3", false};
+        }}},
+        {"blend", {4, 4, F {
+            if (!coloured(c)) return {};
+            const std::string first = text(c, a, 0);
+            const auto x = readColour(first), y = readColour(text(c, a, 1));
+            return {x && y ? write(mix(*x, *y, number(c, a, 2), number(c, a, 3))) : first, false};
+        }}},
+        {"transition", {3, 3, F {
+            const Value v = run(a[0], c);
+            if (!coloured(c)) return v;
+            const auto x = readColour(text(c, a, 1)), y = readColour(text(c, a, 2));
+            if (!x || !y || v.text.find('\3') != v.text.npos) return v;
+            const std::u32string s = decode(v.text);
+            Value out{"", v.truth};
+            for (size_t i = 0; i < s.size() && out.text.size() < kLimit; ++i) out.text += write(mix(*x, *y, (long long)i, (long long)s.size() - 1)) + encode(std::u32string_view(&s[i], 1));
+            return out;
+        }}},
 
         // Paths
         {"filename", {1, 1, F { const Value v = run(a[0], c); return {pathPart(v.text, "name"), v.truth}; }}},

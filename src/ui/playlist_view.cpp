@@ -120,7 +120,7 @@ void TrackModel::setColumns(std::vector<Column> columns) {
     for (auto& c : columns_) {
         const QString m = marked(c.format);
         formats_.emplace_back(std8(m));
-        marked_.push_back(m != c.format);
+        marked_.push_back(m != c.format || isColoured(c.format));
     }
     endResetModel();
 }
@@ -237,7 +237,11 @@ QVariant TrackModel::data(const QModelIndex& i, int role) const {
     if (row == SIZE_MAX || columns_[column].format == kCover) return {};
     if (role == MarkedDelegate::kRole && !marked_[column]) return {};
     if (role == Qt::DisplayRole || role == Qt::ToolTipRole || role == MarkedDelegate::kRole) {
-        const auto extra = list_ ? c_->extra(list_, row) : core::TitleFormat::Extra{};
+        auto extra = list_ ? c_->extra(list_, row) : core::TitleFormat::Extra{};
+        if (role == MarkedDelegate::kRole) extra = [usual = std::move(extra)](std::string_view name) -> std::optional<core::Value> {
+            if (name == core::TitleFormat::kColours) return core::Value{"", true};
+            return usual ? usual(name) : std::nullopt;
+        };
         const QString text = qt(formats_[column](list_ && c_->isPlaying(list_, items_[row].id) ? *c_->track() : *items_[row].track, extra)).replace('\n', ' ');
         return marked_[column] && role != MarkedDelegate::kRole ? unmarked(text) : text;
     }

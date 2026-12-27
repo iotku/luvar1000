@@ -27,6 +27,11 @@ public:
     std::string operator()(const Track& track, const Extra& extra = {}) const { return evaluate(track, extra).text; }
     Value evaluate(const Track& track, const Extra& extra = {}) const;
 
+    // An Extra that has this gets the colours of $rgb() and the like within the text. Elsewhere, as in the names of files,
+    // these functions give nothing. A colour holds up to the next one: \3BBGGRR\3, or \3BBGGRR|BBGGRR\3 with another
+    // for selected text, in hexadecimal digits. \3\3 is the usual one.
+    static constexpr char kColours[] = "\3";
+
     struct Node;
     struct Context { const Track& track; const Extra& extra; std::map<std::string, std::string> variables; };
 

@@ -41,12 +41,24 @@ Any tag works by its name. Several values are joined with `, `. These have more 
 - Text: `abbr ascii caps caps2 char crc32 crlf cut fix_eol hex insert left len len2 longest lower num
   pad pad_right padcut padcut_right progress progress2 repeat replace right roman rot13 shortest
   strchr strrchr strstr stripprefix substr swapprefix tab trim upper`
+- Colours: `rgb hsl blend transition`, see below
 - Paths: `directory directory_path ext filename`
 - Dates: `date day_of_month month time year`
 - Tags as they are: `meta meta_sep meta_num meta_test info`
 - Variables: `put puts get`
 
 Characters are Unicode ones, not bytes.
+
+## Colours
+
+These work in the columns of the playlist. Everywhere else, such as in the window title, when sorting and in the names of
+files, they give nothing, so a pattern can be used there as it is.
+
+- `$rgb(r,g,b)` gives the text that follows a colour, each part from 0 to 255; `$rgb()` goes back to the usual one.
+  `$rgb(r,g,b,r,g,b)` has a second colour for selected rows. Without that, they have the usual colour of selected text.
+- `$hsl(h,s,l)` is the same with hue, saturation and lightness, each from 0 to 240
+- `$blend(colour1,colour2,part,total)` is a colour between two others: `$blend($rgb(0,128,0),$rgb(255,0,0),%bitrate%,320)`
+- `$transition(text,colour1,colour2)` goes from one colour to the other within a text
 
 ## Not yet compared with the original
 
@@ -58,6 +70,6 @@ The documentation leaves these open, so we chose:
 - `$caps` starts a new word after anything but letters, digits and apostrophes
 - `$substr(s,from,to)` includes both ends
 - `$abbr` drops round brackets and keeps square ones, as in the documented example
+- colours in the text given to `$transition` stay as they are, and the last colour goes on after it
 
-Colour functions (`$rgb`, `$blend`) come with the user interface, and `%playback_time%`,
-`%list_index%` and similar fields with the parts of the player that know them.
+`%playback_time%`, `%list_index%` and similar fields come with the parts of the player that know them.

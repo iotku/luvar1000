@@ -125,7 +125,7 @@ PlaylistViewPage::PlaylistViewPage(Controller* controller, QWidget* parent)
     auto* columns = new QGroupBox("Columns");
     auto* in = new QVBoxLayout(columns);
     in->addWidget(columns_);
-    in->addWidget(note("Those with a tick are shown. <b>&lt;</b>text<b>&gt;</b> in a pattern is dimmed and <b>&gt;</b>text<b>&lt;</b> highlighted, more so with two or three of them. " + QString(kCover) + " shows album covers."));
+    in->addWidget(note("Those with a tick are shown. <b>&lt;</b>text<b>&gt;</b> in a pattern is dimmed and <b>&gt;</b>text<b>&lt;</b> highlighted, more so with two or three of them. <b>$rgb(255,128,0)</b> gives what follows a colour, and <b>$rgb()</b> ends that. " + QString(kCover) + " shows album covers."));
     auto* headers = new QGroupBox("Grouping");
     auto* form = new QFormLayout(headers);
     form->addRow("Headers", grouping_);

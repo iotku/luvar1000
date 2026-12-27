@@ -3,6 +3,7 @@
 
 #include <QApplication>
 #include <QPainter>
+#include <QRegularExpression>
 #include <QStyle>
 #include <QTextLayout>
 
@@ -77,14 +78,29 @@ QString marked(const QString& pattern) {
 }
 QString unmarked(QString text) { return text.remove(QChar(kDim)).remove(QChar(kBright)); }
 Marked readMarks(const QString& text) {
+    static const QRegularExpression code("\\G\\x03(?:([0-9A-F]{6})(?:\\|([0-9A-F]{6}))?)?\\x03");
+    const auto colour = [](const QString& s) { const uint n = s.toUInt(nullptr, 16); return s.isEmpty() ? QColor() : QColor(int(n & 255), int(n >> 8 & 255), int(n >> 16)); };
     Marked out;
     int level = 0;
-    for (const QChar c : text) {
+    std::pair<QColor, QColor> now;
+    for (qsizetype i = 0; i < text.size(); ++i) {
+        const QChar c = text[i];
         if (c == QChar(kDim)) --level;
         else if (c == QChar(kBright)) ++level;
-        else { out.text.append(c); out.levels.push_back(std::clamp(level, -kStrongest, kStrongest)); }
+        else if (const auto m = c == QChar(3) ? code.match(text, i) : QRegularExpressionMatch(); m.hasMatch()) {
+            now = {colour(m.captured(1)), colour(m.captured(2))};
+            i += m.capturedLength() - 1;
+        } else {
+            out.text.append(c);
+            out.levels.push_back(std::clamp(level, -kStrongest, kStrongest));
+            out.colours.push_back(now);
+        }
     }
     return out;
+}
+bool isColoured(const QString& pattern) {
+    static const QRegularExpression any("\\$(rgb|hsl|blend|transition)\\(", QRegularExpression::CaseInsensitiveOption);
+    return pattern.contains(any);
 }
 
 void MarkedDelegate::paint(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index) const {
@@ -108,9 +124,12 @@ void MarkedDelegate::paint(QPainter* p, const QStyleOptionViewItem& option, cons
     QTextLayout layout(shown, o.font);
     QList<QTextLayout::FormatRange> parts;
     for (int i = 0; i < shown.size(); ++i) { // the last level goes on for the dots
-        const int level = all.levels.empty() ? 0 : all.levels[std::min(size_t(i), all.levels.size() - 1)];
+        const size_t at = std::min(size_t(i), all.levels.size() - 1);
+        const int level = all.levels.empty() ? 0 : all.levels[at];
+        const QColor own = all.levels.empty() ? QColor() : selected ? all.colours[at].second : all.colours[at].first; // made for the usual background, so not used when selected
+        const QColor base = own.isValid() ? own : front;
         QTextCharFormat f;
-        f.setForeground(level < 0 ? mix(front, back, -level * 0.25) : level ? mix(front, bright, 0.25 + level * 0.25) : front);
+        f.setForeground(level < 0 ? mix(base, back, -level * 0.25) : level ? mix(base, bright, 0.25 + level * 0.25) : base);
         if (!parts.isEmpty() && parts.back().format == f) ++parts.back().length;
         else parts.append({i, 1, f});
     }
