@@ -110,7 +110,9 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 
 - Automated testing: as the only panel of a layout, it shows the timed lyrics from a FLAC file's tags and moves with the music.
   Its right-click menu has all its entries, and *Edit lyrics* there opens its editor.
-- Needs a version of the player after 0.1.1. Before, it was not offered, and its worker would have stopped.
+- Needs version 0.1.2 of the player or a later one. Before, it was not offered, and its worker would have stopped.
+- Its editor and its messages keep the keyboard while they are open (tried with KWin on Wayland). Opened from the menu of a track, the
+  editor takes a moment to appear, and what is typed until then goes to the playlist.
 - *Preferences* in its menu only says where they are: under *Preferences > Components*.
 - Without lyrics in the file, it found them online, showed them, and saved them to
   `~/.local/share/luvar1000/component-settings/profile/lyrics/`.
