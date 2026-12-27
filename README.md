@@ -194,3 +194,9 @@ Or install it in the player, under *Preferences > Components*. Components run in
 `WINEPREFIX` and `WINEARCH` are not used. Set `LUVAR_WINEPREFIX` to use another place.
 
 Licensed under MIT. See `THIRD-PARTY-NOTICES.md` for the worker's dependencies.
+
+## Support
+
+I'm an underemployed software engineer, and I work on luvar1000 in my own time. If you'd like to help cover expenses,
+donations are appreciated at [ko-fi.com/iotku](https://ko-fi.com/iotku). They are strictly optional: the player is free,
+and nothing in it depends on them.
