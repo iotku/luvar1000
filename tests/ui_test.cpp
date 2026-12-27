@@ -3955,6 +3955,10 @@ static void componentPages() {
         // Another page is in the same worker, and all are applied at once
         p.showPage("Tools\nFake\nMore"); // as the component asks for it
         CHECK(tree->currentItem() == at("Tools/Fake/More"));
+        at("Tools/Fake")->setExpanded(false);
+        p.showPage("Tools\nFake"); // with all that is below it to be seen
+        CHECK(tree->currentItem() == at("Tools/Fake") && at("Tools/Fake")->isExpanded());
+        p.showPage("Tools\nFake\nMore");
         CHECK(until([&] { return noted("show0 ") && !view->picture().isNull(); }));
         int applied = 0;
         const auto afterwards = QObject::connect(c.get(), &Controller::componentsChanged, [&] { ++applied; });
@@ -3962,6 +3966,7 @@ static void componentPages() {
         CHECK(until([&] { return applied >= 2 && !c->examining(); }) && noted("apply ")); // which makes the tree anew
         QObject::disconnect(afterwards);
         CHECK(tree->currentItem() == at("Tools/Fake/More") && view->isVisible());
+        CHECK(at("Tools/Fake")->isExpanded());
         // It can also be opened in the component's own window, but not in both places
         QFile::remove(qt(path("pages")));
         openPage->click();

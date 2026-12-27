@@ -124,6 +124,7 @@ bypasses the desktop volume.
 - [ ] Converter: *Same folder as the original files* puts the new files beside the originals, and comes back with *Quick convert* and presets
 - [ ] Converter: *Files > Join tracks that get the same name* turns an album into one file, which the library shows as its tracks,
       and which plays without a break between them
+- [ ] Right-click the OpenLyrics panel > Preferences: all pages below OpenLyrics are to be seen, and stay so after Apply
 - [ ] Preferences: *Reset page* on the page of a component, such as foo_navidrome, sets it back
 - [ ] Preferences: Playlist View is below Default User Interface, Album List and Facets below Media Library, and Reset all and Reset page
       at the bottom of the window. A view added under Album List shows up in the album list's drop-down after Apply; middle clicks

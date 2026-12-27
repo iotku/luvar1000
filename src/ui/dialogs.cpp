@@ -52,6 +52,7 @@
 
 #include <algorithm>
 #include <ctime>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -393,6 +394,13 @@ void PreferencesDialog::showPage(const QString& name) {
             QStringList at;
             for (const QTreeWidgetItem* up = *i; up; up = up->parent()) at.prepend(up->text(0));
             if (at != place || (*i)->data(0, kComponent).toString().isEmpty()) continue;
+            auto* top = *i; // the component's first page: all that it has is to be seen
+            while (top->parent() && !top->parent()->data(0, kComponent).toString().isEmpty()) top = top->parent();
+            const std::function<void(QTreeWidgetItem*)> expand = [&](QTreeWidgetItem* at) {
+                at->setExpanded(true);
+                for (int n = 0; n < at->childCount(); ++n) expand(at->child(n));
+            };
+            expand(top);
             pages_->setCurrentItem(*i);
             return pages_->scrollToItem(*i);
         }
@@ -409,6 +417,8 @@ void PreferencesDialog::showComponentPages() {
     const bool restore = selected && selected->data(0, kAdded).toBool();
     // Of the last time. What is below them goes with them
     std::vector<QTreeWidgetItem*> old;
+    std::set<QStringList> open; // stay so
+    for (QTreeWidgetItemIterator i(pages_); *i; ++i) if ((*i)->isExpanded() && !(*i)->data(0, kComponent).toString().isEmpty()) open.insert(path(*i));
     for (QTreeWidgetItemIterator i(pages_); *i; ++i) if ((*i)->data(0, kAdded).toBool() && !((*i)->parent() && (*i)->parent()->data(0, kAdded).toBool())) old.push_back(*i);
     if (restore) pages_->setCurrentItem(pages_->topLevelItem(0));
     for (auto* i : old) delete i;
@@ -440,7 +450,7 @@ void PreferencesDialog::showComponentPages() {
     for (int i = 0; i + 1 < pages_->topLevelItemCount(); ++i) // where one looks for it
         if (pages_->topLevelItem(i)->text(0) == "Advanced") { pages_->addTopLevelItem(pages_->takeTopLevelItem(i)); break; }
     for (QTreeWidgetItemIterator i(pages_); *i; ++i) {
-        (*i)->setExpanded((*i)->data(0, kComponent).toString().isEmpty()); // those of a component are often many
+        (*i)->setExpanded((*i)->data(0, kComponent).toString().isEmpty() || open.count(path(*i))); // those of a component are often many
         if (restore && path(*i) == before) pages_->setCurrentItem(*i);
     }
 }
