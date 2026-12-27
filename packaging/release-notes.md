@@ -2,20 +2,31 @@ An early version. It works, but expect rough edges, and keep backups of files yo
 
 ## New
 
-- **Waveform seekbar**: the playing track as a waveform, to seek in. It is a panel: turn on *View > Layout > Enable layout editing mode* and right-click where you want it.
-- **Preferences** has more of what you may be looking for:
-  - *Playlist View*, *Album List* and *Facets*: change columns, headers and views, and what a double-click and a middle click do.
-  - *Shell Integration*: what happens to files that you open from the file manager.
-  - *Reset page* and *Reset all*, at the bottom of the window.
+- **Visualisations of components**: Geiss, Matrix and MilkDrop 2 draw in panels, in windows and on the whole screen, under Wayland, too.
+- **More components work**: those that add commands to the menu of tracks, such as BPM Analyser. See the [list of tested components](https://github.com/iotku/luvar1000/blob/main/docs/components.md).
+- **Scripted panels**: panels written in JavaScript, in the way of the Spider Monkey Panel component, with an editor and three samples. Scripts by others are not tried yet.
+- **A second interface**, *Columns*, with captions on panels and groups in several levels. It can import layouts of Columns UI (`.fcl`); that is not tried with files from real use yet.
+- **Themes**: the layout, colours, fonts and columns as one file, to export and import.
+- **Playlist**: choose, align and make your own columns, colours in them, groupings with covers. Playlists can be duplicated and turned into autoplaylists. Tracks can be dropped on playlist tabs.
+- **Playlist manager**: number of tracks, duration, size, and columns of your own.
+- **Tags**: *Properties* edits the values of each track, numbers tracks and fills fields from file names. It has pages for ReplayGain and for pictures in files, which can be added, replaced and removed.
+- **Playback statistics**: how often and when tracks were played, and ratings.
+- **Converter**: joins tracks into one file with a cue sheet, and can use other programs as the encoder.
+- **Command line**: controls the player that is running, such as `--next` or `--track-command`. See `--help`.
+- **Scratchbox**: a panel for notes.
 
-## Changed
+## Better
 
-- **Files opened from the file manager play at once**, in a playlist called *Opened files*. They used to be added to the current playlist without playing. *Preferences > Shell Integration* has that choice, too.
+- **PipeWire**: if the sound card does not take the rate of a file, the player converts it itself. This ended audible faults with SNES music (32 kHz) on a card that ran at 44.1 kHz.
+- **Tracks from servers** are kept while they play, so jumps in them are quick, and the waveform fills in. After a restart, playback goes on with the same track.
+- **Sliders of components** go to where you click, and follow the mouse wheel.
+- **DSPs** can be switched off without losing their place and settings.
+- **The status bar** shows the rate that the sound card runs at.
 
-## Network shares
+## Known
 
-- **Tracks from shares that you opened in the desktop's file manager play after a restart, too.** The player has the desktop mount the share again when it is needed.
-- **Flatpak on KDE**: these shares still do not work there, as kio-fuse uses a folder with a random name. The player is ready for kio-fuse's next version, where the name should be fixed. Until then, mount the share permanently (`/etc/fstab`). See [the issue](https://github.com/iotku/luvar1000/issues/6).
+- **Flatpak on KDE**: shares that were opened in the file manager still do not play there. Mount them permanently (`/etc/fstab`). See [the issue](https://github.com/iotku/luvar1000/issues/6).
+- **Flatpak**: other programs as the encoder are not available inside it.
 
 ## Install
 

@@ -34,8 +34,8 @@ bypasses the desktop volume.
 
 ## PipeWire (no `-d`)
 
-- [ ] An `.spc` file on the onboard sound card, with the SNES Decoder's sample rate back at its default: no artifacts, and the
-      status bar shows 44.1 or 48 kHz. The tooltip says that the device does not take the file's rate
+- [x] An `.spc` file on the onboard sound card, with the SNES Decoder's sample rate back at its default: no artifacts, and the
+      status bar shows 44.1 or 48 kHz. The tooltip says that the device does not take the file's rate (2026-12-26)
 - [ ] The status bar says `PipeWire: ` and the name of the device, and its tooltip `44.1 kHz` for a CD-quality file, and it sounds right.
 - [ ] A track that begins without silence is heard from its very beginning, also after going back to the start with a seek.
       Measured with virtual devices only, not with a real sound card
@@ -287,8 +287,8 @@ bypasses the desktop volume.
 - [ ] Settings... on a second component opens that one's window beside the first
 - [x] DSP Manager: add one while music plays. It is heard within a moment; `…` opens its window, and
       changes there are heard while it is open (2026-12-24)
-- [ ] After `tools/build-worker.sh`: the sliders of foo_dsp_effect are easier to use: a click goes where the mouse is and can
-      be dragged on, the wheel moves them, and Ctrl with the wheel does so finely. Not tried with that component itself
+- [x] After `tools/build-worker.sh`: the sliders of foo_dsp_effect are easier to use: a click goes where the mouse is and can
+      be dragged on, the wheel moves them, and Ctrl with the wheel does so finely (2026-12-26)
 - [x] Geiss and foo_vis_matrix draw and work well (2026-12-26)
 - [x] Geiss and foo_vis_matrix: a double-click fills a screen (2026-12-26)
 - [ ] After building the player and `tools/build-worker.sh`, with two monitors and the player on the one that is not the first:

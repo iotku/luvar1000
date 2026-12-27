@@ -18,9 +18,10 @@ Components are not part of this project and are not distributed with it. Get the
 | [DSD Decoder](#dsd-decoder) (`foo_input_dsd`) | 3.0.6 | Decoder | Plays | 64-bit, 32-bit |
 | [Super Audio CD Decoder](#super-audio-cd-decoder) (`foo_input_sacd`) | 2.0.30 | Decoder | - | 64-bit, 32-bit |
 | [USF decoder](#usf-decoder) (`foo_input_usf`) | not noted | Decoder | Plays | - |
-| [SNES Decoder](#snes-decoder) (`foo_input_snes`) | 1.0.2 | Decoder | Plays, see below | 64-bit |
+| [SNES Decoder](#snes-decoder) (`foo_input_snes`) | 1.0.2 | Decoder | Plays well | 64-bit |
 | [Graphic Equalizer](#graphic-equalizer) (`foo_dsp_xgeq`) | 0.4.8 | DSP | Works | 64-bit; 32-bit window only |
 | [Amplify](#amplify) | not noted | DSP | Works | - |
+| [Effect DSP](#effect-dsp) (`foo_dsp_effect`) | not noted | DSP | Works | - |
 | [Dehum](#dehum) (`foo_dsp_dehum`) | 1.1.3 | DSP | - | 64-bit, 32-bit |
 | [Declick](#declick) (`foo_dsp_declick`) | 1.1.4 | DSP | - | 64-bit, 32-bit |
 | [Crossmix](#crossmix) (`foo_dsp_crossmix`) | 0.6.1 | DSP | - | 64-bit; 32-bit without mixing |
@@ -64,9 +65,9 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 
 ### SNES Decoder
 
-- Desktop: `.spc` files play. Up to 0.0.10 of the player, there were audible faults through PipeWire on a sound card that ran at
+- Desktop: `.spc` files play well. Up to 0.0.10 of the player, there were audible faults through PipeWire on a sound card that ran at
   44.1 kHz, and none with the decoder's own sample rate set to that. The music is at 32 kHz, which many cards lack. The player
-  now converts it to the card's rate itself; whether that ends the faults has not been heard yet.
+  now converts it to the card's rate itself, which ended the faults.
 - Automated testing: a `.spc` file converts to WAV with its length, at 32 kHz.
 
 ## DSPs
@@ -80,6 +81,11 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 ### Amplify
 
 - Desktop: it changes the volume, and its settings are heard while music plays.
+
+### Effect DSP
+
+- Desktop: its sliders are easy to use with a worker of version 0.1.0 or later. Before, a click only moved them by a step, and the
+  wheel did nothing. Which of its effects were tried is not noted.
 
 ### Dehum
 
@@ -104,7 +110,7 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 - Desktop: it works well, also in its own full screen after a double-click.
 - Automated testing: as a panel it kept drawing for 15 seconds of music, at 17 to 36 pictures a second on two slow cores
   without a graphics card.
-- Needs a version of the player later than 0.0.10. Before, its worker stopped after a few pictures, and the console said
+- Needs version 0.1.0 of the player or later. Before, its worker stopped after a few pictures, and the console said
   "presets_first_run failed: Invalid path".
 - Automated testing: a double-click opens its full screen, Escape ends it, and the panel goes on.
 - Its settings are in its own right-click menu, under *Configure*.
@@ -119,8 +125,8 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 - Automated testing: it draws as a panel and in its own full screen, which a double-click opens and ends. That was with
   Vulkan done by the processor, on two slow cores, at about 7 pictures a second.
 - It draws with Vulkan, so it needs a Vulkan driver for the graphics card.
-- Needs a version of the player later than 0.0.10. Before, it stayed blank.
-- Automated testing: it gets the cover of the playing track, in versions of the player later than 0.0.10. Not tried: showing it as the
+- Needs version 0.1.0 of the player or later. Before, it stayed blank.
+- Automated testing: it gets the cover of the playing track, in version 0.1.0 of the player or later. Not tried: showing it as the
   background, which is a setting of its own and off at first.
 - Its *Tuning...* window opens. Not tried: changing something there, presets, lyrics and terminal effects.
 
@@ -128,7 +134,7 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 
 - Automated testing: as a panel it kept drawing, also while the window changed its size, at about 20 to 30 pictures a second on
   two slow cores without a graphics card.
-- Needs a version of the player later than 0.0.10. Before, it could not be loaded.
+- Needs version 0.1.0 of the player or later. Before, it could not be loaded.
 - It brings no presets. Until there are some it shows a plain wave and its list of presets, whose first line says in which
   folder it looks.
 - It gets the cover of the playing track. Not tried: presets that show it, its settings and its own full screen.
@@ -141,7 +147,7 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
   in its window wrote that, and *Double* and *Halve* changed it. The window for tapping opens while a track plays.
 - Songs of a server, such as Navidrome, can be analysed, too, but *Update files* cannot change them. Tried with made-up sound, without
   a server.
-- Needs a version of the player later than 0.0.10. Before, it was listed as unsupported.
+- Needs version 0.1.0 of the player or later. Before, it was listed as unsupported.
 
 ## Music servers
 
