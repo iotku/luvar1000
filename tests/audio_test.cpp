@@ -67,14 +67,16 @@ class Recorder : public Output {
     double speed_;
     bool canPause_;
     uint32_t refused_, only_, rate_ = 0; // only: the one rate it has, if any
+    bool dop_ = true;
 
 public:
     Recorder(std::shared_ptr<Record> r, double speed = 0, bool canPause = true, uint32_t refused = 0, uint32_t only = 0)
         : r_(std::move(r)), speed_(speed), canPause_(canPause), refused_(refused), only_(only) {}
+    void noDsd() { dop_ = false; }
     Format open(const Format& wanted) override {
         Format f = wanted;
         if (only_) f.rate = only_;
-        if (f.rate == refused_) throw CannotPlay("rate refused");
+        if (f.rate == refused_ || (f.dop && !dop_)) throw CannotPlay("rate refused");
         std::lock_guard l(r_->mutex);
         r_->opened.push_back(f);
         rate_ = f.rate;
@@ -149,6 +151,7 @@ static void files() {
     CHECK_THROWS(openNative({g_dir + "/junk.wav", 0}), Error);
 }
 
+
 static void gapless() {
     std::vector<Track> queue;
     Samples all;
@@ -192,6 +195,93 @@ struct Amplifier : bridge::Processor {
     }
     void reset() override { ++resets; kept = {}; }
 };
+
+// DSD64: the bytes in the order of time, for two channels
+static std::string dsdFile(const char* name, const std::vector<uint8_t>& raw, bool dff) {
+    std::string f;
+    const auto put = [&](uint64_t v, int bytes) { for (int i = 0; i < bytes; ++i) f += char(v >> 8 * (dff ? bytes - 1 - i : i)); };
+    const size_t each = raw.size() / 2;
+    if (dff) {
+        f = "FRM8"; put(4 + 16 + 72 + 12 + raw.size(), 8); f += "DSD ";
+        f += "FVER"; put(4, 8); put(0x01050000, 4);
+        f += "PROP"; put(60, 8); f += "SND ";
+        f += "FS  "; put(4, 8); put(2822400, 4);
+        f += "CHNL"; put(10, 8); put(2, 2); f += "SLFTSRGT";
+        f += "CMPR"; put(6, 8); f += "DSD "; f += char(1); f += 'x';
+        f += "DSD "; put(raw.size(), 8);
+        f.append(raw.begin(), raw.end());
+    } else {
+        constexpr size_t kBlock = 4096;
+        const size_t blocks = (each + kBlock - 1) / kBlock;
+        f = "DSD "; put(28, 8); put(28 + 52 + 12 + blocks * 2 * kBlock, 8); put(0, 8);
+        f += "fmt "; put(52, 8);
+        for (const unsigned v : {1u, 0u, 2u, 2u, 2822400u, 1u}) put(v, 4);
+        put(each * 8, 8); put(kBlock, 4); put(0, 4);
+        f += "data"; put(12 + blocks * 2 * kBlock, 8);
+        for (size_t b = 0; b < blocks; ++b)
+            for (size_t c = 0; c < 2; ++c)
+                for (size_t i = b * kBlock; i < (b + 1) * kBlock; ++i) {
+                    const uint8_t in = i < each ? raw[i * 2 + c] : 0;
+                    uint8_t out = 0;
+                    for (int n = 0; n < 8; ++n) out = uint8_t(out | (in >> n & 1) << (7 - n));
+                    f += char(out);
+                }
+    }
+    const std::string path = g_dir + "/" + name;
+    std::ofstream(path, std::ios::binary) << f;
+    return path;
+}
+static void dsd() {
+    constexpr size_t kEach = 105842; // bytes of a channel: 0.3 s, which does not fill the last block
+    std::vector<uint8_t> raw(kEach * 2);
+    uint32_t r = 1;
+    for (auto& b : raw) b = uint8_t((r = r * 1664525 + 1013904223) >> 24);
+    const auto bytes = [](const Samples& s) { // what a DAC finds in it, once the markers are right
+        std::vector<uint8_t> out;
+        uint32_t last = 0;
+        for (size_t i = 0; i + 1 < s.size(); i += 2) {
+            const auto a = uint32_t(int32_t(s[i] * 8388608)), b = uint32_t(int32_t(s[i + 1] * 8388608)), marker = a >> 16 & 0xFF;
+            CHECK(marker == (b >> 16 & 0xFF) && (marker == 0x05 || marker == 0xFA) && marker != last);
+            last = marker;
+            for (const uint32_t v : {a >> 8, b >> 8, a, b}) out.push_back(uint8_t(v));
+        }
+        return out;
+    };
+    const auto all = [](Source& s) { Samples out; Block b; while (s.read(b)) out.insert(out.end(), b.samples.begin(), b.samples.end()); return out; };
+    for (const bool dff : {false, true}) {
+        Track t{dsdFile(dff ? "a.dff" : "a.dsf", raw, dff)};
+        CHECK(!openNative(t)->info().format.dop && !openNative(t)->info().format.bits); // as PCM, unless asked
+        t.dsd = true;
+        auto s = openNative(t);
+        const Format wanted{176400, 2, 3, 24, true};
+        CHECK(s->info().format == wanted && std::abs(s->info().length - kEach / 352800.0) < 0.01);
+        CHECK(bytes(all(*s)) == raw);
+        for (const size_t frame : {40001, 3, 0, 52000}) { // also back, and after the end
+            s->seek(double(frame) / 176400);
+            CHECK(bytes(all(*s)) == std::vector<uint8_t>(raw.begin() + long(frame * 4), raw.end()));
+        }
+        // To a device that takes it, and nothing changes it; and to one that does not, where it is converted
+        const auto opener = [](Track w) { w.dsd = !w.pcm; return openNative(w); };
+        auto record = std::make_shared<Record>();
+        {
+            Player p(opener, std::make_unique<Recorder>(record), std::make_shared<Amplifier>());
+            p.setGain(-6);
+            p.play({t}, 0);
+            eventually([&] { return p.status().state == Player::State::Stopped; });
+            CHECK(p.status().errors.empty() && record->opened.size() == 1 && record->opened[0].dop);
+            const auto got = bytes(record->samples);
+            CHECK(got.size() >= raw.size() && std::equal(raw.begin(), raw.end(), got.begin()));
+        }
+        record = std::make_shared<Record>();
+        auto out = std::make_unique<Recorder>(record);
+        out->noDsd();
+        Player p(opener, std::move(out));
+        p.play({t, t}, 0);
+        eventually([&] { return p.status().state == Player::State::Stopped; });
+        CHECK(p.status().errors.empty() && record->opened.size() == 1 && record->opened[0].rate == 352800 && !record->opened[0].dop);
+        CHECK(record->samples.size() / 4 >= kEach - 8 && record->samples.size() / 4 <= kEach + 4096); // both
+    }
+}
 
 static void dsps() {
     const Samples a = noise(44100 * 2 * 2, 16, 1), b = noise(30000 * 2, 16, 2);
@@ -1322,6 +1412,7 @@ int main(int argc, char** argv) {
     else if (t == "silence") silence();
     else if (t == "fading") fading();
     else if (t == "native-decoder") nativeDecoder();
+    else if (t == "dsd") dsd();
     else if (t == "cue") cue();
     else if (t == "resampling") resampling();
     else if (t == "usb") usb();

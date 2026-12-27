@@ -233,6 +233,15 @@ class NativeSource : public Connection {
     int late_ = 0; // packets since a song was read that has not begun
     std::shared_ptr<const Fields> song_;
 
+    // DSD that is kept: not decoded, but packed as DoP. Two bytes of each channel, the oldest bit first, make a frame
+    struct Dsd {
+        bool on = false, planar = false, turned = false; // turned: the oldest bit is the lowest
+        int64_t rate = 0;            // bytes of a channel in a second
+        int64_t at = 0;              // the byte that comes next
+        bool high = false;           // the marker that comes next
+        std::vector<uint8_t> left{}; // the first half of a frame, for each channel
+    } dsd_;
+
     int64_t streamStart() const { return stream_->start_time == AV_NOPTS_VALUE ? 0 : stream_->start_time; }
 
     void addTags(const AVDictionary* d) {
@@ -315,6 +324,50 @@ class NativeSource : public Connection {
         }
     }
 
+    bool readDsd(Block& out) {
+        const size_t channels = info_.format.channels;
+        for (;;) {
+            av_packet_unref(packet_.get());
+            const int got = draining_ ? AVERROR_EOF : av_read_frame(file_.get(), packet_.get());
+            std::vector<uint8_t> bytes = std::exchange(dsd_.left, {});
+            if (got == AVERROR_EOF) {
+                draining_ = true;
+                if (bytes.empty()) return false;
+                bytes.insert(bytes.end(), channels, 0x69); // silence
+            } else {
+                check(got, "cannot read " + path_);
+                if (packet_->stream_index != stream_->index) { dsd_.left = std::move(bytes); continue; }
+                const size_t each = size_t(packet_->size) / channels;
+                if (packet_->pts != AV_NOPTS_VALUE) {
+                    const int64_t at = av_rescale_q(packet_->pts - streamStart(), stream_->time_base, AVRational{1, int(dsd_.rate)});
+                    if (at != dsd_.at) bytes.clear(); // after a seek
+                    dsd_.at = at;
+                }
+                const int64_t from = std::clamp<int64_t>(target_ * 2 - dsd_.at, 0, int64_t(each));
+                if (from) bytes.clear();
+                for (auto i = size_t(from); i < each; ++i)
+                    for (size_t c = 0; c < channels; ++c) {
+                        uint8_t b = packet_->data[dsd_.planar ? c * each + i : i * channels + c];
+                        if (dsd_.turned) b = uint8_t((b * 0x0202020202ULL & 0x010884422010ULL) % 1023); // its bits in reverse
+                        bytes.push_back(b);
+                    }
+                dsd_.at += int64_t(each);
+                if (dsd_.at > target_ * 2) target_ = -1;
+            }
+            const size_t frames = bytes.size() / channels / 2;
+            dsd_.left.assign(bytes.begin() + long(frames * channels * 2), bytes.end());
+            if (!frames) continue;
+            out.format = info_.format;
+            out.samples.resize(frames * channels);
+            for (size_t i = 0; i < frames; ++i, dsd_.high = !dsd_.high)
+                for (size_t c = 0; c < channels; ++c) {
+                    const uint32_t v = (dsd_.high ? 0xFA000000u : 0x05000000u) | uint32_t(bytes[i * channels * 2 + c]) << 16 | uint32_t(bytes[(i * 2 + 1) * channels + c]) << 8;
+                    out.samples[i * channels + c] = int32_t(v) / 2147483648.0;
+                }
+            return true;
+        }
+    }
+
 public:
     NativeSource(const Track& track, Stop stop) : stop_(std::move(stop)), path_(track.path), afar_(stop_ != nullptr) {
         if (track.subsong) throw Error("no such track in " + path_);
@@ -387,6 +440,14 @@ public:
         if (sample != AV_SAMPLE_FMT_FLT && sample != AV_SAMPLE_FMT_DBL)
             f.bits = uint32_t(codec_->bits_per_raw_sample > 0 ? codec_->bits_per_raw_sample : av_get_bytes_per_sample(sample) * 8);
         info_.codec = avcodec_get_name(codec_->codec_id);
+        const auto kind = codec_->codec_id;
+        dsd_.planar = kind == AV_CODEC_ID_DSD_LSBF_PLANAR || kind == AV_CODEC_ID_DSD_MSBF_PLANAR;
+        dsd_.turned = kind == AV_CODEC_ID_DSD_LSBF || kind == AV_CODEC_ID_DSD_LSBF_PLANAR;
+        if (track.dsd && f.channels && (dsd_.planar || dsd_.turned || kind == AV_CODEC_ID_DSD_MSBF)) {
+            dsd_.on = true;
+            dsd_.rate = f.rate;
+            f = {f.rate / 2, f.channels, f.mask, 24, true};
+        }
         info_.divided = raw->nb_chapters > 2 && !std::strcmp(raw->iformat->name, "flac"); // its tracks, and where the last one ends
         info_.canSeek = !raw->pb || (raw->pb->seekable & AVIO_SEEKABLE_NORMAL);
         if (stream_->duration != AV_NOPTS_VALUE) info_.length = double(stream_->duration) * av_q2d(stream_->time_base);
@@ -403,6 +464,7 @@ public:
     std::shared_ptr<const Fields> song() const override { return song_; }
 
     bool read(Block& out) override {
+        if (dsd_.on) return readDsd(out);
         while (nextFrame()) {
             const AVFrame& f = *frame_;
             size_t skip = 0;
@@ -444,6 +506,8 @@ public:
         avcodec_flush_buffers(codec_.get());
         draining_ = false;
         target_ = sample;
+        dsd_.left.clear();
+        dsd_.at = av_rescale_q(at - streamStart(), stream_->time_base, AVRational{1, int(std::max<int64_t>(1, dsd_.rate))}); // unless the packet knows better
     }
 };
 

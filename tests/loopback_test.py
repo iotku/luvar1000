@@ -5,7 +5,8 @@
     tests/loopback_test.py build/luvar-play [WORKER_COMMAND DECODER_DLL FILE.dsf RAW]
 
 Needs ffmpeg, arecord and access to the sound devices. The optional arguments test DSD, as DoP and raw:
-RAW holds the expected stereo DSD bytes, interleaved, most significant bit first.
+RAW holds the expected stereo DSD bytes, interleaved, most significant bit first. With - as the
+WORKER_COMMAND, the player reads the file itself.
 """
 import array, fcntl, math, os, pty, random, struct, subprocess, sys, tempfile, termios, time
 
@@ -181,7 +182,8 @@ with tempfile.TemporaryDirectory() as d:
 
     if len(sys.argv) > 5:
         worker, decoder, dsf, raw = sys.argv[2:6]
-        got, text = capture(176400, ["--worker", worker, "--decoder", decoder, "--dop", dsf])
+        reader = [] if worker == "-" else ["--worker", worker, "--decoder", decoder]
+        got, text = capture(176400, [*reader, "--dop", dsf])
         raw = open(raw, "rb").read()
         frames = b"".join(struct.pack("<8B", 0, raw[i + 2], raw[i], m, 0, raw[i + 3], raw[i + 1], m)
                           for i, m in zip(range(0, len(raw), 4), (0x05, 0xFA) * (len(raw) // 8 + 1)))
@@ -195,7 +197,7 @@ with tempfile.TemporaryDirectory() as d:
         # Raw, in every form that a device may ask for. The recorder has the card already, and so decides
         frames = raw[:len(raw) // 8 * 8]
         for kind, width in (("DSD_U32_BE", 4), ("DSD_U32_LE", 4), ("DSD_U16_BE", 2), ("DSD_U16_LE", 2), ("DSD_U8", 1)):
-            got, text = capture(352800 // width, ["--worker", worker, "--decoder", decoder, "--dsd", dsf], kind=kind)
+            got, text = capture(352800 // width, [*reader, "--dsd", dsf], kind=kind)
             if "raw" not in text and "Sample format non available" in details:
                 print("skip raw DSD: the loopback card of this kernel does not take it")
                 break
@@ -215,7 +217,7 @@ with tempfile.TemporaryDirectory() as d:
             report(f"DSD64 raw as {kind} is bit-exact, and ends in silence", at >= 0 and f"DSD64, raw ({kind})" in text and ", bit-perfect" in text and quiet > 2000,
                    f"(found at {at}, {quiet} bytes of silence after it)")
         # Pausing and seeking come upon it anywhere
-        got, text = capture(88200, ["--worker", worker, "--decoder", decoder, "--dsd", dsf, "--start", "0.5"], kind="DSD_U32_BE")
+        got, text = capture(88200, [*reader, "--dsd", dsf, "--start", "0.5"], kind="DSD_U32_BE")
         report("DSD64 raw: a start inside the track plays", "raw (DSD_U32_BE)" in text and ", bit-perfect" in text)
 
 sys.exit(failed)

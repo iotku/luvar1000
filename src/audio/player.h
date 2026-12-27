@@ -10,6 +10,7 @@
 
 #include <deque>
 #include <optional>
+#include <set>
 
 namespace lv::audio {
 
@@ -134,6 +135,7 @@ private:
     std::deque<Item> leaving_; // of an older epoch, to fade out
     double fadeOut_ = 0, fadeIn_ = 0; // of leaving_, and of what is written next
     size_t began_ = 0;         // the track that this epoch began with
+    std::set<uint32_t> refusedDsd_; // rates of DoP that the output does not take
     double gain_ = 1;
     bool outputScales_ = false; // the output applies gain_
     ReplayGainMode replayGain_;

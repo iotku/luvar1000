@@ -1164,7 +1164,7 @@ QWidget* PreferencesDialog::outputPage(const std::vector<audio::Device>& found, 
     dsd->setObjectName("dsd");
     dsd->addItems({"Convert to PCM", "Send as it is: raw if the device takes that, else as DoP", "Send as it is: as DoP"});
     dsd->setCurrentIndex(!c_->settings().value("dop", false).toBool() ? 0 : c_->settings().value("dop_only", false).toBool() ? 2 : 1);
-    dsd->setToolTip("DSD files can only go to the device as they are through ALSA. Whether it takes raw DSD is known, but not whether it understands DoP:\n"
+    dsd->setToolTip("DSD files (.dsf, .dff) can only go to the device as they are through ALSA, and are converted elsewhere. Whether it takes raw DSD is known, but not whether it understands DoP:\n"
                     "one that does not plays noise, so turn it down first. Volume, DSPs and ReplayGain have no effect on DSD that is sent as it is.");
     auto* dsdRow = new QHBoxLayout;
     dsdRow->addWidget(new QLabel("DSD"));

@@ -39,9 +39,12 @@ Source (FFmpeg or component) -> decoded sound -> ReplayGain, DSP chain -> proces
   (ReplayGain 2.0). Tests compare it with the signals of EBU Tech 3341 and with FFmpeg's meter. An album is
   measured as if its tracks were one. Peaks are those of the samples. *Preferences > Advanced > Tools > ReplayGain scan* also
   finds those of the wave between them ("true peak"), at four times the rate, or twice from 96 kHz on. Opus files get the fields of that format (`R128_TRACK_GAIN`), which hold no peak.
+- `.dsf` and `.dff` files are read by FFmpeg, which has the DSD as it is in the file. If it is to be kept, we pack it as DoP before FFmpeg's decoder
+  would convert it. SACD images need a component. DST, the compressed kind, is always converted.
 - DSD that is kept travels through the player as DoP. The ALSA output takes it apart if a `hw:` device lists a raw DSD format at the
   right rate (`DSD_U32_BE` first, then `U32_LE`, `U16_BE`, `U16_LE`, `U8`), and sends DoP otherwise, or if told to. The kernel
   lists such formats for USB DACs that it knows to take them. Whether a device understands DoP cannot be asked.
+- An output that refuses DoP, such as PipeWire, or a DAC without that rate, gets the same track as PCM, and later ones of that rate too.
 - DoP bypasses the DSP chain, ReplayGain and volume, since any change turns it into noise.
 - When a stream ends, silence follows the last samples until they have played. `snd_pcm_drain`
   is avoided: with snd-aloop it blanks about 1 ms near the end (`aplay` shows the same).
@@ -73,11 +76,11 @@ Source (FFmpeg or component) -> decoded sound -> ReplayGain, DSP chain -> proces
   a size chosen there holds for the whole server while something plays. -1 leaves all of it to PipeWire.
 - An output that does not work (no JACK server, a device in use or unplugged) pauses playback at the
   track and tells why, as no other track would fare better. Playing on tries again. A track the output
-  cannot take, such as DSD through JACK, is skipped.
+  cannot take, such as one with more channels than the device has, is skipped.
 - JACK sets the rate, so other rates are resampled. Ports connect to the first physical outputs.
 - PipeWire's session manager numbers a card's name when it makes its output anew, up to
   `alsa_output.X.analog-stereo.99`. Any number is taken for the same device, unless two of a kind are there.
-- Neither takes DoP: choose a `hw:` device for that.
+- Neither takes DoP, so DSD is converted: choose a `hw:` device to keep it.
 - Without `-d`, PipeWire is used if it runs, and ALSA's `default` otherwise.
 - Decoder and DSP components run in separate workers, so one crashing leaves the other running.
 

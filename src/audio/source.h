@@ -70,6 +70,8 @@ struct Track {
     std::string headers{};     // to send to it, each ending in a line break
     bool onlyKept = false;     // what plays from a server is read along, at its pace; it is not asked for anything. Throws Error if there is none
     int stream = -1;           // which of TrackInfo::streams; -1 leaves that to the decoder
+    bool dsd = false;          // DSD is to be kept, as DoP, where the file has it. For openNative() and openFfmpeg()
+    bool pcm = false;          // from the player: the output does not take this file's DSD, so whoever opens it is to convert it
 };
 
 inline uint32_t defaultMask(uint32_t channels) { // the usual speakers for that many channels

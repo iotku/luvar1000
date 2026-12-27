@@ -180,7 +180,10 @@ int main(int argc, char** argv) try {
         chain = std::make_shared<bridge::ChainHost>(options, stages);
     }
 
-    Player player([&](const Track& t) { return components.handles(t.path) ? components.open(t, dsd) : openNative(t); },
+    Player player([&](Track t) {
+                      t.dsd = dsd && !t.pcm;
+                      return components.handles(t.path) ? components.open(t, t.dsd) : openNative(t);
+                  },
                   openOutput(device, buffer, exclusive, bits, dop), chain);
     player.setGain(gain);
     player.setReplayGain(replayGain);

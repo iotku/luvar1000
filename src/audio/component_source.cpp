@@ -47,9 +47,9 @@ class ElsewhereSource : public Source {
     }
 
 public:
-    ElsewhereSource(const bridge::OpenedInput& o, const Track& track) : where_(o.elsewhere) {
+    ElsewhereSource(const bridge::OpenedInput& o, const Track& track, bool dsd) : where_(o.elsewhere) {
         if (!isStream(where_) && where_[0] != '/') throw Error("the component points to something that cannot be played");
-        source_ = named([&] { return openNative({where_, 0, 0, 0, {}, track.cancelled, o.headers, track.onlyKept}); });
+        source_ = named([&] { return openNative({where_, 0, 0, 0, {}, track.cancelled, o.headers, track.onlyKept, -1, dsd}); });
         const TrackInfo theirs = describe(o);
         info_ = source_->info();
         if (info_.length <= 0) info_.length = theirs.length;
@@ -207,7 +207,7 @@ std::optional<bridge::OpenedInput> ComponentDecoders::known(const Track& track) 
 std::unique_ptr<Source> ComponentDecoders::open(const Track& track, bool dsd) {
     const auto is = [&](const Known& k) { return k.path == track.path && k.subsong == track.subsong; };
     if (const auto before = known(track)) {
-        try { return std::make_unique<ElsewhereSource>(*before, track); }
+        try { return std::make_unique<ElsewhereSource>(*before, track, dsd); }
         catch (const std::exception&) {
             if (track.onlyKept || (track.cancelled && track.cancelled())) throw;
             std::lock_guard lock(mutex_);
@@ -216,7 +216,7 @@ std::unique_ptr<Source> ComponentDecoders::open(const Track& track, bool dsd) {
     } else if (track.onlyKept) throw Error("it does not play");
     bridge::OpenedInput opened;
     if (auto source = tryOpen(track, dsd, opened)) return source;
-    auto source = std::make_unique<ElsewhereSource>(opened, track); // which may take a while, so without the lock
+    auto source = std::make_unique<ElsewhereSource>(opened, track, dsd); // which may take a while, so without the lock
     if (isStream(opened.elsewhere)) {
         std::lock_guard lock(mutex_);
         std::erase_if(known_, is);

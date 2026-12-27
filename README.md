@@ -26,8 +26,8 @@ That matters because so much of what makes foobar2000 good is in its components.
 people who know their subject, and are still actively maintained. No single new player could match that work, and this
 one does not try to: when the author of a component releases a new version, you can install it here the same day.
 
-- **DSPs and decoders** work in playback and in the converter, including those that nobody has ported to Linux.
-  DSD through foo_input_dsd is one example.
+- **DSPs and decoders** work in playback and in the converter, also for formats that the player does not
+  read by itself, such as Nintendo 64 music (`.miniusf`).
 - **Whole music servers**: foo_navidrome puts one in the library beside your files, with covers and scrobbling.
 - **A crash stays contained.** Components run in processes of their own, so the music and the player go on.
 - **Wine is only for components.** The player is a native Linux program, with its own equalizers, resampler, crossfader and
@@ -166,7 +166,7 @@ Start the player, or play something from the command line:
     build/luvar-play --list-devices
     build/luvar-play -d jack song.flac
     build/luvar-play -d hw:CARD=DAC,DEV=0 song.flac      # straight to the device, bit-perfect
-    build/luvar-play -d hw:CARD=DAC,DEV=0 --worker "wine worker/build/x64/luvar-worker64.exe" --decoder component.dll --dsd song.dsf
+    build/luvar-play -d hw:CARD=DAC,DEV=0 --dsd song.dsf         # DSD, not converted
     build/luvar-play album.cue                           # --track N for one of its tracks
     build/luvar-play --replaygain album *.flac
     build/luvar-convert -f opus -o ~/Phone -p '%artist%/%album%/%tracknumber%. %title%' album.cue *.flac

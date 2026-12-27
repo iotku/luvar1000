@@ -988,9 +988,11 @@ std::unique_ptr<audio::Source> Controller::open(const audio::Track& t, bool dsd,
         return source;
     }
 }
-std::unique_ptr<audio::Source> Controller::openTrack(const audio::Track& t) {
+std::unique_ptr<audio::Source> Controller::openTrack(const audio::Track& wanted) {
+    audio::Track t = wanted;
+    t.dsd = dop_ && !t.pcm;
     if (audio::isAddress(t.path)) awaitProxy(t.cancelled);
-    return open(t, dop_, *decoders(), *own(), [&](const std::string& why) {
+    return open(t, t.dsd, *decoders(), *own(), [&](const std::string& why) {
         // Once for each kind: some components claim .wv, but only play a few of those
         QMetaObject::invokeMethod(this, [this, why = qt(why), name = qt(t.path)] {
             const QString kind = QFileInfo(name).suffix().toLower();

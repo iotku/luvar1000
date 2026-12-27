@@ -258,7 +258,13 @@ void Player::decodeLoop() {
             song.reset();
             lock.unlock();
             try {
-                auto source = isAddress(which.path) ? open_(which) : cutToTrack(open_(which), which);
+                const auto begin = [&] { return isAddress(which.path) ? open_(which) : cutToTrack(open_(which), which); };
+                auto source = begin();
+                if (const Format f = source->info().format; f.dop && [&] { std::lock_guard l(mutex_); return refusedDsd_.count(f.rate) > 0; }()) {
+                    which.pcm = true;
+                    source.reset();
+                    source = begin();
+                }
                 const ReplayGain gain = source->info().gain;
                 double position = 0;
                 if (track == at.track && at.position > 0 && source->info().canSeek) {
@@ -582,7 +588,8 @@ void Player::outputLoop() {
         const std::string description = open ? output_->description() : "", device = open ? output_->brief() : "";
         const uint32_t rate = open ? output_->deviceRate() : 0;
         lock.lock();
-        if (!problem.empty() && !dead) status_.errors.push_back(problem);
+        const bool convert = !problem.empty() && !dead && original.dop && !refusedDsd_.count(original.rate); // it is opened once more, as PCM
+        if (!problem.empty() && !dead && !convert) status_.errors.push_back(problem);
         if (epoch != epoch_) continue;
         if (redirected) { // the DSP that chose the rate converts straight to the device's instead
             if (batch == batch_) {
@@ -598,6 +605,11 @@ void Player::outputLoop() {
             status_.state = State::Paused;
             if (opening || heard_.empty()) jump(item.track, item.position);
             else jump(status_.track, status_.position);
+            continue;
+        }
+        if (convert) {
+            refusedDsd_.insert(original.rate);
+            jump(item.track, item.position);
             continue;
         }
         if (!open) { // skip this track; the next may have a format the device takes
