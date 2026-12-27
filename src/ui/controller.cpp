@@ -81,6 +81,9 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     tellPool_.setMaxThreadCount(1);
     tell_.setSingleShot(true);
     connect(&tell_, &QTimer::timeout, this, &Controller::tellFollowers);
+    emptied_.setSingleShot(true);
+    emptied_.setInterval(1000);
+    connect(&emptied_, &QTimer::timeout, this, &Controller::giveBackMemory);
     share_.setSingleShot(true);
     share_.setInterval(1000); // it may send them in many parts
     connect(&share_, &QTimer::timeout, this, [this] {
@@ -228,6 +231,9 @@ void Controller::edited() {
     if (gone) emit activeChanged();
     if (playing_) chooseNext();
     save_.start();
+    size_t entries = 0;
+    for (auto& p : lists_.all()) entries += p.items.size();
+    if (std::exchange(entries_, entries) > entries + 10000) emptied_.start();
 }
 
 QString Controller::fileTypes() {

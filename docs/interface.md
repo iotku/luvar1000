@@ -313,6 +313,9 @@ This needs Wine and the workers from `tools/build-worker.sh`, which are looked f
 A component's 64-bit version is used if it has one, else its 32-bit one. Both kinds can be mixed.
 
 - What a component offers is asked once and remembered. *Check again* asks anew.
+- A component that wants to know what is played, such as foo_navidrome for scrobbling, has a worker for that from the first
+  track on, which takes memory. One that has nothing but visualisations only gets one while a panel or window of it is open.
+  *Tell it what is played in the background* in its right-click menu changes that for either kind, at once.
 - The pages of a component are in the tree of *Preferences* where its instructions say, such as below
   *Tools* or *Media Library*; what it adds to the advanced ones is below *Advanced*. They are shown in place, also under
   Wayland: the component draws them out of sight, and the player shows the picture and passes on clicks and keys. *OK* and

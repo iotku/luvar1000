@@ -87,11 +87,20 @@ ComponentsPage::ComponentsPage(Controller* controller, QWidget* parent) : QWidge
     connect(list_, &QWidget::customContextMenuRequested, this, [this, removeIt](const QPoint& at) {
         const auto* i = list_->itemAt(at);
         if (!i) return;
-        const QString name = i->text(0), about = i->data(0, kAbout).toString();
+        const QString name = i->text(0), about = i->data(0, kAbout).toString(), module = i->data(0, kModule).toString();
         QMenu m;
         m.addAction("About", this, [=, this] { showAbout(this, "About " + name, about); });
         QAction* gone = m.addAction("Remove");
         gone->setEnabled(!i->isDisabled());
+        for (auto& o : c_->offers()) {
+            if (i->isDisabled() || !o.listens || qt(o.component.name) != module) continue;
+            m.addSeparator();
+            QAction* told = m.addAction("Tell it what is played in the background");
+            told->setCheckable(true);
+            told->setChecked(c_->toldInBackground(o));
+            connect(told, &QAction::triggered, this, [this, module](bool on) { c_->setToldInBackground(module, on); reload(); });
+            break;
+        }
         if (m.exec(list_->viewport()->mapToGlobal(at)) == gone && list_->itemAt(at) == i) removeIt(i);
     });
     connect(again, &QPushButton::clicked, c_, [this] { c_->examineComponents(); });
@@ -121,7 +130,7 @@ void ComponentsPage::reload() {
         for (auto& v : o.viewers) what.append("Library viewer: " + qt(v));
         for (auto& v : o.visuals) what.append((v.visual ? "Visualisation: " : "Panel: ") + qt(v.name));
         for (auto& c : o.commands) what.append("Command for tracks: " + qt(c.name));
-        if (o.listens) what.append("Is told what is played");
+        if (o.listens) what.append(c_->toldInBackground(o) ? "Is told what is played" : "Is told what is played only while it is open");
         if (!o.problem.empty()) what = {"Cannot be used: " + qt(o.problem).simplified()};
         else if (what.isEmpty()) what = {"Nothing that is supported (DSPs, decoders, library viewers, panels and commands for tracks are)"};
         QStringList files;

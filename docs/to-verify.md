@@ -441,6 +441,9 @@ bypasses the desktop volume.
 
 - [ ] With the whole server in a playlist and foo_navidrome listening: `grep RssAnon /proc/$(pgrep -n luvar1000)/status` while a track plays; it was 234 MB with 194,000 tracks
 - [x] The same after foo_navidrome's browser has put the whole server into a playlist: 237 MB instead of 465 MB (2026-12-27)
+- [ ] Removing everything from a large playlist: the memory goes down after a second, and undo brings the tracks back
+- [ ] With Geiss installed but nothing of it open, no worker for it while music plays; one while its panel or window is open.
+      *Tell it what is played in the background* (right-click in *Preferences > Components*) is off for it, and on for foo_navidrome
 - [ ] There, foo_navidrome still scrobbles and shows what is playing
 
 ## Scripted panels

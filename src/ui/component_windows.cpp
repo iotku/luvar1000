@@ -38,7 +38,7 @@ void Controller::openWindow(const components::Component& component, const std::s
         if (const auto host = open->second.host.lock()) componentPool_.start([host, page] { try { host->raise(page); } catch (const std::exception&) {} }); // gone just now
         return; // otherwise it is about to appear
     }
-    const bool listens = !viewer.empty() && std::any_of(offers_.begin(), offers_.end(), [&](auto& o) { return o.listens && o.component.path == component.path; });
+    const bool listens = !viewer.empty() && std::any_of(offers_.begin(), offers_.end(), [&](auto& o) { return toldInBackground(o) && o.component.path == component.path; });
     // Each worker shows one library
     const bool busy = std::any_of(windows_.begin(), windows_.end(), [&](auto& w) { return w.first.path == component.path && !w.first.viewer.empty(); });
     if (!listens || busy) return openWindow(component, key, nullptr, page == bridge::kEnd ? 0 : page);
@@ -287,10 +287,18 @@ static std::string fileExtension(const std::string& path) {
     const size_t dot = path.rfind('.');
     return dot == path.npos ? "" : path.substr(dot + 1);
 }
+bool Controller::toldInBackground(const components::Offer& o) const {
+    return o.listens && settings_->value("told_in_background/" + qt(o.component.name), !o.onlyVisual()).toBool();
+}
+void Controller::setToldInBackground(const QString& component, bool on) {
+    settings_->setValue("told_in_background/" + component, on);
+    for (auto& o : offers_) if (qt(o.component.name) == component) restartListeners(o.component.path); // ends it, unless a window or a decoder has it
+    if (on) listenAll();
+}
 void Controller::listenAll() {
     if (!playing_) return;
     for (auto& o : offers_) {
-        if (!o.listens) continue;
+        if (!toldInBackground(o)) continue;
         Listener& l = listeners_[o.component.path];
         const bool decoderOnly = !o.decoders.empty() && o.viewers.empty() && o.folder.empty();
         const auto itsOwn = [&] { return track_ && !audio::isAddress(track_->path) && std::find(o.extensions.begin(), o.extensions.end(), std8(qt(fileExtension(track_->path)).toLower())) != o.extensions.end(); };
@@ -320,7 +328,9 @@ void Controller::listen(const components::Component& component) {
             l.starting = false;
             if (std::exchange(l.stale, false)) {
                 if (host) componentPool_.start([old = host]() mutable { old.reset(); });
-                return listen(component);
+                if (std::any_of(offers_.begin(), offers_.end(), [&](auto& o) { return o.component.path == component.path && toldInBackground(o); })) return listen(component);
+                for (auto& viewer : std::exchange(l.waiting, {})) openWindow(component, viewer); // with a worker of its own now
+                return;
             }
             const auto waiting = std::exchange(l.waiting, {});
             if (host) {

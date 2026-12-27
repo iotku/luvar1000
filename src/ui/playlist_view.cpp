@@ -160,7 +160,11 @@ void TrackModel::arrange(const std::vector<core::Item>& before) {
     outer_.clear();
     rows_.clear();
     rowOf_.clear();
-    if ((pattern_.isEmpty() && !space_.width) || items_.empty()) { keys_.clear(); return; }
+    if ((pattern_.isEmpty() && !space_.width) || items_.empty()) { // nothing to keep, nor the room for it, which clear() does
+        const auto drop = [](auto& what) { std::decay_t<decltype(what)>().swap(what); };
+        drop(groups_); drop(outer_); drop(rows_); drop(rowOf_); drop(keys_); drop(titles_);
+        return;
+    }
     if (titles_.size() > 2 * items_.size() + 1000) { keys_.clear(); titles_.clear(); } // mostly of tracks that are gone
     // Titles are worked out once for each track, as a long playlist would otherwise be slow to edit.
     std::unordered_map<const core::Track*, uint32_t> known;

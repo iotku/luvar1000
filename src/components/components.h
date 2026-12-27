@@ -58,6 +58,7 @@ struct Offer {
     std::string problem;                 // why it cannot be used, if so
     // Whether menus have it. Some have a panel for each of their DSPs, whose settings are in the DSP manager
     bool lists(const bridge::VisualInfo& v) const { return v.visual || dsps.empty(); }
+    bool onlyVisual() const; // there is no use for it while none of its visualisations is open
 };
 // A worker for one component, to show its windows, to tell it what is played, and to decode with it.
 class Host {

@@ -126,6 +126,9 @@ public:
     void openPages(const components::Component& component, bridge::PageCallbacks callbacks, std::function<void(HostRef, QString)> ready);
     void closePages(HostRef host, std::shared_ptr<QThreadPool> work, bool patient); // once that work is done, which is not waited for long unless patient
     void settingsApplied(const std::string& path, bool changed, const QString& problem);
+    // Whether a component has a worker all the time, to hear what is played. Its open windows and panels do in any case
+    bool toldInBackground(const components::Offer& offer) const;
+    void setToldInBackground(const QString& component, bool on);
     void openViewer(const QString& component, const QString& viewer); // a library that the component shows. What is chosen there goes into playlists
     void openVisual(const QString& component, const QString& id); // a visualisation that opens a window itself
     void runCommand(const QString& component, const QString& id, const std::vector<core::TrackRef>& tracks, const bridge::MenuWay& way = {}); // of a component, from the menu of tracks
@@ -393,6 +396,8 @@ private:
     QTimer tell_;
     QTimer share_; // when a component has put in many tracks: the library may have them, too
     size_t inserted_ = 0;
+    QTimer emptied_; // when many entries have gone: gives their memory back once all have let go of them
+    size_t entries_ = 0; // of all playlists
     struct { bool canSeek = false; double position = 0; std::chrono::steady_clock::time_point at; } told_; // to the followers
     uint32_t started_ = 0; // counts the tracks
     struct Pending {

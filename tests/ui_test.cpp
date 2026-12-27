@@ -2038,6 +2038,52 @@ static void quietDecoder() {
     CHECK(until([&] { return QFile::exists(qt(path("heard"))); }));
 }
 
+// Who is told what is played, and has a worker for that, while nothing of it is open
+static void background() {
+    bridge::setEnvironment("LUVAR_FAKE_LOG", path("heard").c_str());
+    bridge::setEnvironment("LUVAR_FAKE_NO_DSPS", "1");
+    writeDll("foo_fake_plain_only.dll");
+    auto c = open();
+    c->installComponents({qt(path("foo_fake_plain_only.dll"))});
+    CHECK(until([&] { return !c->examining() && c->offers().size() == 1; }));
+    const auto offer = [&]() -> const components::Offer& { return c->offers()[0]; };
+    CHECK(offer().listens && offer().onlyVisual() && offer().visuals.size() == 2 && !c->toldInBackground(offer()));
+    PreferencesDialog p(c.get(), nullptr);
+    p.setAttribute(Qt::WA_DeleteOnClose, false);
+    p.showPage("Components");
+    p.show();
+    auto* list = p.findChild<QTreeWidget*>("components");
+    const auto press = [&](bool was) { // the entry in its menu
+        CHECK(list->topLevelItem(0)->toolTip(0).contains("only while it is open") == !was);
+        QTimer::singleShot(50, [was] {
+            auto* m = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            CHECK(m && m->actions().size() == 4 && m->actions()[3]->text() == "Tell it what is played in the background" && m->actions()[3]->isChecked() == was);
+            m->actions()[3]->trigger();
+            m->close();
+        });
+        emit list->customContextMenuRequested(list->visualItemRect(list->topLevelItem(0)).center());
+    };
+    const auto heard = [&] { return QFile::exists(qt(path("heard"))); };
+    const auto quiet = [&] { // also with another track
+        until([] { return false; }, 300);
+        QFile::remove(qt(path("heard")));
+        c->playItem(c->active(), 1);
+        until([] { return false; }, 700);
+        return c->state() == State::Playing && !heard();
+    };
+    c->addFiles({wav("a.wav", 30), wav("b.wav", 30)}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 2 && !c->unread(); }));
+    c->playItem(c->active(), 0);
+    CHECK(quiet());
+    press(false);
+    CHECK(c->toldInBackground(offer()) && until(heard)); // at once
+    press(true);
+    CHECK(!c->toldInBackground(offer()) && quiet());
+    c->setToldInBackground("foo_fake_plain_only", true); // and off again while it starts
+    c->setToldInBackground("foo_fake_plain_only", false);
+    CHECK(quiet());
+}
+
 // Output > Devices: what can be chosen, and what goes with a device
 static void deviceOptions() {
     auto c = open();
@@ -3358,7 +3404,7 @@ static void componentPages() {
             const auto menu = [&](int row, bool canGo, const char* says) {
                 QTimer::singleShot(50, [&, canGo] {
                     auto* m = qobject_cast<QMenu*>(QApplication::activePopupWidget());
-                    CHECK(m && m->actions().size() == 2 && m->actions()[0]->text() == "About" && m->actions()[1]->text() == "Remove" && m->actions()[1]->isEnabled() == canGo);
+                    CHECK(m && m->actions().size() == (canGo ? 4 : 2) && m->actions()[0]->text() == "About" && m->actions()[1]->text() == "Remove" && m->actions()[1]->isEnabled() == canGo);
                     m->actions()[0]->trigger();
                     m->close();
                 });
@@ -6249,7 +6295,7 @@ int main(int argc, char** argv) {
     QTemporaryDir dir;
     g_dir = &dir;
     const std::string t = argv[1];
-    if (argc == 4 && (t == "unread" || t == "components" || t == "quiet_decoder" || t == "decoding" || t == "waveform" || t == "component_visuals" || t == "component_commands" || t == "inserted" || t == "effect_panels" || t == "dsp_switches")) { // the stand-in for Wine and its worker
+    if (argc == 4 && (t == "unread" || t == "components" || t == "quiet_decoder" || t == "decoding" || t == "waveform" || t == "component_visuals" || t == "component_commands" || t == "inserted" || t == "background" || t == "effect_panels" || t == "dsp_switches")) { // the stand-in for Wine and its worker
         bridge::setEnvironment("LUVAR_WORKER", QByteArray(argv[3]) + " gain");
         bridge::setEnvironment("LUVAR_WINEPREFIX", QByteArray::fromStdString(path("wine")));
     }
@@ -6333,6 +6379,7 @@ int main(int argc, char** argv) {
     else if (t == "component_visuals") componentVisuals();
     else if (t == "component_commands") componentCommands();
     else if (t == "inserted") inserted();
+    else if (t == "background") background();
     else if (t == "effect_panels") effectPanels();
     else if (t == "dsp_switches") dspSwitches();
     else if (t == "files") { files(); quitWhileMoving(); }
@@ -6647,6 +6694,9 @@ int main(int argc, char** argv) {
                 until([] { return false; }, 5000);
                 now("again in another, by the component");
                 CHECK(c->lists().find(c->active())->items.size() == size_t(n));
+                c->lists().replace(c->active(), {}); c->edited(); step("emptied");
+                CHECK(c->lists().undo(c->active()) && c->lists().find(c->active())->items.size() == size_t(n)); c->edited(); step("undone");
+                c->lists().replace(c->active(), {}); c->edited(); step("emptied again");
             }
             return 0;
         }

@@ -207,6 +207,10 @@ std::vector<Offer> examine(const std::vector<Component>& which) {
     return out;
 }
 
+bool Offer::onlyVisual() const {
+    return !visuals.empty() && std::all_of(visuals.begin(), visuals.end(), [](auto& v) { return v.visual; }) && dsps.empty() && decoders.empty() && viewers.empty() && commands.empty() && folder.empty();
+}
+
 Host::Host(const Component& c, bridge::WorkerClient::CommandCallback onCommand, bridge::PageCallbacks pages, Supply supply, std::shared_ptr<Given> given)
     : component_(c), given_(given ? std::move(given) : std::make_shared<Given>()),
       sources_(std::move(supply), given_, [this](const bridge::SourceAnswer& a) { worker_.answer(a); }),

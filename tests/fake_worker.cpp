@@ -242,10 +242,13 @@ int main(int argc, char** argv) {
                 w.u32(0); w.blob(preset);
                 send(Msg::PresetChanged, 0, w.data);
                 break;
-            case Msg::ListInputs:
-                w.u32(1); w.raw(preset.data(), kGuidSize); w.str("Fake " + r.str()); w.u32(1); w.str(std::getenv("LUVAR_FAKE_MASKS") ? std::getenv("LUVAR_FAKE_MASKS") : "*.FAKE");
+            case Msg::ListInputs: {
+                const std::string dll = r.str();
+                if (dll.find("only") != std::string::npos) { w.u32(0); w.u32(0); send(Msg::InputList, h.id, w.data); break; }
+                w.u32(1); w.raw(preset.data(), kGuidSize); w.str("Fake " + dll); w.u32(1); w.str(std::getenv("LUVAR_FAKE_MASKS") ? std::getenv("LUVAR_FAKE_MASKS") : "*.FAKE");
                 send(Msg::InputList, h.id, w.data);
                 break;
+            }
             case Msg::ListSettings: // one below another, which comes later
                 w.u32(4);
                 for (const std::vector<const char*>& page : std::vector<std::vector<const char*>>{{"Tools", "Fake", "More"}, {"Tools", "Fake"}, {"Media Library", "Fake"}, {"Advanced", "Tools", "Fake"}}) {
@@ -313,16 +316,19 @@ int main(int argc, char** argv) {
             case Msg::ListViewers:
                 if (r.str().find("plain") != std::string::npos) { w.u32(0); w.str(""); send(Msg::ViewerList, h.id, w.data); break; }
                 w.u32(1); w.str("Fake library"); w.str("fake://"); send(Msg::ViewerList, h.id, w.data); break;
-            case Msg::ListVisuals:
-                if (r.str().find("foo_fake") == std::string::npos) { w.u32(0); send(Msg::VisualList, h.id, w.data); break; }
-                w.u32(3);
+            case Msg::ListVisuals: {
+                const std::string dll = r.str();
+                if (dll.find("foo_fake") == std::string::npos) { w.u32(0); send(Msg::VisualList, h.id, w.data); break; }
+                const bool only = dll.find("only") != std::string::npos; // visualisations, and nothing else
+                w.u32(only ? 2 : 3);
                 w.str("0123456789abcdef0123456789abcdef"); w.str("Fake visualisation"); w.u32(1);
                 w.str("fedcba9876543210fedcba9876543210"); w.str("Fake window"); w.u32(0);
-                w.str("0123456789abcdef0123456789abcdf0"); w.str("Fake words"); w.u32(2);
+                if (!only) { w.str("0123456789abcdef0123456789abcdf0"); w.str("Fake words"); w.u32(2); }
                 send(Msg::VisualList, h.id, w.data);
                 break;
+            }
             case Msg::ListCommands:
-                if (r.str().find("foo_fake") == std::string::npos) { w.u32(0); send(Msg::CommandList, h.id, w.data); break; }
+                if (const std::string dll = r.str(); dll.find("foo_fake") == std::string::npos || dll.find("only") != std::string::npos) { w.u32(0); send(Msg::CommandList, h.id, w.data); break; }
                 w.u32(4);
                 put(w, TrackCommand{"00000000000000000000000000000001", "Measure & write", "Writes down how long tracks are.", {"Fake tools"}, true});
                 put(w, TrackCommand{"00000000000000000000000000000002", "Seldom used", "", {"Tagging"}, false});

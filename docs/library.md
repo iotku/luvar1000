@@ -24,6 +24,9 @@ server in one playlist, the player's own memory is about 130 MB while it plays a
 Tracks that a component puts into a playlist are packed, too, and a second after the last of many, those that the library
 has under the same address are replaced by the library's.
 
+When more than 10,000 entries leave the playlists at once, what they took is given back a second later. Undo keeps
+24 bytes for each. Emptying a grouped playlist of 194,000 tracks takes the player from 170 to 123 MB.
+
 The album list sorts everything once for each view, a second or so for 200,000 tracks. Its filter then only takes
 away from that, and searches on up to 8 threads; `ui-test filter COUNT` measures it.
 
