@@ -138,7 +138,7 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 - It brings no presets. Until there are some it shows a plain wave and its list of presets, whose first line says in which
   folder it looks.
 - It gets the cover of the playing track. Not tried: presets that show it, its settings and its own full screen.
-- Scroll Lock keeps the preset in a panel, and lets it go again, in versions of the player later than 0.1.0. Tried in a VM with four small
+- Scroll Lock keeps the preset in a panel, and lets it go again, from version 0.1.1 of the player on. Tried in a VM with four small
   presets. Its menu has *Lock Preset*, too; after that, the key may need a second press. Without presets it always says that it is locked.
 
 ## Commands for tracks
@@ -170,7 +170,7 @@ What to expect:
   Many need a Wine that can use the graphics card. The one from `nix develop` cannot outside NixOS; use that of your distribution.
 - **Other panels** for the main window and other parts of the user interface do not work.
 - **Commands in the menu of tracks** are supported, with the sound of the tracks and changes to their tags, also in
-  submenus that a component fills for the tracks when they open (later than version 0.1.0). Those were tried with a test component only.
+  submenus that a component fills for the tracks when they open (from version 0.1.1 on). Those were tried with a test component only.
 
 To report how a component went, [open an issue](https://github.com/iotku/luvar1000/issues) with its name and version, what you
 tried, and the messages in *View > Console*. When a component misses something in the player, this names it:
