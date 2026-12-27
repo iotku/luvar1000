@@ -26,12 +26,13 @@ core::Fields about(const audio::TrackInfo& i, double bitrate) {
 
 namespace {
 
-// The whole file as one track. A cue sheet in its tags goes to sheet.
-core::Track wholeFile(const std::string& path, std::string* sheet, const std::function<bool()>& cancelled = {}) {
+// The whole file as one track. A cue sheet in its tags goes to sheet. divided: see TrackInfo
+core::Track wholeFile(const std::string& path, std::string* sheet, bool* divided, const std::function<bool()>& cancelled = {}) {
     audio::Track which{path};
     which.cancelled = cancelled;
     const auto source = audio::openNative(which);
     const audio::TrackInfo& i = source->info();
+    if (divided) *divided = i.divided;
     core::Track t;
     t.path = path;
     t.length = i.length;
@@ -73,7 +74,7 @@ bool cut(core::Track& t, const audio::Track& part) {
 
 } // namespace
 
-std::vector<core::Track> readAddress(const std::string& path, const std::function<bool()>& cancelled) { return {wholeFile(path, nullptr, cancelled)}; }
+std::vector<core::Track> readAddress(const std::string& path, const std::function<bool()>& cancelled) { return {wholeFile(path, nullptr, nullptr, cancelled)}; }
 
 std::vector<core::Track> readTracks(const std::string& path) {
     std::vector<core::Track> out;
@@ -81,7 +82,7 @@ std::vector<core::Track> readTracks(const std::string& path) {
         std::map<std::string, core::Track> files;
         for (auto& part : audio::cueTracks(path)) {
             auto file = files.find(part.path);
-            if (file == files.end()) file = files.emplace(part.path, wholeFile(part.path, nullptr)).first;
+            if (file == files.end()) file = files.emplace(part.path, wholeFile(part.path, nullptr, nullptr)).first;
             core::Track t = file->second;
             t.sheet = path;
             if (cut(t, part)) out.push_back(std::move(t));
@@ -89,8 +90,11 @@ std::vector<core::Track> readTracks(const std::string& path) {
         return out;
     }
     std::string sheet;
-    core::Track whole = wholeFile(path, &sheet);
-    for (auto& part : audio::parseCue(sheet, path, true)) if (core::Track t = whole; cut(t, part)) out.push_back(std::move(t));
+    bool divided = false;
+    core::Track whole = wholeFile(path, &sheet, &divided);
+    auto parts = audio::parseCue(sheet, path, true); // has names, which the block has not
+    if (parts.empty() && divided) parts = audio::blockTracks(path);
+    for (auto& part : parts) if (core::Track t = whole; cut(t, part)) out.push_back(std::move(t));
     if (out.empty()) out.push_back(std::move(whole));
     return out;
 }

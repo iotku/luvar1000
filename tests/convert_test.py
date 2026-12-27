@@ -201,6 +201,40 @@ def cue_test(d):
     got.pop("encoder", None)
     check("with its tags", got == {"title": ["c"], "artist": ["P"], "album artist": ["P"], "album": ["Disc"], "tracknumber": ["02"]}, got)
 
+def block_test(d):  # FLAC's own CUESHEET
+    folder = d / "block"
+    folder.mkdir()
+    ffmpeg("-i", d / "cd.flac", "-map", "0:a", "-map_metadata", "-1", "-metadata", "title=All", "-metadata", "album=Al", folder / "plain.flac")
+    plain, sound = (folder / "plain.flac").read_bytes(), pcm(folder / "plain.flac")
+    end = len(sound) // 8
+    def made(name, tracks, before=b"", rest=plain):  # tracks: number, start, whether it is audio, indexes as (number, start within it)
+        block = bytes(128) + bytes(8) + b"\x80" + bytes(258) + bytes([len(tracks) + 1])
+        for number, start, audio, indexes in [*tracks, (170, end, True, [])]:
+            block += start.to_bytes(8, "big") + bytes([number]) + bytes(12) + (b"\0" if audio else b"\x80") + bytes(13) + bytes([len(indexes)])
+            block += b"".join(at.to_bytes(8, "big") + bytes([n]) + bytes(3) for n, at in indexes)
+        (folder / name).write_bytes(before + rest[:42] + b"\x05" + len(block).to_bytes(3, "big") + block + rest[42:])  # after STREAMINFO
+        out = d / "blocks" / name
+        run(CONVERT, "-p", "%tracknumber% %album% %title%", "-o", out, folder / name)
+        return sorted(out.iterdir())
+    a, b = 588 * 31, 588 * 70
+    three = [(1, 0, True, [(1, 0)]), (2, a - 588 * 5, True, [(0, 0), (1, 588 * 5)]), (3, b, True, [(1, 0)])]
+    parts = made("disc.flac", three)
+    check("FLAC's own sheet divides a file", len(parts) == 3 and [pcm(p) for p in parts] == [sound[:a * 8], sound[a * 8:b * 8], sound[b * 8:]], parts)
+    got = tags(parts[1]) if len(parts) == 3 else {}
+    check("with a number, and without the title of the whole", got.get("tracknumber") == ["02"] and got.get("album") == ["Al"] and "title" not in got, got)
+    check("also after an ID3 tag", len(made("id3.flac", three, b"ID3\x04\0\0\0\0\x01\x05" + bytes(133))) == 3)
+    parts = made("data.flac", [*three[:2], (3, b, False, [(1, 0)])])
+    check("data is left out", len(parts) == 2 and pcm(parts[1]) == sound[a * 8:b * 8], parts)
+    parts = made("one.flac", three[:1])
+    check("one track is the file itself", len(parts) == 1 and pcm(parts[0]) == sound and tags(parts[0])["title"] == ["All"], parts)
+    parts = made("wrong.flac", [three[0], three[2], three[1]])
+    check("nonsense is ignored", len(parts) == 1 and pcm(parts[0]) == sound, parts)
+    # A sheet in the tags has names, so it counts
+    sheet = 'FILE "x" WAVE\nTRACK 01 AUDIO\nTITLE "a"\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nTITLE "b"\nINDEX 01 00:00:40\n'
+    ffmpeg("-i", folder / "plain.flac", "-c", "copy", "-metadata", "CUESHEET=" + sheet, folder / "tagged.flac")
+    parts = made("both.flac", three, rest=(folder / "tagged.flac").read_bytes())
+    check("a sheet in the tags comes first", [tags(p).get("title") for p in parts] == [["a"], ["b"]], parts)
+
 def join_test(d):
     folder = d / "join"
     folder.mkdir()
@@ -308,7 +342,7 @@ with tempfile.TemporaryDirectory() as t:
     make(d)
     with ThreadPoolExecutor(4) as pool:
         jobs = [pool.submit(lossless_test, d, f) for f in LOSSLESS] + [pool.submit(lossy_test, d, f) for f in LOSSY]
-        jobs += [pool.submit(f, d) for f in (options_test, program_test, cue_test, join_test, move_test, gain_test)]
+        jobs += [pool.submit(f, d) for f in (options_test, program_test, cue_test, block_test, join_test, move_test, gain_test)]
         for j in jobs:
             try:
                 j.result()

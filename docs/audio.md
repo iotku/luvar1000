@@ -31,9 +31,10 @@ Source (FFmpeg or component) -> decoded sound -> ReplayGain, DSP chain -> proces
   precision alone does not interrupt it either.
 - ReplayGain (off, track or album) is applied before the DSPs, lowered where the stored peak would
   clip. A file without values stays untouched, and so bit-perfect. Opus R128 values count too.
-- Cue sheets, as `.cue` files or in a file's tags, become ordinary tracks with a start and an end.
+- Cue sheets, as `.cue` files, in a file's tags or in FLAC's own CUESHEET block, become ordinary tracks with a start and an end.
   Consecutive tracks of one lossless file join exactly. Names are matched without regard to case,
   and `album.wav` finds `album.flac`. Sheets may be UTF-8 or UTF-16; others are read as Windows-1252.
+  The block of FLAC holds no titles, so the others come before it. One with a single track is ignored.
 - Scanning files for ReplayGain values measures loudness as ITU-R BS.1770-4 does and aims at -18 LUFS
   (ReplayGain 2.0). Tests compare it with the signals of EBU Tech 3341 and with FFmpeg's meter. An album is
   measured as if its tracks were one. Peaks are those of the samples. *Preferences > Advanced > Tools > ReplayGain scan* also
@@ -97,7 +98,6 @@ through DSD Decoder 3.0.6 were all bit-exact.
 - On real hardware only 16-bit 44.1 kHz stereo has been tried (a 24-bit USB interface). DoP on a
   DAC and more than two channels are untested.
 - No raw DSD output.
-- FLAC's own CUESHEET block is not read; a sheet in the tags is.
 
 ## Volume
 

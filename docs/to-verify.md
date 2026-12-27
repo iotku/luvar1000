@@ -400,6 +400,7 @@ bypasses the desktop volume.
       that were broken apart before come together again
 - [ ] A dropped file that nothing plays yet stays in the playlist, with a message that says so. After its component is installed, its
       length and tags appear by themselves, and it plays
+- [ ] A FLAC file that holds an album with a cue sheet in its own block, if there is one: its tracks are listed, and join without a gap
 - [ ] Playlist: dragging a column's header moves it, its right-click menu aligns, hides and groups, and all is so after a restart
 - [ ] Dragging tracks, and files from the file manager, onto a playlist tab, beside the tabs, and into the playlist manager;
       resting on a tab opens its playlist, under Wayland too

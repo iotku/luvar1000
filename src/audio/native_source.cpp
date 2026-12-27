@@ -11,6 +11,7 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <cstring>
 #include <cmath>
 #include <cstdlib>
 #include <deque>
@@ -366,6 +367,7 @@ public:
         if (sample != AV_SAMPLE_FMT_FLT && sample != AV_SAMPLE_FMT_DBL)
             f.bits = uint32_t(codec_->bits_per_raw_sample > 0 ? codec_->bits_per_raw_sample : av_get_bytes_per_sample(sample) * 8);
         info_.codec = avcodec_get_name(codec_->codec_id);
+        info_.divided = raw->nb_chapters > 2 && !std::strcmp(raw->iformat->name, "flac"); // its tracks, and where the last one ends
         info_.canSeek = !raw->pb || (raw->pb->seekable & AVIO_SEEKABLE_NORMAL);
         if (stream_->duration != AV_NOPTS_VALUE) info_.length = double(stream_->duration) * av_q2d(stream_->time_base);
         else if (raw->duration != AV_NOPTS_VALUE) info_.length = double(raw->duration) / AV_TIME_BASE;

@@ -215,6 +215,55 @@ std::vector<Track> parseCue(std::string text, const std::string& path, bool embe
     return out;
 }
 
+std::vector<Track> blockTracks(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::string b;
+    const auto next = [&](size_t n) { b.resize(n); return bool(in.read(b.data(), std::streamsize(n))); };
+    const auto number = [&](size_t at, size_t n) { uint64_t v = 0; for (size_t i = 0; i < n; ++i) v = v << 8 | uint8_t(b[at + i]); return v; };
+    if (!next(4)) return {};
+    if (b.compare(0, 3, "ID3") == 0) { // does not belong there, but some programs put it there
+        if (!next(6)) return {};
+        in.seekg(std::streamoff(number(2, 1) << 21 | number(3, 1) << 14 | number(4, 1) << 7 | number(5, 1)), std::ios::cur);
+        if (!next(4)) return {};
+    }
+    if (b != "fLaC") return {};
+    double rate = 0;
+    for (bool last = false; !last && next(4);) {
+        last = uint8_t(b[0]) & 0x80;
+        const int kind = b[0] & 0x7F;
+        const size_t size = number(1, 3);
+        if (kind != 0 && kind != 5) { in.seekg(std::streamoff(size), std::ios::cur); continue; }
+        if (!next(size)) return {};
+        if (kind == 0) { if (size >= 13) rate = double(number(10, 3) >> 4); continue; }
+        struct Part { uint64_t number, start; bool audio; };
+        std::vector<Part> parts;
+        size_t at = 396;
+        if (rate <= 0 || size < at) return {};
+        for (uint64_t left = number(395, 1); left; --left) {
+            if (at + 36 > size) return {};
+            Part p{number(at + 8, 1), number(at, 8), !(b[at + 21] & 0x80)};
+            const uint64_t indexes = number(at + 35, 1), from = p.start;
+            at += 36;
+            if (at + indexes * 12 > size) return {};
+            for (uint64_t i = 0; i < indexes; ++i, at += 12) if (number(at + 8, 1) == 1) p.start = from + number(at, 8);
+            parts.push_back(p);
+        }
+        std::vector<Track> out;
+        for (size_t i = 0; i + 1 < parts.size(); ++i) { // the last one is the end of the disc
+            if (parts[i + 1].start <= parts[i].start) return {};
+            if (!parts[i].audio) continue;
+            Track t;
+            t.path = path;
+            t.start = double(parts[i].start) / rate;
+            if (i + 2 < parts.size()) t.end = double(parts[i + 1].start) / rate;
+            t.tags.emplace_back("tracknumber", (parts[i].number < 10 ? "0" : "") + std::to_string(parts[i].number)); // as in sheets
+            out.push_back(std::move(t));
+        }
+        return out.size() > 1 ? out : std::vector<Track>{};
+    }
+    return {};
+}
+
 std::vector<Track> cueTracks(const std::string& path) {
     if (isAddress(path)) return {};
     if (lower(fs::path(path).extension()) == ".cue") {
@@ -229,7 +278,8 @@ std::vector<Track> cueTracks(const std::string& path) {
     }
     try {
         const auto source = openNative({path});
-        for (auto& [name, value] : source->info().tags) if (name == "cuesheet") return parseCue(value, path, true);
+        for (auto& [name, value] : source->info().tags) if (name == "cuesheet") if (auto tracks = parseCue(value, path, true); !tracks.empty()) return tracks;
+        if (source->info().divided) return blockTracks(path);
     } catch (const Error&) {} // reported when it is played
     return {};
 }

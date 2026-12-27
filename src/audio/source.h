@@ -46,6 +46,7 @@ struct TrackInfo {
     uint32_t subsongs = 1; // in the file
     Fields tech{};         // from components: what they say about the audio
     std::string component{}; // the file of the one that decodes; empty for the built-in decoder
+    bool divided = false;    // FLAC: has a CUESHEET block with several tracks, see blockTracks()
     bool kept = false;       // comes from a server, and is copied here while it plays; see Track::onlyKept
 };
 
