@@ -32,6 +32,7 @@ struct Elsewhere { std::string where, headers; };
 std::optional<Elsewhere> takeElsewhere(); // what this thread opened last, since the previous call
 // Null if a component is to open it here. decodable: whether one can
 service_ptr leaveToPlayer(file::ptr hint, const char* path, bool decodable, abort_callback& abort);
+bool isStandIn(const file::ptr& f); // for an address that is no file. It says nothing about what is there
 input_decoder::ptr playersDecoder(const char* path); // the sound comes from the player, when it is asked for
 std::vector<uint8_t> playersCover(const metadb_handle_ptr& track, uint32_t which, abort_callback& abort); // a picture file, empty if there is none. which: as SourceQuestion
 void coverChanged(); // as another track plays, or none. services.cpp, main thread only

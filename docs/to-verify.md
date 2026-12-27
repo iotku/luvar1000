@@ -296,6 +296,8 @@ bypasses the desktop volume.
   - [ ] foo_vis_matrix: with the album art as background in its settings, the cover shows, and changes with the track
   - [ ] foo_vis_milk2 starts and draws; with some presets in the folder that its list names, it shows them; its settings open;
         a double-click fills the screen
+- [ ] After `tools/build-worker.sh`, foo_bpm with a Navidrome track: it gives a number instead of "Invalid path". How long does it take?
+      *Update files* says that the song is on a server
 - [ ] After `tools/build-worker.sh`, foo_bpm: right-click tracks > BPM Analyser. So far tried in a VM with made-up beats
   - [ ] *Automatically analyse BPMs* gives believable values for real music, and *Update files* writes them
   - [ ] *Double* and *Halve* change them, and *Library > Undo file changes...* takes it back

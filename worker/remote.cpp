@@ -11,6 +11,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cstring>
 #include <deque>
 #include <map>
@@ -214,6 +215,38 @@ public:
     void on_idle(abort_callback&) override {}
 };
 
+// Some components open a track as a file before they decode it. For what is no file, such as the song of a server that another
+// component knows, they get one without contents. InputManager takes it for none.
+class Addresses : public filesystem {
+public:
+    bool get_canonical_path(const char* path, pfc::string_base& out) override {
+        if (!is_our_path(path)) return false;
+        out = path;
+        return true;
+    }
+    bool is_our_path(const char* path) override {
+        const char* end = strstr(path, "://");
+        if (!end || end == path || !std::all_of(path, end, [](char c) { return pfc::char_is_ascii_alphanumeric(c) || strchr("+-.", c); })) return false;
+        if (matchProtocol(path, "file") || matchProtocol(path, "unpack")) return false;
+        for (auto other : filesystem::enumerate()) if (other.get_ptr() != this && other->is_our_path(path)) return false;
+        return true;
+    }
+    bool get_display_path(const char* path, pfc::string_base& out) override { out = path; return true; }
+    void open(file::ptr& out, const char* path, t_open_mode mode, abort_callback& abort) override {
+        abort.check();
+        if ((mode & open_mode_mask) != open_mode_read) throw exception_io_denied();
+        out = new service_impl_t<RemoteFileImpl>(Elsewhere{path, ""});
+    }
+    void remove(const char*, abort_callback&) override { throw exception_io_denied(); }
+    void move(const char*, const char*, abort_callback&) override { throw exception_io_denied(); }
+    bool is_remote(const char*) override { return true; }
+    void get_stats(const char*, t_filestats& stats, bool& writable, abort_callback& abort) override { abort.check(); stats = filestats_invalid; writable = false; }
+    void create_directory(const char*, abort_callback&) override { throw exception_io_denied(); }
+    void list_directory(const char*, directory_callback&, abort_callback&) override { throw exception_io_not_found(); }
+    bool supports_content_types() override { return false; }
+};
+service_factory_single_t<Addresses> g_addresses;
+
 bool onWeb(const char* path) { return !pfc::strcmp_partial(path, "http://") || !pfc::strcmp_partial(path, "https://"); }
 
 } // namespace
@@ -244,6 +277,10 @@ input_decoder::ptr playersDecoder(const char* path) {
     return new service_impl_t<PlayersDecoder>(playerPath(full));
 }
 
+bool isStandIn(const file::ptr& f) {
+    RemoteFile::ptr remote;
+    return f.is_valid() && (remote &= f) && !onWeb(remote->where().where.c_str());
+}
 std::optional<Elsewhere> takeElsewhere() { return std::exchange(t_elsewhere, std::nullopt); }
 
 service_ptr leaveToPlayer(file::ptr hint, const char* path, bool decodable, abort_callback& abort) {

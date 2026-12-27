@@ -630,7 +630,9 @@ struct Measure : threaded_process_callback {
     void run(threaded_process_status&, abort_callback& abort) override {
         for (size_t i = 0; i < results.size(); ++i) try {
             input_decoder::ptr in;
-            input_entry::g_open_for_decoding(in, nullptr, tracks[i]->get_path(), abort);
+            file::ptr f;
+            if (strncmp(tracks[i]->get_path(), "file://", 7)) filesystem::g_open_read(f, tracks[i]->get_path(), abort); // as some do first
+            input_entry::g_open_for_decoding(in, f, tracks[i]->get_path(), abort);
             in->initialize(tracks[i]->get_subsong_index(), input_flag_no_looping, abort);
             file_info_impl info;
             in->get_info(tracks[i]->get_subsong_index(), info, abort);

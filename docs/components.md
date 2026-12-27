@@ -131,6 +131,8 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 
 - Automated testing, in the player: it analysed two files with made-up beats of 120 and 96 a minute and said 119 and 95. *Update files*
   in its window wrote that, and *Double* and *Halve* changed it. The window for tapping opens while a track plays.
+- Songs of a server, such as Navidrome, can be analysed, too, but *Update files* cannot change them. Tried with made-up sound, without
+  a server.
 - Needs a version of the player later than 0.0.10. Before, it was listed as unsupported.
 
 ## Music servers

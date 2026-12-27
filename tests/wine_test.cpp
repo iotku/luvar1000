@@ -370,7 +370,7 @@ static void onTracks(const WorkerOptions& opt, const std::string& dll) {
         SourceAnswer a;
         a.number = q.number;
         if (q.kind == SourceQuestion::Open) {
-            wrong |= q.path != "/music/a.flac" && q.path != "/music/broken.flac" && q.path != "http://host/b";
+            wrong |= q.path != "/music/a.flac" && q.path != "/music/broken.flac" && q.path != "http://host/b" && q.path != "server://song/1.mp3";
             if (q.path == "/music/broken.flac") a.problem = "cannot be read";
             else left[q.number] = 30;
             a.canSeek = q.path == "/music/a.flac";
@@ -384,8 +384,8 @@ static void onTracks(const WorkerOptions& opt, const std::string& dll) {
     worker = &w;
     const auto all = w.listCommands(dll);
     CHECK(all.size() == 2 && all[0].name == "Measure" && all[0].about == "Measures tracks." && all[0].menu == std::vector<std::string>{"Fixture tools"} && all[0].usual && !all[1].usual);
-    std::vector<TrackData> tracks(3);
-    tracks[0].path = toWinePath("/music/a.flac"); tracks[1].path = toWinePath("/music/broken.flac"); tracks[2].path = "http://host/b";
+    std::vector<TrackData> tracks(4);
+    tracks[0].path = toWinePath("/music/a.flac"); tracks[1].path = toWinePath("/music/broken.flac"); tracks[2].path = "http://host/b"; tracks[3].path = "server://song/1.mp3";
     for (auto& t : tracks) { t.known = true; t.length = 3; t.tags = {{"TITLE", "T"}, {"ARTIST", "First"}, {"COMMENT", "x"}}; }
     for (int again = 0; again < 2; ++again) {
         told.clear();
@@ -393,10 +393,10 @@ static void onTracks(const WorkerOptions& opt, const std::string& dll) {
         w.runCommand(dll, all[0].id, tracks);
         CHECK(Clock::now() - t < 20s);
         std::lock_guard l(mutex);
-        CHECK(told.size() == 1 && told[0].kind == PlayerCommand::Tag && told[0].tracks.size() == 3 && !wrong && left.empty());
+        CHECK(told.size() == 1 && told[0].kind == PlayerCommand::Tag && told[0].tracks.size() == 4 && !wrong && left.empty());
         const auto tag = [&](size_t i, const char* name) { std::string out; for (auto& [n, v] : told[0].tracks[i].tags) if (!strcasecmp(n.c_str(), name)) out += v + ";"; return out; };
-        CHECK(told[0].tracks[0].path == "/music/a.flac" && told[0].tracks[1].path == "/music/broken.flac" && told[0].tracks[2].path == "http://host/b");
-        CHECK(tag(0, "measured") == "2.0 of 3.0 at 0.25, 77 bytes, none;" && tag(1, "measured") == "cannot be read;" && tag(2, "measured") == "3.0 of 3.0 at 0.25, none, none;");
+        CHECK(told[0].tracks[0].path == "/music/a.flac" && told[0].tracks[1].path == "/music/broken.flac" && told[0].tracks[2].path == "http://host/b" && told[0].tracks[3].path == "server://song/1.mp3");
+        CHECK(tag(0, "measured") == "2.0 of 3.0 at 0.25, 77 bytes, none;" && tag(1, "measured") == "cannot be read;" && tag(2, "measured") == "3.0 of 3.0 at 0.25, none, none;" && tag(3, "measured") == tag(2, "measured"));
         CHECK(tag(0, "artist") == "First;Second;" && tag(0, "title").empty() && tag(0, "comment") == ";" && tag(0, "replaygain_track_gain") == "-6.50 dB;");
     }
     CHECK(asked > 10);

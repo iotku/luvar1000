@@ -644,11 +644,12 @@ void Controller::writeEach(std::vector<std::pair<Track, TagChanges>> work, std::
     const bool tags = std::any_of(work.begin(), work.end(), [](auto& w) { return !w.second.empty(); });
     later([this, work = std::move(work), pictures = std::move(pictures), step = history_.begin(tags ? "Edit tags" : "Change pictures")]() mutable {
         std::vector<Track> fresh;
-        QStringList problems;
+        QStringList problems, afar;
         std::set<std::string> done;
         for (auto& [track, changes] : work) {
             const Track& t = track;
             if (!done.insert(t.path).second) continue;
+            if (audio::isAddress(t.path)) { afar.append(qt(t.path)); continue; }
             const auto write = [&](const std::string& path) {
                 if (!pictures.empty()) library::writePictures(path, library::changed(library::readPictures(path), pictures)); // first, as not every kind of file has room for them
                 if (!changes.empty()) library::writeTags(path, changes);
@@ -657,6 +658,7 @@ void Controller::writeEach(std::vector<std::pair<Track, TagChanges>> work, std::
             catch (const std::exception& e) { problems.append(qt(e.what())); }
         }
         if (!step->problem().empty()) problems.append(qt(step->problem()));
+        if (!afar.isEmpty()) problems.append("Not changed, as it is no file here but on a server: " + afar[0] + (afar.size() > 1 ? QString(" and %1 more").arg(afar.size() - 1) : ""));
         step.reset();
         QMetaObject::invokeMethod(this, [this, fresh, problems, shown = !pictures.empty()] {
             for (auto& p : problems) report(p);

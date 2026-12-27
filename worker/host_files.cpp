@@ -328,6 +328,7 @@ public:
         return open_v3(what, hint, path, redirected ? uint32_t(flagFromRedirect) : 0, log, abort, used);
     }
     service_ptr open_v3(const GUID& what, file::ptr hint, const char* path, uint32_t flags, event_logger::ptr log, abort_callback& abort, GUID* used) override {
+        if (isStandIn(hint)) hint.release();
         pfc::list_t<input_entry::ptr> list;
         input_entry::g_find_inputs_by_path_ex(list, path, [&](input_entry::ptr e) { return usable(e, flags); });
         if (what == input_decoder::class_guid && (flags & flagFromRedirect))

@@ -4034,6 +4034,13 @@ static void componentCommands() {
         CHECK(until([&] { return messages.size() > said && !c->commandsRunning(); }) && messages.back().startsWith("Crash: "));
         c->runCommand("foo_fake", "00000000000000000000000000000002", {});
         CHECK(until([&] { return messages.back() == "Seldom used: not for these tracks" && !c->commandsRunning(); }));
+        // What a server has cannot be changed here, and does not hold up the others
+        core::Track afar;
+        afar.path = "server://song/1.mp3";
+        const auto steps = c->fileHistory().next(true)->files;
+        c->writeTags({afar, *c->lists().find(c->active())->items[1].track}, {{"bpm", {"99"}}});
+        CHECK(until([&] { return values(1, "bpm") == std::vector<std::string>{"99"}; }) && messages.back() == "Not changed, as it is no file here but on a server: server://song/1.mp3");
+        CHECK(steps == 2 && c->fileHistory().next(true)->files == 1);
         // Which are shown is chosen in the preferences
         PreferencesDialog prefs(c.get(), &w);
         prefs.showPage("Context Menu");
