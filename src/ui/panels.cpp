@@ -323,7 +323,7 @@ void PlaylistManager::reload() {
         item(i)->setData(kFigureTexts, figures);
         item(i)->setData(Qt::UserRole, qulonglong(p.id));
         QFont f = font();
-        f.setBold(c_->state() != Controller::State::Stopped && c_->lists().playing().list == p.id); // as the playing track in a playlist
+        f.setBold(c_->state() != Controller::State::Stopped && c_->lists().playingItem().list == p.id); // as the playing track in a playlist
         item(i)->setFont(f);
         if (p.id == c_->active()) setCurrentRow(i);
     }
@@ -345,7 +345,7 @@ core::Value PlaylistManager::field(Controller& c, const core::Playlist& p, std::
     const auto& all = c.lists().all();
     if (name == "index") return {std::to_string(std::find_if(all.begin(), all.end(), [&](auto& x) { return x.id == p.id; }) - all.begin() + 1), true};
     if (name == "is_active") return yes(p.id == c.active());
-    if (name == "is_playing") return yes(c.state() != Controller::State::Stopped && c.lists().playing().list == p.id);
+    if (name == "is_playing") return yes(c.state() != Controller::State::Stopped && c.lists().playingItem().list == p.id);
     if (name == "is_automatic") return yes(p.automatic());
     return {"?", false};
 }

@@ -242,6 +242,21 @@ bypasses the desktop volume.
 - [ ] The same in the Columns interface
 - [ ] With foo_dsp_effect installed, *View* no longer has an entry for each effect, and the DSP manager still opens their settings
 
+## Typing in a long playlist
+
+A key typed in the playlist looks for a title that begins with it. In a playlist with a whole server in it, that searched the whole
+playlist again for each of its tracks: about 25 seconds for one key with 200,000 tracks, and longer with each further one, so the window
+stopped responding. First seen while the offset of lyrics was being changed in foo_openlyrics.
+
+- [x] Before the fix: typing fast in the large playlist stops the window (2026-12-27)
+- [ ] After it: the same finds titles at once
+
+If the window ever stops for good again, this saves what each thread is doing (needs `gdb`, perhaps with `sudo`):
+
+```sh
+gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&1
+```
+
 ## Memory
 
 - [x] Far less than the 1 GB it was: 323 MB with a large library (2026-12-24)

@@ -80,7 +80,8 @@ public:
     TrackRef next(bool byUser) { const Choice c = choose(byUser); advance(c); return c.track; }
     TrackRef previous();
     struct Position { uint64_t list = 0, item = 0; size_t index = SIZE_MAX; }; // index SIZE_MAX: no longer in the list
-    Position playing() const;
+    Position playing() const;     // goes through the whole list
+    Position playingItem() const { return {list_, item_}; } // without the index, for what is asked for each row
 
 private:
     struct History { std::vector<std::vector<Item>> undo, redo; };

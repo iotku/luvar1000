@@ -259,7 +259,7 @@ QVariant TrackModel::data(const QModelIndex& i, int role) const {
     }
     if (role == Qt::TextAlignmentRole) return side(columns_[column]);
     if (role == Qt::FontRole && list_ && c_->state() != Controller::State::Stopped) {
-        const auto p = c_->lists().playing();
+        const auto p = c_->lists().playingItem();
         if (p.list == list_ && p.item == items_[row].id) { QFont f = lookFont("playlist"); f.setBold(true); return f; }
     }
     return {};

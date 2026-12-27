@@ -1062,6 +1062,44 @@ static void toolbar() {
     CHECK(before() == usual && w.toolBarArea(bar("Volume")) == Qt::TopToolBarArea);
 }
 
+// A key in a long playlist looks for a title that begins with it, and does not take minutes
+static void typing() {
+    auto c = open();
+    std::vector<core::TrackRef> tracks;
+    constexpr size_t kMany = 200000;
+    for (size_t i = 0; i < kMany; ++i) {
+        core::Track t;
+        t.path = "/none/" + std::to_string(i) + ".flac";
+        t.tags = {{"artist", "A"}, {"album", std::to_string(i / 12)}, {"title", (i == kMany - 5 ? "z" : "t") + std::to_string(i)}};
+        tracks.push_back(std::make_shared<core::Track>(t));
+    }
+    c->lists().insert(c->active(), 0, tracks);
+    c->edited();
+    c->lists().play(c->active(), kMany - 1); // where looking for it takes longest
+    for (const char* groups : {"", kAlbumHeader}) {
+        setPlaylistStyle(c.get(), defaultColumns(), groups);
+        TrackView v(c.get(), true);
+        v.setAttribute(Qt::WA_DontShowOnScreen);
+        v.resize(800, 700);
+        v.show();
+        CHECK(until([&] { return v.model()->items().size() == kMany; }));
+        int title = 0;
+        while (v.model()->headerData(title, Qt::Horizontal, Qt::DisplayRole).toString() != "Title / track artist") ++title;
+        for (const int key : {Qt::Key_X, Qt::Key_Z}) { // nowhere, and near the end
+            until([] { return false; }, QApplication::keyboardInputInterval() + 50);
+            v.setCurrentIndex(v.model()->index(v.model()->row(0), title));
+            QElapsedTimer taken;
+            taken.start();
+            QKeyEvent e(QEvent::KeyPress, key, {}, QString(QChar(key)).toLower());
+            QApplication::sendEvent(&v, &e);
+            std::printf("%s, key %c: %lld ms\n", *groups ? "grouped" : "plain", key, static_cast<long long>(taken.elapsed()));
+            CHECK(taken.elapsed() < 5000);
+            CHECK(v.selection() == (key == Qt::Key_Z ? std::vector<size_t>{kMany - 5} : v.selection()));
+        }
+        until([&] { v.viewport()->update(); QApplication::processEvents(); return true; });
+    }
+}
+
 static void moreToolbars() {
     auto c = open();
     const auto& eq = components::builtIn().dsps[0];
@@ -6609,6 +6647,7 @@ int main(int argc, char** argv) {
     else if (t == "playback") playback();
     else if (t == "output_failure") outputFailure();
     else if (t == "folders") folders();
+    else if (t == "typing") typing();
     else if (t == "toolbar") toolbar();
     else if (t == "more_toolbars") moreToolbars();
     else if (t == "counts") counts();

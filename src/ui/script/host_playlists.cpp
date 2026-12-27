@@ -14,7 +14,7 @@ void Host::addPlaylists(Members m) {
     m.get("plman", "PlaylistCount", [lists] { return Value(lists().all().size()); });
     m.get("plman", "ActivePlaylist", [this] { return Value(numberOf(c_->active())); });
     m.set("plman", "ActivePlaylist", [this](const Args& a) { c_->setActive(listAt(a).id); return Value(); });
-    m.get("plman", "PlayingPlaylist", [this, lists] { return Value(c_->state() == Controller::State::Stopped ? -1 : numberOf(lists().playing().list)); });
+    m.get("plman", "PlayingPlaylist", [this, lists] { return Value(c_->state() == Controller::State::Stopped ? -1 : numberOf(lists().playingItem().list)); });
     m.get("plman", "PlaybackOrder", [lists] { return Value(int(lists().order)); });
     m.set("plman", "PlaybackOrder", [this](const Args& a) { c_->setOrder(a.whole(0)); return Value(); });
     m.method("plman", "GetPlaylistName", [this](const Args& a) { return Value(qt(listAt(a).name)); });

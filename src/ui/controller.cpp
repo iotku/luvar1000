@@ -1717,10 +1717,10 @@ void Controller::setStopAfter(bool on) {
 }
 
 core::TitleFormat::Extra Controller::extra(uint64_t list, size_t index) {
-    const auto playing = lists_.playing();
+    const auto playing = list ? lists_.playingItem() : lists_.playing();
     const core::Playlist* p = lists_.find(list ? list : playing.list);
     if (!list) index = playing.index;
-    const bool here = playing_ && (!list || (list == playing.list && index == playing.index));
+    const bool here = playing_ && (!list || (list == playing.list && p && index < p->items.size() && p->items[index].id == playing.item));
     return [this, p, index, here](std::string_view name) -> std::optional<Value> {
         const auto flag = [](bool on) { return Value{on ? "1" : "?", on}; };
         if (name == "list_index" || name == "list_total") {

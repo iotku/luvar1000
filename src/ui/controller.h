@@ -144,7 +144,7 @@ public:
     State state() const { return status_.state; }
     const audio::Player::Status& status() const { return status_; }
     core::TrackRef track() const { return heard_ ? heard_ : track_; } // being played, or null; a radio station has the tags of its song
-    bool isPlaying(uint64_t list, uint64_t item) const { const auto p = lists_.playing(); return playing_ && p.list == list && p.item == item; }
+    bool isPlaying(uint64_t list, uint64_t item) const { const auto p = lists_.playingItem(); return playing_ && p.list == list && p.item == item; }
     audio::Player::Stretch soundAfter(double time) const { return player_ ? player_->soundAfter(time) : audio::Player::Stretch{}; } // see Player
     audio::Player::Sound sound(size_t frames) const { return player_ ? player_->sound(frames) : audio::Player::Sound{}; } // each channel
     std::vector<float> heard(size_t frames, uint32_t& rate) const { rate = 0; return player_ ? player_->heard(frames, rate) : std::vector<float>(frames); }
