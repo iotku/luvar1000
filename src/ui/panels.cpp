@@ -542,8 +542,8 @@ PropertiesPanel::PropertiesPanel(Controller* controller, QWidget* parent) : Calm
 }
 static bool shows(Controller* c, const char* section) { return !c->settings().value("properties_hidden").toStringList().contains(section); }
 void PropertiesPanel::reload() {
-    late_ = state() == EditingState;
-    if (late_) return; // see closeEditor()
+    late_ = state() == EditingState || !changes_.empty();
+    if (late_) return; // see closeEditor() and settled()
     const QSignalBlocker quiet(this);
     std::vector<core::TrackRef> tracks = c_->selection();
     if (const auto t = c_->viewed(); t && (tracks.empty() || t != tracks[0])) tracks = {t}; // the playing one
@@ -573,17 +573,77 @@ void PropertiesPanel::reload() {
     for (auto& s : details(tracks)) if (shows(c_, s.name)) section(s.name, s.all, false);
 }
 void PropertiesPanel::edited(QTableWidgetItem* i) {
-    if (i->column() != 1 || i->text() == i->data(Qt::UserRole).toString()) return;
+    if (i->column() != 1) return;
     const std::string name = std8(item(i->row(), 0)->text());
+    const bool changed = i->text() != i->data(Qt::UserRole).toString();
+    if (changed) changes_[name] = splitValues(name, i->text());
+    else changes_.erase(name);
+    {
+        const QSignalBlocker quiet(this);
+        QFont f = font();
+        f.setBold(changed);
+        i->setFont(f);
+        i->setToolTip(i->text());
+    }
+    emit unwritten(int(changes_.size()), int(shown_.size()));
+    if (changes_.empty()) settled();
+}
+void PropertiesPanel::apply() {
+    if (auto* editor = focusWidget(); editor && editor != this && isAncestorOf(editor)) setFocus(); // finishes an open edit
+    if (changes_.empty()) return;
     std::vector<core::Track> tracks;
     for (auto& t : shown_) tracks.push_back(*t);
-    const QSignalBlocker quiet(this);
-    i->setData(Qt::UserRole, i->text());
-    c_->writeTags(tracks, {{name, splitValues(name, i->text())}});
+    const auto changes = std::exchange(changes_, {});
+    {
+        const QSignalBlocker quiet(this);
+        for (int r = 0; r < rowCount(); ++r)
+            if (auto* i = item(r, 1); i->flags() & Qt::ItemIsEditable) { i->setData(Qt::UserRole, i->text()); i->setFont(font()); }
+    }
+    c_->writeTags(tracks, changes);
+    settled();
+}
+void PropertiesPanel::discard() {
+    changes_.clear();
+    late_ = true;
+    settled();
+}
+void PropertiesPanel::settled() {
+    emit unwritten(0, 0);
+    if (state() != EditingState && std::exchange(late_, false)) QTimer::singleShot(0, this, &PropertiesPanel::reload);
+}
+QWidget* PropertiesPanel::withBar(Controller* controller) {
+    auto* all = new QWidget;
+    auto* panel = new PropertiesPanel(controller);
+    auto* bar = new QWidget;
+    bar->setObjectName("unwritten");
+    auto* text = new QLabel;
+    text->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred); // the panel may be narrow
+    auto *discard = new QPushButton("Discard"), *apply = new QPushButton("Apply");
+    discard->setObjectName("discard");
+    apply->setObjectName("apply");
+    auto* row = new QHBoxLayout(bar);
+    row->setContentsMargins(6, 4, 6, 4);
+    row->addWidget(text, 1);
+    row->addWidget(discard);
+    row->addWidget(apply);
+    auto* column = new QVBoxLayout(all);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(0);
+    column->addWidget(panel, 1);
+    column->addWidget(bar);
+    bar->hide();
+    connect(discard, &QPushButton::clicked, panel, &PropertiesPanel::discard);
+    connect(apply, &QPushButton::clicked, panel, &PropertiesPanel::apply);
+    connect(panel, &PropertiesPanel::unwritten, bar, [bar, text](int values, int tracks) {
+        text->setText(tracks == 1 ? QString("Not written yet") : QString("Not written yet, %1 tracks").arg(tracks));
+        text->setToolTip("The panel stays with " + QString(tracks == 1 ? "this track" : "these tracks") + " until the changes are written or discarded.");
+        bar->setVisible(values > 0);
+    });
+    return all;
 }
 void PropertiesPanel::closeEditor(QWidget* editor, QAbstractItemDelegate::EndEditHint hint) {
     QTableWidget::closeEditor(editor, hint);
-    if (std::exchange(late_, false)) QTimer::singleShot(0, this, &PropertiesPanel::reload);
+    if (changes_.empty() && std::exchange(late_, false)) QTimer::singleShot(0, this, &PropertiesPanel::reload);
 }
 void PropertiesPanel::fillMenu(QMenu* menu) {
     std::vector<const char*> sections{"Metadata"};

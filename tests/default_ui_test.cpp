@@ -786,8 +786,40 @@ static void elements() {
     emit c->trackChanged(); // does not take the editor away
     CHECK(info->findChild<QLineEdit*>() == line && line->text() == "New");
     picture(w, "elements-editing");
-    for (auto type : {QEvent::KeyPress, QEvent::KeyRelease}) { QKeyEvent e(type, Qt::Key_Return, {}, "\r"); QApplication::sendEvent(line, &e); }
-    CHECK(until([&] { return now()->values("title") == std::vector<std::string>{"New"}; }) && library::readTracks(track->path)[0].values("title")[0] == "New");
+    const auto enter = [&] { for (auto type : {QEvent::KeyPress, QEvent::KeyRelease}) { QKeyEvent e(type, Qt::Key_Return, {}, "\r"); QApplication::sendEvent(line, &e); } };
+    enter();
+    // which is written only on demand. Until then the panel stays with the track
+    const auto title = [&] { return library::readTracks(track->path)[0].values("title")[0]; };
+    auto* bar = l->findChild<QWidget*>("unwritten");
+    const auto type = [&](const char* name, const char* text) {
+        CHECK(until([&] { return cell(name) && !info->findChild<QLineEdit*>(); }));
+        info->setCurrentItem(cell(name));
+        info->editItem(cell(name));
+        line = info->findChild<QLineEdit*>();
+        line->setText(text);
+    };
+    CHECK(until([&] { return bar->isVisible() && cell("title")->font().bold(); }));
+    picture(w, "elements-unwritten");
+    c->setSelection({});
+    CHECK(!until([&] { return title() != "Old" || now()->values("title")[0] != "Old"; }, 300) && cell("title") && cell("title")->text() == "New");
+    bar->findChild<QPushButton*>("discard")->click();
+    CHECK(!bar->isVisible() && until([&] { return !cell("title"); })); // and goes on to what is selected now
+    c->setSelection({now()});
+    CHECK(until([&] { return cell("title") && cell("title")->text() == "Old"; }));
+    type("title", "New");
+    enter();
+    CHECK(until([&] { return bar->isVisible(); }));
+    type("title", "Old"); // as it was
+    enter();
+    CHECK(until([&] { return !bar->isVisible() && !cell("title")->font().bold(); }));
+    type("title", "New");
+    enter();
+    type("genre", "Rock; Pop"); // still open
+    bar->findChild<QPushButton*>("apply")->click();
+    CHECK(!bar->isVisible());
+    CHECK(until([&] { return now()->values("title") == std::vector<std::string>{"New"} && now()->values("genre").size() == 2; }) && title() == "New");
+    c->setSelection({now()}); // as the playlist does, which is not there
+    CHECK(until([&] { return cell("title") && cell("title")->text() == "New" && !cell("title")->font().bold(); }));
     // and its parts hidden
     const auto part = [&](const char* name) { QMenu m; info->fillMenu(&m); entry(m, {name})->trigger(); };
     part("Show general");

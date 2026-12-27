@@ -340,7 +340,7 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
     else if (type == "scratchbox") w = new Scratchbox(c_);
     else if (type == "script") w = new script::ScriptPanel(c_, node["name"].toString(), node["properties"].toObject());
     else if (type == "waveform") w = new WaveformSeekbar(c_);
-    else if (type == "properties") w = new PropertiesPanel(c_);
+    else if (type == "properties") w = PropertiesPanel::withBar(c_);
     else if (auto* v = Visualisation::make(type, c_)) { v->setOptions(node["options"].toObject()); w = v; }
     else w = new Placeholder(this, type != "empty" ? nameOf(node) : !node["wanted"].toString().isEmpty() ? nameOf(node) + "\n(not available here)" : "");
     widgets_[path] = w;

@@ -458,7 +458,7 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [ ] Dragging tracks, and files from the file manager, onto a playlist tab, beside the tabs, and into the playlist manager;
       resting on a tab opens its playlist, under Wayland too
 - [ ] Properties: Apply, automatic track numbers and filling from file names on a copied album, then undoing them
-- [ ] The properties panel: a double-click edits a tag, which is written at once
+- [ ] The properties panel: a double-click edits a tag, which is written with *Apply* only, and not at all with *Discard*
 - [ ] Right-click a playlist's tab > Convert to autoplaylist, and back
 - [ ] A double-click on the status bar shows the playing track; its right-click menu adds the selection's length and the volume
 - [ ] Preferences > Display > Default User Interface: export a theme, change the look and layout, import it again

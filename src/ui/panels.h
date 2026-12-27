@@ -13,6 +13,7 @@
 #include <QTimer>
 
 #include <atomic>
+#include <map>
 
 class QCheckBox;
 class QLabel;
@@ -145,16 +146,24 @@ class PropertiesPanel : public Calm<QTableWidget> {
 
 public:
     explicit PropertiesPanel(Controller* controller, QWidget* parent = nullptr);
+    static QWidget* withBar(Controller* controller); // and what writes or discards the changes, below it while there are any
     void fillMenu(QMenu* menu);
+    void apply(); // Nothing is written before
+    void discard();
+
+signals:
+    void unwritten(int values, int tracks);
 
 protected:
     void contextMenuEvent(QContextMenuEvent* e) override;
     void closeEditor(QWidget* editor, QAbstractItemDelegate::EndEditHint hint) override;
 
 private:
-    void edited(QTableWidgetItem* item); // is written at once
+    void edited(QTableWidgetItem* item);
+    std::map<std::string, std::vector<std::string>> changes_; // stay with the tracks that are shown until they are written or discarded
+    void settled();
     std::vector<core::TrackRef> shown_;
-    bool late_ = false; // something changed while a value was being typed
+    bool late_ = false; // something changed while a value was being typed, or was not written yet
     void reload();
     Controller* c_;
 };
