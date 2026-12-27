@@ -118,6 +118,8 @@ bypasses the desktop volume.
 - [ ] Notification area > Now Playing: the arrow no longer covers the end of a long title
 - [ ] Playback statistics: a track listened to for a minute has a count in Properties. Rating one in its menu shows in a `[%rating_stars%]` column at once,
       and an autoplaylist `%rating% GREATER 3` gets it. Both are still there after a restart
+- [ ] Converter: *Compression level* shows for FLAC only, starts at 8, and comes back with a saved preset
+- [ ] Converter: *Same folder as the original files* puts the new files beside the originals, and comes back with *Quick convert* and presets
 - [ ] Converter: *Files > Join tracks that get the same name* turns an album into one file, which the library shows as its tracks,
       and which plays without a break between them
 - [ ] Preferences: *Reset page* on the page of a component, such as foo_navidrome, sets it back

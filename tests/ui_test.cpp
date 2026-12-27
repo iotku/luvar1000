@@ -4816,6 +4816,51 @@ static void files() {
     CHECK(finish(convertTracks(c.get(), tracks(), o, &w)).isEmpty());
     CHECK(*library::readTracks(path("converted/new/two.flac"))[0].information("codec") == "FLAC");
     CHECK(finish(convertTracks(c.get(), tracks(), o, &w)).count("exists") == 2); // nothing is replaced unasked
+    { // FLAC's level, which presets keep
+        auto *level = d.findChild<QSpinBox*>("level");
+        auto *format = d.findChild<QComboBox*>("format");
+        auto *presets = d.findChild<PresetList*>();
+        CHECK(!level->isHidden() && level->value() == 8 && o["level"] == 8);
+        level->setValue(0);
+        presets->save("Fast");
+        QJsonObject fast = QJsonDocument::fromJson(c->settings().value("converter/presets").toByteArray()).object()["Fast"].toObject();
+        CHECK(fast["level"] == 0);
+        fast["pattern"] = "fast/%filename%";
+        CHECK(finish(convertTracks(c.get(), tracks(), fast, &w)).isEmpty());
+        CHECK(QFileInfo(qt(path("converted/fast/one.flac"))).size() > QFileInfo(qt(path("converted/new/one.flac"))).size());
+        fast.remove("level"); // from before there were levels
+        d.show(fast);
+        CHECK(level->value() == 8);
+        presets->load();
+        CHECK(level->value() == 0);
+        format->setCurrentIndex(format->findData("alac"));
+        CHECK(level->isHidden());
+        d.show(o);
+        CHECK(!level->isHidden() && d.current() == o);
+        c->settings().remove("converter/presets");
+    }
+    { // Beside the originals, which stay whatever is chosen
+        auto* beside = d.findChild<QCheckBox*>("beside");
+        auto* folder = d.findChild<QLineEdit*>("folder");
+        CHECK(!beside->isChecked() && folder->isEnabled() && o["beside"] == false);
+        beside->setChecked(true);
+        const QJsonObject next = d.current();
+        CHECK(!folder->isEnabled() && next["beside"] == true && next["folder"] == o["folder"]);
+        CHECK(finish(convertTracks(c.get(), tracks(), next, &w)).isEmpty() && QFile::exists(qt(path("one.flac"))) && QFile::exists(qt(path("two.flac"))));
+        const auto content = [&](const char* name) { QFile f(qt(path(name))); CHECK(f.open(QIODevice::ReadOnly)); return f.readAll(); };
+        const QByteArray one = content("one.wav"), two = content("two.wav");
+        QJsonObject over = next;
+        over["format"] = "wav";
+        over["bits"] = 24;
+        over["overwrite"] = true;
+        CHECK(finish(convertTracks(c.get(), tracks(), over, &w)).count("would replace an original") == 2);
+        over["pattern"] = "$if($strcmp(%filename%,one),two,three)"; // the first would replace the other's
+        CHECK(finish(convertTracks(c.get(), tracks(), over, &w)).count("would replace an original") == 1 && QFile::exists(qt(path("three.wav"))));
+        CHECK(content("one.wav") == one && content("two.wav") == two);
+        for (const char* made : {"one.flac", "two.flac", "three.wav"}) CHECK(QFile::remove(qt(path(made))));
+        d.show(o);
+        CHECK(!beside->isChecked() && folder->isEnabled() && d.current() == o);
+    }
     { // Joined into one file, which still has the tracks
         auto *join = d.findChild<QComboBox*>("join"), *format = d.findChild<QComboBox*>("format");
         auto *each = d.findChild<QLineEdit*>("pattern"), *one = d.findChild<QLineEdit*>("joined_pattern");

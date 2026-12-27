@@ -26,7 +26,7 @@ struct Details {
 };
 const std::vector<Details>& details() {
     static const std::vector<Details> all = {
-        {{"flac", ".flac", true, {}}, "flac", "flac", 5, 0},
+        {{"flac", ".flac", true, {}}, "flac", "flac", kFlacLevel, 0},
         {{"wav", ".wav", true, {}}, "", "wav", 0, 0},
         {{"wavpack", ".wv", true, {}}, "wavpack", "wv", 1, 0},
         {{"alac", ".m4a", true, {}}, "alac", "ipod", 2, 0},

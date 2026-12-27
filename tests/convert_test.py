@@ -114,6 +114,13 @@ def options_test(d):
     run(CONVERT, "-f", "wav", "--bits", "24", "--replaygain", "track", "-o", out, d / "cd.flac")
     change = loudness(floats(out / "cd.wav")) - loudness(floats(d / "cd.flac"))
     check("ReplayGain is applied once", abs(change + 6.02) < 0.01 and "replaygain_track_gain" not in tags(out / "cd.wav"), change)
+    size = {}
+    for level in ("", 0, 8):
+        run(CONVERT, *(["--quality", str(level)] if level != "" else []), "-o", out / f"level{level}", d / "cd.flac")
+        made = out / f"level{level}" / "cd.flac"
+        size[level] = made.stat().st_size
+        check(f"FLAC level {level or 'by default'} is identical", pcm(made) == pcm(d / "cd.flac"))
+    check("FLAC is compressed the most by default", size[""] == size[8] < size[0], size)
     run(CONVERT, "--rate", "48000", "-o", out, d / "mono24.wav")
     check("rate", probe(out / "mono24.flac", "sample_rate,bits_per_raw_sample") == "48000,24", probe(out / "mono24.flac", "sample_rate,bits_per_raw_sample"))
     run(CONVERT, "-o", out, "-p", "%artist%/%album%/%tracknumber% %title%", d / "cd.flac")

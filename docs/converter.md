@@ -4,7 +4,8 @@
 
 | Format | Kind | Default |
 |---|---|---|
-| `flac`, `alac` | lossless, 16 or 24 bits | bits of the source |
+| `flac` | lossless, 16 or 24 bits | bits of the source, compression level 8 |
+| `alac` | lossless, 16 or 24 bits | bits of the source |
 | `wavpack`, `wav` | lossless, up to 32 bits; `wav` also floating point | bits of the source |
 | `mp3` | lossy | variable bitrate, quality 0 |
 | `opus` | lossy | 160 kbit/s |
@@ -12,6 +13,10 @@
 | `aac` | lossy | 256 kbit/s |
 
 - Whole samples stay bit-identical. Dither is added only where precision is lost.
+- FLAC's compression level, 0 (fastest) to 8 (smallest), is a setting in the converter window and part of its presets, and
+  `--quality` for `luvar-convert`. The sound is the same with all of them.
+- *Same folder as the original files* in the converter window puts each new file right beside its original, without the folders of
+  the name pattern. Presets keep that, too. An original is never replaced, not even with *Replace existing files*.
 - The sample rate changes only if asked for or if the format needs it.
 - Tags and pictures come along. ReplayGain values are dropped if the loudness was changed.
 - WMA pictures are not copied. WavPack holds only a front and a back cover.

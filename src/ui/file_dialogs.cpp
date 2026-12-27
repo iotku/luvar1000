@@ -52,6 +52,7 @@ convert::Encoding encodingOf(const QJsonObject& o) { // may throw
     if (e.format == convert::kCustom) { e.command = std8(o["command"].toString()); e.extension = std8(o["extension"].toString()); }
     if (e.format == convert::kCustom || convert::formatInfo(e.format).lossless) e.bits = uint32_t(std::max(0, o["bits"].toInt()));
     else e.bitrate = o["bitrate"].toInt();
+    if (e.format == "flac") e.quality = std::clamp(o["level"].toInt(convert::kFlacLevel), 0, convert::kMostFlacLevel);
     return e;
 }
 QString encodingName(const convert::Encoding& e) {
@@ -212,7 +213,7 @@ void PresetList::remove() {
 
 ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget* parent)
     : QDialog(parent), c_(controller), tracks_(std::move(tracks)), format_(new QComboBox), bits_(new QComboBox), replayGain_(new QComboBox),
-      bitrate_(new QSpinBox), command_(new QLineEdit), extension_(new QLineEdit), folder_(new QLineEdit), pattern_(new QLineEdit), joinedPattern_(new QLineEdit), join_(new QComboBox), portable_(new QCheckBox("Only characters that Windows allows")),
+      bitrate_(new QSpinBox), level_(new QSpinBox), beside_(new QCheckBox("Same folder as the original files")), command_(new QLineEdit), extension_(new QLineEdit), folder_(new QLineEdit), pattern_(new QLineEdit), joinedPattern_(new QLineEdit), join_(new QComboBox), portable_(new QCheckBox("Only characters that Windows allows")),
       dsps_(new QCheckBox("Apply the active DSPs")), overwrite_(new QCheckBox("Replace existing files")), example_(new QLabel), bitsLabel_(new QLabel("Bits per sample")), bitrateLabel_(new QLabel("Bitrate")) {
     setAttribute(Qt::WA_DeleteOnClose);
     setObjectName("converter");
@@ -241,8 +242,13 @@ ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget*
     bitrate_->setRange(0, 512);
     bitrate_->setSpecialValueText("Best choice of the format");
     bitrate_->setSuffix(" kbit/s");
+    level_->setObjectName("level");
+    level_->setRange(0, convert::kMostFlacLevel);
+    level_->setToolTip("0 is the fastest, 8 gives the smallest files. The sound is the same with all");
     folder_->setPlaceholderText("beside each file");
     folder_->setObjectName("folder");
+    beside_->setObjectName("beside");
+    beside_->setToolTip("Each new file goes right beside its original. Folders in the name pattern are left out.\nOriginals are never replaced");
     pattern_->setObjectName("pattern");
     joinedPattern_->setObjectName("joined_pattern");
     for (auto* e : {pattern_, joinedPattern_}) e->setPlaceholderText("name of the source");
@@ -259,7 +265,10 @@ ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget*
     form->addRow("File extension", extension_);
     form->addRow(bitsLabel_, bits_);
     form->addRow(bitrateLabel_, bitrate_);
-    form->addRow("Destination", folderRow(folder_, this));
+    form->addRow("Compression level", level_);
+    auto* destination = folderRow(folder_, this);
+    form->addRow("Destination", destination);
+    form->addRow("", beside_);
     form->addRow("Files", join_);
     form->addRow("Name pattern", pattern_);
     form->addRow("Name pattern", joinedPattern_);
@@ -284,12 +293,17 @@ ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget*
         const bool custom = format == convert::kCustom, lossless = custom || convert::formatInfo(format).lossless;
         form->setRowVisible(commandRow, custom);
         form->setRowVisible(extension_, custom);
+        form->setRowVisible(level_, format == "flac");
         bitsLabel_->setText(custom ? "Most bits per sample" : "Bits per sample");
         for (auto* w : std::initializer_list<QWidget*>{bits_, bitsLabel_}) w->setVisible(lossless);
         for (auto* w : std::initializer_list<QWidget*>{bitrate_, bitrateLabel_}) w->setVisible(!lossless);
         showExample();
     });
     connect(portable_, &QCheckBox::toggled, this, &ConverterDialog::showExample);
+    connect(beside_, &QCheckBox::toggled, this, [this, destination](bool on) {
+        for (int i = 0; i < destination->count(); ++i) destination->itemAt(i)->widget()->setEnabled(!on);
+        showExample();
+    });
     for (auto* e : {command_, extension_, folder_, pattern_, joinedPattern_}) connect(e, &QLineEdit::textChanged, this, &ConverterDialog::showExample);
     connect(join_, &QComboBox::currentIndexChanged, this, [this, form](int now) {
         form->setRowVisible(pattern_, now == 0);
@@ -309,8 +323,8 @@ ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget*
 }
 
 QJsonObject ConverterDialog::current() const {
-    QJsonObject o{{"format", format_->currentData().toString()}, {"bits", bits_->currentData().toInt()}, {"bitrate", bitrate_->value()},
-            {"folder", folder_->text().trimmed()}, {"pattern", pattern_->text().trimmed()}, {"join", join_->currentIndex()}, {"joined_pattern", joinedPattern_->text().trimmed()}, {"portable", portable_->isChecked()},
+    QJsonObject o{{"format", format_->currentData().toString()}, {"bits", bits_->currentData().toInt()}, {"bitrate", bitrate_->value()}, {"level", level_->value()},
+            {"folder", folder_->text().trimmed()}, {"beside", beside_->isChecked()}, {"pattern", pattern_->text().trimmed()}, {"join", join_->currentIndex()}, {"joined_pattern", joinedPattern_->text().trimmed()}, {"portable", portable_->isChecked()},
             {"replaygain", replayGain_->currentIndex()}, {"dsps", dsps_->isChecked()}, {"overwrite", overwrite_->isChecked()}};
     if (o["format"] == convert::kCustom) { o["command"] = command_->text().trimmed(); o["extension"] = extension_->text().trimmed(); }
     return o;
@@ -320,7 +334,9 @@ void ConverterDialog::show(const QJsonObject& o) {
     if (o.contains("command")) { command_->setText(o["command"].toString()); extension_->setText(o["extension"].toString()); } // others leave it for later
     bits_->setCurrentIndex(std::max(0, bits_->findData(o["bits"].toInt())));
     bitrate_->setValue(o["bitrate"].toInt());
+    level_->setValue(o["level"].toInt(convert::kFlacLevel)); // older presets have none
     folder_->setText(o["folder"].toString());
+    beside_->setChecked(o["beside"].toBool());
     pattern_->setText(o["pattern"].toString());
     join_->setCurrentIndex(std::clamp(o["join"].toInt(), 0, 2));
     joinedPattern_->setText(o["joined_pattern"].toString(kJoinedPattern));
@@ -335,7 +351,7 @@ void ConverterDialog::showExample() {
         const auto join = convert::Join(join_->currentIndex());
         const Tracks some(tracks_.begin(), tracks_.begin() + long(join == convert::Join::All ? std::min<size_t>(tracks_.size(), 1000) : 1)); // as this is done at each key
         example_->setText(qt(convert::plan(copies(some), std8(folder_->text().trimmed()), std8((join == convert::Join::None ? pattern_ : joinedPattern_)->text().trimmed()),
-                                           encodingOf(current()), portable_->isChecked(), join)[0].out));
+                                           encodingOf(current()), portable_->isChecked(), join, beside_->isChecked())[0].out));
     } catch (const std::exception& e) { example_->setText(qt(e.what())); }
     example_->setToolTip(example_->text());
 }
@@ -346,7 +362,7 @@ ProgressDialog* convertTracks(Controller* c, const Tracks& tracks, const QJsonOb
         s.encoding = encodingOf(o);
         const auto join = convert::Join(std::clamp(o["join"].toInt(), 0, 2));
         jobs = convert::plan(copies(tracks), std8(o["folder"].toString()), std8(join == convert::Join::None ? o["pattern"].toString() : o["joined_pattern"].toString(kJoinedPattern)),
-                             s.encoding, o["portable"].toBool(), join);
+                             s.encoding, o["portable"].toBool(), join, o["beside"].toBool());
     } catch (const std::exception& e) {
         QMessageBox::warning(parent, "Converter", qt(e.what()));
         return nullptr;
