@@ -1902,7 +1902,7 @@ static void playback() {
     QStringList heard;
     QObject::connect(c.get(), &Controller::trackChanged, c.get(), [&] { heard.append(title()); });
     action(w, "Playback", "Play")->trigger();
-    CHECK(c->state() == State::Playing && w.windowTitle().startsWith("a  ["));
+    CHECK(c->state() == State::Playing && w.windowTitle().contains(QRegularExpression("^a  \\[" APP_NAME " \\d+\\.\\d+\\.\\d+\\]$")));
     CHECK(until([&] { return title() == "c"; }));
     CHECK(heard == (QStringList{"a", "b", "c"}) && c->messages().isEmpty());
     CHECK(w.playlist()->currentIndex().row() == 2); // the cursor followed

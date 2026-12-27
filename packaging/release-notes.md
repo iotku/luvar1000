@@ -4,6 +4,7 @@ An early version. It works, but expect rough edges, and keep backups of files yo
 
 - **Components ask before they change tags.** A window lists the files, the tags and the new values, and nothing is written until you allow it: once, always, not now or never. The last answers can be changed under *Preferences > Components*, in the right-click menu of the component. This covers changes that a component asks the player to make, which is the usual way.
 - **DSP presets**: "Off" is always there, for no DSPs at all. The page *DSP Manager* now follows the switcher in the toolbar, which is locked while bit-perfect output is attempted.
+- **The title bar** shows the version.
 
 ## Fixed
 

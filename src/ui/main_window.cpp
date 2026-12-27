@@ -169,7 +169,7 @@ MainWindow::~MainWindow() { qDeleteAll(findChildren<ProgressDialog*>()); }
 MainWindow::MainWindow(Controller* controller)
     : c_(controller), layout_(new LayoutView(controller)), hidden_(new TrackView(controller, true, this)),
       menus_(new QMenuBar), seek_(new Slider(false, 200, 60)), volume_(new Slider(true, 110, 50)), order_(new QComboBox), status_(new QLabel), sums_(new QLabel), decoder_(new QToolButton), output_(new QToolButton) {
-    setWindowTitle(APP_NAME);
+    setWindowTitle(APP_NAME " " APP_VERSION);
     setWindowIcon(QIcon(":/icon.png"));
     resize(1100, 680);
     makeMenus();
@@ -684,7 +684,7 @@ void MainWindow::showOptions() {
 }
 
 void MainWindow::showTitle() {
-    setWindowTitle(c_->track() ? qt(titleFormat_(*c_->track(), c_->extra())) + "  [" APP_NAME "]" : QString(APP_NAME));
+    setWindowTitle(c_->track() ? qt(titleFormat_(*c_->track(), c_->extra())) + "  [" APP_NAME " " APP_VERSION "]" : QString(APP_NAME " " APP_VERSION));
     showPosition();
 }
 
