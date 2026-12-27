@@ -163,6 +163,20 @@ class Mirror : public Handler {
         SetKeyboardState(keys);
     }
 
+    // Components ask whether it is on, rather than count how often it was pressed. It is off at first, whatever the keyboard's
+    // light says. Wine may take over the desktop's state, which knows nothing of this, so it is set for each key, and the key is
+    // not posted, as that would leave time for it
+    static void scrollLock(HWND to, const MSG& m, bool down) {
+        static bool on = false, held = false; // it repeats
+        if (down && !held) on = !on;
+        held = down;
+        BYTE keys[256] = {};
+        GetKeyboardState(keys);
+        keys[VK_SCROLL] = BYTE((on ? 1 : 0) | (down ? 0x80 : 0));
+        SetKeyboardState(keys);
+        SendMessageW(to, m.message, m.wParam, m.lParam);
+    }
+
     // Drop-down lists are windows of their own, so the player shows them
     bool dropDown(HWND box) {
         if (kindOf(box) != L"ComboBox") return false;
@@ -256,7 +270,12 @@ class Mirror : public Handler {
         HWND to = GetFocus();
         if (!to || !IsChild(window, to)) {
             if (i.kind == PageInput::KeyUp) return;
-            to = GetNextDlgTabItem(window, nullptr, FALSE);
+            if (panel_) { // the window that a click in the middle would be for
+                RECT r = {};
+                LRESULT part = 0;
+                GetWindowRect(tabs_[0].window, &r);
+                to = at(tabs_[0].window, {(r.left + r.right) / 2, (r.top + r.bottom) / 2}, part);
+            } else to = GetNextDlgTabItem(window, nullptr, FALSE);
             if (!to) return;
             SetFocus(to);
             if (i.code == VK_TAB) return;
@@ -273,6 +292,7 @@ class Mirror : public Handler {
         const bool more = (i.code >= VK_PRIOR && i.code <= VK_DOWN) || i.code == VK_INSERT || i.code == VK_DELETE;
         MSG m = {to, UINT(i.held & PageInput::Alt ? (down ? WM_SYSKEYDOWN : WM_SYSKEYUP) : (down ? WM_KEYDOWN : WM_KEYUP)), WPARAM(i.code),
                  LPARAM(1 | scan << 16 | (more ? 1u << 24 : 0) | (down ? 0 : 3u << 30)), GetTickCount(), {}};
+        if (i.code == VK_SCROLL) return scrollLock(to, m, down);
         if (IsDialogMessageW(window, &m)) return; // Tab, arrows between choices, and the like
         PostMessageW(to, m.message, m.wParam, m.lParam);
     }

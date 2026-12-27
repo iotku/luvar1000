@@ -4226,6 +4226,9 @@ static void componentVisuals() {
         doubleClick(first->view(), {30, 30});
         CHECK(!first->findChild<QWidget*>("visual_full") && until([&] { return noted("press30,30 "); }));
 
+        key(first->view(), Qt::Key_ScrollLock);
+        CHECK(until([&] { return noted("key145 "); }));
+
         // The whole screen
         const QSize inside = first->size();
         key(first->view(), Qt::Key_F11);

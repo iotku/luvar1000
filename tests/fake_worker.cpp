@@ -257,6 +257,7 @@ int main(int argc, char** argv) {
                     picture(shownPage, pageWidth, pageHeight, uint32_t(i.x), uint32_t(i.y), 5, 5, 0xFF0000);
                 }
                 if (i.kind == PageInput::Drawn) drawn = true;
+                if (panel && i.kind == PageInput::KeyDown) noteInput("key" + std::to_string(i.code));
                 if (panel && i.kind == PageInput::Size) {
                     noteInput("size" + std::to_string(i.x) + "x" + std::to_string(i.y));
                     pageWidth = uint32_t(std::max(i.x, 1)); pageHeight = uint32_t(std::max(i.y, 1));

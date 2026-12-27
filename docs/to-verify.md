@@ -313,6 +313,8 @@ bypasses the desktop volume.
   - [ ] *Double* and *Halve* change them, and *Library > Undo file changes...* takes it back
   - [ ] *Manually tap BPM for current track* counts clicks and writes the result while that track plays
   - [ ] Its windows open on the monitor of the player
+- [ ] After `tools/build-worker.sh`: MilkDrop 2 in a panel: Scroll Lock keeps the preset, and lets it go again. Also in our full screen (F11)
+      and in its own, which are not tried yet
 - [ ] After `tools/build-worker.sh`: a component with a visualisation. So far tried with test components, and Geiss as a panel:
   - [ ] It is in View > Visualisations, and moves smoothly and in time with the music
   - [ ] As a panel (View > Layout > Enable layout editing mode, right-click > Replace UI element): it fills its place, also after moving a
@@ -392,6 +394,8 @@ bypasses the desktop volume.
 
 ## The default interface (tags on copies first)
 
+- [ ] With Grouping by album or folder, a click on a column's header sorts within each album, a second one turns that round, and albums
+      that were broken apart before come together again
 - [ ] Playlist: dragging a column's header moves it, its right-click menu aligns, hides and groups, and all is so after a restart
 - [ ] Dragging tracks, and files from the file manager, onto a playlist tab, beside the tabs, and into the playlist manager;
       resting on a tab opens its playlist, under Wayland too

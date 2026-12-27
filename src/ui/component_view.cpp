@@ -53,6 +53,7 @@ static int windowsKey(int key) { // 0: none that a page would use
     case Qt::Key_Down: return 0x28;
     case Qt::Key_Insert: return 0x2D;
     case Qt::Key_Delete: return 0x2E;
+    case Qt::Key_ScrollLock: return 0x91;
     default: return 0;
     }
 }

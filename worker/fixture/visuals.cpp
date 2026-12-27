@@ -219,7 +219,8 @@ class Instance : public ui_element_instance {
     std::unique_ptr<Painter> painter_;
     visualisation_stream_v3::ptr stream_;
     unsigned pictures_ = 0, menus_ = 0;
-    uint8_t choice_ = 0; // the setting, which makes it as red as that
+    uint8_t choice_ = 0;
+    bool locked_ = false; // the setting, which makes it as red as that
     bool failed_ = false;
 
     void draw() {
@@ -251,7 +252,8 @@ class Instance : public ui_element_instance {
         if (m == WM_TIMER && self) { self->draw(); return 0; }
         if (m == WM_ERASEBKGND) return 1;
         if (m == WM_PAINT) { ValidateRect(w, nullptr); return 0; }
-        if (m == WM_INITMENUPOPUP && self) { CheckMenuItem(HMENU(wp), self->choice_ ? self->choice_ : 1, MF_CHECKED); return 0; }
+        if (m == WM_KEYDOWN && wp == VK_SCROLL && self) { self->locked_ = GetKeyState(VK_SCROLL) & 1; return 0; } // as MilkDrop does
+        if (m == WM_INITMENUPOPUP && self) { CheckMenuItem(HMENU(wp), self->choice_ ? self->choice_ : 1, MF_CHECKED); if (self->locked_) CheckMenuItem(HMENU(wp), 2, MF_CHECKED); return 0; }
         if (m == WM_COMMAND && self) { self->choice_ = uint8_t(LOWORD(wp) == 1 ? 0 : LOWORD(wp)); return 0; }
         if (m == WM_CONTEXTMENU && self) {
             const HMENU all = menu();

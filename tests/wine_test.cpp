@@ -364,6 +364,15 @@ static void visualising(const WorkerOptions& opt, const std::string& dll) {
             ask();
             CHECK(wait([&] { return menus.size() == 3; }) && menus[2].entries[2].entries[1].flags == MenuEntry::Checked);
             send(I::Choose, 0, 0, 0, -1);
+            // Scroll Lock goes on and off, and does not mind that it repeats while it is held
+            for (const bool on : {true, false, true}) {
+                for (int i = 0; i < 4; ++i) send(I::KeyDown, 0, 0, 0, 0x91);
+                send(I::KeyUp, 0, 0, 0, 0x91);
+                const size_t had = menus.size();
+                ask();
+                CHECK(wait([&] { return menus.size() == had + 1; }) && bool(menus[had].entries[3].flags & MenuEntry::Checked) == on);
+                send(I::Choose, 0, 0, 0, -1);
+            }
             CHECK_THROWS(w.showPanel(dll, named(name).id, {}, 100, 100), WorkerError);
             CHECK(std::system("test -z \"$(xdotool search --onlyvisible --name . 2>/dev/null)\"") == 0); // nothing on the desktop
         }

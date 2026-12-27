@@ -138,6 +138,8 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 - It brings no presets. Until there are some it shows a plain wave and its list of presets, whose first line says in which
   folder it looks.
 - It gets the cover of the playing track. Not tried: presets that show it, its settings and its own full screen.
+- Scroll Lock keeps the preset in a panel, and lets it go again, in versions of the player later than 0.1.0. Tried in a VM with four small
+  presets. Its menu has *Lock Preset*, too; after that, the key may need a second press. Without presets it always says that it is locked.
 
 ## Commands for tracks
 
