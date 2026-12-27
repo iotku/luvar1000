@@ -1112,6 +1112,10 @@ static void moreToolbars() {
     c->settings().setValue("replaygain/mode", 1);
     c->changeReplayGain();
     CHECK(box("ReplayGain mode")->currentText() == "Track gain");
+    c->setBitPerfect(true); // which does without it, but does not forget it
+    CHECK(box("ReplayGain mode")->currentText() == "No ReplayGain" && !box("ReplayGain mode")->isEnabled() && box("ReplayGain mode")->toolTip().contains("bit-perfect") && c->settings().value("replaygain/mode").toInt() == 1);
+    c->setBitPerfect(false);
+    CHECK(box("ReplayGain mode")->currentText() == "Track gain" && box("ReplayGain mode")->isEnabled() && !box("ReplayGain mode")->toolTip().contains("bit-perfect"));
     c->setDevice("hw:CARD=Gone,DEV=0", 0);
     CHECK(box("Output switcher")->currentText() == "hw:CARD=Gone,DEV=0");
     pick("Output switcher", "System default");
@@ -3522,6 +3526,38 @@ static void visualisation() {
         v.setPalette(dark);
         v.grab();
         CHECK(v.picture().pixel(0, 0) == QColor(Qt::black).rgb());
+        other->stop();
+    }
+
+    { // In the toolbar the oscilloscope has room for one wave, of all channels, and the meters move
+        const auto file = path("stereo.wav");
+        std::vector<int16_t> pcm(2 * 44100 * 30);
+        for (size_t i = 0; i < pcm.size(); ++i) pcm[i] = int16_t(16000 * std::sin(2 * M_PI * 440 * double(i / 2) / 44100));
+        QFile f(qt(file));
+        CHECK(f.open(QIODevice::WriteOnly));
+        const uint32_t bytes = uint32_t(pcm.size() * 2), head[] = {0x46464952, bytes + 36, 0x45564157, 0x20746d66, 16, 0x00020001, 44100, 176400, 0x00100004, 0x61746164, bytes};
+        f.write(reinterpret_cast<const char*>(head), sizeof head);
+        f.write(reinterpret_cast<const char*>(pcm.data()), bytes);
+        f.close();
+        auto other = open();
+        const int had = int(count(*other));
+        other->addFiles({qt(file)}, other->active(), size_t(had));
+        CHECK(until([&] { return int(count(*other)) == had + 1; }));
+        std::vector<std::unique_ptr<Visualisation>> small;
+        std::vector<QImage> silent;
+        for (auto* kind : {"oscilloscope", "vu_meter", "peak_meter"}) {
+            small.emplace_back(Visualisation::make(kind, other.get()));
+            small.back()->beSmall();
+            small.back()->resize(92, 22);
+            small.back()->show();
+            silent.push_back(small.back()->grab().toImage());
+        }
+        other->playItem(other->active(), size_t(had));
+        const auto drawn = [&](int row) { const QImage i = small[0]->grab().toImage(); for (int x = 0; x < i.width(); ++x) if (i.pixel(x, row) != silent[0].pixel(x, row)) return true; return false; };
+        CHECK(until([&] { return drawn(7) && drawn(14); }));
+        for (const int row : {0, 1, 2, 3, 18, 19, 20, 21}) CHECK(!drawn(row));
+        for (size_t i = 1; i < small.size(); ++i) CHECK(until([&] { return small[i]->grab().toImage() != silent[i]; }));
+        if (const auto to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) for (auto& v : small) v->grab().toImage().scaled(552, 132).save(to + "/small-" + v->objectName() + ".png");
         other->stop();
     }
 

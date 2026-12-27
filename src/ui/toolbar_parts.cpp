@@ -159,14 +159,20 @@ Switcher* playlists(Controller* c) {
 
 Switcher* gains(Controller* c) {
     auto* s = new Switcher("ReplayGain",
-        [c] { return Switcher::What{{{"No ReplayGain", 0}, {"Track gain", 1}, {"Album gain", 2}}, c->settings().value("replaygain/mode", 0).toInt()}; },
+        [c] { return Switcher::What{{{"No ReplayGain", 0}, {"Track gain", 1}, {"Album gain", 2}}, c->bitPerfect() ? 0 : c->settings().value("replaygain/mode", 0).toInt()}; }, // the setting stays for later
         [c](const QVariant& v) {
             if (v.toInt() == c->settings().value("replaygain/mode", 0).toInt()) return; // applying it interrupts playback for a moment
             c->settings().setValue("replaygain/mode", v.toInt());
             c->changeReplayGain();
         });
     s->setMinimumContentsLength(11);
-    QObject::connect(c, &Controller::optionsChanged, s, &Switcher::refresh);
+    const auto show = [c, s] {
+        s->refresh();
+        s->setEnabled(!c->bitPerfect());
+        if (c->bitPerfect()) s->setToolTip("ReplayGain is not used because \"Attempt bit-perfect output (exclusive mode)\" is on.\nIt can be turned off under Preferences > Playback > Output");
+    };
+    QObject::connect(c, &Controller::optionsChanged, s, show);
+    show();
     return s;
 }
 

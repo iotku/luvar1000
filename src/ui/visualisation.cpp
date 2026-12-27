@@ -228,10 +228,18 @@ bool Oscilloscope::step() {
     lines_.clear();
     if (!playing()) return false;
     const uint32_t rate = c_->sound(0).rate;
-    const size_t count = rate * uint32_t(option("ms")) / 1000;
+    const size_t count = rate * uint32_t(little_ ? 10 : option("ms")) / 1000;
     const auto sound = c_->sound(count * 2);
     if (!sound.channels || sound.rate != rate) return true;
     const size_t from = steadyStart(sound, count);
+    if (little_) { // too low for more than one: all channels together
+        lines_.assign(1, std::vector<float>(count));
+        for (size_t i = 0; i < count; ++i) {
+            for (uint32_t c = 0; c < sound.channels; ++c) lines_[0][i] += sound.samples[(from + i) * sound.channels + c];
+            lines_[0][i] /= float(sound.channels);
+        }
+        return true;
+    }
     lines_.assign(sound.channels, std::vector<float>(count));
     for (size_t i = 0; i < count; ++i)
         for (uint32_t c = 0; c < sound.channels; ++c) lines_[c][i] = sound.samples[(from + i) * sound.channels + c];
