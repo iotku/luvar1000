@@ -227,6 +227,17 @@ void answered(SourceAnswer a) {
     }
     WakeAllConditionVariable(&g_news);
 }
+std::vector<uint8_t> playersCover(const metadb_handle_ptr& track, uint32_t which, abort_callback& abort) {
+    abort.check();
+    SourceQuestion q;
+    q.kind = SourceQuestion::Cover;
+    q.source = which;
+    q.path = playerPath(track->get_path());
+    q.subsong = track->get_subsong_index();
+    auto found = ask(q, abort).picture;
+    if (GetEnvironmentVariableA("LUVAR_TRACE_SERVICES", nullptr, 0)) fprintf(stderr, "cover %u of %s: %zu bytes\n", which, q.path.c_str(), found.size());
+    return found;
+}
 input_decoder::ptr playersDecoder(const char* path) {
     pfc::string8 full;
     filesystem::g_get_canonical_path(path, full);

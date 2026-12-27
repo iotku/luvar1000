@@ -2,6 +2,7 @@
 // its own, which gets a copy of what the playlists and the player do, and sends commands for them.
 #include "component_visual.h"
 #include "core/text.h"
+#include "covers.h"
 
 #include <QApplication>
 #include <QEvent>
@@ -50,7 +51,8 @@ Controller::HostRef Controller::makeHost(const components::Component& component,
     const auto given = std::make_shared<components::Given>();
     auto host = std::make_shared<components::Host>(component, [this, id, given](bridge::PlayerCommand command) {
         QMetaObject::invokeMethod(this, [this, id, given, command = std::move(command)] { obey(id, command, given); });
-    }, std::move(pages), [this](const audio::Track& t) { return opener()(t); }, given);
+    }, std::move(pages), components::Supply{[this](const audio::Track& t) { return opener()(t); },
+        [this](const core::Track& t, uint32_t which, const std::function<bool()>& unwanted) { return artworkFile(t, decoders().get(), unwanted, which); }}, given);
     host->id = id;
     std::lock_guard lock(hostsMutex_);
     if (quit_) return nullptr;
@@ -533,9 +535,10 @@ void Controller::tellFollowers() {
             s.reported = replaced || f.skip == started_;
             s.track = components::fromTrack(*track());
         }
-        tellPool_.start([host = f.host, s = std::move(s)] {
+        tellPool_.start([host = f.host, s = std::move(s), now = s.on ? track_ : nullptr] {
             const auto h = host.lock();
             if (!h) return;
+            if (now) h->play(*now);
             try { h->tell(s); } catch (const std::exception&) {} // it ended
         });
     }

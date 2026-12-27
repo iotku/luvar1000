@@ -18,13 +18,18 @@ namespace lv::components {
 
 using Open = std::function<std::unique_ptr<audio::Source>(const audio::Track&)>; // throws; from any thread
 
-// The tracks that a component got with a command. It names them by a file and a number. Thread-safe
+using Cover = std::function<bridge::Bytes(const core::Track&, uint32_t which, const std::function<bool()>& unwanted)>; // a JPEG or PNG file, or nothing. The same
+struct Supply { Open open; Cover cover; };
+
+// The tracks that a component got with a command, and the one that plays. It names them by a file and a number. Thread-safe
 class Given {
     mutable std::mutex mutex_;
     std::map<std::pair<std::string, uint32_t>, core::Track> tracks_;
+    std::optional<core::Track> playing_;
 
 public:
     bridge::TrackData add(const core::Track& track); // as the component gets it
+    void play(const core::Track& track); // it gets this one as fromTrack() makes it
     std::optional<core::Track> find(const std::string& path, uint32_t subsong) const; // path: of a Linux file, or an address
 };
 
@@ -32,7 +37,7 @@ public:
 class Sources {
 public:
     using Answer = std::function<void(const bridge::SourceAnswer&)>;
-    Sources(Open open, std::shared_ptr<const Given> given, Answer answer);
+    Sources(Supply supply, std::shared_ptr<const Given> given, Answer answer);
     ~Sources() { stop(); }
     void stop(); // no answers any more
     void ask(bridge::SourceQuestion question);

@@ -18,6 +18,9 @@ enum class ArtworkKind { Front, Back, Disc, Artist };
 // until unwanted() says so.
 QImage findArtwork(const core::Track& track, const components::Decoders* components = nullptr, const std::function<bool()>& unwanted = {}, ArtworkKind kind = ArtworkKind::Front);
 
+// The same as a JPEG file, or PNG if some of it is transparent, no larger than components need. which: as bridge::SourceQuestion
+bridge::Bytes artworkFile(const core::Track& track, const components::Decoders* components, const std::function<bool()>& unwanted, uint32_t which);
+
 // Which files beside a track are its cover: names in title formatting, separated by ;, and whether they come before pictures inside it.
 // True if that is new.
 bool setArtworkFiles(const QString& names, bool first);

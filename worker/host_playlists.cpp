@@ -374,7 +374,9 @@ void CALLBACK everySecond(HWND, UINT, UINT_PTR, DWORD) {
 }
 
 void stopped() {
-    if (!std::exchange(g_told.on, false) || g_told.reported) return;
+    if (!std::exchange(g_told.on, false)) return;
+    coverChanged();
+    if (g_told.reported) return;
     tellEach(play_callback::flag_on_playback_stop, [](play_callback& c) { c.on_playback_stop(playback_control::stop_reason_user); });
 }
 
@@ -389,6 +391,7 @@ void report(double expected) {
     if (g_now.track.known && (fresh || otherTags)) { fill(info, g_now.track); learn(track, info); }
     const bool wasPaused = g_told.paused;
     g_told = {true, g_now.paused, g_now.reported, g_now.started, g_now.track.tags};
+    if (fresh) coverChanged();
     if (g_now.reported) return; // up to the next track
     if (fresh) {
         const bool paused = g_now.paused;

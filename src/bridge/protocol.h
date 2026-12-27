@@ -18,7 +18,7 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 13;
+constexpr uint32_t kVersion = 14;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
@@ -335,11 +335,12 @@ inline void get(Reader& r, TrackCommand& c) {
 
 // Components that work on the sound of a track, of whatever kind, get it from the player's decoders
 struct SourceQuestion {
-    enum Kind : uint32_t { Open = 1, Read, Seek, Close };
+    enum Kind : uint32_t { Open = 1, Read, Seek, Close, Cover };
+    enum Which : uint32_t { Front, Back, Disc, Artist };
     uint32_t number = 0; // the Answer has the same. There is none to Close
     uint32_t kind = 0;
-    uint32_t source = 0; // the number of the question that opened it; not for Open
-    std::string path;    // Open: a Linux file, or an address
+    uint32_t source = 0; // the number of the question that opened it; not for Open. Cover: which
+    std::string path;    // Open and Cover: a Linux file, or an address
     uint32_t subsong = 0;
     double seconds = 0;  // Seek; Read: how much at least, unless it ends before
 };
@@ -349,11 +350,12 @@ struct SourceAnswer {
     bool canSeek = false;      // Open
     TrackData track;           // Open
     std::vector<Chunk> chunks; // Read; none at the end
+    Bytes picture;             // Cover: a JPEG or PNG file; empty if there is none
 };
 inline void put(Writer& w, const SourceQuestion& q) { w.u32(q.number); w.u32(q.kind); w.u32(q.source); w.str(q.path); w.u32(q.subsong); w.f64(q.seconds); }
 inline void get(Reader& r, SourceQuestion& q) { q.number = r.u32(); q.kind = r.u32(); q.source = r.u32(); q.path = r.str(); q.subsong = r.u32(); q.seconds = r.f64(); }
-inline void put(Writer& w, const SourceAnswer& a) { w.u32(a.number); w.str(a.problem); w.u32(a.canSeek); put(w, a.track); w.chunks(a.chunks); }
-inline void get(Reader& r, SourceAnswer& a) { a.number = r.u32(); a.problem = r.str(); a.canSeek = r.u32() != 0; get(r, a.track); a.chunks = r.chunks(); }
+inline void put(Writer& w, const SourceAnswer& a) { w.u32(a.number); w.str(a.problem); w.u32(a.canSeek); put(w, a.track); w.chunks(a.chunks); w.blob(a.picture); }
+inline void get(Reader& r, SourceAnswer& a) { a.number = r.u32(); a.problem = r.str(); a.canSeek = r.u32() != 0; get(r, a.track); a.chunks = r.chunks(); a.picture = r.blob(); }
 
 inline Header makeHeader(Msg t, uint32_t id, size_t size) {
     if (size > kMaxPayload) throw ProtocolError("message too large");

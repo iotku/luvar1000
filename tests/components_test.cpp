@@ -6,6 +6,8 @@
 
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
+#include <mutex>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -266,12 +268,12 @@ static void commands() {
     std::vector<audio::Track> opened;
     std::vector<bridge::PlayerCommand> told;
     const auto given = std::make_shared<Given>();
-    Host host(offers[0].component, [&](bridge::PlayerCommand c) { std::lock_guard l(mutex); told.push_back(std::move(c)); }, {}, [&](const audio::Track& t) -> std::unique_ptr<audio::Source> {
+    Host host(offers[0].component, [&](bridge::PlayerCommand c) { std::lock_guard l(mutex); told.push_back(std::move(c)); }, {}, {[&](const audio::Track& t) -> std::unique_ptr<audio::Source> {
         std::lock_guard l(mutex);
         opened.push_back(t);
         if (std::string(t.path).find("broken") != std::string::npos) throw audio::Error("cannot be read");
         return std::make_unique<Tone>(t);
-    }, given);
+    }, {}}, given);
     const auto track = [](const char* path, const char* sheet = "", double start = 0, double end = 0) {
         core::Track t;
         t.path = path; t.sheet = sheet; t.start = start; t.end = end;
@@ -287,6 +289,28 @@ static void commands() {
     CHECK((t[1].tags == bridge::Fields{{"PROBLEM", "cannot be read"}}));
     CHECK(t[2].path == "/m/b.cue" && t[2].tags[0].second == "5" && t[3].path == "/m/b.cue" && t[3].tags[0].second == "15");
     CHECK(given->find(t[3].path, t[3].subsong)->start == 0.5 && given->find(t[2].path, t[2].subsong)->end == 0.5 && !given->find("/m/c.flac", 0));
+    // Covers, also of the one that plays, by what is known here
+    std::vector<bridge::SourceAnswer> answers;
+    std::condition_variable more;
+    std::mutex m;
+    core::Track now;
+    now.path = "/m/now.flac";
+    now.tags = {{"title", "Now"}};
+    given->play(now);
+    {
+        Sources sources({{}, [](const core::Track& t, uint32_t which, const std::function<bool()>& unwanted) { CHECK(!unwanted()); const auto v = t.values("title"); const std::string s = (v.empty() ? "?" : v[0]) + std::to_string(which); return bridge::Bytes(s.begin(), s.end()); }}, given,
+                        [&](const bridge::SourceAnswer& a) { std::lock_guard l(m); answers.push_back(a); more.notify_all(); });
+        const auto ask = [&](const char* path, uint32_t which) {
+            bridge::SourceQuestion q;
+            q.number = which + 1; q.kind = bridge::SourceQuestion::Cover; q.path = path; q.source = which;
+            std::unique_lock l(m);
+            answers.clear();
+            sources.ask(q);
+            CHECK(more.wait_for(l, std::chrono::seconds(5), [&] { return !answers.empty(); }) && answers[0].number == which + 1 && answers[0].problem.empty());
+            return std::string(answers[0].picture.begin(), answers[0].picture.end());
+        };
+        CHECK(ask("/m/now.flac", 0) == "Now0" && ask("/m/a.flac", 2) == "T2" && ask("/m/other.flac", 3) == "?3");
+    }
     CHECK_THROWS(host.runCommand(offers[0].commands[1].id, {}), bridge::WorkerError);
     CHECK_THROWS(host.runCommand(offers[0].commands[2].id, {}), bridge::WorkerGone);
 }

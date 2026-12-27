@@ -291,6 +291,7 @@ bypasses the desktop volume.
   - [ ] Geiss can save a preset, and still has it after a restart
 - [ ] After `tools/build-worker.sh`:
   - [ ] Geiss goes on for some minutes in a panel that is much higher than wide, and while a splitter is dragged
+  - [ ] foo_vis_matrix: with the album art as background in its settings, the cover shows, and changes with the track
   - [ ] foo_vis_milk2 starts and draws; with some presets in the folder that its list names, it shows them; its settings open;
         a double-click fills the screen
 - [ ] After `tools/build-worker.sh`, foo_bpm: right-click tracks > BPM Analyser. So far tried in a VM with made-up beats

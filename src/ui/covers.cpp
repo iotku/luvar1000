@@ -2,6 +2,8 @@
 #include "core/text.h"
 #include "library/tag_file.h"
 
+#include <QBuffer>
+
 #include <algorithm>
 #include <filesystem>
 #include <mutex>
@@ -67,6 +69,22 @@ QImage findArtwork(const core::Track& track, const components::Decoders* compone
             if (const QImage i = QImage::fromData(QByteArray::fromRawData(p.bytes.data(), qsizetype(p.bytes.size()))); !i.isNull()) return i;
     } catch (const std::exception&) {} // no tags to read
     return files->first ? QImage() : beside(track, *files);
+}
+
+bridge::Bytes artworkFile(const core::Track& track, const components::Decoders* components, const std::function<bool()>& unwanted, uint32_t which) {
+    if (which > uint32_t(ArtworkKind::Artist)) return {};
+    QImage i = findArtwork(track, components, unwanted, ArtworkKind(which));
+    if (i.isNull()) return {};
+    constexpr int kMost = 1500;
+    if (std::max(i.width(), i.height()) > kMost) i = i.scaled(kMost, kMost, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    QByteArray out;
+    QBuffer to(&out);
+    if (i.hasAlphaChannel() || !i.save(&to, "JPG", 92)) {
+        out.clear();
+        to.seek(0);
+        i.save(&to, "PNG");
+    }
+    return {out.begin(), out.end()};
 }
 
 Covers::Covers(Controller* controller, QObject* parent) : QObject(parent), c_(controller) { pool_.setMaxThreadCount(1); }

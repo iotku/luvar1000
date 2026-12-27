@@ -207,9 +207,9 @@ std::vector<Offer> examine(const std::vector<Component>& which) {
     return out;
 }
 
-Host::Host(const Component& c, bridge::WorkerClient::CommandCallback onCommand, bridge::PageCallbacks pages, Open open, std::shared_ptr<Given> given)
+Host::Host(const Component& c, bridge::WorkerClient::CommandCallback onCommand, bridge::PageCallbacks pages, Supply supply, std::shared_ptr<Given> given)
     : component_(c), given_(given ? std::move(given) : std::make_shared<Given>()),
-      sources_(std::move(open), given_, [this](const bridge::SourceAnswer& a) { worker_.answer(a); }),
+      sources_(std::move(supply), given_, [this](const bridge::SourceAnswer& a) { worker_.answer(a); }),
       worker_(workerOptions(c.wide), {}, std::move(onCommand), std::move(pages), {}, [this](bridge::SourceQuestion q) { sources_.ask(std::move(q)); }) {}
 void Host::runCommand(const std::string& id, const std::vector<std::shared_ptr<const core::Track>>& tracks) {
     std::vector<bridge::TrackData> all;

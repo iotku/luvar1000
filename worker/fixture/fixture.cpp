@@ -639,6 +639,13 @@ struct Measure : threaded_process_callback {
             double seconds = 0, peak = 0;
             while (in->run(c, abort)) { seconds += c.get_duration(); peak = std::max(peak, double(c.get_peak())); }
             results[i] = pfc::format(pfc::format_float(seconds, 0, 1), " of ", pfc::format_float(info.get_length(), 0, 1), " at ", pfc::format_float(peak, 0, 2)).c_str();
+            pfc::list_t<GUID> kinds;
+            kinds.add_item(album_art_ids::cover_front);
+            const auto art = album_art_manager_v2::get()->open(pfc::list_single_ref_t<metadb_handle_ptr>(tracks[i]), kinds, abort);
+            for (auto& kind : {album_art_ids::cover_front, album_art_ids::artist}) {
+                try { results[i] += pfc::format(", ", art->query(kind, abort)->get_size(), " bytes").c_str(); }
+                catch (const exception_album_art_not_found&) { results[i] += ", none"; }
+            }
         } catch (const std::exception& e) { results[i] = e.what(); }
     }
     struct Filter : file_info_filter {

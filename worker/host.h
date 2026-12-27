@@ -33,6 +33,8 @@ std::optional<Elsewhere> takeElsewhere(); // what this thread opened last, since
 // Null if a component is to open it here. decodable: whether one can
 service_ptr leaveToPlayer(file::ptr hint, const char* path, bool decodable, abort_callback& abort);
 input_decoder::ptr playersDecoder(const char* path); // the sound comes from the player, when it is asked for
+std::vector<uint8_t> playersCover(const metadb_handle_ptr& track, uint32_t which, abort_callback& abort); // a picture file, empty if there is none. which: as SourceQuestion
+void coverChanged(); // as another track plays, or none. services.cpp, main thread only
 void answered(lv::bridge::SourceAnswer answer);       // of the player. Any thread
 
 // runtime.cpp

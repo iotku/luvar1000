@@ -4012,6 +4012,18 @@ static void componentCommands() {
         view->fillMenu(&m, false);
         CHECK(find(*find(m, "Tagging")->menu(), "Seldom used") && !find(*find(m, "Fake tools")->menu(), "Measure && write"));
     }
+    { // Pictures for components
+        QImage big(3000, 1000, QImage::Format_RGB32);
+        big.fill(Qt::red);
+        CHECK(QDir(g_dir->path()).mkpath("art") && big.save(qt(path("art/cover.png"))));
+        big = QImage(40, 40, QImage::Format_ARGB32);
+        big.fill(QColor(0, 255, 0, 100));
+        CHECK(big.save(qt(path("art/back.png"))));
+        core::Track t;
+        t.path = std8(wav("art/a.wav", 1));
+        const auto get = [&](uint32_t which) { const auto b = artworkFile(t, nullptr, {}, which); return QImage::fromData(b.data(), int(b.size())); };
+        CHECK(get(0).size() == QSize(1500, 500) && qRed(get(0).pixel(5, 5)) > 240 && get(1).hasAlphaChannel() && get(1).width() == 40 && get(2).isNull() && get(9).isNull());
+    }
     auto c = open(); // it is remembered what there is
     CHECK(!c->examining() && c->offers().size() == 1 && c->offers()[0].commands.size() == 3 && c->offers()[0].commands[2].menu.size() == 2 && !c->offers()[0].commands[1].usual);
 }
@@ -5789,6 +5801,9 @@ static void realVisuals() {
         b.append(char(v & 255)).append(char(v >> 8));
     }
     CHECK(f.write(b) == b.size() && f.flush());
+    QImage cover(600, 600, QImage::Format_RGB32); // for those that show it
+    for (int y = 0; y < 600; ++y) for (int x = 0; x < 600; ++x) cover.setPixel(x, y, (x / 100 + y / 100) % 2 ? 0xFFFF40FF : 0xFFFFFF00);
+    CHECK(cover.save(qt(path("cover.png"))));
     auto c = open();
     MainWindow w(c.get());
     w.show();

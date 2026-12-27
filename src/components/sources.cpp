@@ -23,11 +23,16 @@ bridge::TrackData Given::add(const core::Track& t) {
 std::optional<core::Track> Given::find(const std::string& path, uint32_t subsong) const {
     std::lock_guard lock(mutex_);
     const auto found = tracks_.find({path, subsong});
-    return found == tracks_.end() ? std::nullopt : std::optional(found->second);
+    if (found != tracks_.end()) return found->second;
+    return playing_ && playing_->path == path && playing_->subsong == subsong ? playing_ : std::nullopt;
+}
+void Given::play(const core::Track& track) {
+    std::lock_guard lock(mutex_);
+    playing_ = track;
 }
 
 struct Sources::State {
-    Open open;
+    Supply supply;
     std::shared_ptr<const Given> given;
     Answer answer;
     std::mutex mutex;
@@ -36,8 +41,8 @@ struct Sources::State {
     std::atomic<bool> over{false};
 };
 
-Sources::Sources(Open open, std::shared_ptr<const Given> given, Answer answer) : state_(std::make_shared<State>()) {
-    state_->open = std::move(open);
+Sources::Sources(Supply supply, std::shared_ptr<const Given> given, Answer answer) : state_(std::make_shared<State>()) {
+    state_->supply = std::move(supply);
     state_->given = std::move(given);
     state_->answer = std::move(answer);
 }
@@ -87,14 +92,14 @@ void Sources::run(const std::shared_ptr<State>& s) {
         a.number = q.number;
         try {
             if (q.kind == Kind::Open) {
-                if (!s->open) throw audio::Error("the player gives no sound here");
+                if (!s->supply.open) throw audio::Error("the player gives no sound here");
                 const auto known = s->given ? s->given->find(q.path, q.subsong) : std::nullopt;
                 audio::Track t;
                 t.path = q.path;
                 t.subsong = q.subsong;
                 if (known) { t.path = known->path; t.subsong = known->subsong; t.start = known->start; t.end = known->end; }
                 t.cancelled = [s] { return bool(s->over); };
-                auto source = s->open(t);
+                auto source = s->supply.open(t);
                 const audio::TrackInfo& info = source->info();
                 a.canSeek = info.canSeek;
                 a.track.path = q.path;
@@ -107,6 +112,10 @@ void Sources::run(const std::shared_ptr<State>& s) {
                 a.track.tech.emplace_back("samplerate", std::to_string(info.format.rate));
                 a.track.tech.emplace_back("channels", std::to_string(info.format.channels));
                 open[q.number] = std::move(source);
+            } else if (q.kind == Kind::Cover) {
+                auto t = s->given ? s->given->find(q.path, q.subsong) : std::nullopt;
+                if (!t) { t.emplace(); t->path = q.path; t->subsong = q.subsong; }
+                if (s->supply.cover) a.picture = s->supply.cover(*t, q.source, [s] { return bool(s->over); });
             } else {
                 const auto at = open.find(q.source);
                 if (at == open.end()) throw audio::Error("this is not open");
@@ -116,6 +125,7 @@ void Sources::run(const std::shared_ptr<State>& s) {
         } catch (const std::exception& e) {
             a.problem = *e.what() ? e.what() : "the player cannot decode this";
             a.chunks.clear();
+            a.picture.clear();
         }
         if (s->over) return;
         s->answer(a);

@@ -112,7 +112,8 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
   Vulkan done by the processor, on two slow cores, at about 7 pictures a second.
 - It draws with Vulkan, so it needs a Vulkan driver for the graphics card.
 - Needs a version of the player later than 0.0.10. Before, it stayed blank.
-- It gets no covers from the player, so its artwork effects have nothing to show.
+- Automated testing: it gets the cover of the playing track, in versions of the player later than 0.0.10. Not tried: showing it as the
+  background, which is a setting of its own and off at first.
 - Its *Tuning...* window opens. Not tried: changing something there, presets, lyrics and terminal effects.
 
 ### MilkDrop 2
@@ -122,7 +123,7 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 - Needs a version of the player later than 0.0.10. Before, it could not be loaded.
 - It brings no presets. Until there are some it shows a plain wave and its list of presets, whose first line says in which
   folder it looks.
-- Not tried: presets, its settings and its own full screen.
+- It gets the cover of the playing track. Not tried: presets that show it, its settings and its own full screen.
 
 ## Commands for tracks
 
