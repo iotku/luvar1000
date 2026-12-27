@@ -388,8 +388,20 @@ private:
     QTimer tell_;
     struct { bool canSeek = false; double position = 0; std::chrono::steady_clock::time_point at; } told_; // to the followers
     uint32_t started_ = 0; // counts the tracks
-    struct Pending { core::TrackRef track; double position; bool paused; };
-    std::optional<Pending> pending_; // plays once the DSPs are ready
+    struct Pending {
+        core::TrackRef track;
+        double position;
+        bool paused;
+        std::shared_ptr<std::atomic<bool>> given{}; // up. Only there while it waits for its component, see await()
+        std::chrono::steady_clock::time_point until{};
+        ~Pending() { if (given) *given = true; }
+        Pending(core::TrackRef t, double p, bool b) : track(std::move(t)), position(p), paused(b) {}
+        Pending(Pending&&) = default;
+        Pending& operator=(Pending&&) = delete;
+    };
+    std::optional<Pending> pending_; // plays once the DSPs are ready, or its component is
+    void await(const core::TrackRef& track, double position, bool paused);
+    void tryPending();
 
     std::unique_ptr<audio::Player> player_, leaving_; // leaving_: was stopped, and fades out
     QTimer left_; // when that is over

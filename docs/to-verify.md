@@ -131,6 +131,8 @@ bypasses the desktop volume.
 - [ ] The waveform seekbar (View > Layout > Enable layout editing mode, then right-click a panel): it appears soon after a track
       starts, also for large files on the network share, and playback does not stutter meanwhile. The same with .miniusf files,
       which the component then decodes twice at once
+- [ ] With *Save playback state when closing* on, close the player during a Navidrome playlist and start it again: it goes on with the
+      same track, once Navidrome is connected, instead of a few further on
 - [ ] A Navidrome track: small jumps in it are heard at once, also back to its start, and one far ahead after a moment.
       The waveform seekbar fills in from the left while the track loads, and is there at once the next time
 - [ ] Play with your sound card under ALSA, then choose the same one under PipeWire, where it says "in use directly": it goes on
@@ -403,6 +405,7 @@ bypasses the desktop volume.
 
 ## Scripted panels
 
+- [ ] In the next Flatpak, a scripted panel shows one of the samples
 - [ ] With QuickJS installed (Debian and Ubuntu: `libquickjs`), the player builds on your system and CMake says "with QuickJS".
       Checked in a VM, with QuickJS 2025-04-26
 - [ ] The three samples work with it: cover and text, dragging in the seekbar, buttons with tooltips and the menu for the order

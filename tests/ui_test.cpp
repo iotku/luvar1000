@@ -3245,6 +3245,7 @@ static void visualisation() {
 }
 
 static void componentPages() {
+    bridge::setEnvironment("LUVAR_FAKE_EARLY", path("early").c_str());
     bridge::setEnvironment("LUVAR_FAKE_LOG", path("heard").c_str());
     bridge::setEnvironment("LUVAR_FAKE_FILE", path("tone.wav").c_str());
     QImage green(700, 600, QImage::Format_RGB32);
@@ -3636,6 +3637,41 @@ static void componentPages() {
             CHECK(until([&] { const auto* p = covers.get(track, {70, 70}); return p && p->size() == QSize(70, 60); }));
         }
         c->stop();
+        { // Going on after a start: its component may not be connected yet, and the tracks after it are not to be tried instead
+            const auto keep = [&](bool paused) {
+                const auto& entry = c->lists().find(c->active())->items[items];
+                const QJsonObject o{{"list", QString::number(c->active())}, {"index", double(items)}, {"path", QString(QByteArray::fromStdString(entry.track->path.str()).toBase64())}, {"subsong", 0}, {"start", 0}, {"position", 1.5}, {"paused", paused}};
+                c->settings().setValue("save_playback_state", true);
+                c->settings().setValue("resume", QJsonDocument(o).toJson(QJsonDocument::Compact));
+                std::ofstream(path("early")) << "x";
+                c->resume();
+            };
+            c->addFiles({"fake://shelf/Artist/3.mp3"}, c->active(), SIZE_MAX);
+            CHECK(until([&] { return count(*c) == items + 2; }));
+            const auto said = c->messages().size();
+            keep(false);
+            until([] { return false; }, 1500);
+            CHECK(c->state() == State::Stopped);
+            CHECK(c->lists().playing().index == items);
+            CHECK(c->messages().size() == said);
+            std::filesystem::remove(path("early"));
+            CHECK(until([&] { return c->state() == State::Playing && c->status().position >= 1.5; }));
+            CHECK(c->track()->path == "fake://shelf/Artist/2.mp3" && c->messages().size() == said);
+            c->stop();
+            keep(false);
+            c->stop(); // while it waits
+            std::filesystem::remove(path("early"));
+            until([] { return false; }, 1200);
+            CHECK(c->state() == State::Stopped);
+            keep(false);
+            c->playItem(c->active(), 3); // so does another track
+            std::filesystem::remove(path("early"));
+            until([] { return false; }, 1200);
+            CHECK(c->state() == State::Playing && c->lists().playing().index == 3);
+            c->stop();
+            c->settings().setValue("save_playback_state", false);
+            c->lists().erase(c->active(), {items + 1});
+        }
         { std::ofstream(path("down")) << "x"; } // what is there stays while the server cannot be reached
         c->rescan();
         CHECK(until([&] { return !c->scanning() && !c->messages().isEmpty() && c->messages().last().contains("server is down"); }) && libraryFiles() == filesBefore + 3);

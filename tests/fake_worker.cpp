@@ -432,6 +432,7 @@ int main(int argc, char** argv) {
                 uint32_t subsong = r.u32();
                 r.u32(); r.end();
                 if (file == "missing") { sendError(h.id, "Object not found"); break; }
+                if (const char* early = std::getenv("LUVAR_FAKE_EARLY"); early && access(early, F_OK) == 0) { sendError(h.id, "not connected yet"); break; }
                 const bool elsewhere = file.rfind("fake://elsewhere", 0) == 0, afar = file.rfind("fake://", 0) == 0;
                 w.u32(elsewhere ? 0 : nextInput); w.u32(afar ? 1 : 3); w.u32(1); w.f64(2.5);
                 for (double v : {-6.5, double(NAN), 0.5, double(NAN)}) w.f64(v);

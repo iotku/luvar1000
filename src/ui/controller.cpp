@@ -1123,7 +1123,10 @@ void Controller::startChain() {
         for (size_t i = 0; chain_ && i < where.size(); ++i) chain_->set(i, dsps_[where[i]].preset); // may have changed while it started
         if (player_ && !bitPerfect()) player_->setChain(audible());
         if (chain) componentPool_.start([old = std::move(chain)]() mutable { old.reset(); }); // waits for its worker
-        if (const auto waiting = std::exchange(pending_, {})) start(waiting->track, waiting->position, waiting->paused);
+        if (pending_ && !pending_->given) {
+            const TrackRef track = pending_->track;
+            start(track, pending_->position, pending_->paused);
+        }
     };
     if (usable.empty()) { if (chain_ || chainStarting_) { log("No DSPs any more"); use(nullptr); } return; }
     chainStarting_ = true; // what is active stays so until the new ones are ready
@@ -1270,6 +1273,8 @@ void Controller::leave() {
     save();
     settings_->sync(); // the program may be started again before this one is quite gone
 }
+static audio::Track forPlayer(const Track& t) { return {t.path, t.subsong, t.start, t.end, t.tags}; }
+
 void Controller::resume() {
     const QJsonObject o = QJsonDocument::fromJson(settings_->value("resume").toByteArray()).object();
     settings_->remove("resume"); // not again and again, should it be what ends the program
@@ -1283,8 +1288,38 @@ void Controller::resume() {
     if (index == list->items.size()) return;
     const double position = audio::isStream(path) && list->items[index].track->length <= 0 ? 0 : std::max(0.0, o["position"].toDouble());
     const TrackRef t = lists_.play(list->id, index);
+    if (audio::isAddress(path) && !audio::isStream(path)) return await(t, position, o["paused"].toBool());
     if (position > 0) ++started_; // which start() leaves out, as it takes it for the same track with another output
     start(t, position, o["paused"].toBool());
+}
+
+// A component may still have to connect to its server, and until then knows none of its songs. To the player that would be
+// a file that does not play, and it would go on with the next.
+void Controller::await(const TrackRef& track, double position, bool paused) {
+    pending_.reset();
+    pending_.emplace(track, position, paused);
+    pending_->given = std::make_shared<std::atomic<bool>>(false);
+    pending_->until = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+    log("Waiting until its component can play " + qt(track->path));
+    tryPending();
+}
+void Controller::tryPending() {
+    audio::Track t = forPlayer(*pending_->track);
+    t.cancelled = [this, given = pending_->given] { return quit_ || *given; };
+    webPool_.start([this, t = std::move(t), given = pending_->given] {
+        QString problem;
+        try { openTrack(t); } catch (const std::exception& e) { problem = qt(e.what()); }
+        QMetaObject::invokeMethod(this, [this, given, problem] {
+            if (*given) return; // something else plays, or nothing is to
+            if (problem.isEmpty()) {
+                const TrackRef track = pending_->track;
+                if (pending_->position > 0) ++started_; // as in resume()
+                return start(track, pending_->position, pending_->paused);
+            }
+            if (!examining() && std::chrono::steady_clock::now() > pending_->until) return report("Playback could not go on with " + qt(pending_->track->path) + ": " + problem); // play() tries again
+            QTimer::singleShot(500, this, [this, given] { if (!*given) tryPending(); });
+        });
+    });
 }
 
 void Controller::restartOutput() {
@@ -1295,8 +1330,6 @@ void Controller::restartOutput() {
     player_.reset();
     if (was && track) start(track, position, paused);
 }
-
-static audio::Track forPlayer(const Track& t) { return {t.path, t.subsong, t.start, t.end, t.tags}; }
 
 void Controller::reloadTrack() {
     if (!playing_ || !track_ || !player_) return;
@@ -1400,7 +1433,7 @@ void Controller::start(const TrackRef& track, double position, bool paused) {
     if (!track) return ended();
     pending_.reset();
     if (chainStarting_ && !chain_ && !player_ && !bitPerfect()) { // rather than play a few seconds without them
-        pending_ = {track, position, paused};
+        pending_.emplace(track, position, paused);
         report("Starting the DSP components...");
         return;
     }
@@ -1547,6 +1580,10 @@ void Controller::play() {
         if (status_.state == State::Paused) playOrPause();
         else if (track_) start(track_);
         return;
+    }
+    if (pending_ && pending_->given) { // now, or after it was given up
+        const TrackRef track = pending_->track;
+        return await(track, pending_->position, false);
     }
     if (!lists_.queue().empty()) return next();
     const core::Playlist* p = lists_.find(active_);
