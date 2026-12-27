@@ -188,14 +188,39 @@ static void mirroring(const WorkerOptions& opt, const std::string& dll) {
     for (int i = 0; i < 3; ++i) { send(I::KeyDown, 0, 0, 0, 0x27); send(I::KeyUp, 0, 0, 0, 0x27); }
     settled();
     w.applyPages();
-    if (controls() != "1|h\xC3\xA4llo|2|3") std::fprintf(stderr, "applied: %s\n", controls().c_str());
-    CHECK(controls() == "1|h\xC3\xA4llo|2|3");
+    if (controls() != "1|h\xC3\xA4llo|2|3|0") std::fprintf(stderr, "applied: %s\n", controls().c_str());
+    CHECK(controls() == "1|h\xC3\xA4llo|2|3|0");
     // Dragging, which the control follows in a loop of its own
     send(I::Press, 20, 115, I::Left, I::Left);
     send(I::Release, 20, 115, 0, I::Left);
     settled();
     w.applyPages();
-    CHECK(controls() == "1|h\xC3\xA4llo|2|0" || controls() == "1|h\xC3\xA4llo|2|1");
+    CHECK(controls() == "1|h\xC3\xA4llo|2|0|0" || controls() == "1|h\xC3\xA4llo|2|1|0");
+    // A click beside the thumb takes it there, where it can be dragged on. The wheel moves it, too, finely with Ctrl
+    const auto sliders = [&] { settled(); w.applyPages(); int a = -1, b = -1; std::sscanf(controls().c_str(), "1|h\xC3\xA4llo|2|%d|%d", &a, &b); return std::pair{a, b}; };
+    const auto near = [](int a, int b, int by) { return std::abs(a - b) <= by; };
+    click(160, 115);
+    const auto first = sliders();
+    std::fprintf(stderr, "sliders: %d, %d\n", first.first, first.second);
+    CHECK(near(first.first, 77, 3) && first.second == 0);
+    send(I::Press, 60, 115, I::Left, I::Left);
+    for (int x = 60; x <= 110; x += 5) send(I::Move, x, 115, I::Left);
+    send(I::Release, 110, 115, 0, I::Left);
+    CHECK(near(sliders().first, 50, 3));
+    click(265, 150);
+    const int low = sliders().second;
+    CHECK(near(low, 7600, 500)); // from the top down
+    send(I::Wheel, 265, 100, 0, 120);
+    CHECK(sliders().second == low - 100);
+    send(I::Wheel, 265, 100, 0, -240);
+    CHECK(sliders().second == low + 100);
+    send(I::Wheel, 265, 100, I::Control, -120);
+    CHECK(sliders().second == low + 101);
+    for (int i = 0; i < 3; ++i) send(I::Wheel, 265, 100, 0, 40); // a third of a notch each
+    CHECK(sliders().second == low + 1);
+    const int here = sliders().first;
+    send(I::Wheel, 100, 115, 0, 120); // though the other has the focus
+    CHECK(sliders() == std::pair(here + 1, low + 1));
     w.resetPage();
     // In the colours of the player, there and back
     const auto colour = [&](uint32_t x, uint32_t y) { std::lock_guard lock(mutex); return shown[size_t(y) * width + x] & 0xFFFFFF; };

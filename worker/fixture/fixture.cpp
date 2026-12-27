@@ -198,7 +198,7 @@ preferences_page_factory_t<PageBelow> g_pageBelow;
 pfc::string8 g_controls = "nothing";
 struct PageControls : preferences_page_v3 {
     struct Instance : preferences_page_instance {
-        HWND window, check, edit, list, slider;
+        HWND window, check, edit, list, slider, upright;
         HWND add(const wchar_t* kind, const wchar_t* text, DWORD style, int y, int height) { return CreateWindowExW(0, kind, text, WS_CHILD | WS_VISIBLE | WS_TABSTOP | style, 10, y, 200, height, window, nullptr, nullptr, nullptr); }
         explicit Instance(HWND parent) : window(CreateWindowExW(0, L"FixtureControls", L"", WS_CHILD | WS_VISIBLE, 0, 0, 300, 200, parent, nullptr, nullptr, nullptr)) {
             check = add(L"BUTTON", L"Check", BS_AUTOCHECKBOX, 10, 20);
@@ -207,13 +207,16 @@ struct PageControls : preferences_page_v3 {
             for (auto* s : {L"One", L"Two", L"Three"}) SendMessageW(list, CB_ADDSTRING, 0, LPARAM(s));
             SendMessageW(list, CB_SETCURSEL, 0, 0);
             slider = add(TRACKBAR_CLASSW, L"", 0, 100, 30);
+            upright = add(TRACKBAR_CLASSW, L"", TBS_VERT, 0, 0);
+            SetWindowPos(upright, nullptr, 250, 0, 30, 200, SWP_NOZORDER);
+            SendMessageW(upright, TBM_SETRANGE, TRUE, MAKELPARAM(0, 10000));
         }
         t_uint32 get_state() override { return preferences_state::changed; }
         fb2k::hwnd_t get_wnd() override { return window; }
         void apply() override {
             wchar_t text[100] = {};
             GetWindowTextW(edit, text, 100);
-            g_controls = pfc::format(SendMessageW(check, BM_GETCHECK, 0, 0) ? 1 : 0, "|", pfc::stringcvt::string_utf8_from_wide(text).get_ptr(), "|", int(SendMessageW(list, CB_GETCURSEL, 0, 0)), "|", int(SendMessageW(slider, TBM_GETPOS, 0, 0)));
+            g_controls = pfc::format(SendMessageW(check, BM_GETCHECK, 0, 0) ? 1 : 0, "|", pfc::stringcvt::string_utf8_from_wide(text).get_ptr(), "|", int(SendMessageW(list, CB_GETCURSEL, 0, 0)), "|", int(SendMessageW(slider, TBM_GETPOS, 0, 0)), "|", int(SendMessageW(upright, TBM_GETPOS, 0, 0)));
         }
         void reset() override { SetWindowTextW(edit, L"reset"); }
     };

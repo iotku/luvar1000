@@ -287,6 +287,8 @@ bypasses the desktop volume.
 - [ ] Settings... on a second component opens that one's window beside the first
 - [x] DSP Manager: add one while music plays. It is heard within a moment; `…` opens its window, and
       changes there are heard while it is open (2026-12-24)
+- [ ] After `tools/build-worker.sh`: the sliders of foo_dsp_effect are easier to use: a click goes where the mouse is and can
+      be dragged on, the wheel moves them, and Ctrl with the wheel does so finely. Not tried with that component itself
 - [x] Geiss and foo_vis_matrix draw and work well (2026-12-26)
 - [x] Geiss and foo_vis_matrix: a double-click fills a screen (2026-12-26)
 - [ ] After building the player and `tools/build-worker.sh`, with two monitors and the player on the one that is not the first:

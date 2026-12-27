@@ -24,6 +24,7 @@
 #include <SDK/main_thread_callback.h>
 
 #include <windows.h>
+#include <windowsx.h>
 #include <csignal>
 #include <commctrl.h>
 #pragma comment(lib, "comctl32.lib")
@@ -497,6 +498,55 @@ LRESULT CALLBACK fixSliders(int code, WPARAM w, LPARAM l) {
         }
     }
     return CallNextHookEx(nullptr, code, w, l);
+}
+
+bool isSlider(HWND w) {
+    wchar_t name[64] = {};
+    return w && GetClassNameW(w, name, 64) && !lstrcmpiW(name, TRACKBAR_CLASSW);
+}
+void moveSlider(HWND w, int to, WORD why) {
+    SendMessageW(w, TBM_SETPOS, TRUE, to);
+    const int now = int(SendMessageW(w, TBM_GETPOS, 0, 0));
+    SendMessageW(GetParent(w), GetWindowLongPtrW(w, GWL_STYLE) & TBS_VERT ? WM_VSCROLL : WM_HSCROLL, MAKEWPARAM(why, why == TB_ENDTRACK ? 0 : now), LPARAM(w));
+}
+
+// The thumbs of sliders are small, and a click beside one only moves it by a step. Here it goes to the mouse, and can be dragged
+// on at once. The wheel moves it, too, which Wine's sliders ignore: by a hundredth of the range, or by the smallest step with Ctrl.
+LRESULT CALLBACK easeSliders(int code, WPARAM removed, LPARAM l) {
+    auto& m = *reinterpret_cast<MSG*>(l);
+    if (code != HC_ACTION || removed != PM_REMOVE || (m.message != WM_LBUTTONDOWN && m.message != WM_LBUTTONDBLCLK && m.message != WM_MOUSEWHEEL)) return CallNextHookEx(nullptr, code, removed, l);
+    HWND w = m.hwnd;
+    if (m.message == WM_MOUSEWHEEL && !isSlider(w)) w = WindowFromPoint({GET_X_LPARAM(m.lParam), GET_Y_LPARAM(m.lParam)}); // it may have gone to what has the keys
+    if (!isSlider(w) || !IsWindowEnabled(w) || GetWindowThreadProcessId(w, nullptr) != GetCurrentThreadId()) return CallNextHookEx(nullptr, code, removed, l);
+    const bool upright = GetWindowLongPtrW(w, GWL_STYLE) & TBS_VERT;
+    const int least = int(SendMessageW(w, TBM_GETRANGEMIN, 0, 0)), most = int(SendMessageW(w, TBM_GETRANGEMAX, 0, 0)), now = int(SendMessageW(w, TBM_GETPOS, 0, 0));
+    const double range = double(most) - least;
+    if (m.message == WM_MOUSEWHEEL) {
+        static HWND last = nullptr;
+        static int turned = 0; // less than a notch
+        if (std::exchange(last, w) != w) turned = 0;
+        turned += GET_WHEEL_DELTA_WPARAM(m.wParam);
+        const int notches = turned / WHEEL_DELTA;
+        turned -= notches * WHEEL_DELTA;
+        const double line = double(std::max<LRESULT>(1, SendMessageW(w, TBM_GETLINESIZE, 0, 0))), step = LOWORD(m.wParam) & MK_CONTROL ? line : std::max(line, std::round(range / 100));
+        const int to = int(std::clamp(now + (upright ? -1 : 1) * notches * step, double(least), double(std::max(least, most)))); // up is to the right
+        m.message = WM_NULL;
+        if (to != now) { moveSlider(w, to, TB_THUMBPOSITION); moveSlider(w, to, TB_ENDTRACK); }
+    } else {
+        RECT thumb = {}, channel = {};
+        SendMessageW(w, TBM_GETTHUMBRECT, 0, LPARAM(&thumb));
+        SendMessageW(w, TBM_GETCHANNELRECT, 0, LPARAM(&channel)); // as if it were horizontal, see above
+        const int at = upright ? GET_Y_LPARAM(m.lParam) : GET_X_LPARAM(m.lParam);
+        const bool beside = upright ? at < thumb.top || at >= thumb.bottom : at < thumb.left || at >= thumb.right;
+        if (beside && range > 0 && channel.right > channel.left) {
+            moveSlider(w, int(std::lround(least + std::clamp(double(at - channel.left) / (channel.right - channel.left), 0.0, 1.0) * range)), TB_THUMBTRACK);
+            // With few steps the thumb is not quite there. It has to be hit to be dragged
+            SendMessageW(w, TBM_GETTHUMBRECT, 0, LPARAM(&thumb));
+            const int on = upright ? std::clamp<int>(at, thumb.top, thumb.bottom - 1) : std::clamp<int>(at, thumb.left, thumb.right - 1);
+            m.lParam = upright ? MAKELPARAM((thumb.left + thumb.right) / 2, on) : MAKELPARAM(on, (thumb.top + thumb.bottom) / 2);
+        }
+    }
+    return CallNextHookEx(nullptr, code, removed, l);
 }
 
 // The loop of the dialog opened last takes keys such as Tab and Escape for itself only. The others get theirs here.
@@ -1308,6 +1358,7 @@ int main() {
     LoadLibraryW(L"riched20.dll");
     SetWindowsHookExW(WH_CALLWNDPROCRET, fixSliders, nullptr, GetCurrentThreadId());
     SetWindowsHookExW(WH_GETMESSAGE, shareKeys, nullptr, GetCurrentThreadId());
+    SetWindowsHookExW(WH_GETMESSAGE, easeSliders, nullptr, GetCurrentThreadId());
     WNDCLASSW wc = {};
     wc.lpfnWndProc = windowProc;
     wc.hInstance = GetModuleHandleW(nullptr);
