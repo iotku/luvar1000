@@ -94,9 +94,9 @@ if(AUDIO)
 
   option(UI "Build the graphical interface (needs Qt 6.4)" ON)
   if(UI)
-    find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets DBus)
+    find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets DBus Network)
     add_library(ui STATIC src/ui/controller.cpp src/ui/component_windows.cpp src/ui/component_view.cpp src/ui/component_visual.cpp src/ui/playlist_view.cpp src/ui/playlist_columns.cpp src/ui/dialogs.cpp src/ui/properties.cpp src/ui/album_list.cpp src/ui/facets.cpp src/ui/library_actions.cpp
-                          src/ui/panels.cpp src/ui/covers.cpp src/ui/spectrum.cpp src/ui/visualisation.cpp src/ui/waveform.cpp src/ui/on_top.cpp src/ui/remote.cpp src/ui/radio_window.cpp src/ui/fuzzy_box.cpp src/ui/equalizer_window.cpp src/ui/resampler_window.cpp src/ui/dsp_windows.cpp src/ui/native_dsp_window.cpp src/ui/component_pages.cpp
+                          src/ui/panels.cpp src/ui/covers.cpp src/ui/web.cpp src/ui/spectrum.cpp src/ui/visualisation.cpp src/ui/waveform.cpp src/ui/on_top.cpp src/ui/remote.cpp src/ui/radio_window.cpp src/ui/fuzzy_box.cpp src/ui/equalizer_window.cpp src/ui/resampler_window.cpp src/ui/dsp_windows.cpp src/ui/native_dsp_window.cpp src/ui/component_pages.cpp
                           src/ui/file_dialogs.cpp src/ui/file_history.cpp src/ui/file_pictures.cpp src/ui/gain_page.cpp src/ui/context_menu.cpp src/ui/menus.cpp src/ui/shortcuts.cpp src/ui/layout.cpp src/ui/main_window.cpp
                           src/ui/places.cpp src/ui/mpris.cpp src/ui/tray.cpp src/ui/global_keys.cpp src/ui/look.cpp src/ui/theme.cpp src/ui/notifications.cpp src/ui/awake.cpp src/ui/advanced.cpp src/ui/preference_pages.cpp src/ui/file_types.cpp src/ui/secrets.cpp
                           src/ui/columns/fcl.cpp src/ui/columns/frame.cpp src/ui/columns/import.cpp src/ui/columns/interface.cpp src/ui/columns/item_details.cpp
@@ -104,7 +104,7 @@ if(AUDIO)
     include(src/ui/script/script.cmake)
     set_target_properties(ui PROPERTIES AUTOMOC ON)
     qt_add_resources(ui pictures PREFIX / BASE packaging FILES packaging/icon.png) # made from icon.svg
-    target_link_libraries(ui PUBLIC convert components Qt6::Widgets Qt6::DBus PRIVATE PkgConfig::DBUS)
+    target_link_libraries(ui PUBLIC convert components Qt6::Widgets Qt6::DBus PRIVATE Qt6::Network PkgConfig::DBUS)
     target_compile_definitions(ui PRIVATE APP_VERSION="${PROJECT_VERSION}")
     add_executable(player-ui src/ui/main.cpp)
     set_target_properties(player-ui PROPERTIES OUTPUT_NAME "${APP_NAME}")
@@ -167,7 +167,7 @@ if(AUDIO AND UI AND NOT SANITIZE_THREAD)
     set_tests_properties(ui.default_${t} PROPERTIES TIMEOUT 60 ENVIRONMENT
       "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")
   endforeach()
-  foreach(t menus arrows radio stations equalizer network unread foreign_playlist playlists opening filtering playback output_failure resuming awake folders toolbar counts same_album_list facets more_panels waveform library layout panels groups visualisation components component_visuals component_commands inserted effect_panels dsp_switches quiet_decoder files undo_files context_menu statistics preferences decoding device_options gain places look advanced tagging shortcuts global_keys on_top mpris tray notifications secrets)
+  foreach(t menus arrows radio stations equalizer network ask_servers unread foreign_playlist playlists opening filtering playback output_failure resuming awake folders toolbar counts same_album_list facets more_panels waveform library layout panels groups visualisation components component_visuals component_commands inserted effect_panels dsp_switches quiet_decoder files undo_files context_menu statistics preferences decoding device_options gain places look advanced tagging shortcuts global_keys on_top mpris tray notifications secrets)
     add_test(NAME ui.${t} COMMAND ui-test ${t} ${CMAKE_SOURCE_DIR}/docs/parity/menus.yaml $<TARGET_FILE:fake-worker>)
     set_tests_properties(ui.${t} PROPERTIES TIMEOUT 60 ENVIRONMENT
       "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")

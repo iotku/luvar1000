@@ -19,7 +19,8 @@ namespace lv::components {
 using Open = std::function<std::unique_ptr<audio::Source>(const audio::Track&)>; // throws; from any thread
 
 using Cover = std::function<bridge::Bytes(const core::Track&, uint32_t which, const std::function<bool()>& unwanted)>; // a JPEG or PNG file, or nothing. The same
-struct Supply { Open open; Cover cover; };
+using Web = std::function<void(const bridge::SourceQuestion&, bridge::SourceAnswer&, const std::function<bool()>& unwanted)>; // asks a server; throws. The same
+struct Supply { Open open{}; Cover cover{}; Web web{}; };
 
 // The tracks that a component got with a command, and the one that plays. It names them by a file and a number. Thread-safe
 class Given {

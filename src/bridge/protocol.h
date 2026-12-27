@@ -18,7 +18,7 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 15;
+constexpr uint32_t kVersion = 16;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
@@ -354,16 +354,18 @@ inline void get(Reader& r, TrackCommand& c) {
     for (auto& m : c.menu) m = r.str();
 }
 
-// Components that work on the sound of a track, of whatever kind, get it from the player's decoders
+// Components that work on the sound of a track, of whatever kind, get it from the player's decoders. It also asks servers for them
 struct SourceQuestion {
-    enum Kind : uint32_t { Open = 1, Read, Seek, Close, Cover };
+    enum Kind : uint32_t { Open = 1, Read, Seek, Close, Cover, Web };
     enum Which : uint32_t { Front, Back, Disc, Artist };
     uint32_t number = 0; // the Answer has the same. There is none to Close
     uint32_t kind = 0;
-    uint32_t source = 0; // the number of the question that opened it; not for Open. Cover: which
-    std::string path;    // Open and Cover: a Linux file, or an address
+    uint32_t source = 0; // the number of the question that opened it; not for Open. Cover: which. Close also gives up a Web
+    std::string path;    // Open and Cover: a Linux file, or an address. Web: http or https
     uint32_t subsong = 0;
     double seconds = 0;  // Seek; Read: how much at least, unless it ends before
+    std::string method, headers; // Web: GET or POST; lines that each end in a line break
+    Bytes body;          // Web: for POST
 };
 struct SourceAnswer {
     uint32_t number = 0;
@@ -372,11 +374,13 @@ struct SourceAnswer {
     TrackData track;           // Open
     std::vector<Chunk> chunks; // Read; none at the end
     Bytes picture;             // Cover: a JPEG or PNG file; empty if there is none
+    std::string status, headers; // Web: such as "200 OK", also if the server refuses; as above
+    Bytes body;                // Web
 };
-inline void put(Writer& w, const SourceQuestion& q) { w.u32(q.number); w.u32(q.kind); w.u32(q.source); w.str(q.path); w.u32(q.subsong); w.f64(q.seconds); }
-inline void get(Reader& r, SourceQuestion& q) { q.number = r.u32(); q.kind = r.u32(); q.source = r.u32(); q.path = r.str(); q.subsong = r.u32(); q.seconds = r.f64(); }
-inline void put(Writer& w, const SourceAnswer& a) { w.u32(a.number); w.str(a.problem); w.u32(a.canSeek); put(w, a.track); w.chunks(a.chunks); w.blob(a.picture); }
-inline void get(Reader& r, SourceAnswer& a) { a.number = r.u32(); a.problem = r.str(); a.canSeek = r.u32() != 0; get(r, a.track); a.chunks = r.chunks(); a.picture = r.blob(); }
+inline void put(Writer& w, const SourceQuestion& q) { w.u32(q.number); w.u32(q.kind); w.u32(q.source); w.str(q.path); w.u32(q.subsong); w.f64(q.seconds); w.str(q.method); w.str(q.headers); w.blob(q.body); }
+inline void get(Reader& r, SourceQuestion& q) { q.number = r.u32(); q.kind = r.u32(); q.source = r.u32(); q.path = r.str(); q.subsong = r.u32(); q.seconds = r.f64(); q.method = r.str(); q.headers = r.str(); q.body = r.blob(); }
+inline void put(Writer& w, const SourceAnswer& a) { w.u32(a.number); w.str(a.problem); w.u32(a.canSeek); put(w, a.track); w.chunks(a.chunks); w.blob(a.picture); w.str(a.status); w.str(a.headers); w.blob(a.body); }
+inline void get(Reader& r, SourceAnswer& a) { a.number = r.u32(); a.problem = r.str(); a.canSeek = r.u32() != 0; get(r, a.track); a.chunks = r.chunks(); a.picture = r.blob(); a.status = r.str(); a.headers = r.str(); a.body = r.blob(); }
 
 inline Header makeHeader(Msg t, uint32_t id, size_t size) {
     if (size > kMaxPayload) throw ProtocolError("message too large");

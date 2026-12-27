@@ -234,7 +234,8 @@ bypasses the desktop volume.
 ## Panels of components
 
 - [ ] foo_openlyrics: layout editing > *Replace UI element* or *Add UI element* > *OpenLyrics Panel* (at the end), and *View > OpenLyrics Panel* for a window. Needs the new worker
-- [ ] There: lyrics follow the music, also for tracks of a server; searching online, editing and saving them; colours in a dark theme
+- [ ] There: lyrics follow the music, also for tracks of a server; editing and saving them; colours in a dark theme
+- [ ] There, with the new worker: a song without lyrics gets some from the web instead of "Feature not implemented"
 - [ ] The same in the Columns interface
 - [ ] With foo_dsp_effect installed, *View* no longer has an entry for each effect, and the DSP manager still opens their settings
 
@@ -439,7 +440,7 @@ bypasses the desktop volume.
 ## Memory
 
 - [ ] With the whole server in a playlist and foo_navidrome listening: `grep RssAnon /proc/$(pgrep -n luvar1000)/status` while a track plays; it was 234 MB with 194,000 tracks
-- [ ] The same after foo_navidrome's browser has put the whole server into a playlist; it was 465 MB
+- [x] The same after foo_navidrome's browser has put the whole server into a playlist: 237 MB instead of 465 MB (2026-12-27)
 - [ ] There, foo_navidrome still scrobbles and shows what is playing
 
 ## Scripted panels

@@ -2,6 +2,7 @@
 // a decoder for a trivial file format, and a library of tracks that are elsewhere.
 #include <cmath>
 #include <fstream>
+#include <string>
 #include <SDK/foobar2000.h>
 #include <SDK/album_art.h>
 #include <SDK/album_art_helpers.h>
@@ -528,6 +529,12 @@ bool keepsFiles() {
         const pfc::string8 one = pfc::format(plain, "\\one.txt"), two = pfc::format(folder, "\\two.txt");
         { file::ptr f; filesystem::g_open_write_new(f, one, a); f->write("12345", 5, a); f->resize(3, a); }
         fs->move_overwrite(one, two, a);
+        char passing[MAX_PATH + 1] = {}; // some write there first
+        GetTempPathA(MAX_PATH, passing);
+        const pfc::string8 three = pfc::format(passing, "luvar-three.txt");
+        { file::ptr f; filesystem::g_open_write_new(f, three, a); f->write("123", 3, a); }
+        fs->move_overwrite(three, two, a);
+        if (filesystem::g_exists(three, a)) return false;
         { file::ptr f; filesystem::g_open_read(f, two, a); if (f->get_size(a) != 3) return false; }
         if (filesystem::g_exists(one, a)) return false;
         fs->remove(two, a);
@@ -636,10 +643,42 @@ public:
 };
 service_factory_single_t<LibraryElement> g_library;
 
+// Asks a server in each way there is, and says what came of it
+std::string askServer(abort_callback& abort) {
+    std::string out;
+    const auto text = [&](const file::ptr& f) { pfc::string8 s; f->read_string_raw(s, abort); out += std::string(s.c_str()) + "|"; };
+    const auto web = http_client::get();
+    auto get = web->create_request("GET");
+    get->add_header("X-Key", "abc");
+    const auto page = get->run("http://web/page", abort);
+    text(page);
+    page->reopen(abort);
+    text(page);
+    try { text(web->create_request("GET")->run("http://web/missing", abort)); } catch (const std::exception& e) { out += std::string(e.what()) + "|"; }
+    text(web->create_request("GET")->run_ex("http://web/missing", abort));
+    try { text(web->create_request("POST")->run("http://web/missing", abort)); } catch (const std::exception& e) { out += std::string(e.what()) + "|"; }
+    try { text(web->create_request("GET")->run("http://web/down", abort)); } catch (const std::exception& e) { out += std::string(e.what()) + "|"; }
+    http_request_post_v2::ptr post;
+    web->create_request("POST")->cast(post);
+    post->add_post_data("a b", "1&2");
+    post->add_post_data("c", "~");
+    const auto reply = post->run("http://web/form", abort);
+    text(reply);
+    http_reply::ptr about;
+    pfc::string8 status, type, cookies;
+    if (about &= reply) { about->get_status(status); about->get_http_header("content-TYPE", type); about->get_http_header_multi("Set-Cookie", cookies); }
+    out += std::string(status.c_str()) + "|" + type.c_str() + "|" + std::to_string(cookies.length()) + "|";
+    web->create_request("POST")->cast(post);
+    post->set_post_data("{}", 2, "application/json");
+    text(post->run("http://web/json", abort));
+    return out;
+}
+
 // Measures tracks in the background, writes down how loud and long they are, and shows a window for a moment
 struct Measure : threaded_process_callback {
     metadb_handle_list tracks;
     std::vector<std::string> results;
+    std::string asked;
     explicit Measure(metadb_handle_list_cref t) : tracks(t), results(t.get_count()) {}
 
     void run(threaded_process_status&, abort_callback& abort) override {
@@ -664,14 +703,17 @@ struct Measure : threaded_process_callback {
                 catch (const exception_album_art_not_found&) { results[i] += ", none"; }
             }
         } catch (const std::exception& e) { results[i] = e.what(); }
+        try { asked = askServer(abort); } catch (const std::exception& e) { asked = std::string("failed: ") + e.what(); }
     }
     struct Filter : file_info_filter {
         metadb_handle_list tracks;
         std::vector<std::string> results;
+        std::string asked;
         bool apply_filter(metadb_handle_ptr t, t_filestats, file_info& info) override {
             const size_t at = tracks.find_item(t); // the same pointer as before
             if (at == SIZE_MAX) return false;
             info.meta_set("measured", results[at].c_str());
+            info.meta_set("asked", asked.c_str());
             info.meta_add("artist", "Second");
             info.meta_remove_field("comment");
             replaygain_info gain = info.get_replaygain();
@@ -695,6 +737,7 @@ struct Measure : threaded_process_callback {
         auto filter = fb2k::service_new<Filter>();
         filter->tracks = tracks;
         filter->results = results;
+        filter->asked = asked;
         metadb_io_v2::get()->update_info_async(tracks, filter, core_api::get_main_window(), 0, fb2k::makeCompletionNotify([](unsigned code) { if (code == metadb_io::update_info_success) new Window; }));
     }
 };

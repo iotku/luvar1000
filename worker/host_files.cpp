@@ -54,11 +54,16 @@ std::wstring nativePath(const char* given) {
     return pfc::stringcvt::string_wide_from_utf8(native.c_str()).get_ptr();
 }
 
-// Whether it is where components keep files of their own
+// Whether it is where components keep files of their own, or for a moment: Wine's folder for that, which is the player's
 bool isOwn(const char* path) {
-    static const std::wstring folder = nativePath(core_api::get_profile_path()) + L"\\";
+    static const std::vector<std::wstring> folders = [] {
+        std::vector<std::wstring> all{nativePath(core_api::get_profile_path()) + L"\\"};
+        wchar_t passing[MAX_PATH + 1];
+        if (const DWORD n = GetTempPathW(MAX_PATH + 1, passing); n > 3 && n <= MAX_PATH) all.push_back(nativePath(pfc::stringcvt::string_utf8_from_wide(passing, n - 1)) + L"\\"); // it ends in one
+        return all;
+    }();
     const std::wstring p = nativePath(path) + L"\\";
-    return p.size() > folder.size() && !_wcsnicmp(p.c_str(), folder.c_str(), folder.size()) && p.find(L"\\..\\") == p.npos;
+    return p.find(L"\\..\\") == p.npos && std::any_of(folders.begin(), folders.end(), [&](auto& f) { return p.size() > f.size() && !_wcsnicmp(p.c_str(), f.c_str(), f.size()); });
 }
 // What it brought along may go, as some move that to the profile folder, if the player keeps another copy (see copyFiles in src/components)
 std::mutex g_foldersMutex;
@@ -245,7 +250,7 @@ private:
     static void move(const char* from, const char* to, abort_callback& abort, DWORD how) {
         if (!isCopied(from)) needOwn(from, abort);
         needOwn(to, abort);
-        WIN32_IO_OP(MoveFileExW(nativePath(from).c_str(), nativePath(to).c_str(), how));
+        WIN32_IO_OP(MoveFileExW(nativePath(from).c_str(), nativePath(to).c_str(), how | MOVEFILE_COPY_ALLOWED)); // the folders may be on different disks
     }
 };
 

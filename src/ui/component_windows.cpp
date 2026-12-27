@@ -4,6 +4,7 @@
 #include "core/fields.h"
 #include "core/text.h"
 #include "covers.h"
+#include "web.h"
 
 #include <QApplication>
 #include <QEvent>
@@ -55,7 +56,7 @@ Controller::HostRef Controller::makeHost(const components::Component& component,
     auto host = std::make_shared<components::Host>(component, [this, id, given](bridge::PlayerCommand command) {
         QMetaObject::invokeMethod(this, [this, id, given, command = std::move(command)] { obey(id, command, given); });
     }, std::move(pages), components::Supply{[this](const audio::Track& t) { return opener()(t); },
-        [this](const core::Track& t, uint32_t which, const std::function<bool()>& unwanted) { return artworkFile(t, decoders().get(), unwanted, which); }}, given);
+        [this](const core::Track& t, uint32_t which, const std::function<bool()>& unwanted) { return artworkFile(t, decoders().get(), unwanted, which); }, askServer}, given);
     host->id = id;
     std::lock_guard lock(hostsMutex_);
     if (quit_) return nullptr;

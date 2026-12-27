@@ -1,4 +1,4 @@
-# Bridge protocol, version 15
+# Bridge protocol, version 16
 
 Framed messages over the worker's stdin (requests) and stdout (replies, events).
 stderr is free-form diagnostics. The single source of truth for constants is
@@ -10,7 +10,8 @@ version 4 the settings of components, version 5 windows that show a library,
 version 6 the places of preferences pages,
 version 7 pages inside the player's own window, version 8 its colours,
 version 9 covers, version 10 names and versions, version 11 visualisations, menus and switching DSPs off,
-version 12 the player's screen, version 13 commands on tracks, version 14 covers for components, version 15 menus that components make for tracks.
+version 12 the player's screen, version 13 commands on tracks, version 14 covers for components, version 15 menus that components make for tracks,
+version 16 requests to servers.
 
 ## Frame
 
@@ -57,7 +58,7 @@ payload gets an `Error` reply and the stream carries on.
 | ListCommands | string component | CommandList: u32 n, n × (string id, string name, string description, u32 k, k × string: the menus that it is in, from the outside, u32 1 if it is to be shown at first, u32 1 if it is a menu that depends on the tracks, or may be one) |
 | ListEntries | string component, string id, u32 n, n × track (`TrackData`) | EntryList: what is in that menu for these tracks, as in Menu; nothing if it is not offered. Entries with the flag Hidden only count |
 | RunCommand | string component, string id, u32 n, n × track (`TrackData`), u32 k, k × (u32 number, string name): the way to an entry of a menu, from the outside; 0 for a command | Ok, once its windows are closed and its work in the background is done. Others may run meanwhile |
-| Answer | u32 number of the Question, string problem (empty if it went well), u32 1 if it can seek, track, chunks, blob picture (`SourceAnswer`). No chunks after a Read means the end | none |
+| Answer | u32 number of the Question, string problem (empty if it went well), u32 1 if it can seek, track, chunks, blob picture, string status, string headers, blob body (`SourceAnswer`). No chunks after a Read means the end | none |
 | ListViewers | string component | ViewerList: u32 n, n × string name of a library it can show, string how addresses begin that ListFolder takes (empty if unknown) |
 | ListVisuals | string component | VisualList: u32 n, n × (string id, string name, u32 kind: 0 opens a window itself, 1 a visualisation as a panel, 2 another panel) |
 | OpenVisual | string component, string id | Ok, once the window closes |
@@ -103,7 +104,7 @@ frames than asked for.
 | Choices | u32 page, i32 x, y, width, current, u32 count, count strings: a drop-down list was opened. The player answers with PageInput Choose, -1 for none |
 | Menu | u32 page, i32 x, y, entries (see `PageMenu`): the page opened a menu. The player answers with PageInput Choose and the number of the entry, -1 for none |
 | PanelChanged | blob, the settings of the panel, to be given to ShowPanel the next time |
-| Question | u32 number, u32 kind, u32 source, string path, u32 subsong, f64 seconds (`SourceQuestion`): a component wants the sound of a track that only the player can decode, or its cover. The player replies with Answer, except to Close |
+| Question | u32 number, u32 kind, u32 source, string path, u32 subsong, f64 seconds, string method, string headers, blob body (`SourceQuestion`): a component wants the sound of a track that only the player can decode, or its cover, or the answer of a server. The player replies with Answer, except to Close |
 | StageSwitched | u32 stage, u32 off: a component switched one of its DSPs of the chain off or on |
 | Copied | string text that the page put on the clipboard |
 
@@ -121,6 +122,12 @@ player does, with a Unix path. Tracks of a cue sheet are named by the sheet and 
 
 Question Cover asks for a picture of a track; `source` says which: 0 front, 1 back, 2 disc, 3 artist. The answer has it as a JPEG
 or PNG file of at most 1500 pixels a side, or nothing. The worker asks for that of the playing track once a component wanted it.
+
+Question Web asks a server, with GET or POST, and the Answer has its status, headers and body of up to 16 MB, also if the server
+refuses. So the proxy and the check of certificates that are set for the player count for components that use its web
+client; those that connect by themselves go their own way. Each request has a thread, as it may take long, and Close
+gives it up. What a component gets with GET may be music that it hands on to the player, so the worker only asks once the
+component reads it.
 
 
 Components expect answers at once, so the worker holds a copy of the playlists. What a component
@@ -145,7 +152,8 @@ the values of all components of SDK 2: "LVC1", u32 n, n × { string type and nam
 letter: i for 64-bit integers, f for f64, s for text, b for data. `NAME.cfg` is what an older component
 writes itself. A worker reads both when it starts, so changes reach only workers started afterwards.
 Several may write: each changes only the values it was told to. Without the folder nothing is kept. Files
-that components write to their profile folder go into `profile` in there.
+that components write to their profile folder go into `profile` in there. Besides, they may only write to Wine's folder for
+temporary files, as some do first.
 
 ## Ordering
 

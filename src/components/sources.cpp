@@ -5,6 +5,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <deque>
+#include <future>
 
 namespace lv::components {
 
@@ -77,6 +78,14 @@ static std::vector<bridge::Chunk> read(audio::Source& source, double seconds) {
 
 void Sources::run(const std::shared_ptr<State>& s) {
     std::map<uint32_t, std::unique_ptr<audio::Source>> open;
+    struct Request { std::shared_ptr<std::atomic<bool>> unwanted; std::future<void> done; };
+    std::map<uint32_t, Request> requests; // to servers, which may take long, so the rest does not wait for them. The end of this does
+    const auto failed = [](bridge::SourceAnswer& a, const std::exception& e) {
+        const uint32_t number = a.number;
+        a = {};
+        a.number = number;
+        a.problem = *e.what() ? e.what() : "it did not work";
+    };
     for (;;) {
         bridge::SourceQuestion q;
         {
@@ -87,7 +96,26 @@ void Sources::run(const std::shared_ptr<State>& s) {
             s->questions.pop_front();
         }
         using Kind = bridge::SourceQuestion;
-        if (q.kind == Kind::Close) { open.erase(q.source); continue; }
+        std::erase_if(requests, [](auto& r) { return r.second.done.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
+        if (q.kind == Kind::Close) {
+            open.erase(q.source);
+            if (const auto r = requests.find(q.source); r != requests.end()) *r->second.unwanted = true;
+            continue;
+        }
+        if (q.kind == Kind::Web) {
+            const auto unwanted = std::make_shared<std::atomic<bool>>(false);
+            const uint32_t number = q.number;
+            requests[number] = {unwanted, std::async(std::launch::async, [s, unwanted, failed, q = std::move(q)] {
+                bridge::SourceAnswer a;
+                a.number = q.number;
+                try {
+                    if (!s->supply.web) throw audio::Error("the player asks no servers here");
+                    s->supply.web(q, a, [&] { return s->over || *unwanted; });
+                } catch (const std::exception& e) { failed(a, e); }
+                if (!s->over && !*unwanted) s->answer(a);
+            })};
+            continue;
+        }
         bridge::SourceAnswer a;
         a.number = q.number;
         try {

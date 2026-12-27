@@ -416,6 +416,12 @@ static void onTracks(const WorkerOptions& opt, const std::string& dll) {
             a.canSeek = q.path == "/music/a.flac";
             a.track.known = true;
             a.track.length = 3;
+        } else if (q.kind == SourceQuestion::Web) {
+            const std::string body = q.method + " " + q.path.substr(11) + " " + q.headers + std::string(q.body.begin(), q.body.end());
+            a.status = q.path == "http://web/missing" ? "404 Not Found" : "200 OK";
+            a.headers = "Content-Type: text/plain\r\nset-cookie: a=1\r\nSet-Cookie:b\r\n";
+            a.body.assign(body.begin(), body.end());
+            if (q.path == "http://web/down") { a.status.clear(); a.problem = "nobody there"; }
         } else if (q.kind == SourceQuestion::Cover) { if (q.source == SourceQuestion::Front && q.path == "/music/a.flac") a.picture = Bytes(77, 1); }
         else if (q.kind == SourceQuestion::Seek) left[q.source] = 30 - int(q.seconds * 10);
         else for (double s = 0; s < q.seconds && left[q.source] > 0; s += 0.1) { --left[q.source]; a.chunks.push_back({44100, 2, 3, std::vector<double>(8820, 0.25)}); }
@@ -437,6 +443,8 @@ static void onTracks(const WorkerOptions& opt, const std::string& dll) {
         CHECK(told.size() == 1 && told[0].kind == PlayerCommand::Tag && told[0].tracks.size() == 4 && !wrong && left.empty());
         const auto tag = [&](size_t i, const char* name) { std::string out; for (auto& [n, v] : told[0].tracks[i].tags) if (!strcasecmp(n.c_str(), name)) out += v + ";"; return out; };
         CHECK(told[0].tracks[0].path == "/music/a.flac" && told[0].tracks[1].path == "/music/broken.flac" && told[0].tracks[2].path == "http://host/b" && told[0].tracks[3].path == "server://song/1.mp3");
+        const std::string page = "GET page X-Key: abc\r\n|", missing = "404 Not Found|";
+        CHECK(tag(0, "asked") == page + page + missing + "GET missing |" + missing + "nobody there|POST form Content-Type: application/x-www-form-urlencoded\r\na%20b=1%262&c=~|200 OK|text/plain|6|POST json Content-Type: application/json\r\n{}|;");
         CHECK(tag(0, "measured") == "2.0 of 3.0 at 0.25, 77 bytes, none;" && tag(1, "measured") == "cannot be read;" && tag(2, "measured") == "3.0 of 3.0 at 0.25, none, none;" && tag(3, "measured") == tag(2, "measured"));
         CHECK(tag(0, "artist") == "First;Second;" && tag(0, "title").empty() && tag(0, "comment") == ";" && tag(0, "replaygain_track_gain") == "-6.50 dB;");
     }

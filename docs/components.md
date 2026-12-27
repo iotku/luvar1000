@@ -112,7 +112,10 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
   Its right-click menu has all its entries, and *Edit lyrics* there opens its editor.
 - Needs a version of the player after 0.1.1. Before, it was not offered, and its worker would have stopped.
 - *Preferences* in its menu only says where they are: under *Preferences > Components*.
-- Not tried: searching for lyrics online, saving them, the menu commands for tracks, and its external window, which it calls experimental.
+- Without lyrics in the file, it found them online, showed them, and saved them to
+  `~/.local/share/luvar1000/component-settings/profile/lyrics/`.
+- Not tried: sources that are off at first, uploading lyrics, saving from its editor, the menu commands for tracks, and its external
+  window, which it calls experimental.
 - Among the sources that it asks at first are two online services. It sends them what they need to find a song, such as its artist and title;
   which sources it asks is in its settings.
 

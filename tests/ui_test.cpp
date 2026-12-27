@@ -38,6 +38,7 @@
 #include "ui/spectrum.h"
 #include "ui/visualisation.h"
 #include "ui/waveform.h"
+#include "ui/web.h"
 
 #include <QInputDialog>
 #include <QApplication>
@@ -356,6 +357,17 @@ class Radio {
         if (recv(s, request, sizeof request - 1, 0) <= 0) return;
         const std::string what = request;
         const auto say = [&](const std::string& bytes) { return ::send(s, bytes.data(), bytes.size(), MSG_NOSIGNAL) == ssize_t(bytes.size()); };
+        if (what.find(" /echo") != what.npos) { // what was asked; with that status, if one is named. Two parts of a request may come one by one
+            std::string all = what;
+            while (all.find("\r\n\r\n") == all.npos || (all.rfind("POST", 0) == 0 && !all.ends_with("q=1"))) {
+                const ssize_t n = recv(s, request, sizeof request, 0);
+                if (n <= 0) break;
+                all.append(request, size_t(n));
+            }
+            say("HTTP/1.0 " + std::string(all.find("/echo?404") != all.npos ? "404 Not Found" : "200 OK") + "\r\nX-Test: 1\r\n\r\n" + all);
+            return;
+        }
+        if (what.rfind("GET /moved", 0) == 0) { say("HTTP/1.0 302 Found\r\nLocation: /echo?there\r\n\r\n"); return; }
         if (what.rfind("GET /list", 0) == 0) {
             say("HTTP/1.0 200 OK\r\nContent-Type: audio/x-scpls\r\n\r\n[playlist]\nFile1=live\nFile2=file:///etc/passwd\nFile3=http://127.0.0.1:1/x\nTitle3=Far away\n");
             return;
@@ -610,6 +622,40 @@ static void tagging() {
         CHECK(finish(d.start()).contains("b.mp3"));
     }
 }
+// What components ask servers for
+static void askServers() {
+    Radio server;
+    const auto ask = [&](const std::string& method, const std::string& path, const std::string& headers = "", const std::string& body = "", std::function<bool()> unwanted = [] { return false; }) {
+        bridge::SourceQuestion q;
+        q.method = method; q.path = path.find("://") == path.npos ? std8(server.address) + path : path; q.headers = headers; q.body.assign(body.begin(), body.end());
+        bridge::SourceAnswer a;
+        std::string problem;
+        std::thread([&] { try { askServer(q, a, unwanted); } catch (const std::exception& e) { problem = *e.what() ? e.what() : "?"; } }).join(); // none of Qt's
+        return std::tuple(a.status, std::string(a.body.begin(), a.body.end()), a.headers, problem);
+    };
+    const auto has = [](const std::string& text, const char* what) { return QString::fromStdString(text).contains(what, Qt::CaseInsensitive); };
+    {
+        const auto [status, body, headers, problem] = ask("GET", "echo", "Cookie: appver=2.0.2\r\ncharset: utf-8\r\n");
+        CHECK(problem.empty() && status == "200 OK" && body.rfind("GET /echo ", 0) == 0 && has(headers, "x-test: 1\r\n"));
+        CHECK(has(body, "cookie: appver=2.0.2\r\n") && has(body, "charset: utf-8\r\n") && has(body, "user-agent: " APP_NAME "/"));
+    }
+    {
+        const auto [status, body, headers, problem] = ask("POST", "echo", "User-Agent: own\r\nContent-Type: text/x\r\n", "q=1");
+        CHECK(problem.empty() && body.rfind("POST /echo ", 0) == 0 && body.ends_with("\r\n\r\nq=1") && has(body, "user-agent: own\r\n") && has(body, "content-type: text/x\r\n") && !has(body, APP_NAME));
+    }
+    {
+        const auto [status, body, headers, problem] = ask("GET", "echo?404");
+        CHECK(problem.empty() && status == "404 Not Found" && body.rfind("GET /echo?404", 0) == 0);
+    }
+    CHECK(std::get<1>(ask("GET", "moved")).rfind("GET /echo?there", 0) == 0);
+    CHECK(!std::get<3>(ask("GET", "http://127.0.0.1:1/")).empty() && !std::get<3>(ask("GET", "file:///etc/passwd")).empty() && !std::get<3>(ask("PUT", "echo")).empty());
+    std::atomic<int> looked{0};
+    CHECK(std::get<3>(ask("GET", "live", "", "", [&] { return ++looked > 4; })) == "given up"); // has no end
+    audio::setNetwork({"127.0.0.1:1"});
+    CHECK(!std::get<3>(ask("GET", "echo")).empty());
+    audio::setNetwork({});
+}
+
 static void network() {
     Radio station;
     auto c = open();
@@ -6209,6 +6255,7 @@ int main(int argc, char** argv) {
     }
     if (t == "unread") { unread(); unreadable(); }
     else if (t == "network") network();
+    else if (t == "ask_servers") askServers();
     else if (t == "secrets") return secrets();
     else if (t == "real_visuals") realVisuals();
     else if (t == "real_bpm") realBpm();
