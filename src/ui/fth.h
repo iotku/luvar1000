@@ -27,6 +27,7 @@ struct Column {
     int width = 0; // at 96 DPI; 0: as it is at first
     uint32_t side = 0; // 0: as it is at first. What other numbers mean is not known
 };
+struct Toolbar { Guid guid; std::vector<Guid> buttons; bool others = false; }; // the latter two of kButtons. others: they could not be read
 struct Element {
     Guid guid; // none: empty
     std::string title; // of its tab
@@ -36,6 +37,11 @@ struct Element {
     int active = 0; // of tabs
     std::vector<Column> columns; // of a playlist view
     bool ungrouped = false;      // of one: it has no groups. false: it may have some, which are not read
+    std::vector<Toolbar> toolbars; // of a toolbar header
+    Guid picture;                // that an artwork panel shows; none: as at first
+    std::string view;            // of an album list; none: as at first
+    uint32_t bars = 0;           // of a spectrum; 0: as at first
+    Bytes settings;              // of an element that is not known here, as they are; and of others if only a part of them is
     bool settingsRead = true;    // false: they are damaged or of a newer version
 };
 struct Colour { Guid of; uint32_t rgb; bool own; }; // own: chosen by the user, not the system's
@@ -53,9 +59,12 @@ inline const Guid kDefault = Guid::of("9EF02CEF-E58A-4F99-9FE3-85390BEDC5E0"), k
 namespace bars {
 inline const Guid kMenu = Guid::of("07C074E0-126F-40C8-9DDE-E9F94C51F439"), kButtons = Guid::of("E9A13A10-B524-4FCA-95FE-188B6AF4FDE6"),
     kSpectrum = Guid::of("DF77F17C-F077-45BE-801C-673CFD08D1EB"), kVolume = Guid::of("74BC7B4D-9D86-407D-A2D9-7A7F58CC0D5F"),
-    kSeekbar = Guid::of("77609C19-6445-49BB-BC99-97E3BDF20DBC"), kOrder = Guid::of("350740EC-578D-419C-A14E-479D43239BB7");
+    kSeekbar = Guid::of("77609C19-6445-49BB-BC99-97E3BDF20DBC"), kSearch = Guid::of("857CD487-0321-424D-B696-6807A4DEBF57"), kOrder = Guid::of("350740EC-578D-419C-A14E-479D43239BB7");
 }
-struct Toolbar { Guid guid; std::vector<Guid> buttons; bool others = false; }; // the latter two of kButtons. others: they could not be read
+namespace pictures { // from the public SDK
+inline const Guid kFront = Guid::of("F1E66F4E-FE09-4B94-91A3-67C23ED1445E"), kBack = Guid::of("CB552D19-86D5-434C-AC77-BB24ED567EE4"),
+    kDisc = Guid::of("3DBA9F36-F928-4FA4-879C-D3404759587E"), kIcon = Guid::of("74CDF5B4-7053-4B3D-9A3C-5469F5826EEC"), kArtist = Guid::of("9A654042-ACD1-43F7-BFCF-D3EC0FFE40FA");
+}
 
 struct File {
     std::optional<Element> layout;

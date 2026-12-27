@@ -207,6 +207,12 @@ LayoutView::LayoutView(Controller* controller, QWidget* parent) : QWidget(parent
     auto* l = new QVBoxLayout(this);
     l->setContentsMargins(0, 0, 0, 0);
     setLayout(presets()[0].layout);
+    connect(c_, &Controller::componentsChanged, this, [this] {
+        const QJsonObject now = layout(), then = filled(now);
+        if (then == now) return;
+        root_ = then;
+        rebuild();
+    });
 }
 LayoutView::~LayoutView() {
     qApp->removeEventFilter(this);
@@ -218,15 +224,32 @@ void LayoutView::setLayout(const QJsonObject& root) {
         undo_.push_back(layout());
         if (undo_.size() > kUndo) undo_.erase(undo_.begin());
     }
-    root_ = checked(root);
+    root_ = filled(checked(root));
     rebuild();
 }
 bool LayoutView::undo() {
     if (undo_.empty()) return false;
-    root_ = undo_.back();
+    root_ = filled(undo_.back());
     undo_.pop_back();
     rebuild();
     return true;
+}
+
+QJsonObject LayoutView::filled(QJsonObject node) const {
+    if (holds(node)) {
+        QJsonArray children;
+        for (auto c : node["children"].toArray()) children.append(filled(c.toObject()));
+        node["children"] = children;
+    } else if (const std::string id = std8(node.value("id").toString()); node.value("type") == "empty" && !id.empty()) // value(), as [] would add it
+        for (auto& o : c_->offers())
+            for (auto& v : o.visuals) {
+                if (!v.panel || v.id != id) continue;
+                const QJsonObject panel = panelOf(o, v);
+                for (auto i = panel.begin(); i != panel.end(); ++i) node[i.key()] = i.value(); // the rest is as it was, with the settings
+                node.remove("wanted");
+                return node;
+            }
+    return node;
 }
 
 void LayoutView::rebuild() {
@@ -315,6 +338,7 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
             w->setParent(nullptr);
             w->setAttribute(Qt::WA_WState_ExplicitShowHide, false); // so that what it is put into shows it
         }
+        if (const QString view = node["view"].toString(); type == "album_list" && !view.isEmpty()) static_cast<AlbumList*>(w)->setView(view); // from an import. It is then its own
         if (type == "facets") w->findChild<QSplitter*>()->setOrientation(node["stacked"].toBool() ? Qt::Vertical : Qt::Horizontal);
     }
     else if (type == "component") {
@@ -342,7 +366,7 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
     else if (type == "waveform") w = new WaveformSeekbar(c_);
     else if (type == "properties") w = PropertiesPanel::withBar(c_);
     else if (auto* v = Visualisation::make(type, c_)) { v->setOptions(node["options"].toObject()); w = v; }
-    else w = new Placeholder(this, type != "empty" ? nameOf(node) : !node["wanted"].toString().isEmpty() ? nameOf(node) + "\n(not available here)" : "");
+    else w = new Placeholder(this, type != "empty" ? nameOf(node) : !node["wanted"].toString().isEmpty() ? nameOf(node) + (node.contains("id") ? "\n(shown here once a component that has it is installed)" : "\n(not available here)") : "");
     widgets_[path] = w;
     return w;
 }
@@ -370,6 +394,7 @@ QJsonObject LayoutView::capture(const QJsonObject& node, const Path& path) const
         if (v->options().isEmpty()) out.remove("options"); else out["options"] = v->options();
     } else if (auto* v = qobject_cast<ComponentVisual*>(w); v && !v->settings().empty())
         out["settings"] = QString(QByteArray(reinterpret_cast<const char*>(v->settings().data()), qsizetype(v->settings().size())).toBase64());
+    else if (qobject_cast<AlbumList*>(w)) out.remove("view");
     else if (auto* d = qobject_cast<columns::ItemDetails*>(w)) d->save(out);
     else if (auto* s = qobject_cast<script::ScriptPanel*>(w)) {
         const auto keep = [&](const char* key, const QJsonValue& v, bool any) { if (any) out[key] = v; else out.remove(key); };

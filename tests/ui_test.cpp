@@ -4,6 +4,7 @@
 #include "ui/file_history.h"
 #include "ui/advanced.h"
 #include "ui/album_list.h"
+#include "ui/columns/fcl.h"
 #include "ui/component_visual.h"
 #include "ui/context_menu.h"
 #include "ui/file_types.h"
@@ -4702,6 +4703,19 @@ static void componentVisuals() {
         // The component comes later
         l->setLayout(node);
         CHECK(all(*l).size() == 1 && until([&] { return text(all(*l)[0]).contains("foo_fake, which is not installed"); }) && l->layout() == node);
+        // Places from an import wait for a panel, and have its settings
+        const QJsonObject waiting{{"type", "vertical"}, {"children", QJsonArray{QJsonObject{{"type", "empty"}, {"wanted", "Seen elsewhere"}, {"id", kPanel}, {"settings", "BA=="}}, QJsonObject{{"type", "empty"}, {"wanted", "Never there"}, {"id", "00"}}}}};
+        l->setLayout(waiting);
+        CHECK(until([&] { return all(*l).empty(); }) && sameLayout(l->layout(), waiting));
+        c->installComponents({dll});
+        CHECK(until([&] { return all(*l).size() == 1 && shown(all(*l)[0]); }));
+        const auto parts = l->layout()["children"].toArray();
+        CHECK(parts[0].toObject() == QJsonObject({{"type", "component"}, {"component", "foo_fake"}, {"id", kPanel}, {"name", "Fake visualisation"}, {"settings", "BA=="}}) && parts[1].toObject()["wanted"] == "Never there");
+        CHECK(all(*l)[0]->settings() == bridge::Bytes{4});
+        c->removeComponent("foo_fake");
+        l->setLayout(node);
+        CHECK(until([&] { return c->offers().empty() && workers().empty(); }));
+        QFile::remove(qt(path("notes")));
         picture(w, "visual-missing");
         c->installComponents({dll});
         CHECK(until([&] { return shown(all(*l)[0]); }) && noted("panel ") && l->layout() == node);
@@ -6552,6 +6566,13 @@ static void realVisuals() {
     CHECK(until([&] { return !c->examining() && c->offers().size() == 1; }, 120000));
     c->addFiles({qEnvironmentVariable("LV_MUSIC", file)}, c->active(), 0);
     CHECK(until([&] { return count(*c) == 1 && !c->unread(); }));
+    if (const QString guid = qEnvironmentVariable("LV_PLACE"); !guid.isEmpty()) { // as in a theme of the original: its panel has to be found by that
+        const auto bytes = fcl::Guid::of(guid.toUtf8().constData()).bytes;
+        w.layout()->setLayout({{"type", "empty"}, {"wanted", "A panel"}, {"id", QString(QByteArray(reinterpret_cast<const char*>(bytes.data()), 16).toHex())}});
+        CHECK(w.layout()->layout()["type"] == "component" && until([&] { auto* p = w.layout()->findChild<ComponentVisual*>(); return p && !p->view()->picture().isNull(); }, 60000));
+        std::printf("the place has %s\n", qPrintable(w.layout()->layout()["name"].toString()));
+        return;
+    }
     if (const auto& o = c->offers()[0]; o.visuals.empty()) { std::printf("no visualisations: %s\n", o.problem.c_str()); CHECK(false); }
     bool good = true;
     for (auto& v : c->offers()[0].visuals) {

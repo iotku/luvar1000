@@ -24,6 +24,8 @@ public:
     static constexpr char kFolders[] = "%folder_structure%"; // as a whole pattern
     static const std::vector<Pattern>& usualViews();
     static std::vector<Pattern> views(const QSettings& s);
+    void setView(const QString& name); // if there is one of this name
+    void loadView(); // the one in the settings, after an import was undone
     static void storeViews(QSettings& s, const std::vector<Pattern>& views); // the chosen one stays so
     bool busy() const { return shown_ != version_ || wait_.isActive(); } // what is shown is not what was asked for last
 

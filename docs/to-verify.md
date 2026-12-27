@@ -432,6 +432,9 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 
 - [ ] Export a theme in foobar2000 (Preferences > Display > Default User Interface), and import the `.fth` file here with View > Layout > Import layout.
       Beside the original: is every panel on the same side, with about the same share of the window? Columns, colours and fonts?
+- [ ] With a panel of a component in it, such as OpenLyrics: it is in its place with the settings it had in foobar2000. If the component
+      is installed only after the import, its place is filled then
+- [ ] Buttons that were added to the toolbar in foobar2000, such as Preferences or Stop after current, are there
 - [ ] Preferences > Display > Undo the last import
 
 ## A layout from Columns UI

@@ -13,6 +13,25 @@ const Guid kFile = Guid::of("ADA0BA98-36D4-4A16-8E14-415F73B4CB21"), kTree = Gui
 
 int scaled(uint32_t value, uint32_t dpi) { return int(std::clamp(double(int32_t(value)) * 96 / (dpi >= 48 && dpi <= 960 ? dpi : 96), 0.0, 32767.0)); }
 
+std::vector<Toolbar> toolbarList(Reader in) {
+    std::vector<Toolbar> all;
+    in.u32();
+    for (uint32_t n = in.count(28); n--;) {
+        Toolbar bar{in.guid(), {}};
+        in.u32(); // its width
+        in.u32(); // not known; 0 but for the first one of a toolbar header, where it is 1
+        Reader its(in.sized());
+        if (bar.guid == bars::kButtons && its.left()) {
+            const uint32_t k = its.u32();
+            if (its.left() == size_t(k) * 36) // else they are of a kind that is not known
+                for (uint32_t i = 0; i < k; ++i) { its.guid(); its.u32(); bar.buttons.push_back(its.guid()); }
+            bar.others = bar.buttons.empty();
+        }
+        all.push_back(std::move(bar));
+    }
+    return all;
+}
+
 void contents(Element& e, std::span<const uint8_t> data, int depth);
 
 Element element(const Guid& guid, std::span<const uint8_t> data, int depth) {
@@ -51,9 +70,10 @@ void contents(Element& e, std::span<const uint8_t> data, int depth) {
         }
         if (active < n) e.active = int(active);
     } else if (e.guid == elements::kHeader) {
-        in.sized(); // the toolbars
+        const auto its = in.sized();
         const Guid guid = in.guid();
         e.children = {element(guid, in.sized(), depth + 1)};
+        try { e.toolbars = toolbarList(Reader(its)); } catch (const Damaged&) { e.settingsRead = false; } // the element below them is there all the same
     } else if (e.guid == elements::kPlaylistTabs) {
         const Guid guid = in.guid();
         e.children = {element(guid, in.take(in.left()), depth + 1)};
@@ -72,7 +92,14 @@ void contents(Element& e, std::span<const uint8_t> data, int depth) {
         }
         const auto rest = in.take(in.left());
         e.ungrouped = rest.size() >= 12 && std::ranges::all_of(rest, [](uint8_t b) { return !b; });
-    }
+    } else if (e.guid == elements::kArtwork && data.size() == 20) {
+        in.u32(); // not known
+        e.picture = in.guid();
+    } else if (e.guid == elements::kAlbumList) {
+        in.u32(); // not known
+        e.view = in.text();
+    } else if (e.guid == elements::kSpectrum && data.size() == 4) e.bars = in.u32();
+    else e.settings.assign(data.begin(), data.end());
 }
 
 void layout(File& f, Reader in) {
@@ -90,24 +117,7 @@ void layout(File& f, Reader in) {
     }
 }
 void statusBar(File& f, Reader in) { in.u32(); in.u32(); f.statusText = in.text(); }
-void toolbars(File& f, Reader in) {
-    std::vector<Toolbar> all; // or none
-    in.u32();
-    for (uint32_t n = in.count(28); n--;) {
-        Toolbar bar{in.guid(), {}};
-        in.u32(); // its width
-        in.u32(); // not known; 0 in all files at hand
-        Reader its(in.sized());
-        if (bar.guid == bars::kButtons && its.left()) {
-            const uint32_t k = its.u32();
-            if (its.left() == size_t(k) * 36) // else they are of a kind that is not known
-                for (uint32_t i = 0; i < k; ++i) { its.guid(); its.u32(); bar.buttons.push_back(its.guid()); }
-            bar.others = bar.buttons.empty();
-        }
-        all.push_back(std::move(bar));
-    }
-    f.toolbars = std::move(all);
-}
+void toolbars(File& f, Reader in) { f.toolbars = toolbarList(in); }
 void colourList(File& f, Reader in) {
     for (uint32_t n = in.count(20); n--;) {
         const Guid of = in.guid();

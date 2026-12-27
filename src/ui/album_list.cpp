@@ -163,6 +163,10 @@ void AlbumList::loadOptions() {
     counts_ = s.value("album_list/counts", true).toBool();
     tree_->setExpandsOnDoubleClick(s.value("album_list/double_click").toString().isEmpty());
 }
+void AlbumList::setView(const QString& name) {
+    if (const int i = view_->findText(name, Qt::MatchExactly); i >= 0) view_->setCurrentIndex(i);
+}
+void AlbumList::loadView() { view_->setCurrentIndex(std::clamp(c_->settings().value(kView, 0).toInt(), 0, view_->count() - 1)); }
 void AlbumList::send() {
     send_.stop();
     if (const auto t = selectedTracks(); !t.empty()) selectionPlaylist(false).send(c_, t);

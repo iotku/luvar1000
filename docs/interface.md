@@ -288,12 +288,13 @@ list says what is taken over and what is not. It goes into the Default interface
 |---|---|
 | Splitters, with locked sizes; tabs with their titles; playlist tabs | The same. Splitters in splitters of the same direction become one |
 | Playlist view | Ours, with the columns: those that every playlist has, and those of one's own with name, pattern and width. Groups are turned off if the file has none; others are not read |
-| Album list, artwork, selection properties, library search, console, equalizer, spectrum, spectrogram, oscilloscope, peak and VU meter | Our panels, with our options |
-| Other panels | An empty place with the panel's name |
+| Album list, artwork | Our panels, with the view and the kind of picture (front, back, disc, artist) |
+| Selection properties, library search, console, equalizer, spectrum, spectrogram, oscilloscope, peak and VU meter | Our panels, with our options, and the number of bars of the spectrum |
+| Panels of components | The panel, with its settings, if an installed component has it. If not, a place with its name, which is filled when such a component is installed later |
 | Colours | Text, background and selection, with the light or dark theme, if any was chosen |
 | Fonts | Those of the playlist, of lists, of the playlist tabs, and the general one |
 | Status bar text | The same, unless it is what a new installation has |
-| Toolbars | Order, and which are shown. Not: widths, rows, buttons other than those for playback, and the switchers and meters. Of a *Toolbar header*, the element below the toolbars is taken |
+| Toolbars | Order, and which are shown. Buttons for commands that both programs have, most of which show their name as they have no icon here. Toolbars within the layout (*Toolbar header*) go to the top of the window. Not: widths, rows, the search box, and the switchers and meters |
 
 It is written from [notes about four real files](fth-format.md), which all open. The notes were checked against pictures of two of them in the original.
 

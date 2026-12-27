@@ -26,8 +26,8 @@ Someone moves their layout file from foobar2000 to this player and gets **effect
 | | Gap | Affects |
 |---|---|---|
 | 1 | Imports of two `.fth` files were compared with pictures of the original: the panels of one and the toolbars of the other are in their places. The other files, and all `.fcl` files, were not | both |
-| 2 | In `.fth`, groups, sorting, and the settings of most panels are not understood. Six kinds of toolbars are; the numbers of the others are not known yet | `.fth` |
-| 3 | Panels of components become empty places, though some of them now run here | both |
+| 2 | In `.fth`, groups, sorting, and the settings of most panels are not understood. Seven kinds of toolbars are, and all buttons for standard commands; the numbers of the other toolbars are not known yet | `.fth` |
+| 3 | Panels of components become empty places. In `.fth`, those of installed ones are filled | `.fcl` |
 | 4 | Many elaborate themes are mostly scripts. Ours follows Spider Monkey Panel; many newer themes use JScript Panel 3 or JSplitter, and some use web views | both |
 | 5 | Things that our interfaces cannot do yet, see below | both |
 
@@ -110,7 +110,7 @@ The number to improve is the share of panels in the set that arrive as working p
 | | Step | Done when |
 |---|---|---|
 | 1 | Import `.fth`: structure, tabs, titles, columns, colours, fonts, status bar, toolbars | Built. Two of the four files compared with pictures of the original. Open: the others |
-| 2 | Keep what is not understood, and fill the places of installed components | A layout with a lyrics panel shows lyrics |
+| 2 | Keep what is not understood, and fill the places of installed components | Built for `.fth`: a place keeps the number and the settings, and is filled as soon as a component has that panel |
 | 3 | The other toolbars in `.fth`. Then groups, sorting and settings of single panels, by pairs, the most used first | Set aside on 2026-12-27: what is known of the format is enough for now, and no more pairs are being made |
 | 4 | Compare imported `.fcl` files with the original | Each report is right |
 | 5 | Close the gaps in our interfaces, the most frequent in the set first | |

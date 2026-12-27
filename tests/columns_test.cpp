@@ -8,7 +8,9 @@
 #include "ui/columns/styling.h"
 #include "ui/dialogs.h"
 #include "ui/facets.h"
+#include "ui/album_list.h"
 #include "ui/fth_import.h"
+#include "ui/shortcuts.h"
 #include "ui/layout.h"
 #include "ui/look.h"
 #include "ui/main_window.h"
@@ -494,7 +496,12 @@ static Node tabbed(const std::vector<std::pair<std::string, Node>>& all, uint32_
     return {kTabs, o.b};
 }
 static Node inTabs(const Node& n) { return {kPlaylistTabs, Out().guid(n.guid).raw(n.settings).b}; }
-static Node headed(const Node& n) { return {kHeader, Out().sized({1, 2, 3}).guid(n.guid).sized(n.settings).u32(0).b}; }
+static Node headed(const Node& n) { 
+    const Guid top = Guid::of("77CFBCD0-98DC-4015-B327-D7142C664806");
+    const Bytes buttons = Out().u32(2).guid(top).u32(4).guid(top).guid(kStranger).u32(4).guid(kStranger).b;
+    const Bytes bars = Out().u32(0).u32(3).guid(fth::bars::kButtons).u32(82).u32(1).sized(buttons).guid(fth::bars::kSearch).u32(252).u32(0).u32(0).guid(fth::bars::kOrder).u32(160).u32(0).u32(0).b;
+    return {kHeader, Out().sized(bars).guid(n.guid).sized(n.settings).u32(0).b};
+}
 static Node playlist(uint32_t groups = 0) {
     Out o;
     o.u32(5).u32(0);
@@ -522,7 +529,7 @@ static Bytes file(const Node& root, const std::string& status = "%codec%!", bool
     return all.b;
 }
 static Node everything() {
-    const Node side = split(kColumn, {kArtwork, {1, 0, 0, 0}}, split(kColumn, tabbed({{"Library", {kAlbumList, {}}}, {"Mine", {kStranger, {9}}}, {"", {kManager, {}}}}, 1), headed(tabbed({{"Bars", {kSpectrum, {}}}}, 0)), 7500), 2000);
+    const Node side = split(kColumn, {kArtwork, Out().u32(1).guid(fth::pictures::kDisc).b}, split(kColumn, tabbed({{"Library", {kAlbumList, Out().u32(1).text("by genre").b}}, {"Mine", {kStranger, {9}}}, {"", {kManager, {}}}}, 1), headed(tabbed({{"Bars", {kSpectrum, Out().u32(40).b}}}, 0)), 7500), 2000);
     return split(kRow, side, split(kRow, inTabs(playlist()), {kProperties, {}}, 5000, -1, 150, 144), 2500);
 }
 static bool has(const QStringList& all, const char* what) { return std::any_of(all.begin(), all.end(), [&](auto& s) { return s.contains(what); }); }
@@ -535,7 +542,7 @@ static void themes() {
     CHECK(refused(good).empty() && refused({}).starts_with("This is not a theme") && refused(::everything()).starts_with("This is not a theme"));
     for (size_t n = 16; n < good.size(); n += 7) CHECK(refused({good.begin(), good.begin() + long(n)}) == "This file is damaged or incomplete.");
 
-    const auto p = plan(fth::read(good), {"", {}, {{"general", "kept"}}}, {1000, 800});
+    const auto p = plan(fth::read(good), Here{{"", {}, {{"general", "kept"}}}, {1000, 800}, {"by genre"}, {}});
     // Three beside each other, and three below each other, are one splitter each
     const auto& l = p.layout;
     CHECK(l["type"] == "horizontal" && l["sizes"].toArray() == QJsonArray({250, 650, 100}));
@@ -544,36 +551,43 @@ static void themes() {
     CHECK(side["type"] == "vertical" && side["sizes"].toArray() == QJsonArray({160, 480, 160}) && side["children"].toArray()[0].toObject()["type"] == "artwork" && side["children"].toArray()[2].toObject()["children"].toArray()[0].toObject()["type"] == "spectrum");
     const QJsonObject tabs = side["children"].toArray()[1].toObject();
     CHECK(tabs["type"] == "tabs" && tabs["current"] == 1 && tabs["titles"].toArray() == QJsonArray({"Library", "Mine", ""}) && tabs["children"].toArray()[2].toObject()["type"] == "playlist_manager");
-    CHECK(tabs["children"].toArray()[1].toObject() == QJsonObject({{"type", "empty"}, {"wanted", "Lyrics of a stranger"}}));
-    CHECK(middle["type"] == "playlist_tabs" && middle["children"].toArray()[0].toObject()["type"] == "playlist" && !middle.contains("locked") && last == QJsonObject({{"type", "properties"}, {"locked", true}}));
+    CHECK(tabs["children"].toArray()[1].toObject() == QJsonObject({{"type", "empty"}, {"wanted", "Lyrics of a stranger"}, {"id", "11111111222233334444555555555555"}, {"settings", "CQ=="}}));
+    CHECK(tabs["children"].toArray()[0].toObject() == QJsonObject({{"type", "album_list"}, {"view", "by genre"}}) && side["children"].toArray()[0].toObject()["shows"] == "disc");
+    CHECK(side["children"].toArray()[2].toObject()["children"].toArray()[0].toObject()["options"] == QJsonObject({{"bars", 40}}));
+    CHECK(middle["type"] == "playlist_tabs" && middle["children"].toArray()[0].toObject()["type"] == "playlist" && !middle.contains("locked") && last == QJsonObject({{"type", "properties"}}) && l["locked_parts"].toArray() == QJsonArray({false, false, true}) && !side.contains("locked_parts"));
     CHECK(p.columns && p.columns->size() == 4 && (*p.columns)[1].format == defaultColumns()[0].format && (*p.columns)[1].width == 30 && (*p.columns)[3].width == 55 && (*p.columns)[3].right);
     CHECK((*p.columns)[0].format == "%list_index%" && (*p.columns)[0].width == 44 && (*p.columns)[0].right);
     CHECK((*p.columns)[2].title == "Rating" && (*p.columns)[2].format == "$rgb(255,0,0)[%rating%]" && (*p.columns)[2].width == 80);
     CHECK(p.look && p.look->theme == "dark" && (p.look->colours == QMap<QString, QString>({{"text", "#c0d0e0"}, {"selection", "#00dd00"}})) && p.look->fonts["general"] == "kept");
     QFont f;
     CHECK(f.fromString(p.look->fonts["playlist"]) && f.family() == "DejaVu Serif" && f.pointSize() == 12 && f.bold() && f.italic());
-    CHECK(p.statusBar == "%codec%!" && p.groups == "" && p.bars == QStringList({"Seekbar", "Menu", "Playback buttons"}) && !p.windowTitle);
-    CHECK(has(p.taken, "Layout: 6 panels") && has(p.missing, "Lyrics of a stranger") && has(p.missing, "not known here") && has(p.missing, "highlights") && has(p.missing, "A button that") && has(p.missing, "A toolbar that") && has(p.missing, "Toolbars within") && !has(p.missing, "grouped"));
-    const auto grouped = plan(fth::read(theme::file(playlist(1))), {}, {});
+    CHECK(p.statusBar == "%codec%!" && p.groups == "" && p.bars == QStringList({"Seekbar", "Menu", "Playback buttons", "Playback order"}) && p.buttons == QStringList({"View / Always on top"}) && !p.windowTitle);
+    CHECK(has(p.taken, "Layout: 6 panels") && has(p.missing, "Lyrics of a stranger") && has(p.missing, "not known here") && has(p.missing, "highlights") && has(p.missing, "A button that") && has(p.missing, "A toolbar that") && has(p.missing, "Toolbars within") && has(p.missing, "search box") && has(p.taken, "Album list: by genre") && !has(p.missing, "grouped"));
+    const auto ready = plan(fth::read(good), Here{{}, {1000, 800}, {}, {"11111111222233334444555555555555"}}); // its component is there
+    CHECK(has(ready.taken, "Panels of components, with their settings: Lyrics of a stranger") && has(ready.taken, "7 panels") && !has(ready.missing, "stranger") && has(ready.missing, "the view by genre"));
+    // Toolbars that cannot be read take nothing with them
+    const Node torn{kHeader, Out().sized({1, 2, 3}).guid(kConsole).sized({}).u32(0).b};
+    CHECK(plan(fth::read(theme::file(torn)), {}).layout["type"] == "console");
+    const auto grouped = plan(fth::read(theme::file(playlist(1))), {});
     CHECK(!grouped.groups && has(grouped.missing, "grouped"));
 
     // What nobody chose is left as it is here
-    const auto plain = plan(fth::read(theme::file(playlist(), "%codec% | %bitrate% kbps | %samplerate% Hz | %channels% | %playback_time%[ / %length%]", false)), {}, {});
+    const auto plain = plan(fth::read(theme::file(playlist(), "%codec% | %bitrate% kbps | %samplerate% Hz | %channels% | %playback_time%[ / %length%]", false)), {});
     CHECK(plain.layout["type"] == "playlist" && !plain.statusBar && plain.look && plain.look->theme.isEmpty() && plain.look->colours.isEmpty());
     // Damage in one panel is not felt by the others
-    const auto half = plan(fth::read(theme::file(split(kRow, {kPlaylistView, {9, 9}}, {kConsole, {}}, 5000))), {}, {});
+    const auto half = plan(fth::read(theme::file(split(kRow, {kPlaylistView, {9, 9}}, {kConsole, {}}, 5000))), {});
     CHECK(half.layout["children"].toArray().size() == 2 && !half.columns && has(half.missing, "Playlist View: its settings could not be read"));
-    CHECK(plan(fth::read(theme::file({kRow, {}})), {}, {}).layout["children"].toArray().size() == 2);
+    CHECK(plan(fth::read(theme::file({kRow, {}})), {}).layout["children"].toArray().size() == 2);
     Node deep{kConsole, {}};
     for (int i = 0; i < 200; ++i) deep = split(i % 2 ? kRow : kColumn, deep, {kConsole, {}}, 5000);
-    CHECK(!plan(fth::read(theme::file(deep)), {}, {}).layout.isEmpty());
+    CHECK(!plan(fth::read(theme::file(deep)), {}).layout.isEmpty());
 
     std::mt19937 random(3);
     int read = 0;
     for (int i = 0; i < 3000; ++i) {
         Bytes b = good;
         for (int n = 1 + int(random() % 4); n--;) b[random() % b.size()] = random() % 3 ? uint8_t(random()) : random() % 2 ? 0xFF : 0;
-        try { const auto x = fth::read(b); ++read; plan(x, {}, {900, 600}); } catch (const std::runtime_error&) {}
+        try { const auto x = fth::read(b); ++read; plan(x, Here{{}, {900, 600}, {}, {}}); } catch (const std::runtime_error&) {}
     }
     CHECK(read > 1000);
 }
@@ -618,6 +632,13 @@ static void themeImport(const QStringList& files) {
     const QJsonObject other = w.layout()->layout();
     import(f.fileName());
     CHECK(!columns::active(s) && w.layout()->findChild<PlaylistManager*>() && loadColumns(s).size() == 4 && loadLook(s).theme == "dark" && s.value("status_bar") == "%codec%!" && s.value("playlist_group") == "");
+    {
+        const auto all = commands(&w);
+        for (auto& name : buttonsKnown()) if (std::none_of(all.begin(), all.end(), [&](auto& c) { return c.name == name; })) { std::printf("no command %s\n", qPrintable(name)); CHECK(false); }
+        const auto shown = w.findChild<QToolBar*>("Playback buttons")->actions();
+        CHECK(shown.size() == 1 && shown[0]->text().contains("on &top") && w.findChild<QToolBar*>("Playback order")->isVisible());
+        CHECK(w.layout()->findChild<ArtworkPanel*>()->kind() == "disc" && w.layout()->findChild<AlbumList*>()->findChild<QComboBox*>()->currentText() == "by genre" && !s.value("layout").toByteArray().contains("by genre"));
+    }
     CHECK(w.findChild<QToolBar*>("Seekbar")->isVisible() && !w.findChild<QToolBar*>("Volume")->isVisible() && w.findChild<QToolBar*>("Seekbar")->x() < w.findChild<QToolBar*>("Playback buttons")->x());
     CHECK(columns::canUndo(s) && w.layout()->layout()["children"].toArray().size() == 3);
     columns::switchTo(s, true);

@@ -7,7 +7,7 @@
 namespace lv::ui::columns {
 
 namespace {
-constexpr const char* kKeys[] = {"layout", "columns", "playlist_group", "playlist_cover", "playlist_cover_width", "colours", "own_colours", "fonts", "window_title", "status_bar", "window/toolbars", "window/buttons", "facets/columns"};
+constexpr const char* kKeys[] = {"layout", "columns", "playlist_group", "playlist_cover", "playlist_cover_width", "colours", "own_colours", "fonts", "window_title", "status_bar", "window/toolbars", "window/buttons", "facets/columns", "album_list/view"};
 constexpr char kStandard[] = "interfaces/default", kColumns[] = "interfaces/columns";
 QString before(const QSettings& s) { return active(s) ? "interfaces/before_import" : "interfaces/default_before_import"; }
 
