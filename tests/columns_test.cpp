@@ -553,7 +553,7 @@ static void themes() {
     QFont f;
     CHECK(f.fromString(p.look->fonts["playlist"]) && f.family() == "DejaVu Serif" && f.pointSize() == 12 && f.bold() && f.italic());
     CHECK(p.statusBar == "%codec%!" && p.groups == "" && p.bars == QStringList({"Seekbar", "Menu", "Playback buttons"}) && !p.windowTitle);
-    CHECK(has(p.taken, "Layout: 6 panels") && has(p.missing, "Lyrics of a stranger") && has(p.missing, "not known here") && has(p.missing, "highlights") && has(p.missing, "Which buttons") && has(p.missing, "A toolbar that") && has(p.missing, "Toolbars within") && !has(p.missing, "grouped"));
+    CHECK(has(p.taken, "Layout: 6 panels") && has(p.missing, "Lyrics of a stranger") && has(p.missing, "not known here") && has(p.missing, "highlights") && has(p.missing, "A button that") && has(p.missing, "A toolbar that") && has(p.missing, "Toolbars within") && !has(p.missing, "grouped"));
     const auto grouped = plan(fth::read(theme::file(playlist(1))), {}, {});
     CHECK(!grouped.groups && has(grouped.missing, "grouped"));
 

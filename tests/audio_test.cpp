@@ -9,6 +9,10 @@
 #include "check.h"
 #include "registry.h"
 
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+}
 #include <source_location>
 #include <fstream>
 namespace lv::native { DecoderPlugin decoder_template(); }
@@ -1233,6 +1237,56 @@ static void ogg() {
     }
 }
 
+// A file with two sounds, of which one is chosen
+static void streams() {
+    const std::string path = "streams-test.mka";
+    AVFormatContext* f = nullptr;
+    CHECK(avformat_alloc_output_context2(&f, nullptr, "matroska", path.c_str()) >= 0);
+    for (int n = 0; n < 2; ++n) {
+        AVStream* s = avformat_new_stream(f, nullptr);
+        s->codecpar->codec_type = AVMEDIA_TYPE_AUDIO;
+        s->codecpar->codec_id = AV_CODEC_ID_PCM_S16LE;
+        s->codecpar->format = AV_SAMPLE_FMT_S16;
+        s->codecpar->sample_rate = 8000;
+        s->codecpar->bits_per_coded_sample = 16;
+        av_channel_layout_default(&s->codecpar->ch_layout, 1);
+        s->time_base = {1, 8000};
+        av_dict_set(&s->metadata, "language", n ? "deu" : "eng", 0);
+        if (n) av_dict_set(&s->metadata, "title", "Commentary", 0);
+    }
+    CHECK(avio_open(&f->pb, path.c_str(), AVIO_FLAG_WRITE) >= 0 && avformat_write_header(f, nullptr) >= 0);
+    for (int part = 0; part < 10; ++part)
+        for (int n = 0; n < 2; ++n) {
+            AVPacket* p = av_packet_alloc();
+            CHECK(av_new_packet(p, 1600) >= 0);
+            for (int i = 0; i < 800; ++i) { p->data[2 * i] = 0; p->data[2 * i + 1] = n ? 0x20 : 0x40; } // 0.25 and 0.5
+            p->stream_index = n;
+            p->pts = p->dts = av_rescale_q(part * 800, {1, 8000}, f->streams[n]->time_base);
+            p->duration = av_rescale_q(800, {1, 8000}, f->streams[n]->time_base);
+            CHECK(av_interleaved_write_frame(f, p) >= 0);
+            av_packet_free(&p);
+        }
+    CHECK(av_write_trailer(f) >= 0);
+    avio_closep(&f->pb);
+    avformat_free_context(f);
+    for (int wanted : {-1, 0, 1, 7}) {
+        Track t{path};
+        t.stream = wanted;
+        const auto s = openNative(t);
+        CHECK(s->info().streams == (std::vector<std::string>{"1: eng, pcm_s16le, 1 channel", "2: Commentary, deu, pcm_s16le, 1 channel"}));
+        const int is = wanted == 1 ? 1 : 0; // the usual one if there is none like that
+        CHECK(s->info().stream == is);
+        for (const double at : {0.0, 0.5}) {
+            if (at > 0) s->seek(at);
+            Block b;
+            size_t frames = 0;
+            while (s->read(b)) { frames += b.frames(); for (double v : b.samples) CHECK(v == (is ? 0.25 : 0.5)); }
+            CHECK(frames == size_t((1 - at) * 8000));
+        }
+    }
+    std::remove(path.c_str());
+}
+
 int main(int argc, char** argv) {
     CHECK(argc == 2);
     char dir[] = "/tmp/luvar-audio-XXXXXX";
@@ -1266,6 +1320,7 @@ int main(int argc, char** argv) {
     else if (t == "next") { next(false); next(true); }
     else if (t == "volume") volume();
     else if (t == "ogg") ogg();
+    else if (t == "streams") streams();
     else return 2;
     std::filesystem::remove_all(g_dir);
 }

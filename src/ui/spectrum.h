@@ -16,16 +16,15 @@ class Spectrum : public Visualisation {
     Q_OBJECT
 
 public:
-    Spectrum(Controller* controller, bool small, QWidget* parent = nullptr); // small: for the toolbar, without a scale
+    explicit Spectrum(Controller* controller, QWidget* parent = nullptr);
     std::vector<Choice> choices() const override {
-        if (small_) return {};
+        if (little_) return {};
         return {{"bars", "Bars", 0, {{"Automatic", 0}, {"10", 10}, {"20", 20}, {"40", 40}, {"80", 80}}}, {"range", "Range", 60, {{"60 dB", 60}, {"80 dB", 80}, {"100 dB", 100}}},
                 {"peaks", "Peaks", 1, {{"Shown", 1}, {"Hidden", 0}}}};
     }
     const std::vector<double>& levels() const { return levels_; }
     QRectF bar(int i, double level) const; // where it is drawn
     QRectF area() const; // of the bars
-    QSize sizeHint() const override { return small_ ? QSize(92, 22) : Visualisation::sizeHint(); }
 
 protected:
     bool step() override;
@@ -33,8 +32,7 @@ protected:
 
 private:
     int bars() const;
-    double floor() const { return small_ ? -60 : -option("range"); }
-    const bool small_;
+    double floor() const { return little_ ? -60 : -option("range"); }
     std::vector<double> levels_, peaks_;
 };
 

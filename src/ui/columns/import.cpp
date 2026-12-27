@@ -2,6 +2,7 @@
 #include "styling.h"
 #include "../facets.h"
 #include "../layout.h"
+#include "../toolbar_parts.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -312,6 +313,7 @@ void take(QSettings& s, const Plan& p) {
     if (p.windowTitle) s.setValue("window_title", *p.windowTitle);
     if (p.statusBar) s.setValue("status_bar", *p.statusBar);
     if (p.bars) s.setValue("window/bars", *p.bars);
+    if (p.bars && p.bars->contains("Playback buttons")) buttons::store(s, p.buttons);
     if (!p.filters.empty()) Facets::store(s, p.filters);
 }
 

@@ -173,7 +173,8 @@ public:
     void setDeviceOptions(const std::map<QString, DeviceOptions>& options);
     bool setDevice(const QString& name, int buffer); // both as in the settings; whether that needs restartOutput()
     void reloadTrack();   // opens it again where it is, with what its decoder is set to now
-    void applyReplayGain();
+    void changeReplayGain(); // after its settings changed
+    void chooseStream(int stream); // of the file that plays, see audio::TrackInfo::streams. Remembered for it until the program ends
     void applyDop();
     void applyNetwork();
     // The proxy that is chosen here. Its password is in the desktop's password store, and known once that has answered
@@ -245,6 +246,9 @@ protected:
 
 private:
     void tick();
+    void applyReplayGain();
+    audio::Track forPlayer(const core::Track& track) const;
+    std::map<std::string, int> streams_; // chosen, by path
     void hear(); // brings heard_ up to date
     void showColours(); // to components
     void showScreen();  // the same for which one we are on

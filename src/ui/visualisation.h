@@ -22,6 +22,8 @@ public:
 
     Visualisation* showFullScreen(); // a second one like this, until a double-click or Escape
     bool isFull() const { return full_; }
+    void beSmall(); // for the toolbar: without options and a scale
+    QSize sizeHint() const override { return little_ ? QSize(92, 22) : QWidget::sizeHint(); }
     // What a right-click offers. Those that are as usual are not in options()
     struct Choice { const char *key, *name; int usual; std::vector<std::pair<const char*, int>> values; };
     virtual std::vector<Choice> choices() const { return {}; }
@@ -49,6 +51,7 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent* e) override;
     void keyPressEvent(QKeyEvent* e) override;
     Controller* c_;
+    bool little_ = false;
 
 private:
     void restart();
@@ -64,7 +67,10 @@ class Oscilloscope : public Visualisation {
     Q_OBJECT
 
 public:
-    std::vector<Choice> choices() const override { return {{"ms", "Duration", 25, {{"10 ms", 10}, {"25 ms", 25}, {"50 ms", 50}, {"100 ms", 100}}}}; }
+    std::vector<Choice> choices() const override {
+        if (little_) return {};
+        return {{"ms", "Duration", 25, {{"10 ms", 10}, {"25 ms", 25}, {"50 ms", 50}, {"100 ms", 100}}}};
+    }
     explicit Oscilloscope(Controller* controller, QWidget* parent = nullptr);
 
 protected:

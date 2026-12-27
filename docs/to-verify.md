@@ -177,6 +177,9 @@ bypasses the desktop volume.
 - [ ] DSP Manager > Skip silence, Advanced limiter and the channel conversions sound as expected
 - [ ] Right-click on the toolbar (also on the menus): "Lock the toolbar" keeps the parts in place, also after a restart, and
       "Reset toolbar" puts them back
+- [ ] Right-click on the toolbar: the DSP, output, playlist and ReplayGain switchers do what they say while something
+      plays, and Preferences, if open, follows. "Stream selector" changes the language of a file with several
+- [ ] Right-click on the toolbar > "Customize buttons...": buttons can be added, removed and dragged into another order
 - [ ] DSP Manager > Parametric equalizer (Native): "Load file..." reads a `ParametricEQ.txt` from AutoEq, and it sounds
       as that headphone's correction does elsewhere
 - [ ] Equalizer, "Drag across bands": holding the mouse button and moving sideways sets each band it passes. Off, one at a time

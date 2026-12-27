@@ -1,0 +1,287 @@
+#include "toolbar_parts.h"
+#include "dialogs.h"
+#include "visualisation.h"
+
+#include <QAbstractItemView>
+#include <QApplication>
+#include <QDialogButtonBox>
+#include <QHBoxLayout>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPointer>
+#include <QPushButton>
+#include <QThreadPool>
+#include <QTimer>
+#include <QToolBar>
+#include <QVBoxLayout>
+
+namespace lv::ui {
+
+Switcher::Switcher(const QString& none, std::function<What()> look, std::function<void(const QVariant&)> choose) : look_(std::move(look)) {
+    setPlaceholderText(none);
+    setFocusPolicy(Qt::ClickFocus);
+    setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon); // a long name does not widen the toolbar
+    setMinimumContentsLength(16);
+    setMinimumWidth(80);
+    connect(this, &QComboBox::activated, this, [this, choose = std::move(choose)](int i) {
+        if (i >= 0 && size_t(i) < shown_.size()) choose(QVariant(shown_[size_t(i)].value)); // a copy, as this may change the list
+        refresh(); // what is in use now, whether that worked or not
+    });
+    refresh();
+}
+void Switcher::refresh() {
+    if (open_) return; // a list that is open must not change
+    What now = look_();
+    const QSignalBlocker quiet(this);
+    if (now.entries != shown_) {
+        clear();
+        int widest = 0;
+        for (auto& e : now.entries) {
+            addItem(e.text);
+            setItemData(count() - 1, e.text, Qt::ToolTipRole);
+            widest = std::max(widest, fontMetrics().horizontalAdvance(e.text));
+        }
+        view()->setMinimumWidth(std::min(widest + 40, 900)); // names are shown in full there
+        shown_ = std::move(now.entries);
+    }
+    int at = -1;
+    for (size_t i = 0; i < shown_.size() && at < 0; ++i) if (shown_[i].value == now.now) at = int(i);
+    setCurrentIndex(at);
+    setToolTip(at < 0 || currentText().isEmpty() ? placeholderText() : placeholderText() + ": " + currentText());
+}
+void Switcher::open() {
+    refresh();
+    if (!count()) return;
+    open_ = true;
+    QComboBox::showPopup();
+}
+void Switcher::showPopup() {
+    if (!prepare) return open();
+    prepare([self = QPointer(this)] { if (self && self->isVisible() && !self->open_) self->open(); });
+}
+void Switcher::hidePopup() {
+    QComboBox::hidePopup();
+    if (std::exchange(open_, false)) QTimer::singleShot(0, this, &Switcher::refresh); // after what was chosen is reported
+}
+void Switcher::showEvent(QShowEvent* e) {
+    QComboBox::showEvent(e);
+    if (prepare && !std::exchange(prepared_, true)) prepare([self = QPointer(this)] { if (self) self->refresh(); });
+}
+
+namespace {
+QToolBar* bar(const char* name, const QString& title, QWidget* content) {
+    auto* b = new QToolBar(title);
+    b->setObjectName(name);
+    b->addWidget(content);
+    return b;
+}
+QJsonObject presets(Controller* c) { return QJsonDocument::fromJson(c->settings().value("dsp_presets").toByteArray()).object(); }
+
+Switcher* dsps(Controller* c) {
+    static const QVariant kManager = -1;
+    auto* s = new Switcher("DSP preset",
+        [c] {
+            Switcher::What out;
+            const QJsonObject all = presets(c);
+            const QJsonArray now = Controller::writeDsps(c->dsps());
+            for (auto i = all.begin(); i != all.end(); ++i) {
+                out.entries.push_back({i.key(), i.key()});
+                if (i.value().toArray() == now && !out.now.isValid()) out.now = i.key();
+            }
+            out.entries.push_back({"DSP Manager...", kManager});
+            return out;
+        },
+        [c](const QVariant& v) {
+            if (v == kManager) return emit c->preferencesWanted("DSP Manager");
+            if (const auto all = presets(c); all.contains(v.toString())) c->setDsps(c->readDsps(all[v.toString()].toArray()));
+        });
+    for (auto signal : {&Controller::dspsChanged, &Controller::componentsChanged}) QObject::connect(c, signal, s, &Switcher::refresh);
+    QObject::connect(c, &Controller::dspPresetChanged, s, &Switcher::refresh);
+    return s;
+}
+
+Switcher* outputs(Controller* c) {
+    auto found = std::make_shared<std::vector<audio::Device>>();
+    auto* s = new Switcher("Output device",
+        [c, found] {
+            Switcher::What out;
+            const QString now = c->settings().value("device").toString();
+            const auto options = c->deviceOptions();
+            const auto add = [&](const QString& text, const QString& name) {
+                const auto o = options.find(name);
+                if (name == now || o == options.end() || !o->second.hidden) out.entries.push_back({text, name});
+            };
+            add("System default", "");
+            for (auto& d : *found) add((d.name.rfind("pipewire", 0) == 0 ? "" : "ALSA: ") + DevicePicker::label(d), qt(d.name));
+            if (audio::hasJack()) add("JACK server", "jack");
+            std::map<QString, int> count; // two of the same kind can be told apart by their names
+            for (auto& e : out.entries) ++count[e.text];
+            for (auto& e : out.entries) if (count[e.text] > 1) e.text += " (" + e.value.toString() + ")";
+            if (std::none_of(out.entries.begin(), out.entries.end(), [&](auto& e) { return e.value == now; })) out.entries.push_back({now, now}); // not found, or not looked for yet
+            out.now = now;
+            return out;
+        },
+        [c](const QVariant& v) { if (c->setDevice(v.toString(), c->settings().value("pipewire_buffer", 0).toInt())) c->restartOutput(); });
+    s->prepare = [c, s, found, waiting = std::make_shared<std::vector<std::function<void()>>>()](std::function<void()> then) {
+        waiting->push_back(std::move(then));
+        if (waiting->size() > 1) return; // it is under way
+        QThreadPool::globalInstance()->start([self = QPointer<Switcher>(s), c, found, waiting] { // it can take a moment
+            std::vector<audio::Device> now;
+            bool good = true;
+            try { now = audio::listDevices(); } catch (const std::exception&) { good = false; }
+            QMetaObject::invokeMethod(qApp, [self, c, found, waiting, good, now = std::move(now)] {
+                const auto all = std::exchange(*waiting, {});
+                if (!self) return;
+                if (good) *found = c->devices(now);
+                for (auto& f : all) f();
+            });
+        });
+    };
+    QObject::connect(c, &Controller::optionsChanged, s, &Switcher::refresh);
+    return s;
+}
+
+Switcher* playlists(Controller* c) {
+    auto* s = new Switcher("Playlist",
+        [c] {
+            Switcher::What out;
+            for (auto& l : c->lists().all()) out.entries.push_back({qt(l.name), qulonglong(l.id)});
+            out.now = qulonglong(c->active());
+            return out;
+        },
+        [c](const QVariant& v) { if (c->lists().find(v.toULongLong())) c->setActive(v.toULongLong()); });
+    for (auto signal : {&Controller::listsChanged, &Controller::activeChanged}) QObject::connect(c, signal, s, &Switcher::refresh);
+    return s;
+}
+
+Switcher* gains(Controller* c) {
+    auto* s = new Switcher("ReplayGain",
+        [c] { return Switcher::What{{{"No ReplayGain", 0}, {"Track gain", 1}, {"Album gain", 2}}, c->settings().value("replaygain/mode", 0).toInt()}; },
+        [c](const QVariant& v) {
+            if (v.toInt() == c->settings().value("replaygain/mode", 0).toInt()) return; // applying it interrupts playback for a moment
+            c->settings().setValue("replaygain/mode", v.toInt());
+            c->changeReplayGain();
+        });
+    s->setMinimumContentsLength(11);
+    QObject::connect(c, &Controller::optionsChanged, s, &Switcher::refresh);
+    return s;
+}
+
+Switcher* streams(Controller* c) {
+    auto* s = new Switcher("Stream",
+        [c] {
+            Switcher::What out;
+            const auto& i = c->status().info;
+            if (c->state() == Controller::State::Stopped) return out;
+            for (size_t n = 0; n < i.streams.size(); ++n) out.entries.push_back({qt(i.streams[n]), int(n)});
+            out.now = i.stream;
+            return out;
+        },
+        [c](const QVariant& v) { if (v.toInt() != c->status().info.stream) c->chooseStream(v.toInt()); });
+    const auto show = [s] { s->refresh(); s->setEnabled(s->count() > 1); };
+    for (auto signal : {&Controller::trackChanged, &Controller::stateChanged, &Controller::positionChanged}) QObject::connect(c, signal, s, show);
+    show();
+    return s;
+}
+} // namespace
+
+std::vector<QToolBar*> moreToolbars(Controller* c) {
+    std::vector<QToolBar*> out{bar("DSP switcher", "DSP switcher", dsps(c)), bar("Output switcher", "Output switcher", outputs(c)), bar("Playlist switcher", "Playlist switcher", playlists(c)),
+                               bar("ReplayGain mode", "ReplayGain mode", gains(c)), bar("Stream selector", "Stream selector", streams(c))};
+    for (auto& [id, name] : {std::pair{"oscilloscope", "Oscilloscope"}, {"peak_meter", "Peak meter"}, {"vu_meter", "VU meter"}}) {
+        auto* v = Visualisation::make(id, c);
+        v->beSmall();
+        out.push_back(bar(name, QString("Visualisation: ") + name, v));
+    }
+    return out;
+}
+
+namespace buttons {
+const QStringList& standard() {
+    static const QStringList all{"Playback / Stop", "Playback / Play", "Playback / Pause", "Playback / Previous", "Playback / Next", "Playback / Random"};
+    return all;
+}
+QStringList load(const QSettings& s) {
+    const QStringList all = s.value("window/buttons").toStringList();
+    return all.isEmpty() ? standard() : all;
+}
+void store(QSettings& s, const QStringList& names) {
+    if (names.isEmpty() || names == standard()) s.remove("window/buttons");
+    else s.setValue("window/buttons", names);
+}
+} // namespace buttons
+
+ButtonsDialog::ButtonsDialog(const QStringList& commands, const QStringList& now, QWidget* parent) : QDialog(parent), all_(new QListWidget), chosen_(new QListWidget) {
+    setWindowTitle("Customize buttons");
+    all_->setObjectName("commands");
+    chosen_->setObjectName("chosen");
+    auto* filter = new QLineEdit;
+    filter->setPlaceholderText("Filter");
+    filter->setClearButtonEnabled(true);
+    all_->addItems(commands);
+    chosen_->setDragDropMode(QAbstractItemView::InternalMove);
+    show(now);
+    const auto button = [](const char* name, const char* id) { auto* b = new QPushButton(name); b->setObjectName(id); b->setAutoDefault(false); return b; };
+    auto *in = button("Add >", "add"), *out = button("< Remove", "remove"), *up = button("Move up", "up"), *down = button("Move down", "down"), *line = button("Add separator", "separator");
+    auto* left = new QVBoxLayout;
+    left->addWidget(new QLabel("Available"));
+    left->addWidget(filter);
+    left->addWidget(all_);
+    auto* middle = new QVBoxLayout;
+    middle->addStretch(1);
+    for (auto* b : {in, out, up, down, line}) middle->addWidget(b);
+    middle->addStretch(1);
+    auto* right = new QVBoxLayout;
+    right->addWidget(new QLabel("In the toolbar, from left to right"));
+    right->addWidget(chosen_);
+    auto* columns = new QHBoxLayout;
+    columns->addLayout(left, 1);
+    columns->addLayout(middle);
+    columns->addLayout(right, 1);
+    auto* ends = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::RestoreDefaults);
+    auto* layout = new QVBoxLayout(this);
+    layout->addLayout(columns);
+    layout->addWidget(ends);
+    resize(640, 460);
+    connect(filter, &QLineEdit::textChanged, this, [this](const QString& text) { for (int i = 0; i < all_->count(); ++i) all_->item(i)->setHidden(!all_->item(i)->text().contains(text, Qt::CaseInsensitive)); });
+    const auto take = [this] { if (auto* i = all_->currentItem(); i && !i->isHidden()) add(i->text()); };
+    const auto drop = [this] { delete chosen_->takeItem(chosen_->currentRow()); };
+    const auto move = [this](int by) {
+        const int from = chosen_->currentRow(), to = from + by;
+        if (from < 0 || to < 0 || to >= chosen_->count()) return;
+        chosen_->insertItem(to, chosen_->takeItem(from));
+        chosen_->setCurrentRow(to);
+    };
+    connect(in, &QPushButton::clicked, this, take);
+    connect(all_, &QListWidget::itemDoubleClicked, this, take);
+    connect(out, &QPushButton::clicked, this, drop);
+    connect(chosen_, &QListWidget::itemDoubleClicked, this, drop);
+    connect(up, &QPushButton::clicked, this, [move] { move(-1); });
+    connect(down, &QPushButton::clicked, this, [move] { move(1); });
+    connect(line, &QPushButton::clicked, this, [this] { add(""); });
+    connect(ends, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(ends, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(ends->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, this, [this] { show(buttons::standard()); });
+}
+void ButtonsDialog::add(const QString& name) { // after the one that is selected
+    auto* i = new QListWidgetItem(name.isEmpty() ? "(separator)" : name);
+    i->setData(Qt::UserRole, name);
+    i->setFlags(i->flags() & ~Qt::ItemIsDropEnabled); // between them only
+    const int at = chosen_->currentRow();
+    chosen_->insertItem(at < 0 ? chosen_->count() : at + 1, i);
+    chosen_->setCurrentItem(i);
+}
+void ButtonsDialog::show(const QStringList& names) {
+    chosen_->clear();
+    for (auto& n : names) add(n);
+}
+QStringList ButtonsDialog::names() const {
+    QStringList out;
+    for (int i = 0; i < chosen_->count(); ++i) out << chosen_->item(i)->data(Qt::UserRole).toString();
+    return out;
+}
+
+} // namespace lv::ui

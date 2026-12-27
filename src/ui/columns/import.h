@@ -21,6 +21,7 @@ struct Plan {
     std::optional<QString> groups; // a line for each level
     std::optional<Look> look;
     std::optional<QString> windowTitle, statusBar;
+    QStringList buttons; // of the toolbar "Playback buttons", if that is among bars; none: the standard ones
     std::optional<QStringList> bars; // toolbars by name, with | before those that begin a row
     std::vector<Pattern> filters;    // columns of Facets
     QStringList taken, missing;      // for the user

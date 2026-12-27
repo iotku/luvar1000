@@ -20,6 +20,7 @@
 #include "radio_window.h"
 #include "spectrum.h"
 #include "theme.h"
+#include "toolbar_parts.h"
 #include "tray.h"
 
 #include <QActionGroup>
@@ -55,6 +56,7 @@
 namespace lv::ui {
 
 namespace {
+const QStringList kFirstBars{"Menu", "Playback buttons", "Playback order", "Spectrum", "Volume", "Seekbar"};
 constexpr const char* kOrders[] = {"Default", "Repeat (playlist)", "Repeat (track)", "Random", "Shuffle (tracks)", "Shuffle (albums)", "Shuffle (folders)"};
 constexpr char kTitle[] = "[%artist% - ]['['%album%" LV_DISC "[ #%tracknumber%]']' ]%title%[ // %track artist%]";
 constexpr char kStatus[] = "$if(%ispaused%,Paused | ,)%codec% | %bitrate% kbps | %samplerate% Hz | %channels% | %playback_time%[ / %length%]";
@@ -110,7 +112,7 @@ public:
 };
 
 // Drawn here so that they fit any palette, and are there without an icon theme.
-enum class Symbol { Stop, Play, Pause, Previous, Next, Random };
+enum class Symbol { Stop, Play, Pause, Previous, Next, Random, Layout };
 QIcon icon(Symbol symbol, const QColor& colour) {
     QPixmap picture(64, 64);
     picture.fill(Qt::transparent);
@@ -136,7 +138,14 @@ QIcon icon(Symbol symbol, const QColor& colour) {
             triangle(11, y(11.5) - 2.5, 4, 5);
         }
         p.strokePath(lines, QPen(colour, 1.6));
+        break;
     }
+    case Symbol::Layout: // a window in three parts
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(colour, 1.4));
+        p.drawRect(QRectF(2, 3, 12, 10));
+        p.drawLine(QPointF(6.5, 3), QPointF(6.5, 13));
+        p.drawLine(QPointF(6.5, 8.5), QPointF(14, 8.5));
     }
     p.end();
     return QIcon(picture);
@@ -165,6 +174,7 @@ MainWindow::MainWindow(Controller* controller)
     makeMenus();
     makeToolbar();
     nameCommands(menus_);
+    fillButtons();
     for (auto& i : commands(this)) addAction(i.action); // so that keys also work while the menus are hidden
     loadShortcuts(this, c_);
     hidden_->setObjectName("hidden");
@@ -277,7 +287,10 @@ void MainWindow::showOrHide() {
 void MainWindow::putAway() { if (isVisible()) { save(); hide(); } }
 
 void MainWindow::drawIcons() {
-    for (size_t i = 0; i < buttons_.size(); ++i) buttons_[i]->setIcon(icon(Symbol(i), palette().color(QPalette::ButtonText)));
+    const QColor colour = palette().color(QPalette::ButtonText);
+    for (auto& i : commands(this))
+        if (const auto at = buttons::standard().indexOf(i.name); at >= 0) i.action->setIcon(icon(Symbol(at), colour));
+    editLayout_->setIcon(icon(Symbol::Layout, colour));
 }
 void MainWindow::changeEvent(QEvent* e) {
     if (e->type() == QEvent::PaletteChange) drawIcons();
@@ -543,24 +556,17 @@ void MainWindow::makeMenus() {
 
 void MainWindow::makeToolbar() {
     // Menus and buttons share a row. When it gets narrow the last ones shrink first, then the menus; the buttons never do
-    auto *menus = new QToolBar("Menu"), *spectrum = new QToolBar("Spectrum");
+    auto *menus = new QToolBar("Menu"), *spectrum = new QToolBar("Visualisation: Spectrum"), *editing = new QToolBar("Layout editing mode");
     menus_->setNativeMenuBar(false);
     menus_->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
     menus->addWidget(menus_);
-    spectrum->addWidget(new Spectrum(c_, true));
-    QToolBar *buttons = new FirmToolBar("Playback buttons"), *orders = new QToolBar("Playback order"), *seek = new QToolBar("Seekbar"), *volume = new QToolBar("Volume");
-    const auto button = [&](const char* name, auto action) {
-        QAction* a = buttons->addAction(name);
-        buttons_.push_back(a);
-        connect(a, &QAction::triggered, this, action);
-    };
-    button("Stop", [this] { c_->stop(); });
-    button("Play", [this] { c_->play(); });
-    button("Pause", [this] { if (c_->state() != Controller::State::Stopped) c_->playOrPause(); });
-    button("Previous", [this] { c_->previous(); });
-    button("Next", [this] { c_->next(); });
-    button("Random", [this] { c_->playRandom(); });
-
+    auto* small = new Spectrum(c_);
+    small->beSmall();
+    spectrum->addWidget(small);
+    spectrum->setObjectName("Spectrum"); // as it is saved
+    editing->addAction(editLayout_);
+    buttonBar_ = new FirmToolBar("Playback buttons");
+    QToolBar *orders = new QToolBar("Playback order"), *seek = new QToolBar("Seekbar"), *volume = new QToolBar("Volume");
     for (auto* name : kOrders) order_->addItem(name);
     order_->setObjectName("order");
     order_->setFocusPolicy(Qt::ClickFocus);
@@ -583,12 +589,16 @@ void MainWindow::makeToolbar() {
         c_->setVolume(toDecibels(v));
         if (volume_->isSliderDown()) QToolTip::showText(QCursor::pos(), volume_->toolTip(), volume_);
     });
-    for (auto* bar : {menus, buttons, orders, spectrum, volume, seek}) {
-        bar->setObjectName(bar->windowTitle());
-        bar->setIconSize({18, 18});
-        addToolBar(bar);
+    bars_ = {menus, buttonBar_, orders, spectrum, volume, seek, editing};
+    for (auto* bar : moreToolbars(c_)) {
         bars_.push_back(bar);
+        for (auto* s : bar->findChildren<QComboBox*>()) connect(s, &QComboBox::activated, this, [this] { playlist()->setFocus(); });
     }
+    for (auto* bar : bars_) {
+        if (bar->objectName().isEmpty()) bar->setObjectName(bar->windowTitle());
+        bar->setIconSize({18, 18});
+    }
+    arrangeToolbar(kFirstBars);
     lockToolbar(c_->settings().value("window/toolbar_locked", false).toBool());
     menus_->setContextMenuPolicy(Qt::CustomContextMenu); // Qt has none for a menu bar inside a toolbar
     connect(menus_, &QWidget::customContextMenuRequested, this, [this](const QPoint& at) {
@@ -598,21 +608,58 @@ void MainWindow::makeToolbar() {
 }
 
 QMenu* MainWindow::createPopupMenu() {
-    auto* m = QMainWindow::createPopupMenu(); // the parts
-    if (!m) m = new QMenu(this);
-    auto* first = m->actions().value(0);
-    auto* lock = new QAction("Lock the toolbar", m);
+    auto* m = new QMenu(this);
+    auto* lock = m->addAction("Lock the toolbar");
     lock->setCheckable(true);
     lock->setChecked(c_->settings().value("window/toolbar_locked", false).toBool());
     connect(lock, &QAction::toggled, this, &MainWindow::lockToolbar);
-    m->insertAction(first, lock);
-    m->insertSeparator(first);
+    m->addSeparator();
+    auto parts = bars_;
+    std::sort(parts.begin() + 1, parts.end(), [](auto* a, auto* b) { return a->windowTitle() < b->windowTitle(); }); // after the menus
+    for (auto* bar : parts) m->addAction(bar->toggleViewAction());
     m->addSeparator();
     m->addAction("Reset toolbar", this, [this] {
-        for (auto* bar : bars_) removeToolBar(bar);
-        for (auto* bar : bars_) { addToolBar(Qt::TopToolBarArea, bar); bar->show(); }
+        arrangeToolbar(kFirstBars);
+        buttons::store(c_->settings(), {});
+        fillButtons();
     });
+    m->addSeparator();
+    m->addAction("Customize buttons...", this, &MainWindow::customizeButtons);
     return m;
+}
+void MainWindow::arrangeToolbar(const QStringList& shown) {
+    for (auto* bar : bars_) { removeToolBarBreak(bar); removeToolBar(bar); }
+    std::set<QToolBar*> there;
+    for (QString name : shown) {
+        const bool row = name.startsWith('|');
+        if (row) name.remove(0, 1);
+        const auto bar = std::find_if(bars_.begin(), bars_.end(), [&](auto* b) { return b->objectName() == name; });
+        if (bar == bars_.end() || !there.insert(*bar).second) continue;
+        if (row) addToolBarBreak(Qt::TopToolBarArea);
+        addToolBar(Qt::TopToolBarArea, *bar);
+        (*bar)->show();
+    }
+    for (auto* bar : bars_) if (!there.count(bar)) { addToolBar(Qt::TopToolBarArea, bar); bar->hide(); } // where the menu shows them
+}
+void MainWindow::fillButtons() {
+    buttonBar_->clear();
+    const auto all = commands(this);
+    for (auto& name : buttons::load(c_->settings())) {
+        if (name.isEmpty()) { buttonBar_->addSeparator(); continue; }
+        const auto i = std::find_if(all.begin(), all.end(), [&](auto& c) { return c.name == name; });
+        if (i == all.end()) continue; // of another version
+        i->action->setIconVisibleInMenu(false);
+        buttonBar_->addAction(i->action);
+    }
+}
+void MainWindow::customizeButtons() {
+    QStringList names;
+    for (auto& i : commands(this)) names << i.name;
+    names.removeDuplicates();
+    auto* d = new ButtonsDialog(names, buttons::load(c_->settings()), this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    connect(d, &QDialog::accepted, this, [this, d] { buttons::store(c_->settings(), d->names()); fillButtons(); });
+    d->open();
 }
 void MainWindow::lockToolbar(bool on) {
     c_->settings().setValue("window/toolbar_locked", on);
@@ -727,22 +774,12 @@ void MainWindow::adoptInterface() {
     try { layout_->setLayout(readLayout(s.value("layout").toByteArray())); }
     catch (const std::exception&) { layout_->setLayout(presets()[0].layout); }
     layout_->forget();
-    if (!restoreState(s.value("window/toolbars").toByteArray(), 2)) {
-        for (auto* bar : bars_) { removeToolBarBreak(bar); removeToolBar(bar); }
-        for (auto* bar : bars_) { addToolBar(Qt::TopToolBarArea, bar); bar->show(); }
-    }
+    fillButtons();
+    arrangeToolbar(kFirstBars); // also for parts that what was saved does not know
+    restoreState(s.value("window/toolbars").toByteArray(), 2);
     if (const QStringList wanted = s.value("window/bars").toStringList(); !wanted.isEmpty()) { // from an import
         s.remove("window/bars");
-        for (auto* bar : bars_) { removeToolBarBreak(bar); removeToolBar(bar); }
-        for (QString name : wanted) {
-            const bool row = name.startsWith('|');
-            if (row) name.remove(0, 1);
-            const auto bar = std::find_if(bars_.begin(), bars_.end(), [&](auto* b) { return b->objectName() == name; });
-            if (bar == bars_.end()) continue;
-            if (row) addToolBarBreak(Qt::TopToolBarArea);
-            addToolBar(Qt::TopToolBarArea, *bar);
-            (*bar)->show();
-        }
+        arrangeToolbar(wanted);
     }
     loadFormats();
     emit c_->styleChanged();

@@ -848,6 +848,7 @@ QWidget* PreferencesDialog::playbackPage() {
     auto* mode = new QComboBox;
     mode->addItems({"None", "Track gain", "Album gain"});
     mode->setCurrentIndex(s.value("replaygain/mode", 0).toInt());
+    connect(c_, &Controller::optionsChanged, mode, [this, mode, last = mode->currentIndex()]() mutable { if (const int now = c_->settings().value("replaygain/mode", 0).toInt(); std::exchange(last, now) != now) mode->setCurrentIndex(now); }); // by the toolbar
     const auto level = [&](const char* key) {
         auto* b = new QDoubleSpinBox;
         b->setRange(-20, 20);
@@ -906,7 +907,7 @@ QWidget* PreferencesDialog::playbackPage() {
         now.setValue("replaygain/preamp", after[1]);
         now.setValue("replaygain/preamp_without", after[2]);
         now.setValue("replaygain/prevent_clipping", after[3]);
-        c_->applyReplayGain();
+        c_->changeReplayGain();
     });
     return page;
 }
@@ -1117,6 +1118,7 @@ QWidget* PreferencesDialog::outputPage(const std::vector<audio::Device>& found, 
     auto* layout = new QVBoxLayout(page);
     auto* device = device_ = new DevicePicker(found, c_->settings().value("device").toString());
     layout->addWidget(device);
+    connect(c_, &Controller::optionsChanged, device, [this, device, last = device->name()]() mutable { if (const QString now = c_->settings().value("device").toString(); std::exchange(last, now) != now && now != device->name()) device->choose(now); }); // by the toolbar
     QStringList hidden;
     for (auto& [name, o] : c_->deviceOptions()) if (o.hidden) hidden.append(name);
     device->setHidden(hidden);

@@ -18,6 +18,7 @@
 #include "ui/main_window.h"
 #include "ui/menus.h"
 #include "ui/mpris.h"
+#include "ui/toolbar_parts.h"
 #include "ui/tray.h"
 #include "ui/panels.h"
 #include "ui/file_dialogs.h"
@@ -37,6 +38,7 @@
 #include "audio/stream.h"
 #include "ui/spectrum.h"
 #include "ui/visualisation.h"
+#include "ui/columns/interface.h"
 #include "ui/waveform.h"
 #include "ui/web.h"
 
@@ -1038,11 +1040,11 @@ static void toolbar() {
     const auto entry = [&](int at, auto act) {
         const std::unique_ptr<QMenu> m(w.createPopupMenu());
         const auto all = m->actions();
-        CHECK(all.size() == 10 && all.first()->text() == "Lock the toolbar" && all[1]->isSeparator() && all[2]->text() == "Menu" && all.last()->text() == "Reset toolbar");
+        CHECK(all.size() == 21 && all.first()->text() == "Lock the toolbar" && all[1]->isSeparator() && all[2]->text() == "Menu" && all[18]->text() == "Reset toolbar" && all.last()->text() == "Customize buttons...");
         act(at < 0 ? all[all.size() + at] : all[at]);
     };
     const auto before = [&] { std::vector<int> x; QApplication::processEvents(); for (auto* b : w.findChildren<QToolBar*>()) x.push_back(b->isVisible() ? b->x() : -1); return x; };
-    entry(-1, [](QAction* a) { a->trigger(); });
+    entry(-3, [](QAction* a) { a->trigger(); });
     const auto usual = before();
     entry(0, [](QAction* a) { CHECK(!a->isChecked()); a->trigger(); });
     CHECK(!bar("Volume")->isMovable() && !bar("Menu")->isMovable());
@@ -1055,8 +1057,131 @@ static void toolbar() {
     w.addToolBar(Qt::BottomToolBarArea, bar("Volume"));
     w.insertToolBar(bar("Menu"), bar("Seekbar"));
     CHECK(before() != usual);
-    entry(-1, [](QAction* a) { a->trigger(); });
+    entry(-3, [](QAction* a) { a->trigger(); });
     CHECK(before() == usual && w.toolBarArea(bar("Volume")) == Qt::TopToolBarArea);
+}
+
+static void moreToolbars() {
+    auto c = open();
+    const auto& eq = components::builtIn().dsps[0];
+    const auto chain = [&] { return std::vector<components::Dsp>{{components::builtIn().component, eq.guid, eq.name, eq.hasConfig, eq.defaultPreset}}; };
+    c->settings().setValue("dsp_presets", QJsonDocument(QJsonObject{{"Loud", Controller::writeDsps(chain())}, {"None", QJsonArray()}}).toJson());
+    {   // What an older version saved does not know the new parts
+        QMainWindow old;
+        for (auto* name : {"Playback buttons", "Menu", "Playback order", "Spectrum", "Volume", "Seekbar"}) { auto* b = old.addToolBar(name); b->setObjectName(name); }
+        old.show();
+        c->settings().setValue("window/toolbars", old.saveState(2));
+    }
+    MainWindow w(c.get());
+    w.resize(1500, 600);
+    w.show();
+    QApplication::processEvents();
+    const auto bar = [&](const char* name) { return w.findChild<QToolBar*>(name); };
+    const char* more[] = {"DSP switcher", "Output switcher", "Playlist switcher", "ReplayGain mode", "Stream selector", "Oscilloscope", "Peak meter", "VU meter", "Layout editing mode"};
+    CHECK(bar("Playback buttons")->x() < bar("Menu")->x());
+    for (auto* name : more) CHECK(!bar(name)->isVisible());
+    for (auto* name : more) bar(name)->toggleViewAction()->trigger();
+    QApplication::processEvents();
+    const auto apart = [&] {
+        for (auto* a : w.findChildren<QToolBar*>()) for (auto* b : w.findChildren<QToolBar*>())
+            if (a != b && a->isVisible() && b->isVisible() && a->geometry().intersects(b->geometry())) return false;
+        return true;
+    };
+    for (auto* name : more) CHECK(bar(name)->isVisible() && bar(name)->y() < w.centralWidget()->y());
+    CHECK(apart());
+    if (qEnvironmentVariableIsSet("LUVAR_PICTURES")) w.grab(QRect(0, 0, w.width(), 90)).save(qEnvironmentVariable("LUVAR_PICTURES") + "/more_toolbars.png");
+    const auto box = [&](const char* name) { return static_cast<Switcher*>(bar(name)->findChild<QComboBox*>()); };
+    const auto pick = [&](const char* name, const QString& text) { auto* b = box(name); const int at = b->findText(text); CHECK(at >= 0); b->setCurrentIndex(at); emit b->activated(at); };
+
+    // DSP presets
+    CHECK(box("DSP switcher")->currentText() == "None");
+    pick("DSP switcher", "Loud");
+    CHECK(c->dsps().size() == 1 && box("DSP switcher")->currentText() == "Loud");
+    auto changed = c->dsps();
+    changed.push_back(changed[0]);
+    c->setDsps(changed);
+    CHECK(box("DSP switcher")->currentIndex() == -1); // a chain that is no preset
+    pick("DSP switcher", "DSP Manager...");
+    auto* p = w.findChild<PreferencesDialog*>();
+    CHECK(p && box("DSP switcher")->currentIndex() == -1 && c->dsps().size() == 2);
+
+    // ReplayGain and the device: the preferences, which are open, follow and do not put them back
+    pick("ReplayGain mode", "Album gain");
+    CHECK(c->settings().value("replaygain/mode").toInt() == 2);
+    c->settings().setValue("replaygain/mode", 1);
+    c->changeReplayGain();
+    CHECK(box("ReplayGain mode")->currentText() == "Track gain");
+    c->setDevice("hw:CARD=Gone,DEV=0", 0);
+    CHECK(box("Output switcher")->currentText() == "hw:CARD=Gone,DEV=0");
+    pick("Output switcher", "System default");
+    CHECK(c->settings().value("device").toString().isEmpty() && p->findChild<DevicePicker*>()->name().isEmpty());
+    for (auto* b : p->findChildren<QPushButton*>()) if (b->text().remove('&') == "OK") b->click();
+    CHECK(c->settings().value("device").toString().isEmpty() && c->settings().value("replaygain/mode").toInt() == 1);
+
+    // Playlists
+    const uint64_t first = c->active(), second = c->lists().create("Second");
+    c->edited();
+    CHECK(box("Playlist switcher")->count() == int(c->lists().all().size()));
+    pick("Playlist switcher", "Second");
+    CHECK(c->active() == second);
+    c->setActive(first);
+    CHECK(box("Playlist switcher")->currentData(Qt::ToolTipRole).toString() == qt(c->lists().find(first)->name));
+    CHECK(!box("Stream selector")->isEnabled()); // nothing plays
+
+    // Layout editing, by the same command as in the menu
+    auto* edit = bar("Layout editing mode")->actions()[0];
+    edit->trigger();
+    CHECK(w.layout()->editing() && edit->isChecked());
+    edit->trigger();
+    CHECK(!w.layout()->editing() && !edit->isChecked());
+
+    // Buttons
+    const auto names = [&] { QStringList out; for (auto* a : bar("Playback buttons")->actions()) out << (a->isSeparator() ? "-" : a->property("command").toString()); return out; };
+    CHECK(names() == buttons::standard());
+    const auto ask = [&](auto act) {
+        const std::unique_ptr<QMenu> m(w.createPopupMenu());
+        m->actions().last()->trigger();
+        ButtonsDialog* d = nullptr;
+        for (auto* i : w.findChildren<ButtonsDialog*>()) if (i->isVisible()) d = i;
+        CHECK(d);
+        act(*d);
+        d->accept();
+        QApplication::processEvents();
+    };
+    ask([&](ButtonsDialog& d) {
+        const auto click = [&](const char* name) { d.findChild<QPushButton*>(name)->click(); };
+        auto *all = d.findChild<QListWidget*>("commands"), *chosen = d.findChild<QListWidget*>("chosen");
+        CHECK(chosen->count() == 6);
+        chosen->setCurrentRow(0);
+        click("remove");
+        chosen->setCurrentRow(4);
+        click("separator");
+        all->setCurrentItem(all->findItems("Playback / Stop after current", Qt::MatchExactly).value(0));
+        click("add");
+        click("up");
+        if (qEnvironmentVariableIsSet("LUVAR_PICTURES")) d.grab().save(qEnvironmentVariable("LUVAR_PICTURES") + "/buttons.png");
+    });
+    const QStringList mine{"Playback / Play", "Playback / Pause", "Playback / Previous", "Playback / Next", "Playback / Random", "Playback / Stop after current", "-"};
+    CHECK(names() == mine);
+    bar("Playback buttons")->actions()[5]->trigger();
+    CHECK(c->stopAfter() && bar("Playback buttons")->actions()[5]->isChecked());
+    c->setStopAfter(false);
+
+    // All of it is remembered, and the other interface has its own
+    w.close();
+    MainWindow again(c.get());
+    again.show();
+    QApplication::processEvents();
+    CHECK(again.findChild<QToolBar*>("DSP switcher")->isVisible() && again.findChild<QToolBar*>("Playback buttons")->actions().size() == 7);
+    columns::switchTo(c->settings(), true);
+    again.adoptInterface();
+    CHECK(!again.findChild<QToolBar*>("DSP switcher")->isVisible() && again.findChild<QToolBar*>("Playback buttons")->actions().size() == 6);
+    columns::switchTo(c->settings(), false);
+    again.adoptInterface();
+    CHECK(again.findChild<QToolBar*>("DSP switcher")->isVisible() && again.findChild<QToolBar*>("Playback buttons")->actions().size() == 7);
+    const std::unique_ptr<QMenu> m(again.createPopupMenu());
+    m->actions()[18]->trigger();
+    CHECK(!again.findChild<QToolBar*>("DSP switcher")->isVisible() && again.findChild<QToolBar*>("Playback buttons")->actions().size() == 6);
 }
 
 static void folders() {
@@ -3295,7 +3420,8 @@ static void visualisation() {
     { // The scale is beside the bars, and all gaps are the same
         auto c = open();
         for (const bool small : {false, true}) for (int width = 60; width < 1400; width += 37) {
-            Spectrum v(c.get(), small);
+            Spectrum v(c.get());
+            if (small) v.beSmall();
             v.resize(small ? std::min(width, 92) : width, small ? 22 : 200);
             v.show();
             CHECK(until([&] { return !v.levels().empty(); }));
@@ -6445,6 +6571,7 @@ int main(int argc, char** argv) {
     else if (t == "output_failure") outputFailure();
     else if (t == "folders") folders();
     else if (t == "toolbar") toolbar();
+    else if (t == "more_toolbars") moreToolbars();
     else if (t == "counts") counts();
     else if (t == "same_album_list") sameAlbumList();
     else if (t == "facets") facets();

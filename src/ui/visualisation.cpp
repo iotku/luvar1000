@@ -21,7 +21,7 @@ const std::vector<Visualisation::Kind>& Visualisation::kinds() {
     return all;
 }
 Visualisation* Visualisation::make(const QString& id, Controller* controller, QWidget* parent) {
-    if (id == "spectrum") return new Spectrum(controller, false, parent);
+    if (id == "spectrum") return new Spectrum(controller, parent);
     if (id == "spectrogram") return new Spectrogram(controller, parent);
     if (id == "oscilloscope") return new Oscilloscope(controller, parent);
     if (id == "vu_meter" || id == "peak_meter") return new VuMeter(controller, id == "peak_meter", parent);
@@ -37,6 +37,12 @@ Visualisation::Visualisation(const char* id, Controller* controller, QWidget* pa
 void Visualisation::showEvent(QShowEvent*) { restart(); }
 void Visualisation::hideEvent(QHideEvent*) { timer_.stop(); }
 void Visualisation::restart() { if (isVisible() && !covered_) timer_.start(); }
+
+void Visualisation::beSmall() {
+    little_ = true;
+    setMinimumSize(20, 22);
+    setMaximumSize(92, 22);
+}
 
 Visualisation* Visualisation::showFullScreen() {
     Visualisation* v = make(objectName(), c_, window()); // on top of that window, and closed with it
@@ -324,11 +330,12 @@ void VuMeter::paintEvent(QPaintEvent*) {
     const bool flat = width() > height(); // bars go along the longer side
     double margin = 0;
     for (auto& n : names) margin = std::max(margin, m.horizontalAdvance(n));
-    const QRectF area = flat ? QRectF(rect()).adjusted(margin + 8 * unit(), 4 * unit(), -m.horizontalAdvance("0"), -m.height() - 2 * unit())
+    QRectF area = flat ? QRectF(rect()).adjusted(margin + 8 * unit(), 4 * unit(), -m.horizontalAdvance("0"), -m.height() - 2 * unit())
                              : QRectF(rect()).adjusted(m.horizontalAdvance("-60") + 6 * unit(), m.height() / 2 + 2, -4 * unit(), -m.height() - 2 * unit());
+    if (little_) area = QRectF(rect()).adjusted(2, 2, -2, -2);
     if (area.width() < 4 || area.height() < 4) return;
     // Not thicker than looks like a bar, and then in the middle
-    const double most = (flat ? area.width() : area.height()) / 9 * double(count), spare = std::max(0.0, (flat ? area.height() : area.width()) - most) / 2;
+    const double most = (flat ? area.width() : area.height()) / 9 * double(count), spare = std::max(0.0, (flat ? area.height() : area.width()) - (little_ ? HUGE_VAL : most)) / 2;
     const QRectF bars = flat ? area.adjusted(0, spare, 0, -spare) : area.adjusted(spare, 0, -spare, 0);
     const auto along = [&](double level) { // from the quiet end
         const double part = (std::clamp(level, kFloor, 0.0) - kFloor) / -kFloor;
@@ -352,11 +359,13 @@ void VuMeter::paintEvent(QPaintEvent*) {
             const QRectF line = box(c, peak, peak);
             p.fillRect(flat ? line.adjusted(-2 * unit(), 0, 0, 0) : line.adjusted(0, 0, 0, 2 * unit()), text);
         }
+        if (little_) continue;
         p.setPen(text);
         const QRectF whole = box(c, kFloor, 0);
         if (flat) p.drawText(QRectF(0, whole.top(), margin + 4 * unit(), whole.height()), Qt::AlignRight | Qt::AlignVCenter, names[int(c)]);
         else p.drawText(QRectF(whole.left(), area.bottom() + 2 * unit(), whole.width(), m.height()), Qt::AlignCenter, names[int(c)]);
     }
+    if (little_) return;
     // The scale, as close as its numbers fit
     p.setPen(text);
     const double room = (flat ? area.width() : area.height()) / 60, needed = flat ? m.horizontalAdvance("-60") * 1.4 : m.height() * 1.2;

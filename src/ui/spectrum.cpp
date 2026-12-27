@@ -65,17 +65,10 @@ std::vector<double> spectrum(const std::vector<float>& samples, uint32_t rate, i
     return out;
 }
 
-Spectrum::Spectrum(Controller* controller, bool small, QWidget* parent) : Visualisation("spectrum", controller, parent), small_(small) {
-    if (small) {
-        setFixedHeight(22);
-        setMinimumWidth(20);
-        setMaximumWidth(92);
-    }
-    else setMinimumSize(60, 40);
-}
+Spectrum::Spectrum(Controller* controller, QWidget* parent) : Visualisation("spectrum", controller, parent) { setMinimumSize(60, 40); }
 
 QRectF Spectrum::area() const {
-    if (small_) return QRectF(rect()).adjusted(1, 1, -1, -1);
+    if (little_) return QRectF(rect()).adjusted(1, 1, -1, -1);
     const QFontMetrics m(small());
     return QRectF(rect()).adjusted(0, m.height() * 0.7, -m.horizontalAdvance(floor() <= -100 ? "-100dB" : "-60dB") - 5 * unit(), -m.height() * 1.4);
 }
@@ -83,14 +76,14 @@ QRectF Spectrum::area() const {
 QRectF Spectrum::bar(int i, double level) const {
     const QRectF a = area();
     const double lowest = floor(), scale = devicePixelRatioF(), count = double(levels_.size());
-    const double gap = std::max(1.0, std::round((small_ ? 1 : 1.5 * unit()) * scale));
-    const auto left = [&](int n) { return std::round(a.left() * scale) + (small_ ? n * std::floor(a.width() * scale / count) : std::round(n * a.width() * scale / count)); };
+    const double gap = std::max(1.0, std::round((little_ ? 1 : 1.5 * unit()) * scale));
+    const auto left = [&](int n) { return std::round(a.left() * scale) + (little_ ? n * std::floor(a.width() * scale / count) : std::round(n * a.width() * scale / count)); };
     const double top = a.bottom() - (level - lowest) / -lowest * a.height();
     return {left(i) / scale, top, std::max(1.0, left(i + 1) - left(i) - gap) / scale, a.bottom() - top};
 }
 int Spectrum::bars() const {
-    if (const int wanted = small_ ? 0 : option("bars")) return std::min(wanted, std::max(4, width() / 4));
-    return small_ ? std::clamp(width() / 4, 4, 22) : std::clamp(int(width() / 16 / std::sqrt(unit())), 4, 80);
+    if (const int wanted = little_ ? 0 : option("bars")) return std::min(wanted, std::max(4, width() / 4));
+    return little_ ? std::clamp(width() / 4, 4, 22) : std::clamp(int(width() / 16 / std::sqrt(unit())), 4, 80);
 }
 
 bool Spectrum::step() {
@@ -119,7 +112,7 @@ void Spectrum::paintEvent(QPaintEvent*) {
     const QColor text = palette().color(QPalette::Text);
     QColor faint = text;
     faint.setAlpha(45);
-    if (!small_) {
+    if (!little_) {
         p.setFont(small());
         const double tall = p.fontMetrics().height();
         for (int level = 0; level >= int(lowest); level -= lowest < -60 ? 20 : 10) {
@@ -136,11 +129,11 @@ void Spectrum::paintEvent(QPaintEvent*) {
     colours.setColorAt(1, QColor(190, 190, 190));
     const QString end = hertz(kHighest);
     const double last = a.right() - p.fontMetrics().horizontalAdvance(end);
-    const bool peaks = !small_ && option("peaks");
+    const bool peaks = !little_ && option("peaks");
     double labelled = -100;
     for (int i = 0; i < count; ++i) {
         p.fillRect(bar(i, levels_[size_t(i)]), colours);
-        if (small_) continue;
+        if (little_) continue;
         QRectF peak = bar(i, peaks_[size_t(i)]);
         peak.setHeight(unit());
         if (peaks && peaks_[size_t(i)] > lowest) p.fillRect(peak, text);
@@ -152,7 +145,7 @@ void Spectrum::paintEvent(QPaintEvent*) {
             labelled = after;
         }
     }
-    if (!small_) p.drawText(QPointF(last, height() - 3 * unit()), end); // where the last bar ends
+    if (!little_) p.drawText(QPointF(last, height() - 3 * unit()), end); // where the last bar ends
 }
 
 // Spectrogram

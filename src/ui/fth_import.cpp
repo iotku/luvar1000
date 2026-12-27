@@ -28,9 +28,10 @@ const std::pair<fth::Guid, size_t> kColumns[] = {
     {fth::Guid::of("BE4DBEDE-FC6F-48EE-AB9C-BED6522974C7"), 0}, {fth::Guid::of("4913A329-9C25-488D-9EC2-7385CB29A4AF"), 1}, {fth::Guid::of("E8E73649-4F74-42BB-BA8C-0CA323D91183"), 2},
     {fth::Guid::of("E9E2CFC8-26E3-4835-833C-50321BFD3308"), 3}, {fth::Guid::of("9F954E49-50B5-4402-8038-8E804517C4D4"), 4}};
 
-const fth::Guid kButtons[] = { // as they are at first: stop, play, pause, previous, next, random
-    fth::Guid::of("C3378028-165F-4374-966C-2FA2E0FCD3A8"), fth::Guid::of("D3F83B15-D4AF-4586-8BD0-4EA415E31FE1"), fth::Guid::of("FCEF5262-7FA5-452E-A527-C14E0CB582DE"),
-    fth::Guid::of("059C4566-4708-4EBF-8139-6A8EA5A9DFC8"), fth::Guid::of("E58895A0-A2F0-45B6-8799-1440E4DB7284"), fth::Guid::of("42BDA765-30A8-40FA-BFA4-6A4E2F2B2CE9")};
+const std::pair<fth::Guid, const char*> kButtons[] = { // commands
+    {fth::Guid::of("C3378028-165F-4374-966C-2FA2E0FCD3A8"), "Playback / Stop"}, {fth::Guid::of("D3F83B15-D4AF-4586-8BD0-4EA415E31FE1"), "Playback / Play"},
+    {fth::Guid::of("FCEF5262-7FA5-452E-A527-C14E0CB582DE"), "Playback / Pause"}, {fth::Guid::of("059C4566-4708-4EBF-8139-6A8EA5A9DFC8"), "Playback / Previous"},
+    {fth::Guid::of("E58895A0-A2F0-45B6-8799-1440E4DB7284"), "Playback / Next"}, {fth::Guid::of("42BDA765-30A8-40FA-BFA4-6A4E2F2B2CE9"), "Playback / Random"}};
 
 class Planner {
     const fth::File& f_;
@@ -141,7 +142,12 @@ public:
                 if (t.guid == guid) ours = name;
             if (!ours) lost("A toolbar that is not known here");
             else if (!names.contains(ours)) names << ours;
-            if (t.others || (!t.buttons.empty() && !std::equal(t.buttons.begin(), t.buttons.end(), std::begin(kButtons), std::end(kButtons)))) lost("Which buttons the toolbar has");
+            if (t.others) lost("Which buttons the toolbar has");
+            for (auto& b : t.buttons) {
+                const auto k = std::find_if(std::begin(kButtons), std::end(kButtons), [&](auto& i) { return i.first == b; });
+                if (k == std::end(kButtons)) lost("A button that is not known here");
+                else out_.buttons << k->second;
+            }
         }
         if (names.isEmpty()) return;
         out_.taken << "Toolbars: " + names.join(", ");

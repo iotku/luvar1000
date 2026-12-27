@@ -1312,6 +1312,10 @@ void Controller::applyReplayGain() {
     m.preventClipping = settings_->value("replaygain/prevent_clipping", true).toBool();
     player_->setReplayGain(m);
 }
+void Controller::changeReplayGain() {
+    applyReplayGain();
+    emit optionsChanged();
+}
 
 void Controller::keepPlace() {
     if (std::exchange(placeKept_, true)) return;
@@ -1336,7 +1340,16 @@ void Controller::leave() {
     save();
     settings_->sync(); // the program may be started again before this one is quite gone
 }
-static audio::Track forPlayer(const Track& t) { return {t.path, t.subsong, t.start, t.end, t.tags}; }
+audio::Track Controller::forPlayer(const Track& t) const {
+    audio::Track out{t.path, t.subsong, t.start, t.end, t.tags};
+    if (const auto s = streams_.find(t.path); s != streams_.end()) out.stream = s->second;
+    return out;
+}
+void Controller::chooseStream(int stream) {
+    if (!playing_ || !track_) return;
+    streams_[track_->path] = stream;
+    reloadTrack();
+}
 
 void Controller::resume() {
     const QJsonObject o = QJsonDocument::fromJson(settings_->value("resume").toByteArray()).object();
@@ -1395,7 +1408,7 @@ void Controller::restartOutput() {
 
 void Controller::reloadTrack() {
     if (!playing_ || !track_ || !player_) return;
-    log("Opening the track again, with the decoder's new settings");
+    log("Opening the track again");
     const auto next = choice_;
     start(track_, std::max(status_.position, 1e-6), status_.state == State::Paused); // from zero it would count as played once more
     // The same track follows, even in random order
@@ -1479,6 +1492,7 @@ bool Controller::setDevice(const QString& name, int buffer) {
         if (presets.contains(o->second.dsps)) { log("DSP chain preset of this device: " + o->second.dsps); setDsps(readDsps(presets[o->second.dsps].toArray())); }
         else report("The DSP chain preset \"" + o->second.dsps + "\" of this device does not exist any more");
     }
+    emit optionsChanged();
     return true;
 }
 bool Controller::setBitPerfect(bool on) {

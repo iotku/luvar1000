@@ -48,6 +48,8 @@ struct TrackInfo {
     std::string component{}; // the file of the one that decodes; empty for the built-in decoder
     bool divided = false;    // FLAC: has a CUESHEET block with several tracks, see blockTracks()
     bool kept = false;       // comes from a server, and is copied here while it plays; see Track::onlyKept
+    std::vector<std::string> streams{}; // what to call each if the file has several, such as languages
+    int stream = 0;                     // the one that is read
 };
 
 class Source {
@@ -67,6 +69,7 @@ struct Track {
     std::function<bool()> cancelled{}; // asked while waiting for a server
     std::string headers{};     // to send to it, each ending in a line break
     bool onlyKept = false;     // what plays from a server is read along, at its pace; it is not asked for anything. Throws Error if there is none
+    int stream = -1;           // which of TrackInfo::streams; -1 leaves that to the decoder
 };
 
 inline uint32_t defaultMask(uint32_t channels) { // the usual speakers for that many channels

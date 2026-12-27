@@ -145,6 +145,14 @@ Web openWeb(const std::string& address, const std::string& headers, const Stop& 
 
 namespace {
 
+std::string streamName(const AVStream& s, size_t number) { // such as "2: Commentary, eng, aac, 2 channels"
+    std::string out = std::to_string(number) + ": ";
+    for (auto* key : {"title", "language"})
+        if (const auto* t = av_dict_get(s.metadata, key, nullptr, 0); t && *t->value && std::strcmp(t->value, "und")) out += std::string(t->value) + ", ";
+    const int channels = s.codecpar->ch_layout.nb_channels;
+    return out + avcodec_get_name(s.codecpar->codec_id) + (channels > 0 ? ", " + std::to_string(channels) + (channels == 1 ? " channel" : " channels") : "");
+}
+
 class NativeSource : public Connection {
     struct CloseInput { void operator()(AVFormatContext* p) const { avformat_close_input(&p); } };
     struct FreeCodec { void operator()(AVCodecContext* p) const { avcodec_free_context(&p); } };
@@ -346,8 +354,20 @@ public:
         if (web_.io && !option(web_.io.get(), "icy_metadata_headers").empty()) raw->max_analyze_duration = AV_TIME_BASE; // a station is to start soon
         check(avformat_find_stream_info(raw, nullptr), "cannot read " + path_);
         const AVCodec* decoder = nullptr;
-        const int index = av_find_best_stream(raw, AVMEDIA_TYPE_AUDIO, -1, -1, &decoder, 0);
+        int index = av_find_best_stream(raw, AVMEDIA_TYPE_AUDIO, -1, -1, &decoder, 0);
         check(index, "no playable audio in " + path_);
+        std::vector<int> all;
+        for (unsigned i = 0; i < raw->nb_streams; ++i) if (raw->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO && avcodec_find_decoder(raw->streams[i]->codecpar->codec_id)) all.push_back(int(i));
+        if (all.size() > 1) {
+            if (track.stream >= 0 && size_t(track.stream) < all.size()) {
+                index = all[size_t(track.stream)];
+                decoder = avcodec_find_decoder(raw->streams[index]->codecpar->codec_id);
+            }
+            for (int i : all) {
+                if (i == index) info_.stream = int(info_.streams.size());
+                info_.streams.push_back(streamName(*raw->streams[i], info_.streams.size() + 1));
+            }
+        }
         stream_ = raw->streams[index];
         for (unsigned i = 0; i < raw->nb_streams; ++i) if (int(i) != index) raw->streams[i]->discard = AVDISCARD_ALL;
 

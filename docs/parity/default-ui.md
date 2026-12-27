@@ -28,5 +28,6 @@ State: *done*, *partly*, or *missing* with the reason.
 | Properties: ReplayGain on a page of its own | done | The values of each track, which can be changed and removed. Scanning is in the ReplayGain menu |
 | Selection properties and Properties: more sections | done | Metadata, Location, General, ReplayGain, Playback Statistics |
 | Playlist manager: columns of one's choice | done | Tracks, duration and size, off at first, and patterns of one's own |
+| Toolbars: switchers, meters, layout editing, choice of buttons | done | Commands other than playback have no icon. Reading the new ones from `.fth` needs a file that has them |
 | Toolbars as parts of the layout | missing | A large change for little: toolbars are moved and hidden at the top |
 | Scratchbox | done | One text for all of them |

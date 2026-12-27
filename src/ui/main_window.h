@@ -63,7 +63,11 @@ private:
     QWidget* makeEditingBar();
     void makeToolbar();
     void lockToolbar(bool on);
-    std::vector<QToolBar*> bars_; // the parts, in the order that they have at first
+    void arrangeToolbar(const QStringList& shown); // by name, with | before those that begin a row
+    void fillButtons();
+    void customizeButtons();
+    std::vector<QToolBar*> bars_; // the parts, shown or not
+    QToolBar* buttonBar_;
     void drawIcons();
     void showOptions();  // order, volume and so on, as they are
     void showVisual(const QString& component, const QString& id, const QString& name); // of a component
@@ -103,7 +107,7 @@ private:
     QTimer saying_; // while a message is in its place
     QToolButton *decoder_, *output_; // in the status bar
     QPointer<PreferencesDialog> preferences_; // while it is open
-    std::vector<QAction*> orders_, buttons_;
+    std::vector<QAction*> orders_;
     QList<QAction*> viewers_, visuals_; // libraries and visualisations that components show
     QAction *alwaysOnTop_, *stopAfter_, *followCursor_, *follow_, *undo_, *redo_, *editLayout_;
     core::TitleFormat titleFormat_, statusFormat_;

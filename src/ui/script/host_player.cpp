@@ -75,7 +75,7 @@ void Host::addPlayer(Members m) {
         const int mode = a.whole(0);
         if (mode < 0 || mode > 2) throw Error("the modes here are 0, none, 1, track, and 2, album");
         c_->settings().setValue("replaygain/mode", mode);
-        c_->applyReplayGain();
+        c_->changeReplayGain();
         return Value();
     });
     // Scripts look at these to find out what they can use
