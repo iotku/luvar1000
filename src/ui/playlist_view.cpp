@@ -713,8 +713,8 @@ void TrackView::mousePressEvent(QMouseEvent* e) {
 }
 
 void TrackView::showPlaying() {
-    const auto p = c_->lists().playing();
-    if (c_->state() == Controller::State::Stopped || p.list != model_->list() || p.index >= model_->items().size()) return;
+    const auto p = c_->lists().playing(); // even if it is so short that it is over already
+    if (!c_->track() || p.list != model_->list() || p.index >= model_->items().size()) return;
     const QModelIndex i = model_->index(model_->row(p.index), 0);
     scrollTo(i);
     if (selection().size() <= 1) setCurrentIndex(i);
