@@ -50,12 +50,19 @@ inline const Guid kDefault = Guid::of("9EF02CEF-E58A-4F99-9FE3-85390BEDC5E0"), k
     kLists = Guid::of("A86198B3-B5D8-40CF-AC19-F9DA0CB5D424"), kPlaylists = Guid::of("D85B7B7E-BF83-41ED-88CE-019931943E2F");
 }
 
+namespace bars {
+inline const Guid kMenu = Guid::of("07C074E0-126F-40C8-9DDE-E9F94C51F439"), kButtons = Guid::of("E9A13A10-B524-4FCA-95FE-188B6AF4FDE6"),
+    kSpectrum = Guid::of("DF77F17C-F077-45BE-801C-673CFD08D1EB"), kVolume = Guid::of("74BC7B4D-9D86-407D-A2D9-7A7F58CC0D5F"),
+    kSeekbar = Guid::of("77609C19-6445-49BB-BC99-97E3BDF20DBC"), kOrder = Guid::of("350740EC-578D-419C-A14E-479D43239BB7");
+}
+struct Toolbar { Guid guid; std::vector<Guid> buttons; bool others = false; }; // the latter two of kButtons. others: they could not be read
+
 struct File {
     std::optional<Element> layout;
     struct Named { Guid guid; std::string name; };
     std::vector<Named> names; // of the elements in the layout
     std::optional<std::string> statusText;
-    bool toolbars = false; // there are some, which this does not read
+    std::vector<Toolbar> toolbars; // in their order
     std::vector<Colour> colours;
     std::vector<Font> fonts;
     std::vector<std::string> unknown, damaged; // parts of the file; the latter with the reason

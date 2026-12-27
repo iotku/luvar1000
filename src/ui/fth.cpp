@@ -90,6 +90,24 @@ void layout(File& f, Reader in) {
     }
 }
 void statusBar(File& f, Reader in) { in.u32(); in.u32(); f.statusText = in.text(); }
+void toolbars(File& f, Reader in) {
+    std::vector<Toolbar> all; // or none
+    in.u32();
+    for (uint32_t n = in.count(28); n--;) {
+        Toolbar bar{in.guid(), {}};
+        in.u32(); // its width
+        in.u32(); // not known; 0 in all files at hand
+        Reader its(in.sized());
+        if (bar.guid == bars::kButtons && its.left()) {
+            const uint32_t k = its.u32();
+            if (its.left() == size_t(k) * 36) // else they are of a kind that is not known
+                for (uint32_t i = 0; i < k; ++i) { its.guid(); its.u32(); bar.buttons.push_back(its.guid()); }
+            bar.others = bar.buttons.empty();
+        }
+        all.push_back(std::move(bar));
+    }
+    f.toolbars = std::move(all);
+}
 void colourList(File& f, Reader in) {
     for (uint32_t n = in.count(20); n--;) {
         const Guid of = in.guid();
@@ -114,7 +132,7 @@ struct Part { Guid guid; const char* name; void (*read)(File&, Reader); };
 const std::vector<Part>& known() {
     static const std::vector<Part> all = {{Guid::of("16691D51-440B-4E55-A459-F1AFA3EBF343"), "layout", layout},
                                           {Guid::of("3670C62D-2CC8-4762-97A0-2440ABE8518D"), "status bar", statusBar},
-                                          {Guid::of("4F958346-B4D5-484C-AACA-2EB6FE004A49"), "toolbars", [](File& f, Reader) { f.toolbars = true; }},
+                                          {Guid::of("4F958346-B4D5-484C-AACA-2EB6FE004A49"), "toolbars", toolbars},
                                           {Guid::of("779E8557-2F11-4099-A04D-527D1B61742A"), "fonts", fontList},
                                           {Guid::of("598CEE8C-8A8D-488D-AA95-CA5BDA02622D"), "colours", colourList}};
     return all;

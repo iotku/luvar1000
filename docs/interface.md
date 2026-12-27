@@ -293,9 +293,9 @@ list says what is taken over and what is not. It goes into the Default interface
 | Colours | Text, background and selection, with the light or dark theme, if any was chosen |
 | Fonts | Those of the playlist, of lists, of the playlist tabs, and the general one |
 | Status bar text | The same, unless it is what a new installation has |
-| Toolbars | Not yet. Of a *Toolbar header*, the element below the toolbars is taken |
+| Toolbars | Order, and which are shown. Not: widths, rows and other buttons. Of a *Toolbar header*, the element below the toolbars is taken |
 
-It is written from [notes about four real files](fth-format.md), which all open. The notes were checked against a picture of one of them in the original.
+It is written from [notes about four real files](fth-format.md), which all open. The notes were checked against pictures of two of them in the original.
 
 ### Layouts from Columns UI
 

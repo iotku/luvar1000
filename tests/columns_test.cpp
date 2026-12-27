@@ -511,10 +511,11 @@ static Bytes file(const Node& root, const std::string& status = "%codec%!", bool
     names.u32(3).guid(kStranger).text("Lyrics of a stranger").guid(kManager).text("Playlist Manager").guid(kPlaylistView).text("Playlist View");
     layout.u32(2).guid(Guid::of("6872CAFD-F704-4A1F-9223-B1249C4EE2F5")).sized(tree.b).guid(Guid::of("9CF8150D-F2E6-420C-85EE-13256771D0DD")).sized(names.b);
     colours.u32(4);
-    for (auto& [of, rgb, chosen] : {std::tuple{fth::colours::kText, 0xC0D0E0, true}, {fth::colours::kBackground, 0x101820, false}, {fth::colours::kHighlight, 0xFF0000, true}, {fth::colours::kSelection, 0x00DD00, true}})
+    for (auto& [of, rgb, chosen] : {std::tuple{fth::colours::kText, 0xC0D0E0, true}, {fth::colours::kBackground, 0xFFFFFF, false}, {fth::colours::kHighlight, 0xFF0000, true}, {fth::colours::kSelection, 0x00DD00, true}})
         colours.guid(of).u8(uint8_t(rgb >> 16)).u8(uint8_t(rgb >> 8)).u8(uint8_t(rgb)).u8(own && chosen ? 0 : 128);
     fonts.u32(1).guid(fth::fonts::kPlaylists).u32(80).u32(700).u8(1).u8(238).text("DejaVu Serif");
-    const std::pair<const char*, Bytes> parts[] = {{"3670C62D-2CC8-4762-97A0-2440ABE8518D", Out().u32(1).u32(0).text(status).b}, {"4F958346-B4D5-484C-AACA-2EB6FE004A49", Out().u32(0).b},
+    const std::pair<const char*, Bytes> parts[] = {{"3670C62D-2CC8-4762-97A0-2440ABE8518D", Out().u32(1).u32(0).text(status).b}, {"4F958346-B4D5-484C-AACA-2EB6FE004A49", Out().u32(0).u32(4).guid(fth::bars::kSeekbar).u32(200).u32(0).u32(0).guid(fth::bars::kMenu).u32(200).u32(0).u32(0)
+            .guid(kStranger).u32(9).u32(0).u32(0).guid(fth::bars::kButtons).u32(80).u32(0).sized(Out().u32(1).guid(kManager).u32(4).guid(kManager).b).b},
         {"16691D51-440B-4E55-A459-F1AFA3EBF343", layout.b}, {"779E8557-2F11-4099-A04D-527D1B61742A", fonts.b}, {"598CEE8C-8A8D-488D-AA95-CA5BDA02622D", colours.b}};
     all.guid(Guid::of("ADA0BA98-36D4-4A16-8E14-415F73B4CB21")).u32(5);
     for (auto& [guid, bytes] : parts) all.guid(Guid::of(guid)).u32(uint32_t(bytes.size())).guid(kStranger).raw(bytes);
@@ -548,11 +549,11 @@ static void themes() {
     CHECK(p.columns && p.columns->size() == 4 && (*p.columns)[1].format == defaultColumns()[0].format && (*p.columns)[1].width == 30 && (*p.columns)[3].width == 55 && (*p.columns)[3].right);
     CHECK((*p.columns)[0].format == "%list_index%" && (*p.columns)[0].width == 44 && (*p.columns)[0].right);
     CHECK((*p.columns)[2].title == "Rating" && (*p.columns)[2].format == "$rgb(255,0,0)[%rating%]" && (*p.columns)[2].width == 80);
-    CHECK(p.look && p.look->theme == "dark" && (p.look->colours == QMap<QString, QString>({{"text", "#c0d0e0"}, {"background", "#101820"}, {"selection", "#00dd00"}})) && p.look->fonts["general"] == "kept");
+    CHECK(p.look && p.look->theme == "dark" && (p.look->colours == QMap<QString, QString>({{"text", "#c0d0e0"}, {"selection", "#00dd00"}})) && p.look->fonts["general"] == "kept");
     QFont f;
     CHECK(f.fromString(p.look->fonts["playlist"]) && f.family() == "DejaVu Serif" && f.pointSize() == 12 && f.bold() && f.italic());
-    CHECK(p.statusBar == "%codec%!" && p.groups == "" && !p.bars && !p.windowTitle);
-    CHECK(has(p.taken, "Layout: 6 panels") && has(p.missing, "Lyrics of a stranger") && has(p.missing, "not known here") && has(p.missing, "highlights") && has(p.missing, "Toolbars: ") && has(p.missing, "Toolbars within") && !has(p.missing, "grouped"));
+    CHECK(p.statusBar == "%codec%!" && p.groups == "" && p.bars == QStringList({"Seekbar", "Menu", "Playback buttons"}) && !p.windowTitle);
+    CHECK(has(p.taken, "Layout: 6 panels") && has(p.missing, "Lyrics of a stranger") && has(p.missing, "not known here") && has(p.missing, "highlights") && has(p.missing, "Which buttons") && has(p.missing, "A toolbar that") && has(p.missing, "Toolbars within") && !has(p.missing, "grouped"));
     const auto grouped = plan(fth::read(theme::file(playlist(1))), {}, {});
     CHECK(!grouped.groups && has(grouped.missing, "grouped"));
 
@@ -617,6 +618,7 @@ static void themeImport(const QStringList& files) {
     const QJsonObject other = w.layout()->layout();
     import(f.fileName());
     CHECK(!columns::active(s) && w.layout()->findChild<PlaylistManager*>() && loadColumns(s).size() == 4 && loadLook(s).theme == "dark" && s.value("status_bar") == "%codec%!" && s.value("playlist_group") == "");
+    CHECK(w.findChild<QToolBar*>("Seekbar")->isVisible() && !w.findChild<QToolBar*>("Volume")->isVisible() && w.findChild<QToolBar*>("Seekbar")->x() < w.findChild<QToolBar*>("Playback buttons")->x());
     CHECK(columns::canUndo(s) && w.layout()->layout()["children"].toArray().size() == 3);
     columns::switchTo(s, true);
     w.adoptInterface();
@@ -624,7 +626,7 @@ static void themeImport(const QStringList& files) {
     columns::switchTo(s, false);
     columns::undoImport(s);
     w.adoptInterface();
-    CHECK(sameLayout(w.layout()->layout(), before) && loadColumns(s)[0].width == 321 && s.value("playlist_group") == "%genre%" && loadLook(s) == Look{} && !columns::canUndo(s));
+    CHECK(sameLayout(w.layout()->layout(), before) && loadColumns(s)[0].width == 321 && w.findChild<QToolBar*>("Volume")->isVisible() && s.value("playlist_group") == "%genre%" && loadLook(s) == Look{} && !columns::canUndo(s));
 }
 
 int main(int argc, char** argv) {

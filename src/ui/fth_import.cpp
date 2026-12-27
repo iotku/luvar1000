@@ -28,6 +28,10 @@ const std::pair<fth::Guid, size_t> kColumns[] = {
     {fth::Guid::of("BE4DBEDE-FC6F-48EE-AB9C-BED6522974C7"), 0}, {fth::Guid::of("4913A329-9C25-488D-9EC2-7385CB29A4AF"), 1}, {fth::Guid::of("E8E73649-4F74-42BB-BA8C-0CA323D91183"), 2},
     {fth::Guid::of("E9E2CFC8-26E3-4835-833C-50321BFD3308"), 3}, {fth::Guid::of("9F954E49-50B5-4402-8038-8E804517C4D4"), 4}};
 
+const fth::Guid kButtons[] = { // as they are at first: stop, play, pause, previous, next, random
+    fth::Guid::of("C3378028-165F-4374-966C-2FA2E0FCD3A8"), fth::Guid::of("D3F83B15-D4AF-4586-8BD0-4EA415E31FE1"), fth::Guid::of("FCEF5262-7FA5-452E-A527-C14E0CB582DE"),
+    fth::Guid::of("059C4566-4708-4EBF-8139-6A8EA5A9DFC8"), fth::Guid::of("E58895A0-A2F0-45B6-8799-1440E4DB7284"), fth::Guid::of("42BDA765-30A8-40FA-BFA4-6A4E2F2B2CE9")};
+
 class Planner {
     const fth::File& f_;
     columns::Plan& out_;
@@ -128,7 +132,22 @@ public:
         out_.layout = element(*f_.layout, room.expandedTo({400, 300}), 0);
         out_.taken.prepend(QString("Layout: %1").arg(panels_ == 1 ? "1 panel" : QString("%1 panels").arg(panels_)));
         if (options_) lost("Options of single panels: they are as they are here at first");
-        if (f_.toolbars) lost("Toolbars: the present ones stay");
+    }
+    void toolbars() {
+        QStringList names;
+        for (auto& t : f_.toolbars) {
+            const char* ours = nullptr;
+            for (auto& [guid, name] : {std::pair{fth::bars::kMenu, "Menu"}, {fth::bars::kButtons, "Playback buttons"}, {fth::bars::kOrder, "Playback order"}, {fth::bars::kSpectrum, "Spectrum"}, {fth::bars::kSeekbar, "Seekbar"}, {fth::bars::kVolume, "Volume"}})
+                if (t.guid == guid) ours = name;
+            if (!ours) lost("A toolbar that is not known here");
+            else if (!names.contains(ours)) names << ours;
+            if (t.others || (!t.buttons.empty() && !std::equal(t.buttons.begin(), t.buttons.end(), std::begin(kButtons), std::end(kButtons)))) lost("Which buttons the toolbar has");
+        }
+        if (names.isEmpty()) return;
+        out_.taken << "Toolbars: " + names.join(", ");
+        lost("Widths and rows of toolbars");
+        if (!names.contains("Menu")) names.prepend("Menu"); // there has to be one
+        out_.bars = names;
     }
     void statusBar() {
         if (!f_.statusText || f_.statusText->empty()) return;
@@ -139,14 +158,15 @@ public:
     void look(const Look& now) {
         Look look = now;
         bool any = false;
-        const auto colour = [&](const fth::Guid& of) -> const fth::Colour* { for (auto& c : f_.colours) if (c.of == of) return &c; return nullptr; };
-        if (std::any_of(f_.colours.begin(), f_.colours.end(), [](auto& c) { return c.own; })) { // then the others were seen with them
+        const auto colour = [&](const fth::Guid& of) -> const fth::Colour* { for (auto& c : f_.colours) if (c.of == of && c.own) return &c; return nullptr; }; // the others have a value, too, but it is not used
+        if (std::any_of(f_.colours.begin(), f_.colours.end(), [](auto& c) { return c.own; })) {
             look.colours.clear();
             for (auto& [name, of] : {std::pair{"text", fth::colours::kText}, {"background", fth::colours::kBackground}, {"selection", fth::colours::kSelection}})
                 if (const auto* c = colour(of)) look.colours[name] = QColor(QRgb(c->rgb)).name();
             if (const auto* c = colour(fth::colours::kBackground)) look.theme = QColor(QRgb(c->rgb)).lightness() < 128 ? "dark" : "light";
+            else if (const auto* t = colour(fth::colours::kText)) look.theme = QColor(QRgb(t->rgb)).lightness() < 128 ? "light" : "dark"; // so that it can be read
             const auto *highlight = colour(fth::colours::kHighlight), *selection = colour(fth::colours::kSelection);
-            if (highlight && highlight->own && (!selection || selection->rgb != highlight->rgb)) lost("The colour for highlights: here it is that of the selection");
+            if (highlight && (!selection || selection->rgb != highlight->rgb)) lost("The colour for highlights: here it is that of the selection");
             if (!look.colours.isEmpty()) { out_.taken << QString("Colours: %1, on the %2 theme").arg(QStringList(look.colours.keys()).join(", "), look.theme.isEmpty() ? "system's" : look.theme); any = true; }
         }
         QStringList names;
@@ -174,6 +194,7 @@ columns::Plan plan(const fth::File& file, const Look& now, QSize room) {
     columns::Plan out;
     Planner p(file, out);
     p.layout(room);
+    p.toolbars();
     p.statusBar();
     p.look(now);
     p.rest();
