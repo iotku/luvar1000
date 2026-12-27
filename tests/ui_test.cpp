@@ -104,6 +104,7 @@
 #include <set>
 #include <sys/socket.h>
 #include <thread>
+#include <type_traits>
 #include <unistd.h>
 #include <malloc.h>
 #include <thread>
@@ -3426,7 +3427,9 @@ static void gaps() {
     files.setUrls({QUrl::fromLocalFile(wav("dropped.wav", 1))});
     const std::unique_ptr<QMimeData> own(m->mimeData({m->index(m->row(5), 0)}));
     for (QMimeData* what : {own.get(), &files}) {
-        const auto over = [&](QPoint p) {
+        const auto over = [&](QPoint at) {
+            // Later versions of Qt want QPointF
+            const std::conditional_t<std::is_constructible_v<QDragMoveEvent, QPointF, Qt::DropActions, const QMimeData*, Qt::MouseButtons, Qt::KeyboardModifiers>, QPointF, QPoint> p(at);
             QDragEnterEvent enter(p, Qt::MoveAction | Qt::CopyAction, what, Qt::LeftButton, {});
             QApplication::sendEvent(v.viewport(), &enter);
             QDragMoveEvent move(p, Qt::MoveAction | Qt::CopyAction, what, Qt::LeftButton, {});
