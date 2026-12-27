@@ -36,7 +36,8 @@ Source (FFmpeg or component) -> decoded sound -> ReplayGain, DSP chain -> proces
   and `album.wav` finds `album.flac`. Sheets may be UTF-8 or UTF-16; others are read as Windows-1252.
 - Scanning files for ReplayGain values measures loudness as ITU-R BS.1770-4 does and aims at -18 LUFS
   (ReplayGain 2.0). Tests compare it with the signals of EBU Tech 3341 and with FFmpeg's meter. An album is
-  measured as if its tracks were one. Opus files get the fields of that format (`R128_TRACK_GAIN`), which hold no peak.
+  measured as if its tracks were one. Peaks are those of the samples. *Preferences > Advanced > Tools > ReplayGain scan* also
+  finds those of the wave between them ("true peak"), at four times the rate, or twice from 96 kHz on. Opus files get the fields of that format (`R128_TRACK_GAIN`), which hold no peak.
 - DoP bypasses the DSP chain, ReplayGain and volume, since any change turns it into noise.
 - When a stream ends, silence follows the last samples until they have played. `snd_pcm_drain`
   is avoided: with snd-aloop it blanks about 1 ms near the end (`aplay` shows the same).
@@ -96,7 +97,6 @@ through DSD Decoder 3.0.6 were all bit-exact.
 - On real hardware only 16-bit 44.1 kHz stereo has been tried (a 24-bit USB interface). DoP on a
   DAC and more than two channels are untested.
 - No raw DSD output.
-- Peaks are those of the samples, not of the wave between them ("true peak").
 - FLAC's own CUESHEET block is not read; a sheet in the tags is.
 
 ## Volume

@@ -281,6 +281,14 @@ def gain_test(d):
     check("an album's gain", gain[1][0] == gain[1][1] and abs(-18 - lufs(folder / "both.wav") - gain[1][0]) < 0.1 and abs(gain[1][2] - gain[0][2]) < 0.01, gain)
     peak = max(map(abs, floats(files[0])))
     check("its peak", all(abs(float(t["replaygain_album_peak"][0]) - peak) < 1e-5 for t in got[:2]) and got[1]["replaygain_track_peak"] != got[1]["replaygain_album_peak"], got)
+    # Peaks between the samples: noise, and a tone whose samples all miss its peak
+    ffmpeg("-f", "lavfi", "-i", "aevalsrc='0.5*(random(0)-0.5)|0.7*sin(2*PI*11025*t+PI/4)*min(1,min(t,5-t)*20)':d=5:s=44100", "-sample_fmt", "s16", folder / "between.wav")
+    out = ffmpeg("-i", folder / "between.wav", "-af", "ebur128=peak=true:metadata=1,ametadata=print:key=lavfi.r128.true_peak:file=-", "-f", "null", "-")
+    theirs = float(out.rstrip().rpartition("=")[2])
+    theirs = 20 * math.log10(theirs) if theirs > 0 else theirs
+    run(LIBRARY, "replaygain", "--true-peak", "--write", folder / "between.wav")
+    ours = 20 * math.log10(float(tags(folder / "between.wav")["replaygain_track_peak"][0]))
+    check("true peak as FFmpeg measures it", abs(ours - theirs) < 0.2 and ours > -3.3, (ours, theirs))
     # Whatever the format, applying what was written gives -18 LUFS
     for form, extension in {**LOSSLESS, **LOSSY}.items():
         run(CONVERT, "-f", form, "-o", folder / form, files[1])

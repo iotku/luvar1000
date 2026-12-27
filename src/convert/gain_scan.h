@@ -16,9 +16,9 @@ struct ScannedTrack {
 enum class Albums { None, One, ByTags };
 std::vector<ScannedTrack> planScan(const std::vector<core::Track>& tracks, Albums albums);
 
-// progress comes from other threads, one call at a time. An album gets no gain if one of its tracks fails.
+// truePeak: see Loudness. progress comes from other threads, one call at a time. An album gets no gain if one of its tracks fails.
 // False if it was cancelled.
-bool scanGain(std::vector<ScannedTrack>& tracks, const Open& open, size_t threads,
+bool scanGain(std::vector<ScannedTrack>& tracks, const Open& open, size_t threads, bool truePeak,
               const std::function<void(size_t done, const ScannedTrack& last)>& progress, const std::atomic<bool>* cancel);
 
 // What to write into the file; album values there stay if there are no new ones. Opus has fields of its own, and none for peaks.

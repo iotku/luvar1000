@@ -93,6 +93,7 @@ std::span<const AdvancedOption> advancedOptions() {
         {"Tagging / MP3", "Kinds of tags for files that have none", "mp3_tags", 0, 0, 3, "", "Files that have tags keep their kinds. Tagging > MP3 tag types, in the menu of a track, changes them",
          {"ID3v2 + ID3v1", "ID3v2", "APEv2", "APEv2 + ID3v1"}},
         {"Tagging / MP3", "Write ID3v2.3 to them, for older programs and devices", "mp3_old_id3v2", false, 0, 0, "", "Otherwise ID3v2.4. What the older one cannot hold is still written as the newer"},
+        {"Tools / ReplayGain scan", "Also find peaks between the samples (true peak)", "true_peak", false, 0, 0, "", "Takes longer. Prevent clipping then also counts what a device makes of the samples"},
     };
     return all;
 }

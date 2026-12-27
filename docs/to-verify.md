@@ -370,6 +370,8 @@ bypasses the desktop volume.
 - [ ] Right-click > File Operations > Rename and Move: the preview is what you expect, and the files
       still play from their playlists afterwards
 - [ ] Copying with "Only the files" on
+- [ ] *Preferences > Advanced > Tools > ReplayGain scan*, true peak: a loud album gets peaks a little higher than before, often above 1,
+      and the scan of an album is still quick
 - [ ] Right-click > ReplayGain > "Scan selection as albums (by tags)" on a copied album: the values look right, "Update
       file tags" saves them, and with ReplayGain on (Preferences > Playback) albums are about equally loud
 - [ ] What feels out of place compared with the original: menus, keys, columns

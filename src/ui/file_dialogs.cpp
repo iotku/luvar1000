@@ -391,8 +391,8 @@ ProgressDialog* scanReplayGain(Controller* c, const Tracks& tracks, convert::Alb
     const auto work = std::make_shared<std::vector<convert::ScannedTrack>>(convert::planScan(copies(tracks), albums));
     const auto complete = std::make_shared<bool>(false);
     auto* p = new ProgressDialog("ReplayGain scan", parent);
-    p->run([p, work, complete, open = c->opener()] {
-        *complete = convert::scanGain(*work, open, 0, [p, total = work->size()](size_t done, const convert::ScannedTrack& last) {
+    p->run([p, work, complete, open = c->opener(), truePeak = advanced(c->settings(), "true_peak").toBool()] {
+        *complete = convert::scanGain(*work, open, 0, truePeak, [p, total = work->size()](size_t done, const convert::ScannedTrack& last) {
             if (!last.error.empty()) p->problem(qt(last.track.path + ": " + last.error));
             p->step(done, total, qt(last.track.path));
         }, p->cancelled());

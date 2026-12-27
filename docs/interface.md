@@ -201,7 +201,7 @@ layout* have only the first, and *Import layout* there takes only that from a th
 ## Advanced options
 
 *Preferences > Advanced* lists what few people need: how much is read ahead, how long to wait for servers, which
-files are covers, and which kinds of tags new MP3 files get. Click a value to change it. What differs from the default is bold.
+files are covers, which kinds of tags new MP3 files get, and whether a ReplayGain scan looks for peaks between the samples. Click a value to change it. What differs from the default is bold.
 
 ## Layout
 

@@ -548,6 +548,30 @@ static void loudness() {
     const Loudness silent = measure({stereo(-200, 2)}, 44100), brief = measure({stereo(-20, 0.2)}, 48000);
     CHECK(std::isnan(Loudness::of({&silent})) && std::isnan(Loudness::of({})) && replayGain(NAN) == 0 && replayGain(-23) == 5);
     CHECK(std::fabs(Loudness::of({&brief}) + 20) < 0.5);
+    // Peaks between the samples: signals 15 to 19 of the same, which allow for 0.2 too much and 0.4 too little
+    for (const uint32_t rate : {44100u, 48000u, 96000u, 192000u})
+        for (const auto& [part, degrees, level, wanted] : {std::tuple{4, 0.0, 0.5, -6.0}, {4, 45.0, 0.5, -6.0}, {6, 60.0, 0.5, -6.0}, {8, 67.5, 0.5, -6.0}, {4, 45.0, 1.41, 3.0}}) {
+            Block b{{rate, 2, 3, 0, false}, {}};
+            Loudness exact(true), samples;
+            for (size_t i = 0; i < rate; ++i) {
+                const double fade = std::min(1.0, double(std::min<size_t>(i, rate - i)) / 1000);
+                b.samples.push_back(0.1 * fade);
+                b.samples.push_back(level * fade * std::sin(2 * M_PI * double(i) / part + degrees * M_PI / 180));
+                if (b.frames() == 7 + i % 900) { exact.add(b); samples.add(b); b.samples.clear(); } // however it is cut
+            }
+            exact.add(b);
+            samples.add(b);
+            const double got = 20 * std::log10(exact.peak());
+            if (rate < 192000) CHECK(got < wanted + 0.2 && got > wanted - 0.4);
+            CHECK(exact.peak() >= samples.peak() && (rate < 192000 || exact.peak() == samples.peak()) && Loudness::of({&exact}) == Loudness::of({&samples}));
+        }
+    { // music that is cut has no more than its samples there, and what is too short is still measured
+        Loudness cut(true);
+        cut.add({{44100, 1, 4, 0, false}, std::vector<double>(500, 0.9)});
+        Loudness few(true);
+        few.add({{44100, 1, 4, 0, false}, {0.1, -0.7, 0.2}});
+        CHECK(std::fabs(cut.peak() - 0.9) < 1e-9 && few.peak() == 0.7);
+    }
     Loudness l = measure({stereo(-20, 1)}, 44100);
     for (const Format& f : {Format{48000, 2, 3, 16, false}, Format{44100, 1, 4, 16, false}, Format{44100, 2, 3, 24, true}}) {
         bool refused = false;

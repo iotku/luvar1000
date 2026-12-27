@@ -44,10 +44,10 @@ std::vector<ScannedTrack> planScan(const std::vector<core::Track>& tracks, Album
     return out;
 }
 
-bool scanGain(std::vector<ScannedTrack>& tracks, const Open& open, size_t threads,
+bool scanGain(std::vector<ScannedTrack>& tracks, const Open& open, size_t threads, bool truePeak,
               const std::function<void(size_t, const ScannedTrack&)>& progress, const std::atomic<bool>* cancel) {
     if (!threads) threads = std::max(1u, std::thread::hardware_concurrency());
-    std::vector<audio::Loudness> measured(tracks.size());
+    std::vector<audio::Loudness> measured(tracks.size(), audio::Loudness(truePeak));
     std::atomic<size_t> next{0};
     std::mutex mutex;
     size_t done = 0;

@@ -17,7 +17,46 @@ double filter(const double (&c)[5], double (&s)[2], double x) {
     return y;
 }
 
+constexpr size_t kTaps = 48; // samples that count for a point between two of them: half before it, half after
+
+// Points of the wave through the samples: a sinc within a Kaiser window. Right to 0.01 dB up to 0.93 of half the rate
+std::vector<std::vector<double>> pointsBetween(uint32_t rate) {
+    const int parts = rate < 96000 ? 4 : rate < 192000 ? 2 : 1; // the standard asks for 192 kHz
+    const auto bessel = [](double x) { double sum = 1, term = 1; for (int i = 1; term > sum * 1e-12; ++i) sum += term *= x * x / (4.0 * i * i); return sum; };
+    std::vector<std::vector<double>> out;
+    for (int part = 1; part < parts; ++part) {
+        std::vector<double> c(kTaps);
+        for (size_t i = 0; i < kTaps; ++i) {
+            const double x = double(i) - (kTaps / 2 - 1) - double(part) / parts, w = x / (kTaps / 2);
+            c[i] = std::sin(M_PI * x) / (M_PI * x) * bessel(5.65 * std::sqrt(std::max(0.0, 1 - w * w)));
+        }
+        const double sum = std::accumulate(c.begin(), c.end(), 0.0);
+        for (double& v : c) v /= sum;
+        out.push_back(std::move(c));
+    }
+    return out;
+}
+
 } // namespace
+
+// Only where all samples are known: next to a cut, as between tracks that belong together, silence would make peaks that are not there
+void Loudness::findBetween(Channel& channel, const double* samples, size_t frames) {
+    line_ = channel.last;
+    for (size_t i = 0; i < frames; ++i) line_.push_back(samples[i * channels_.size()]);
+    const size_t n = line_.size() < kTaps ? 0 : line_.size() - kTaps + 1;
+    for (auto& c : between_) {
+        wave_.assign(n, 0);
+        static_assert(kTaps % 8 == 0);
+        for (size_t k = 0; k < kTaps; k += 8) { // several at once, as this is most of the work
+            const double *in = line_.data() + k, *f = &c[k];
+            double* out = wave_.data();
+            for (size_t i = 0; i < n; ++i)
+                out[i] += f[0] * in[i] + f[1] * in[i + 1] + f[2] * in[i + 2] + f[3] * in[i + 3] + f[4] * in[i + 4] + f[5] * in[i + 5] + f[6] * in[i + 6] + f[7] * in[i + 7];
+        }
+        for (const double v : wave_) peak_ = std::max(peak_, std::fabs(v));
+    }
+    channel.last.assign(line_.end() - ptrdiff_t(std::min(line_.size(), kTaps - 1)), line_.end());
+}
 
 void Loudness::add(const Block& b) {
     if (b.format.dop) throw Error("cannot measure DSD that is kept as DoP");
@@ -40,11 +79,13 @@ void Loudness::add(const Block& b) {
             const uint32_t speaker = mask & (~mask + 1); // the lowest left, as channels are in that order
             mask &= ~speaker;
             const bool surround = speaker & (0x10 | 0x20 | 0x200 | 0x400);
-            channels_.push_back({speaker == 0x8 ? 0 : surround ? 1.41 : 1, {}, {}});
+            channels_.push_back({speaker == 0x8 ? 0 : surround ? 1.41 : 1, {}, {}, {}});
         }
+        if (truePeak_) between_ = pointsBetween(format_.rate);
     }
     if (!b.format.sameStream(format_)) throw Error("the audio changes format midway");
     const size_t n = channels_.size();
+    if (!between_.empty()) for (size_t c = 0; c < n; ++c) findBetween(channels_[c], b.samples.data() + c, b.frames());
     for (size_t at = 0; at < b.frames();) {
         const size_t count = std::min(step_ - inStep_, b.frames() - at);
         for (size_t c = 0; c < n; ++c) {

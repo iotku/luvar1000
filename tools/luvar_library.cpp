@@ -44,8 +44,9 @@ int usage(int code) {
                "       id3v1, id3v2.3, id3v2.4, ape. With files only, show which they have\n"
                "  pictures FILE...           the pictures in files: what each shows, its kind and size\n"
                "  picture WHAT IMAGE FILE... put this one into the files; none: remove it. WHAT is front, back, disc, artist, or all to remove all\n"
-               "  replaygain [--album | --albums] [--write] FILE...   measure the loudness; --album: all files\n"
-               "       are one album, --albums: by their tags. --write saves it in the tags\n", code ? stderr : stdout);
+               "  replaygain [--album | --albums] [--true-peak] [--write] FILE...   measure the loudness; --album: all files\n"
+               "       are one album, --albums: by their tags. --true-peak: also\n"
+               "       finds peaks between the samples. --write saves it in the tags\n", code ? stderr : stdout);
     return code;
 }
 
@@ -135,10 +136,12 @@ int main(int argc, char** argv) try {
     }
     if (command == "replaygain") {
         auto albums = convert::Albums::None;
+        bool truePeak = false;
         bool write = false;
         for (; !a.empty() && a[0].rfind("--", 0) == 0; a.erase(a.begin())) {
             if (a[0] == "--album") albums = convert::Albums::One;
             else if (a[0] == "--albums") albums = convert::Albums::ByTags;
+            else if (a[0] == "--true-peak") truePeak = true;
             else if (a[0] == "--write") write = true;
             else return usage(2);
         }
@@ -147,7 +150,7 @@ int main(int argc, char** argv) try {
         std::vector<core::Track> tracks;
         for (auto& f : a) for (auto& t : library::readTracks(f)) tracks.push_back(std::move(t));
         auto scanned = convert::planScan(tracks, albums);
-        if (!convert::scanGain(scanned, audio::openNative, 0, {}, &g_stop)) return 1;
+        if (!convert::scanGain(scanned, audio::openNative, 0, truePeak, {}, &g_stop)) return 1;
         int failed = 0;
         for (auto& t : scanned) {
             try {
