@@ -27,6 +27,6 @@ State: *done*, *partly*, or *missing* with the reason.
 | Spectrum, oscilloscope, spectrogram: options | done | The most used: bars, range, peaks, duration, speed. The original has more, such as the kind of transform |
 | Properties: ReplayGain on a page of its own | done | The values of each track, which can be changed and removed. Scanning is in the ReplayGain menu |
 | Selection properties and Properties: more sections | done | Metadata, Location, General, ReplayGain, Playback Statistics |
-| Playlist manager: columns of one's choice | done | Tracks, duration and size, off at first. No patterns of one's own |
+| Playlist manager: columns of one's choice | done | Tracks, duration and size, off at first, and patterns of one's own |
 | Toolbars as parts of the layout | missing | A large change for little: toolbars are moved and hidden at the top |
-| Scratchbox | missing | Little use for listening |
+| Scratchbox | done | One text for all of them |

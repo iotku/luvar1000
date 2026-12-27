@@ -412,6 +412,8 @@ bypasses the desktop volume.
 - [ ] The artwork panel with another picture chosen, for files that have a back cover
 - [ ] With music playing: the options in the right-click menus of the spectrum, oscilloscope and spectrogram look right
 - [ ] Playlist manager: right-click > Columns; the figures line up at the right, also in a narrow panel and in dark colours
+- [ ] There, "Edit own columns..." with a pattern such as `$if(%is_automatic%,auto,)`
+- [ ] Layout editing > Scratchbox: typing works, also letters that are shortcuts, and the text is there after a restart
 - [ ] Selection properties: the new parts (Location, ReplayGain, Playback Statistics), and selecting a very long playlist stays quick
 
 ## Scripted panels

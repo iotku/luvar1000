@@ -227,10 +227,15 @@ splitters and tabs do. *Done* in the bar or Escape ends it.
 | VU meter | Loudness of each channel over 300 ms, and the highest sample as a line that falls slowly. A full-scale sine is 0 dB in both. |
 | Peak meter | The highest sample of each channel, at once. A line stays at the highest of the last second, then falls. |
 | Equalizer | The player's own, as in *View > DSP > Equalizer*. It changes the first one among the active DSPs. Where it does not fit, it scrolls. |
-| Playlist manager | The playlists, as in *View > Playlist manager*. A click shows one, a double-click or F2 renames it, Enter plays it, Delete removes it, dragging reorders them. The one that plays is bold. *Columns* in its right-click menu puts the number of tracks, the duration and the size beside the names. Tracks and files can be dropped on it as on the tabs. |
+| Playlist manager | The playlists, as in *View > Playlist manager*. A click shows one, a double-click or F2 renames it, Enter plays it, Delete removes it, dragging reorders them. The one that plays is bold. *Columns* in its right-click menu puts the number of tracks, the duration and the size beside the names, and *Edit own columns...* there makes others by a pattern, see below. Tracks and files can be dropped on it as on the tabs. |
 | Console | As *View > Console*. Right-click to copy or clear what is shown. |
+| Scratchbox | Room for notes. The text is kept with the settings, not in the layout, so it is not part of an exported theme, and every Scratchbox shows the same. |
 | Scripted panel | Drawn and run by a JavaScript program, in the way of the Spider Monkey Panel component. See [scripted panels](scripted-panels.md). |
 | Those of components | Visualisations of installed components, by their names, after ours. |
+
+Own columns of the playlist manager are [title formatting](titleformat.md) with fields of the playlist: `%name%`, `%tracks%`, `%duration%`,
+`%duration_seconds%`, `%size%`, `%size_bytes%`, `%index%`, `%is_active%`, `%is_playing%` and `%is_automatic%`. For example,
+`$if(%is_automatic%,auto,)` marks autoplaylists.
 
 A right-click on the spectrum chooses the number of bars, the range and whether peaks are shown; on the oscilloscope how long a piece it shows, and on
 the spectrogram its speed. Each panel remembers its own.

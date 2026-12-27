@@ -25,6 +25,7 @@ public:
     PatternTable(const char* name, bool columns, int most = 100, int least = 1, QWidget* parent = nullptr);
     void setRows(const std::vector<Row>& rows);
     std::vector<Row> rows() const; // without empty ones
+    void setFresh(const QString& pattern) { fresh_ = pattern; } // what Add begins with
 
 signals:
     void changed();
@@ -34,6 +35,7 @@ private:
     void move(int by);
     QTableWidget* table_;
     const bool columns_;
+    QString fresh_;
 };
 
 class PlaylistViewPage : public QWidget {

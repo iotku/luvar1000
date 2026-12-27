@@ -56,7 +56,7 @@ std::vector<PatternTable::Row> rowsOf(const std::vector<Pattern>& patterns) {
 
 // A table of patterns
 
-PatternTable::PatternTable(const char* name, bool columns, int most, int least, QWidget* parent) : QWidget(parent), table_(new QTableWidget(0, columns ? 4 : 2)), columns_(columns) {
+PatternTable::PatternTable(const char* name, bool columns, int most, int least, QWidget* parent) : QWidget(parent), table_(new QTableWidget(0, columns ? 4 : 2)), columns_(columns), fresh_(columns ? "%title%" : "%genre%") {
     table_->setObjectName(name);
     table_->setHorizontalHeaderLabels({"Name", "Pattern", "Width", "Alignment"});
     table_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
@@ -68,7 +68,7 @@ PatternTable::PatternTable(const char* name, bool columns, int most, int least, 
     auto* row = new QHBoxLayout;
     std::vector<QPushButton*> all;
     const auto button = [&](const QString& text, auto action) { auto* b = new QPushButton(text); connect(b, &QPushButton::clicked, this, action); row->addWidget(b); all.push_back(b); };
-    button("Add", [this] { add({columns_ ? "New column" : "New", columns_ ? "%title%" : "%genre%"}); emit changed(); table_->setCurrentCell(table_->rowCount() - 1, 0); table_->editItem(table_->currentItem()); });
+    button("Add", [this] { add({columns_ ? "New column" : "New", fresh_}); emit changed(); table_->setCurrentCell(table_->rowCount() - 1, 0); table_->editItem(table_->currentItem()); });
     button("Remove", [this] { table_->removeRow(table_->currentRow()); emit changed(); });
     button("Up", [this] { move(-1); });
     button("Down", [this] { move(1); });

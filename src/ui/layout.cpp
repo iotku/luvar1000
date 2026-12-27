@@ -62,6 +62,7 @@ constexpr Type kTypes[] = {
     {"peak_meter", "Peak meter", Type::Panel},
     {"equalizer", "Equalizer", Type::Panel},
     {"console", "Console", Type::Panel},
+    {"scratchbox", "Scratchbox", Type::Panel},
     {"script", "Scripted panel", Type::Panel},
     {"empty", "Empty", Type::Panel}};
 
@@ -336,6 +337,7 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
     else if (type == "item_details") w = new columns::ItemDetails(c_, node);
     else if (type == "equalizer") w = EqualizerPanel::scrolling(c_);
     else if (type == "console") w = new ConsoleView(c_);
+    else if (type == "scratchbox") w = new Scratchbox(c_);
     else if (type == "script") w = new script::ScriptPanel(c_, node["name"].toString(), node["properties"].toObject());
     else if (type == "waveform") w = new WaveformSeekbar(c_);
     else if (type == "properties") w = new PropertiesPanel(c_);

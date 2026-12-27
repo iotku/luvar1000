@@ -3,7 +3,9 @@
 #include "convert/gain_scan.h"
 #include "core/titleformat.h"
 #include "dialogs.h"
+#include "library_actions.h"
 #include "playlist_view.h"
+#include "preference_pages.h"
 #include "properties.h"
 
 #include <QCheckBox>
@@ -17,6 +19,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPlainTextDocumentLayout>
 #include <QPushButton>
 #include <QStyledItemDelegate>
 #include <QTimer>
@@ -218,6 +221,8 @@ void PlaylistTabs::contextMenuEvent(QContextMenuEvent* e) {
 }
 
 static constexpr std::pair<const char*, const char*> kFigures[] = {{"tracks", "Tracks"}, {"duration", "Duration"}, {"size", "Size"}}; // that can stand beside names
+static constexpr char kOwnFigures[] = "playlist_manager/own";
+static QStringList chosenFigures(const QSettings& s) { return s.value("playlist_manager/figures").toStringList(); } // of kFigures, or "own:" and a name
 static constexpr int kFigureTexts = Qt::UserRole + 1;
 
 // Figures at the right, one below the other, and names in what is left
@@ -294,7 +299,13 @@ void PlaylistManager::reload() {
     const auto& lists = c_->lists().all();
     while (count() > int(lists.size())) delete takeItem(count() - 1);
     while (count() < int(lists.size())) addItem("");
-    const QStringList chosen = c_->settings().value("playlist_manager/figures").toStringList();
+    QStringList chosen;
+    std::vector<core::TitleFormat> patterns; // for those of chosen from there on
+    const core::Track nothing;
+    const QStringList wanted = chosenFigures(c_->settings());
+    for (auto& [id, name] : kFigures) if (wanted.contains(id)) chosen.append(id);
+    const qsizetype usual = chosen.size();
+    for (auto& own : loadPatterns(c_->settings(), kOwnFigures, {}, 100)) if (wanted.contains("own:" + own.title)) { chosen.append("own:" + own.title); patterns.emplace_back(std8(own.format)); }
     QFont bold = font();
     bold.setBold(true);
     const QFontMetrics metrics(bold);
@@ -303,12 +314,9 @@ void PlaylistManager::reload() {
         const auto& p = lists[size_t(i)];
         item(i)->setText(chosen.contains("tracks") ? qt(p.name) : QString("%1 (%2)").arg(qt(p.name)).arg(p.items.size()));
         QStringList figures;
-        for (auto& f : chosen) {
-            double seconds = 0;
-            int64_t size = 0;
-            if (f == "duration") for (auto& t : p.items) seconds += t.track->length;
-            if (f == "size") for (auto& t : p.items) size += std::max<int64_t>(0, t.track->size);
-            figures.append(f == "tracks" ? QString::number(p.items.size()) : qt(f == "size" ? core::formatSize(size) : core::formatTime(seconds)));
+        const core::TitleFormat::Extra extra = [&](std::string_view name) { return std::optional(field(*c_, p, name)); };
+        for (qsizetype n = 0; n < chosen.size(); ++n) {
+            figures.append(qt(n < usual ? field(*c_, p, std8(chosen[n])).text : patterns[size_t(n - usual)](nothing, extra)).simplified());
             auto& width = widths_[size_t(figures.size() - 1)];
             width = std::max(width, metrics.horizontalAdvance(figures.back()));
         }
@@ -320,6 +328,27 @@ void PlaylistManager::reload() {
         if (p.id == c_->active()) setCurrentRow(i);
     }
 }
+core::Value PlaylistManager::field(Controller& c, const core::Playlist& p, std::string_view name) {
+    const auto yes = [](bool is) { return core::Value{is ? "1" : "", is}; };
+    if (name == "name") return {p.name, !p.name.empty()};
+    if (name == "tracks") return {std::to_string(p.items.size()), !p.items.empty()};
+    if (name == "duration" || name == "duration_seconds") {
+        double seconds = 0;
+        for (auto& t : p.items) seconds += t.track->length;
+        return {name == "duration" ? core::formatTime(seconds) : std::to_string(int64_t(seconds)), seconds > 0};
+    }
+    if (name == "size" || name == "size_bytes") {
+        int64_t size = 0;
+        for (auto& t : p.items) size += std::max<int64_t>(0, t.track->size);
+        return {name == "size" ? core::formatSize(size) : std::to_string(size), size > 0};
+    }
+    const auto& all = c.lists().all();
+    if (name == "index") return {std::to_string(std::find_if(all.begin(), all.end(), [&](auto& x) { return x.id == p.id; }) - all.begin() + 1), true};
+    if (name == "is_active") return yes(p.id == c.active());
+    if (name == "is_playing") return yes(c.state() != Controller::State::Stopped && c.lists().playing().list == p.id);
+    if (name == "is_automatic") return yes(p.automatic());
+    return {"?", false};
+}
 void PlaylistManager::contextMenuEvent(QContextMenuEvent* e) {
     const auto* i = itemAt(viewport()->mapFromGlobal(e->globalPos()));
     QMenu menu;
@@ -329,18 +358,80 @@ void PlaylistManager::contextMenuEvent(QContextMenuEvent* e) {
     menu.exec(e->globalPos());
 }
 void PlaylistManager::fillColumns(QMenu* menu) {
-    for (auto& [id, name] : kFigures) {
-        auto* a = menu->addAction(name, c_, [this, id = QString(id)] {
-            const QStringList before = c_->settings().value("playlist_manager/figures").toStringList();
-            QStringList now; // always in the same order
-            for (auto& [f, name] : kFigures) if (before.contains(f) != (id == f)) now.append(f);
+    const auto add = [&](const QString& id, QString name) {
+        auto* a = menu->addAction(name.replace('&', "&&"), c_, [this, id] {
+            QStringList now = chosenFigures(c_->settings()); // shown in an order of their own
+            if (!now.removeOne(id)) now.append(id);
             if (now.isEmpty()) c_->settings().remove("playlist_manager/figures");
             else c_->settings().setValue("playlist_manager/figures", now);
             emit c_->styleChanged();
         });
         a->setCheckable(true);
-        a->setChecked(c_->settings().value("playlist_manager/figures").toStringList().contains(id));
+        a->setChecked(chosenFigures(c_->settings()).contains(id));
+    };
+    for (auto& [id, name] : kFigures) add(id, name);
+    menu->addSeparator();
+    for (auto& own : loadPatterns(c_->settings(), kOwnFigures, {}, 100)) add("own:" + own.title, own.title);
+    menu->addAction("Edit own columns...", this, &PlaylistManager::editColumns);
+}
+void PlaylistManager::editColumns() {
+    auto* d = new QDialog(window());
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->setObjectName("playlist_manager_columns");
+    d->setWindowTitle("Columns of the playlist manager");
+    d->resize(560, 320);
+    auto* table = new PatternTable("own_columns", false, 100, 0);
+    table->setFresh("%tracks% tracks");
+    const auto before = loadPatterns(c_->settings(), kOwnFigures, {}, 100);
+    std::vector<PatternTable::Row> rows;
+    for (auto& p : before) rows.push_back({p.title, p.format});
+    table->setRows(rows);
+    auto* note = new QLabel("Fields: %name%, %tracks%, %duration%, %duration_seconds%, %size%, %size_bytes%, %index%, %is_active%, %is_playing%, %is_automatic%. "
+                            "Functions are those of title formatting, such as $if(%is_automatic%,auto,).");
+    note->setWordWrap(true);
+    note->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    auto* layout = new QVBoxLayout(d);
+    layout->addWidget(table, 1);
+    layout->addWidget(note);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::rejected, d, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, d, [c = c_, d, table, before] {
+        const QStringList shown = chosenFigures(c->settings());
+        QStringList now;
+        for (auto& [id, name] : kFigures) if (shown.contains(id)) now.append(id);
+        std::vector<Pattern> own;
+        for (auto& r : table->rows()) {
+            const QString name = r.name.trimmed().isEmpty() ? r.pattern : r.name.trimmed(), id = "own:" + name;
+            own.push_back({name, r.pattern});
+            const bool known = std::any_of(before.begin(), before.end(), [&](auto& p) { return p.title == name; });
+            if ((!known || shown.contains(id)) && !now.contains(id)) now.append(id); // new ones are there to be seen
+        }
+        storePatterns(c->settings(), kOwnFigures, own, {});
+        if (now.isEmpty()) c->settings().remove("playlist_manager/figures");
+        else c->settings().setValue("playlist_manager/figures", now);
+        emit c->styleChanged();
+        d->accept();
+    });
+    d->show();
+}
+
+// Scratchbox
+
+Scratchbox::Scratchbox(Controller* controller, QWidget* parent) : QPlainTextEdit(parent) {
+    setObjectName("scratchbox");
+    setPlaceholderText("Notes");
+    auto* text = controller->findChild<QTextDocument*>("scratchbox_text");
+    if (!text) {
+        text = new QTextDocument(controller->settings().value("scratchbox").toString(), controller);
+        text->setObjectName("scratchbox_text");
+        text->setDocumentLayout(new QPlainTextDocumentLayout(text));
+        connect(text, &QTextDocument::contentsChanged, controller, [controller, text] {
+            if (text->isEmpty()) controller->settings().remove("scratchbox");
+            else controller->settings().setValue("scratchbox", text->toPlainText());
+        });
     }
+    setDocument(text);
 }
 
 // Artwork

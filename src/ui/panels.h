@@ -79,12 +79,22 @@ private:
     bool seen_ = false;
 };
 
+// Text of the user's, for whatever it may be. All of these show the same one
+class Scratchbox : public QPlainTextEdit {
+    Q_OBJECT
+
+public:
+    explicit Scratchbox(Controller* controller, QWidget* parent = nullptr);
+};
+
 class PlaylistManager : public Calm<QListWidget> {
     Q_OBJECT
 
 public:
     explicit PlaylistManager(Controller* controller, QWidget* parent = nullptr);
     void fillColumns(QMenu* menu); // what stands beside the names
+    void editColumns();            // those with patterns of the user's own
+    static core::Value field(Controller& c, const core::Playlist& p, std::string_view name); // of a playlist, for such patterns
 
 protected:
     void contextMenuEvent(QContextMenuEvent* e) override;

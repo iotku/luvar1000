@@ -514,6 +514,70 @@ static void dropping() {
     picture(w, "playlist-manager-columns");
     for (auto* n : {"Tracks", "Duration", "Size"}) column(n);
     CHECK(m->item(0)->text() == name && figures(0).isEmpty() && !c->settings().contains("playlist_manager/figures"));
+
+    // Columns of one's own: new ones are shown at once, after the usual ones
+    const auto edit = [&](const std::vector<PatternTable::Row>& rows, bool ok = true) {
+        QMenu menu;
+        m->fillColumns(&menu);
+        entry(menu, {"Edit own columns..."})->trigger();
+        auto* d = w.findChild<QDialog*>("playlist_manager_columns");
+        CHECK(d && d->isVisible());
+        d->findChild<PatternTable*>()->setRows(rows);
+        if (ok && rows.size() > 1) picture(*d, "playlist-manager-own");
+        d->findChild<QDialogButtonBox*>()->button(ok ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    };
+    edit({{"Cancelled", "x"}}, false);
+    CHECK(figures(0).isEmpty());
+    const QString one = "%index%$if(%is_playing%,p,-)$if(%is_active%,a,-)$if(%is_automatic%,s,-)";
+    edit({{"R&B", one}, {"Mean", "$div(%duration_seconds%,%tracks%) s"}, {"", "%nothing%"}});
+    CHECK(figures(0).size() == 3);
+    CHECK(figures(0)[0] == "1pa-" && figures(0)[2] == "?" && figures(1)[0] == "2---" && figures(0)[1].endsWith(" s"));
+    column("Tracks");
+    CHECK(figures(1).size() == 4 && figures(1)[0] == QString::number(size(second)) && figures(1)[1] == "2---");
+    column("R&&B");
+    CHECK(figures(1).size() == 3 && !figures(1)[1].startsWith("2-"));
+    picture(w, "playlist-manager-own-columns");
+    edit({{"Mean", "%name%"}, {"R&B", one}}); // the other one stays hidden, and what is gone is not shown
+    CHECK(figures(1) == QStringList({QString::number(size(second)), qt(c->lists().find(second)->name)}));
+    column("Tracks");
+    edit({});
+    CHECK(figures(0).isEmpty() && !c->settings().contains("playlist_manager/figures") && !c->settings().contains("playlist_manager/own"));
+}
+
+static void scratchbox() { // keeps its text, whatever the layout does, and types what would be shortcuts
+    const auto part = [](const char* type) { return QJsonObject{{"type", type}}; };
+    const auto parts = [](const char* type, QJsonArray all) { return QJsonObject{{"type", type}, {"children", all}}; };
+    auto c = open();
+    {
+        MainWindow w(c.get());
+        w.show();
+        w.layout()->setLayout(parts("horizontal", {part("scratchbox"), part("scratchbox")}));
+        auto both = w.layout()->findChildren<Scratchbox*>();
+        CHECK(both.size() == 2 && both[0]->toPlainText().isEmpty());
+        both[0]->setFocus();
+        for (const char k : std::string("to hear: b c\rx")) {
+            const int code = k == '\r' ? int(Qt::Key_Return) : QChar(k).toUpper().unicode();
+            QKeyEvent wanted(QEvent::ShortcutOverride, code, Qt::NoModifier, QString(QChar(k)));
+            wanted.ignore();
+            QApplication::sendEvent(both[0], &wanted);
+            CHECK(wanted.isAccepted());
+            QKeyEvent press(QEvent::KeyPress, code, Qt::NoModifier, QString(QChar(k)));
+            QApplication::sendEvent(both[0], &press);
+        }
+        CHECK(both[1]->toPlainText() == "to hear: b c\nx");
+        w.layout()->setLayout(part("playlist"));
+        w.layout()->setLayout(part("scratchbox"));
+        CHECK(w.layout()->findChild<Scratchbox*>()->toPlainText() == "to hear: b c\nx" && !QString(writeLayout(w.layout()->layout())).contains("to hear"));
+    }
+    c.reset();
+    c = open();
+    MainWindow w(c.get());
+    w.layout()->setLayout(part("scratchbox"));
+    auto* box = w.layout()->findChild<Scratchbox*>();
+    CHECK(box->toPlainText() == "to hear: b c\nx");
+    box->clear();
+    CHECK(!c->settings().contains("scratchbox"));
 }
 
 static void sections() { // what Properties say of one track, and of several
@@ -1166,6 +1230,7 @@ int main(int argc, char** argv) {
     else if (t == "gains") gains();
     else if (t == "crossing") crossing();
     else if (t == "commands") commandLine();
+    else if (t == "scratchbox") scratchbox();
     else if (t == "file_pictures") filePictures();
     else return 2;
 }
