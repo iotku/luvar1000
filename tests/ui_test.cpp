@@ -1627,6 +1627,21 @@ static void unreadable() {
     CHECK(until([&] { return last()->length == 30 && c->track() == last(); }) && c->state() == State::Playing && count(*c) == 1);
     c->stop();
     CHECK(until([&] { return status->text() == "Playback stopped."; }, 8000));
+
+    // What only a component may play stays too, and is read once there is one. Pictures and texts go
+    QStringList others;
+    for (const char* name : {"song.fake", "cover.jpg", "notes.txt", "nothing", "odd.zzz"}) { QFile f(qt(path(name))); CHECK(f.open(QIODevice::WriteOnly) && f.write("12345") == 5); others.append(f.fileName()); }
+    const auto before = c->messages().size();
+    c->addFiles(others, c->active(), SIZE_MAX);
+    CHECK(until([&] { return count(*c) >= 3 && !c->unread(); }) && count(*c) == 3 && c->messages().size() == before + 5);
+    CHECK(c->messages().filter("It stays in the playlist").size() == 2 && c->messages().filter("Nothing here plays song.fake yet").size() == 1);
+    const auto items = [&]() -> auto& { return c->lists().find(c->active())->items; };
+    CHECK(items()[1].track->path == path("song.fake") && items()[1].track->info.empty() && items()[2].track->path == path("odd.zzz"));
+    writeDll("foo_fake.dll");
+    c->installComponents({qt(path("foo_fake.dll"))});
+    CHECK(until([&] { return count(*c) == 5 && !c->unread(); }));
+    for (size_t i = 1; i < 4; ++i) CHECK(items()[i].track->path == path("song.fake") && !items()[i].track->info.empty());
+    CHECK(items()[4].track->path == path("odd.zzz"));
 }
 
 static void playback() {
@@ -6075,7 +6090,7 @@ int main(int argc, char** argv) {
     QTemporaryDir dir;
     g_dir = &dir;
     const std::string t = argv[1];
-    if (argc == 4 && (t == "components" || t == "quiet_decoder" || t == "decoding" || t == "waveform" || t == "component_visuals" || t == "component_commands" || t == "dsp_switches")) { // the stand-in for Wine and its worker
+    if (argc == 4 && (t == "unread" || t == "components" || t == "quiet_decoder" || t == "decoding" || t == "waveform" || t == "component_visuals" || t == "component_commands" || t == "dsp_switches")) { // the stand-in for Wine and its worker
         bridge::setEnvironment("LUVAR_WORKER", QByteArray(argv[3]) + " gain");
         bridge::setEnvironment("LUVAR_WINEPREFIX", QByteArray::fromStdString(path("wine")));
     }

@@ -396,6 +396,8 @@ bypasses the desktop volume.
 
 - [ ] With Grouping by album or folder, a click on a column's header sorts within each album, a second one turns that round, and albums
       that were broken apart before come together again
+- [ ] A dropped file that nothing plays yet stays in the playlist, with a message that says so. After its component is installed, its
+      length and tags appear by themselves, and it plays
 - [ ] Playlist: dragging a column's header moves it, its right-click menu aligns, hides and groups, and all is so after a restart
 - [ ] Dragging tracks, and files from the file manager, onto a playlist tab, beside the tabs, and into the playlist manager;
       resting on a tab opens its playlist, under Wayland too

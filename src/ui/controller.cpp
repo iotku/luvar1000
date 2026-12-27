@@ -21,6 +21,7 @@
 #include <QSysInfo>
 #include <QUrl>
 #include <QWindow>
+#include <QMimeDatabase>
 
 #include <algorithm>
 #include <cmath>
@@ -266,6 +267,14 @@ void Controller::openFiles(const QStringList& paths, const QString& name) {
     });
 }
 
+// Whether some component may play it, going by its name. Pictures and texts often lie beside music and are dropped with it
+static bool mayBeAudio(const std::string& path) {
+    if (audio::isAddress(path)) return false;
+    if (library::isAudioFile(path)) return true;
+    if (fs::path(path).extension().empty()) return false;
+    const auto kinds = QMimeDatabase().mimeTypesForFileName(QFileInfo(qt(path)).fileName()); // some endings have several
+    return kinds.isEmpty() || !std::all_of(kinds.begin(), kinds.end(), [](auto& k) { return k.name().startsWith("image/") || k.name() == "application/pdf" || k.inherits("text/plain"); });
+}
 void Controller::find(const QStringList& paths, std::function<void(const std::vector<TrackRef>&, const std::vector<Unread>&)> found) {
     if (paths.isEmpty()) return;
     std::vector<std::string> files;
@@ -286,7 +295,7 @@ void Controller::find(const QStringList& paths, std::function<void(const std::ve
         std::map<std::string, std::vector<Track>> sheets; // as each of their tracks may be listed
         const auto placeholder = [&](Track t, bool keep, bool one) {
             tracks.push_back(std::make_shared<const Track>(std::move(t)));
-            unread.push_back({tracks.back(), keep || (!audio::isAddress(tracks.back()->path) && library::isAudioFile(tracks.back()->path)), one, !keep});
+            unread.push_back({tracks.back(), keep || mayBeAudio(tracks.back()->path), one, !keep});
         };
         // listed: what a playlist file says of it. one: that is one track, even if there are several in the file
         const auto addFile = [&](const std::string& path, const Track* listed, bool one = false) {
@@ -444,6 +453,7 @@ void Controller::read(const std::vector<Unread>& tracks) {
                 }
                 found.push_back(std::make_shared<const Track>(std::move(t)));
             }
+            if (!problem.isEmpty() && u.keep && u.tell && !library::isAudioFile(u.track->path)) problem = "Nothing here plays " + QFileInfo(qt(u.track->path)).fileName() + " yet. It stays in the playlist, for when a component does (" + problem + ")";
             std::lock_guard lock(readMutex_);
             if (!problem.isEmpty() && (!u.keep || u.tell || audio::isAddress(u.track->path))) readProblems_.append(problem);
             read_.emplace(u.track.get(), std::move(found));
@@ -892,6 +902,17 @@ void Controller::useOffers(std::vector<components::Offer> offers) {
             if (its) reloadTrack();
             break;
         }
+    if (!first) { // what waited in playlists for one that plays it
+        std::vector<Unread> waiting;
+        std::set<const Track*> seen;
+        for (auto& p : lists_.all())
+            for (auto& i : p.items) {
+                if (!i.track->info.empty() || audio::isAddress(i.track->path)) continue;
+                const std::string kind = std8(QFileInfo(qt(i.track->path)).suffix().toLower());
+                if (std::binary_search(now.begin(), now.end(), kind) && !std::binary_search(before.begin(), before.end(), kind) && seen.insert(i.track.get()).second) waiting.push_back({i.track, true, i.track->subsong > 0});
+            }
+        if (!waiting.empty()) read(waiting);
+    }
     startChain();
     listenAll();
     dropCommanders();
