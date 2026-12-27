@@ -24,12 +24,15 @@ std::atomic<bool> g_stop{false};
                  "usage: luvar-convert [options] FILE...\n"
                  "Files may be audio, or cue sheets (.cue or in a file's tags), which give one file per track.\n"
                  "  -f, --format NAME     %s; default flac\n"
+                 "      --encoder COMMAND instead of a format: a program and its options, with %%d for the new file, and %%s for a WAV\n"
+                 "                        file to read if it does not read that from its standard input. Needs --extension\n"
+                 "      --extension NAME  of the files that --encoder makes\n"
                  "  -o, --output FOLDER   default: beside each file\n"
                  "  -p, --pattern FORMAT  title formatting for the names; / makes folders\n"
                  "      --join WHICH      all: one file from everything; name: one from the tracks that get the same name.\n"
                  "                        Joined files have a cue sheet in their tags\n"
                  "      --portable        no characters in names that Windows does not allow\n"
-                 "      --bits N          lossless formats: 16, 24 or 32; default: as the source\n"
+                 "      --bits N          lossless formats: 16, 24 or 32; default: as the source. With --encoder, the most that it takes\n"
                  "      --bitrate K       lossy formats, in kbit/s\n"
                  "      --quality Q       the encoder's own scale\n"
                  "      --rate HZ         convert the sample rate\n"
@@ -60,6 +63,8 @@ int main(int argc, char** argv) try {
         auto value = [&]() -> std::string { if (++i >= argc) usage(2); return argv[i]; };
         if (a == "-h" || a == "--help") usage(0);
         else if (a == "-f" || a == "--format") settings.encoding.format = value();
+        else if (a == "--encoder") { settings.encoding.format = convert::kCustom; settings.encoding.command = value(); }
+        else if (a == "--extension") settings.encoding.extension = value();
         else if (a == "-o" || a == "--output") folder = value();
         else if (a == "-p" || a == "--pattern") pattern = value();
         else if (a == "--portable") portable = true;
@@ -87,7 +92,7 @@ int main(int argc, char** argv) try {
         else files.push_back(absolute(a));
     }
     if (files.empty()) usage(2);
-    convert::formatInfo(settings.encoding.format); // throws if there is no such
+    convert::extension(settings.encoding); // throws if there is no such format
     if ((!decoders.empty() || !dsps.empty()) && worker.empty()) throw audio::Error("--decoder and --dsp need --worker");
     bridge::WorkerOptions options;
     for (size_t at = 0; at < worker.size();) {
@@ -127,7 +132,7 @@ int main(int argc, char** argv) try {
                 tracks.push_back(std::move(t));
             } else tracks = library::readTracks(f);
             if (join != convert::Join::None) together.insert(together.end(), tracks.begin(), tracks.end());
-            else for (auto& j : convert::plan(tracks, folder, pattern, settings.encoding.format, portable)) {
+            else for (auto& j : convert::plan(tracks, folder, pattern, settings.encoding, portable)) {
                 if (!taken.insert(j.out).second) throw audio::Error("two tracks would be written to " + j.out);
                 work.push_back(std::move(j));
             }
@@ -137,7 +142,7 @@ int main(int argc, char** argv) try {
         }
     }
     if (failed && join != convert::Join::None) return 1; // rather than leave one out
-    if (join != convert::Join::None) work = convert::plan(together, folder, pattern, settings.encoding.format, portable, join);
+    if (join != convert::Join::None) work = convert::plan(together, folder, pattern, settings.encoding, portable, join);
 
     for (int s : {SIGINT, SIGTERM}) std::signal(s, [](int) { g_stop = true; });
     const bool good = convert::run(work, settings, open, dsp.get(), jobs, [](const convert::Progress& p) {

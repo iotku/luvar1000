@@ -360,6 +360,7 @@ bypasses the desktop volume.
 ## Converting, moving and keys in the interface (on copies first)
 
 - [ ] Right-click > Convert on an album; then again with "Apply the active DSPs"
+- [ ] The same with "Output format: Command line" and an encoder that you have, such as one of the examples
 - [ ] Right-click > File Operations > Rename and Move: the preview is what you expect, and the files
       still play from their playlists afterwards
 - [ ] Copying with "Only the files" on

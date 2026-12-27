@@ -8,9 +8,9 @@
 
 namespace lv::convert {
 
-std::vector<Job> plan(const std::vector<core::Track>& tracks, const std::string& folder, const std::string& pattern, const std::string& format, bool portable, Join join) {
+std::vector<Job> plan(const std::vector<core::Track>& tracks, const std::string& folder, const std::string& pattern, const Encoding& encoding, bool portable, Join join) {
     if (tracks.empty()) return {};
-    const std::string extension = formatInfo(format).extension;
+    const std::string extension = convert::extension(encoding);
     std::map<std::string, size_t> inFile;
     if (join == Join::None) for (auto& t : tracks) ++inFile[t.path];
     const core::TitleFormat whole(pattern.empty() ? "%filename%" : pattern), part(pattern.empty() ? "%tracknumber%. %title%" : pattern);

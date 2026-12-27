@@ -1,4 +1,5 @@
 #include "encoder.h"
+#include "program.h"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -54,6 +55,14 @@ const std::vector<FormatInfo>& formats() {
     return all;
 }
 const FormatInfo& formatInfo(const std::string& name) { return find(name).info; }
+std::string extension(const Encoding& e) {
+    if (e.format != kCustom) return formatInfo(e.format).extension;
+    checkCommand(e.command);
+    const std::string name = e.extension.substr(std::min(e.extension.find_first_not_of('.'), e.extension.size()));
+    if (name.empty()) throw Error("the files of a custom encoder need an extension");
+    if (name.find_first_of("/\\ ") != name.npos) throw Error("not a file extension: " + e.extension);
+    return "." + name;
+}
 
 struct Encoder::State {
     std::string path;
@@ -170,7 +179,8 @@ Encoder::Encoder(const std::string& path, const Encoding& e, const audio::Format
     check(avcodec_parameters_from_context(s.stream->codecpar, &c), "cannot write " + path);
     check(avio_open(&s.file->pb, ("file:" + path).c_str(), AVIO_FLAG_WRITE), "cannot write " + path);
     AVDictionary* options = nullptr;
-    if (name == "wav") av_dict_set(&options, "rf64", "auto", 0); // beyond 4 GB
+    if (e.plain) s.file->flags |= AVFMT_FLAG_BITEXACT;
+    else if (name == "wav") av_dict_set(&options, "rf64", "auto", 0); // beyond 4 GB
     const int begun = avformat_write_header(s.file, &options);
     av_dict_free(&options);
     check(begun, "cannot write " + path);

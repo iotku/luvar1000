@@ -81,7 +81,7 @@ if(AUDIO)
   add_executable(luvar-play tools/luvar_play.cpp)
   target_link_libraries(luvar-play PRIVATE audio)
   # What needs both the library and the audio engine.
-  add_library(convert STATIC src/convert/encoder.cpp src/convert/converter.cpp src/convert/batch.cpp src/convert/gain_scan.cpp src/library/read_tracks.cpp)
+  add_library(convert STATIC src/convert/encoder.cpp src/convert/program.cpp src/convert/converter.cpp src/convert/batch.cpp src/convert/gain_scan.cpp src/library/read_tracks.cpp)
   target_link_libraries(convert PUBLIC library audio PRIVATE PkgConfig::FFMPEG)
   add_executable(luvar-library tools/luvar_library.cpp)
   target_link_libraries(luvar-library PRIVATE convert)

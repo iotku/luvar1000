@@ -76,7 +76,7 @@ private:
     QPushButton *load_, *remove_;
 };
 
-// How to convert, as JSON: format, bits, bitrate, folder, pattern, portable, replaygain, dsps, overwrite
+// How to convert, as JSON: format, command and extension if that is "custom", bits, bitrate, folder, pattern, portable, replaygain, dsps, overwrite
 class ConverterDialog : public QDialog {
     Q_OBJECT
 
@@ -90,7 +90,7 @@ private:
     const Tracks tracks_;
     QComboBox *format_, *bits_, *replayGain_;
     QSpinBox* bitrate_;
-    QLineEdit *folder_, *pattern_, *joinedPattern_; // the last two in turns
+    QLineEdit *command_, *extension_, *folder_, *pattern_, *joinedPattern_; // the last two in turns
     QComboBox* join_;
     QCheckBox *portable_, *dsps_, *overwrite_;
     QLabel *example_, *bitsLabel_, *bitrateLabel_;

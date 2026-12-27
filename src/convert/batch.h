@@ -12,7 +12,7 @@ enum class Join { None, SameName, All };
 // folder: empty puts each file beside its source. pattern: empty keeps names, and numbers the tracks of
 // files that hold several. Throws audio::Error if two would get the same name, unless that is what joins them.
 std::vector<Job> plan(const std::vector<core::Track>& tracks, const std::string& folder, const std::string& pattern,
-                      const std::string& format, bool portable, Join join = Join::None);
+                      const Encoding& encoding, bool portable, Join join = Join::None);
 
 struct Progress { size_t done, total; std::string file; std::vector<std::string> warnings; std::string error; bool written = true; }; // of tracks; file: just written, or being joined
 // progress comes from other threads, one call at a time. With a DSP chain, one file is done after the other.

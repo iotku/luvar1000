@@ -3,7 +3,7 @@
 
 usage: convert_test.py path/to/luvar-convert path/to/luvar-library
 """
-import array, math, os, pathlib, subprocess, sys, tempfile
+import array, math, os, pathlib, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
 CONVERT, LIBRARY = map(os.path.abspath, sys.argv[1:3])
@@ -136,6 +136,57 @@ def options_test(d):
     check("too many channels are refused", r.returncode == 1 and "6 channels" in r.stderr, r)
     check("nothing left behind", not [p for p in out.rglob(".*")])
 
+def program_test(d):
+    """Encoders that are programs of their own"""
+    out = d / "programs"
+    tool = d / "my encoder.py"
+    tool.write_text("""#!/usr/bin/env python3
+import sys, time, pathlib
+source, target, what = sys.argv[1:4]
+if pathlib.Path(target).exists(): sys.exit("it is there already")
+if what == "slow": time.sleep(30)
+if what == "nothing": sys.exit(0)
+if what == "fail": print("50 %\\r100 %\\r\\x1b[33;1mno\\x1b[0m room for \\"this\\"", file=sys.stderr); sys.exit(3)
+data = sys.stdin.buffer.read() if source == "-" else open(source, "rb").read() + sys.stdin.buffer.read()
+print("much to say " * 20000)
+open(target, "wb").write(b"unknown" * 999 if what == "strange" else data)
+""")
+    tool.chmod(0o755)
+    def by(source, what="copy", *more, ok=True, extension="wav"):
+        return run(CONVERT, "--encoder", f"'{tool}' {source} %d {what}", "--extension", extension, "-o", out, *more, ok=ok)
+    by("-", "copy", d / "cd.flac", d / "mono24.wav", d / "float.wav", d / "surround.wav")
+    for name, source in (("cd", "cd.flac"), ("mono24", "mono24.wav"), ("surround", "surround.wav")):
+        made = out / f"{name}.wav"
+        check(f"program: {name} is identical", pcm(made) == pcm(d / source))
+        head = made.read_bytes()[:8192]
+        check(f"program: {name} has a plain header", head[8:16] == b"WAVEfmt " and head[20 + head[16]:][:4] == b"data", head[:80])
+        size = int.from_bytes(made.read_bytes()[4:8], "little") + 8
+        check(f"program: {name} has its length at the start", abs(size - made.stat().st_size) < 4096 and size > 1000, size)
+    check("program: float stays so", pcm(out / "float.wav", "f32le") == pcm(d / "float.wav", "f32le"))
+    tag_test("wav", out / "cd.wav")
+    by("%s", "copy", "--bits", "16", "--overwrite", "-p", "a b/%filename% 100%%", d / "cd.flac", d / "mono24.wav", d / "float.wav")
+    for name in ("cd", "mono24", "float"):
+        check(f"program: {name} has 16 bits", probe(out / "a b" / f"{name} 100%.wav", "bits_per_sample") == "16")
+    check("program: with fewer bits, what fits is identical", pcm(out / "a b" / "cd 100%.wav") == pcm(d / "cd.flac"))
+    r = by("-", "strange", "-p", "odd", d / "cd.flac", extension=".xyz")
+    check("program: one warning for tags that an unknown format cannot hold", (out / "odd.xyz").exists() and r.stderr.count("could not keep the tag") == 1, r.stderr)
+    r = by("-", "fail", "-p", "failed", d / "cd.flac", ok=False)
+    check("program: its error is told", r.returncode == 1 and 'my encoder.py failed with code 3: ' in r.stderr and 'no room for "this"' in r.stderr, r)
+    r = by("-", "nothing", "-p", "failed", d / "cd.flac", ok=False)
+    check("program: no file is an error", r.returncode == 1 and "made no file" in r.stderr, r)
+    for command, extension, why in (("no-such-encoder - %d", "x", "there is no program no-such-encoder"), ("cat", "x", "needs %d"), ("cat '%d", "x", "closing '"), ("cat %d", "", "need an extension"),
+                                    ("cat %d", "a/b", "not a file extension")):
+        r = run(CONVERT, "--encoder", command, "--extension", extension, "-o", out, "-p", "failed", d / "cd.flac", ok=False)
+        check(f"program: {why}", r.returncode == 1 and why in r.stderr, r)
+    p = subprocess.Popen([CONVERT, "--encoder", f"sh -c '\"$0\" - \"$1\" slow; true' '{tool}' %d", "--extension", "wav", "-o", str(out), "-p", "failed", str(d / "cd.flac")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.5)
+    begin = time.time()
+    p.terminate()
+    p.wait(timeout=20)
+    left = subprocess.run(["pgrep", "-f", str(tool)], capture_output=True, text=True).stdout
+    check("program: stopping stops it and what it started", p.returncode == 1 and time.time() - begin < 5 and not left, (p.returncode, left))
+    check("program: nothing left behind", not [x for x in out.rglob(".*")] and not list(out.glob("failed*")), list(out.rglob("*")))
+
 def cue_test(d):
     folder = d / "disc"
     folder.mkdir()
@@ -249,7 +300,7 @@ with tempfile.TemporaryDirectory() as t:
     make(d)
     with ThreadPoolExecutor(4) as pool:
         jobs = [pool.submit(lossless_test, d, f) for f in LOSSLESS] + [pool.submit(lossy_test, d, f) for f in LOSSY]
-        jobs += [pool.submit(f, d) for f in (options_test, cue_test, join_test, move_test, gain_test)]
+        jobs += [pool.submit(f, d) for f in (options_test, program_test, cue_test, join_test, move_test, gain_test)]
         for j in jobs:
             try:
                 j.result()

@@ -20,7 +20,28 @@
 - A source that ends early or is damaged is an error, not a shorter file. If a DSP component crashes,
   the file fails instead of going on without it.
 
-Encoding is done by FFmpeg, so no separate encoder programs are needed.
+Encoding is done by FFmpeg, so no separate encoder programs are needed. They can be used all the same:
+
+## Other programs as the encoder
+
+*Output format > Command line* in the converter window takes any program that makes a file from a WAV file, such as
+`mpcenc --silent --overwrite --standard - %d` for Musepack. *Examples* fills in the usual ones. On the command line:
+
+```
+luvar-convert --encoder 'mpcenc --silent --overwrite --standard - %d' --extension mpc --bits 16 FILE...
+```
+
+- `%d` is the name of the new file and has to be there. `%s` is the name of the WAV file to read; without it, the program
+  gets that file as its standard input. `%%` is a percent sign.
+- The command is not run by a shell. Quotes and `\` work as in one, but pipes and variables need `sh -c '...'`.
+- *Most bits per sample*, or `--bits`, is what the program can take: more is reduced, with dither, and less stays as it is.
+  *As the source* also passes floating point on, which not all can read.
+- The WAV file is complete before the program starts, and lies beside the new file until it is done. It can have up to 4 GB.
+- Tags and pictures are written afterwards by the player, if it knows the format. If not, a warning says so.
+- If the program fails, or makes no file, the message has the last lines of what it said.
+- The Flatpak can only run what is inside its sandbox, which has none of these programs.
+
+Tried in automated testing: `flac`, `lame`, `mpcenc`, `oggenc`, `opusenc` and `wavpack`.
 
 ## Joining tracks
 
@@ -37,5 +58,3 @@ that get the same name (`name`). With the name pattern `%album artist%/%album%`,
 
 The player itself converts with a preset that was saved in it: `luvar1000 --track-command "Convert / NAME" FILE...`, see
 [its command line](interface.md#the-command-line).
-
-Not done yet: separate command-line encoders.

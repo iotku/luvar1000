@@ -1,4 +1,5 @@
 #include "converter.h"
+#include "program.h"
 #include "audio/cue.h"
 #include "audio/resampler.h"
 #include "core/titleformat.h"
@@ -56,10 +57,13 @@ void copyTags(const core::Track& track, const std::string& sheet, const std::str
     if (tags.empty()) return;
     try { library::writeTags(file, tags, true); return; }
     catch (const std::exception&) {} // find out which it cannot hold
+    std::vector<std::string> lost;
     for (auto& tag : tags) {
         try { library::writeTags(file, {tag}, true); }
-        catch (const std::exception&) { warnings.push_back("could not keep the tag \"" + tag.first + "\""); }
+        catch (const std::exception&) { lost.push_back("could not keep the tag \"" + tag.first + "\""); }
     }
+    if (lost.size() == tags.size() && lost.size() > 1) lost = {"could not keep the tags"}; // such as in a format of another program
+    warnings.insert(warnings.end(), lost.begin(), lost.end());
 }
 
 } // namespace
@@ -110,14 +114,23 @@ std::vector<std::string> convert(const std::vector<core::Track>& tracks, const s
 
     fs::create_directories(fs::path(out).parent_path(), error);
     if (error) throw Error("cannot create " + fs::path(out).parent_path().string() + ": " + error.message());
+    const bool custom = settings.encoding.format == kCustom;
+    if (custom) extension(settings.encoding); // or it is of no use
     const std::string temporary = library::makeTemporary(out, "converting");
+    // Programs get a finished WAV file, as they want to know the length at the start
+    struct Wav { std::string path; ~Wav() { if (!path.empty()) unlink(path.c_str()); } } wav;
     try {
+        if (custom) wav.path = library::makeTemporary(out + ".wav", "converting");
+        const std::string& encoded = custom ? wav.path : temporary;
         std::unique_ptr<Encoder> encoder;
         std::unique_ptr<audio::Resampler> resampler;
         audio::Format input; // of the encoder or the resampler before it
         uint32_t rate = 0;   // of the encoder
         Encoding encoding = settings.encoding;
+        const uint32_t most = encoding.bits;
+        if (custom) { encoding.format = "wav"; encoding.bits = 0; encoding.plain = true; }
         if (!encoding.bits) encoding.bits = bits ? (bits <= 16 ? 16 : bits <= 24 ? 24 : 32) : 0;
+        if (custom && most && (!encoding.bits || encoding.bits > most)) encoding.bits = most;
         size_t at = 0;       // the track being read
         double given = 0;    // seconds, to the encoder
         bool again = false;  // from the start, as a DSP gives another rate now
@@ -137,7 +150,7 @@ std::vector<std::string> convert(const std::vector<core::Track>& tracks, const s
                     to.bits = 0;
                 }
                 if (join && !bits) to.bits = 0; // whatever the first one has
-                encoder = std::make_unique<Encoder>(temporary, encoding, to);
+                encoder = std::make_unique<Encoder>(encoded, encoding, to);
             }
             if (join && b.format.channels == input.channels && b.format.channels <= 2) b.format.mask = input.mask;
             if (!b.format.sameStream(input)) {
@@ -188,6 +201,11 @@ std::vector<std::string> convert(const std::vector<core::Track>& tracks, const s
         finishResampler();
         encoder->finish();
         encoder.reset();
+        if (custom) {
+            if (fs::file_size(wav.path) > 0xffffffffu) throw Error("more than 4 GB of sound, which is too long for a program as the encoder");
+            unlink(temporary.c_str()); // some ask before they replace a file
+            runProgram(settings.encoding.command, wav.path, temporary, cancel);
+        }
 
         std::vector<std::string> warnings;
         copyTags(joined(tracks), join ? cueSheet(tracks, starts, out, changed) : "", temporary, changed, warnings);

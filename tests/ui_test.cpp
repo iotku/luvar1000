@@ -4781,6 +4781,43 @@ static void files() {
         CHECK(!each->isHidden() && d.current()["joined_pattern"] == "whole");
     }
 
+    { // A program as the encoder. Its settings stay while another format is looked at
+        auto *format = d.findChild<QComboBox*>("format");
+        auto *command = d.findChild<QLineEdit*>("command"), *extension = d.findChild<QLineEdit*>("extension"), *each = d.findChild<QLineEdit*>("pattern");
+        const QJsonObject before = d.current();
+        CHECK(command->isHidden() && extension->isHidden() && !before.contains("command"));
+        format->setCurrentIndex(format->findData("custom"));
+        CHECK(!command->isHidden() && !extension->isHidden());
+        each->setText("by %filename%");
+        const auto known = d.findChild<QPushButton*>("examples")->menu()->actions();
+        CHECK(known.size() > 4);
+        for (auto* a : known) {
+            a->trigger();
+            convert::Encoding e;
+            e.format = "custom";
+            e.command = d.current()["command"].toString().toStdString();
+            e.extension = d.current()["extension"].toString().toStdString();
+            CHECK(convert::extension(e) == "." + e.extension); // it would work
+        }
+        command->setText("sh -c 'cat > \"$0\"' %d");
+        extension->setText("wav");
+        const QJsonObject custom = d.current();
+        if (const auto to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) { d.QDialog::show(); CHECK(d.grab().save(to + "/converter_command.png")); d.hide(); }
+        CHECK(finish(convertTracks(c.get(), tracks(), custom, &w)).isEmpty() && library::readTracks(path("converted/by one.wav"))[0].length == 1);
+        c->settings().setValue("converter/last", QJsonDocument(custom).toJson());
+        QMenu menu;
+        addConvertActions(&menu, c.get(), tracks(), &w);
+        CHECK(menu.actions()[0]->text() == "Quick convert (sh)");
+        d.show(before);
+        CHECK(command->isHidden() && d.current() == before);
+        format->setCurrentIndex(format->findData("custom"));
+        CHECK(command->text() == custom["command"].toString());
+        d.show(custom);
+        CHECK(d.current() == custom);
+        d.show(before);
+        c->settings().remove("converter/last");
+    }
+
     c->settings().setValue("file_operations/move/others", false); // the test's own files
     // Moving: the preview says what happens, and playlists follow
     FileOperationsDialog m(c.get(), tracks(), FileOperationsDialog::Kind::Move, &w);
