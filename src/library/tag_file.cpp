@@ -33,11 +33,14 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <csignal>
 #include <cstring>
 #include <fcntl.h>
 #include <fstream>
 #include <sys/stat.h>
+#include <system_error>
 #include <unistd.h>
+#include <vector>
 
 namespace lv::library {
 namespace {
@@ -366,7 +369,72 @@ std::optional<Tags> readTags(const std::string& path) {
     return out;
 }
 
-// Changes a copy, which then takes the place of the file
+namespace {
+
+struct Descriptor {
+    explicit Descriptor(int f) : fd(f) {}
+    Descriptor(const Descriptor&) = delete;
+    ~Descriptor() { if (fd >= 0) close(fd); }
+    const int fd;
+};
+
+// As much as there is, up to size
+size_t readAt(int fd, char* to, size_t size, off_t at) {
+    size_t done = 0;
+    while (done < size) {
+        const ssize_t n = pread(fd, to + done, size - done, at + off_t(done));
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) throw std::system_error(errno, std::generic_category());
+        if (!n) break;
+        done += size_t(n);
+    }
+    return done;
+}
+
+// Whether nobody else has the file open. Who opens it while the descriptor is open waits.
+bool alone(int fd) {
+    return !fcntl(fd, F_SETSIG, SIGURG) && !fcntl(fd, F_SETLEASE, F_WRLCK); // of that signal programs take no notice, while the usual one ends them
+}
+
+// Makes the file the same as the copy, by writing only what differs. It so keeps the date of its creation and all else that
+// belongs to it. False: it is as it was, and the copy has to take its place. That is so while somebody reads it and the sound
+// would move under them. Once it is being written, begun is set.
+bool update(const std::string& real, const std::string& copy, bool always, bool& begun) {
+    const Descriptor from(open(copy.c_str(), O_RDONLY | O_CLOEXEC)), to(open(real.c_str(), O_RDWR | O_CLOEXEC));
+    struct stat a{}, b{};
+    if (from.fd < 0 || to.fd < 0 || fstat(from.fd, &a) || fstat(to.fd, &b)) return false;
+    if (a.st_size != b.st_size && !alone(to.fd) && !always) return false;
+    if (a.st_size > b.st_size && fallocate(to.fd, FALLOC_FL_KEEP_SIZE, b.st_size, a.st_size - b.st_size) && errno != EOPNOTSUPP && errno != ENOSYS)
+        throw std::system_error(errno, std::generic_category()); // while nothing has happened
+    std::vector<char> want(1 << 20), have(want.size());
+    constexpr size_t kPart = 4096;
+    for (off_t at = 0; at < a.st_size;) {
+        const size_t n = readAt(from.fd, want.data(), want.size(), at), m = readAt(to.fd, have.data(), have.size(), at);
+        if (!n) throw std::system_error(EIO, std::generic_category());
+        for (size_t i = 0; i < n; i += kPart) {
+            const size_t size = std::min(kPart, n - i);
+            if (i + size <= m && !std::memcmp(&want[i], &have[i], size)) continue;
+            begun = true;
+            for (size_t done = 0; done < size;) {
+                const ssize_t w = pwrite(to.fd, &want[i + done], size - done, at + off_t(i + done));
+                if (w < 0 && errno == EINTR) continue;
+                if (w <= 0) throw std::system_error(w ? errno : EIO, std::generic_category());
+                done += size_t(w);
+            }
+        }
+        at += off_t(n);
+    }
+    if (a.st_size < b.st_size) {
+        begun = true;
+        if (ftruncate(to.fd, a.st_size)) throw std::system_error(errno, std::generic_category());
+    }
+    if (begun && fsync(to.fd)) throw std::system_error(errno, std::generic_category());
+    return true;
+}
+
+} // namespace
+
+// Changes a copy first, so that nothing happens to the file if that fails. While the file itself is written the copy is whole.
 static void replace(const std::string& path, const std::function<void(const std::string& file)>& change) {
     std::error_code error;
     const std::string real = fs::canonical(path, error); // through links
@@ -374,14 +442,14 @@ static void replace(const std::string& path, const std::function<void(const std:
     if (error || stat(real.c_str(), &s)) throw Error("cannot open " + path);
     if (!S_ISREG(s.st_mode)) throw Error("not a file: " + path);
     if (access(real.c_str(), W_OK)) throw Error("cannot write to " + path + ": " + std::strerror(errno));
-    if (s.st_nlink > 1) { change(real); return; } // a copy would part it from its other names
 
     const fs::path p(real);
-    const std::string extension = p.extension();
-    std::string copy = (p.parent_path() / (".tagging-XXXXXX" + extension)).string();
-    const int made = mkstemps(copy.data(), int(extension.size()));
+    const std::string name = p.filename(), end = name.size() <= 100 ? "-" + name : p.extension().string(); // says whose copy it is
+    std::string copy = (p.parent_path() / (".tagging-XXXXXX" + end)).string();
+    const int made = mkstemps(copy.data(), int(end.size()));
     if (made < 0) throw Error("cannot write beside " + path + ": " + std::strerror(errno));
     close(made);
+    bool begun = false;
     try {
         fs::copy_file(real, copy, fs::copy_options::overwrite_existing, error);
         if (error) throw Error("cannot copy " + path + ": " + error.message());
@@ -390,7 +458,13 @@ static void replace(const std::string& path, const std::function<void(const std:
         const int fd = open(copy.c_str(), O_RDONLY | O_CLOEXEC);
         const bool stored = fd >= 0 && fchmod(fd, s.st_mode & 07777) == 0 && fsync(fd) == 0;
         if (fd >= 0) close(fd);
-        if (!stored || rename(copy.c_str(), real.c_str())) throw Error("cannot replace " + path + ": " + std::strerror(errno));
+        if (!stored) throw Error("cannot write beside " + path + ": " + std::strerror(errno));
+        if (update(real, copy, s.st_nlink > 1, begun)) unlink(copy.c_str()); // another file would be parted from its other names
+        else if (rename(copy.c_str(), real.c_str())) throw Error("cannot replace " + path + ": " + std::strerror(errno));
+    } catch (const std::system_error& e) {
+        if (begun) throw Error("cannot write all of " + path + ": " + e.code().message() + ". The whole file is in " + copy);
+        unlink(copy.c_str());
+        throw Error("cannot write to " + path + ": " + e.code().message());
     } catch (...) {
         unlink(copy.c_str());
         throw;

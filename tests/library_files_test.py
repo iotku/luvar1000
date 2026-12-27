@@ -250,6 +250,26 @@ def safety_test(d):
     run(TOOL, "tag", "title=Both", str(a))
     check("hard links stay together", tags(folder / "hard.flac")["title"] == ["Both"])
     (folder / "hard.flac").unlink()
+    # The file stays the same one, with the date of its creation, whether its tags fit where they were or not
+    def created(p): return p.stat().st_ino, subprocess.run(["stat", "-c", "%W", str(p)], capture_output=True, text=True).stdout
+    for kind in ("flac", "mp3", "ogg", "m4a", "wav"):
+        f = folder / f"same.{kind}"
+        ffmpeg("-f", "lavfi", "-i", "sine=d=2", f)
+        was, sound = created(f), audio(f)
+        os.utime(f, (1e9, 1e9))
+        for size in (1, 100000, 2):
+            run(TOOL, "tag", "title=" + "x" * size, str(f))
+            check(f"{kind}: the same file, title of {size}", created(f) == was and f.stat().st_mtime > 1e9 and tags(f)["title"] == ["x" * size] and audio(f) == sound)
+        if kind == "flac": # Who reads it goes on with what it had, if the sound would move
+            old = f.read_bytes()
+            with open(f, "rb") as reader:
+                run(TOOL, "tag", *[f"{n}=" + "y" * 100000 for n in ("title", "artist", "album")], str(f))
+                check("a file in use is replaced", reader.read() == old and tags(f)["title"] == ["y" * 100000] and audio(f) == sound)
+            was = created(f)
+            with open(f, "rb") as reader:
+                run(TOOL, "tag", *[f"{n}=" + "z" * 100000 for n in ("title", "artist", "album")], str(f))
+                check("unless the sound stays in its place", created(f) == was and tags(f)["title"] == ["z" * 100000] and audio(f) == sound)
+        f.unlink()
     text = folder / "text.txt"
     text.write_text("words")
     r = run(TOOL, "tag", "title=x", str(text), str(a), ok=False)

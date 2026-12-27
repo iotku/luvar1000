@@ -68,8 +68,11 @@ last change. Network drives do not report changes made by other computers; scan 
 `luvar-library tags FILE` shows them, `luvar-library tag NAME=VALUE... FILE...` changes them. Fields
 that are not named, and pictures, stay as they are.
 
-- The change is made to a copy, which then replaces the file, so an interrupted edit cannot damage it.
-  This needs room for one more copy of the file. A file with several hard links is changed directly.
+- The change is made to a copy beside the file first, and stops there if anything is wrong. Then only what differs is written
+  into the file, which so keeps the date of its creation, and the copy is removed. This needs room for one more copy of the file.
+- If the computer stops during that last step, the whole file is in the copy: `.tagging-`, six characters, and the name of the file.
+- If a program has the file open and its sound would have to move, for example because a cover is added to the track that plays, the
+  copy takes the place of the file. It then has a new creation date. The same happens on drives that cannot tell whether a file is open.
 - `tracknumber` and `totaltracks` are separate fields even where the file stores `3/12`.
 - Tested with FLAC, MP3, Ogg Vorbis, Opus, M4A, WAV, AIFF, WavPack, TTA and WMA.
 - MP3 files keep the kinds of tags that they have, and an edit reaches all of them. Files without any get ID3v2.4 and ID3v1.

@@ -12,6 +12,7 @@ An early version. It works, but expect rough edges, and keep backups of files yo
 - **The switchers in the toolbar** could get stuck: they no longer opened, nor showed what was chosen elsewhere.
 - **OpenLyrics**: Japanese, Chinese and Korean are shown if there are fonts for them, *Preferences* in its menu opens its page, and its external window is no longer white. That window begins with the next track, and its background cannot be see-through.
 - **Windows that a component opens over its page** in the preferences, such as the choice of a font, appear on the screen where the player is.
+- **Changing tags** no longer changes the creation date of a file, only the date of its last change. The exception is a file that is in use, such as the track that plays, if the new tags need more room than there is.
 
 ## Better
 

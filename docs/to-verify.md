@@ -373,6 +373,8 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [ ] A `.mid` that foo_midi cannot play stays in the playlist, the reason is at the bottom left without other text
       over it, and it plays once the component is set up
 - [ ] Files that only a component plays (.dsf, .miniusf) appear in the library
+- [ ] Changing tags leaves the creation date of a file as it was (`stat FILE`, "Birth"), and changes the modification date. Try a file
+      on the network drive, too, where that may not be possible for every edit
 - [ ] After `tools/build-worker.sh`: a component that changes tags, such as foo_bpm, or OpenLyrics set to save to tags, asks first.
       Nothing is in the file before *Allow once*; after *Don't allow* the component goes on as before. While music plays and
       OpenLyrics saves by itself, there is one window that collects the files. The window appears on the player's screen and
