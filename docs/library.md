@@ -51,7 +51,7 @@ share one, which starts with the first file that needs it. Preferences and scans
 `luvar-library watch` keeps the library up to date while it runs. It scans about two seconds after the
 last change. Network drives do not report changes made by other computers; scan those by hand.
 
-Not done yet: files that need a decoder component.
+`luvar-library` leaves out files that need a decoder component. The player has them in the library.
 
 ## Tags
 

@@ -103,7 +103,7 @@ Up to 0.4 s of audio is queued ahead, so volume is applied after that queue wher
 PipeWire and JACK outputs scale samples when the server fetches them. For a `hw:` device, all but
 the next 40 ms is taken back and written again at the new level. Both glide to the new level instead
 of stepping. ALSA devices that lead to a sound server allow neither, so they queue 0.2 s at most.
-At 0 dB nothing is scaled. `tests/loopback_test.py` measures the delay: 43 ms on the test machine.
+At 0 dB nothing is scaled. `tests/loopback_test.py` measures the delay: 43 ms in automated testing in a VM.
 
 ## Fades
 

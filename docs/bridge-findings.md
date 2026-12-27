@@ -125,7 +125,7 @@ Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above 
   blank without them. The player therefore copies them into the `x64` folder.
 - Geiss asks for a setting of the player (`config_object`) before it goes to full screen, and Matrix for the cover of what is
   played (`now_playing_album_art_notify_manager`). Without these services both gave up. There are settings now, with
-  default values, and never a cover.
+  default values, and covers come from the player.
 - A component that gives up calls `abort`. Its process then waited forever for its threads instead of ending, so the
   player did not notice. The worker now ends at once.
 - A window that a component opens can stay behind the player, as desktops may ignore a window that asks to be in front. The
@@ -154,7 +154,7 @@ Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above 
 
 - Stream titles and other information that changes during playback are not passed on, nor is
   raw DSD. DoP carries the same bits, but only for decoders that can make it.
-- Components get no track information, so DSPs that read tags will not work yet.
+- DSPs are not told which track they process, so those that read its tags will not work.
 - A component cannot add, remove or reorder active DSPs. It can switch its own off and on.
 - No automated test covers the end-of-track flag; only the manual Crossmix run does.
 

@@ -277,7 +277,7 @@ In a layout file, a panel in a splitter can have `caption`, `hidden`, `locked` (
 ## Components
 
 *Preferences > Components* installs Windows components (`.fb2k-component`, `.zip` or `.dll`) into
-`~/.local/share/luvar1000/components/`. DSPs, decoders, library viewers and visualisations are supported; others are listed as unsupported.
+`~/.local/share/luvar1000/components/`. DSPs, decoders, library viewers, visualisations and commands for tracks are supported; others are listed as unsupported.
 This needs Wine and the workers from `tools/build-worker.sh`, which are looked for in
 `$LUVAR_WORKERS`, then `../lib/luvar1000/worker`, then `../worker/build`, from the program's folder.
 A component's 64-bit version is used if it has one, else its 32-bit one. Both kinds can be mixed.
@@ -490,8 +490,9 @@ own keys to `playerctl` commands. Tried with a stand-in for a desktop only.
 ## How far it is
 
 Menus are compared with `parity/menus.yaml` by a test. Published screenshots confirm the top-level
-menus, button order, default columns, window title and status bar. The entries inside the menus and
-most shortcuts are **not** confirmed yet.
+menus, button order, default columns, window title and status bar. A user of the original compared the entries of the
+File, Edit, View, Playback and Library menus. Submenus and most shortcuts are **not** confirmed yet. `parity/default-ui.md`
+lists what else the original has.
 
 Missing: some visualisations, and in the preferences UPnP and a page of our own under Tools.
 

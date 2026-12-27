@@ -62,8 +62,8 @@ The difference is the components: if you have some that you would miss, this pla
 
 ### What does not work
 
-Not every component works. [This list](docs/components.md) says which were tried, and how far. Those that add panels to the main window do not, and others may not either. If one that you
-rely on fails, [open an issue](https://github.com/iotku/luvar1000/issues).
+Not every component works. [This list](docs/components.md) says which were tried, and how far. Visualisations work as panels, but
+other components that add panels to the main window do not. If one that you rely on fails, [open an issue](https://github.com/iotku/luvar1000/issues).
 
 It is young and developed quickly. Layouts of Columns UI (`.fcl`) can be imported, but not every part of them is taken over.
 [Scripted panels](docs/scripted-panels.md) are new, need QuickJS from 2025 or later when building (`tools/build-quickjs.sh` builds it where the system's is older), and were not tried with scripts by others.
@@ -130,7 +130,7 @@ To set it up:
 `nix develop` provides everything: compilers, xwin, and on x86-64 also Wine and a virtual
 display. Without Nix, install CMake, Ninja, pkg-config, a C++20 compiler, and the
 development files of Qt 6.4 or later, FFmpeg, alsa-lib, soxr, SQLite, TagLib, zlib and libdbus.
-Those of PipeWire and JACK are optional. The worker also needs clang-cl, lld, LLVM and xwin.
+Those of PipeWire, JACK and [QuickJS](docs/scripted-panels.md#the-engine) are optional. The worker also needs clang-cl, lld, LLVM and xwin.
 
     nix develop
     cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build
