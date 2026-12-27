@@ -11,6 +11,7 @@
 #include "ui/library_actions.h"
 #include "ui/covers.h"
 #include "ui/dialogs.h"
+#include "ui/remote.h"
 #include "ui/layout.h"
 #include "ui/look.h"
 #include "ui/notifications.h"
@@ -4017,7 +4018,7 @@ static void componentCommands() {
         view->selectAll();
         { QMenu m; view->fillMenu(&m, false); CHECK(!find(m, "Fake tools")); }
         c->installComponents({qt(path("foo_fake.dll"))});
-        CHECK(until([&] { return !c->offers().empty() && c->offers()[0].commands.size() == 3; }));
+        CHECK(until([&] { return !c->offers().empty() && c->offers()[0].commands.size() == 4; }));
         {
             QMenu m, all;
             view->fillMenu(&m, false);
@@ -4031,6 +4032,38 @@ static void componentCommands() {
         }
         const auto values = [&](size_t row, const char* tag) { return c->lists().find(c->active())->items[row].track->values(tag); };
         const auto before = workers().size();
+        // A menu that the component makes for the tracks: filled once its worker has started, or at once if one runs
+        for (int round = 0; round < 2; ++round) {
+            QMenu m;
+            view->fillMenu(&m, false);
+            auto* pick = find(*find(m, "Fake tools")->menu(), "Pick")->menu();
+            CHECK(pick->actions().size() == 1 && !pick->actions()[0]->isEnabled());
+            pick->popup({});
+            if (!round) CHECK(pick->actions().size() == 1 && pick->actions()[0]->text() == "Loading...");
+            else CHECK(pick->actions().size() == 4);
+            CHECK(until([&] { return pick->actions().size() == 4; }) && !find(*pick, "Loading...") && pick->sizeHint() == pick->size());
+            auto* first = find(*pick, "A && B");
+            CHECK(first && first->isChecked() && first->actionGroup() && pick->actions()[1]->isSeparator() && !find(*pick, "Off")->isEnabled());
+            const auto said = messages.size();
+            if (round) find(*find(*pick, "More")->menu(), "2 tracks")->trigger();
+            else first->trigger();
+            CHECK(until([&] { return messages.size() > said; }) && messages.back() == (round ? "2 tracks: chosen 4 More 0 2 tracks" : "A & B: chosen 1 A & B"));
+            CHECK(until([&] { return !c->commandsRunning(); }));
+        }
+        view->selectionModel()->select(view->model()->index(1, 0), QItemSelectionModel::Deselect | QItemSelectionModel::Rows);
+        {
+            QMenu m;
+            view->fillMenu(&m, false);
+            auto* pick = find(*find(m, "Fake tools")->menu(), "Pick")->menu();
+            pick->popup({});
+            CHECK(until([&] { return pick->actions()[0]->text() == "Nothing for these tracks"; }));
+        }
+        view->selectAll();
+        // From the command line
+        const auto ask = [&](const char* name) { const auto said = messages.size(); CHECK(!carryOut(readRequest({"--playlist-command", name}), c.get(), &w).failed); CHECK(until([&] { return messages.size() > said; })); return messages.back(); };
+        CHECK(ask("fake tools/pick/more/2 tracks") == "2 tracks: chosen 4 More 0 2 tracks" && ask("Fake tools / Pick / Off") == "There is no command \"Fake tools / Pick / Off\" for these tracks");
+        CHECK(carryOut(readRequest({"--list-commands"}), c.get(), &w).text.contains("\"Fake tools / Pick / ...\""));
+        CHECK(until([&] { return !c->commandsRunning(); }));
         run(view, "Measure && write");
         CHECK(until([&] { return values(0, "bpm") == std::vector<std::string>{"7"} && values(1, "bpm") == std::vector<std::string>{"17"}; })); // from 0.3 s on
         CHECK(values(0, "genre") == (std::vector<std::string>{"A", "B"}) && values(0, "comment").empty() && values(0, "title") == std::vector<std::string>{"One"});
@@ -4085,7 +4118,7 @@ static void componentCommands() {
         CHECK(get(0).size() == QSize(1500, 500) && qRed(get(0).pixel(5, 5)) > 240 && get(1).hasAlphaChannel() && get(1).width() == 40 && get(2).isNull() && get(9).isNull());
     }
     auto c = open(); // it is remembered what there is
-    CHECK(!c->examining() && c->offers().size() == 1 && c->offers()[0].commands.size() == 3 && c->offers()[0].commands[2].menu.size() == 2 && !c->offers()[0].commands[1].usual);
+    CHECK(!c->examining() && c->offers().size() == 1 && c->offers()[0].commands.size() == 4 && c->offers()[0].commands[3].group && c->offers()[0].commands[2].menu.size() == 2 && !c->offers()[0].commands[1].usual);
 }
 
 static void componentVisuals() {

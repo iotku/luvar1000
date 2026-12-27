@@ -407,8 +407,9 @@ static void onTracks(const WorkerOptions& opt, const std::string& dll) {
         worker->answer(a);
     });
     worker = &w;
-    const auto all = w.listCommands(dll);
-    CHECK(all.size() == 2 && all[0].name == "Measure" && all[0].about == "Measures tracks." && all[0].menu == std::vector<std::string>{"Fixture tools"} && all[0].usual && !all[1].usual);
+    auto all = w.listCommands(dll);
+    std::stable_partition(all.begin(), all.end(), [](auto& c) { return !c.group; }); // the order is that of the component's parts
+    CHECK(all.size() == 4 && !all[0].group && !all[1].group && all[2].group && all[3].group && all[2].name == "Choose" && all[0].name == "Measure" && all[0].about == "Measures tracks." && all[0].menu == std::vector<std::string>{"Fixture tools"} && all[0].usual && !all[1].usual);
     std::vector<TrackData> tracks(4);
     tracks[0].path = toWinePath("/music/a.flac"); tracks[1].path = toWinePath("/music/broken.flac"); tracks[2].path = "http://host/b"; tracks[3].path = "server://song/1.mp3";
     for (auto& t : tracks) { t.known = true; t.length = 3; t.tags = {{"TITLE", "T"}, {"ARTIST", "First"}, {"COMMENT", "x"}}; }
@@ -427,6 +428,25 @@ static void onTracks(const WorkerOptions& opt, const std::string& dll) {
     CHECK(asked > 10);
     CHECK_THROWS(w.runCommand(dll, all[1].id, tracks), WorkerError);
     CHECK_THROWS(w.runCommand(dll, std::string(32, '0'), tracks), WorkerError);
+
+    // Menus that are made for the tracks
+    CHECK(w.listEntries(dll, all[2].id, tracks).empty()); // not for so many
+    tracks.resize(2);
+    const auto chosen = [&](const TrackCommand& c, const MenuWay& way) {
+        { std::lock_guard l(mutex); told.clear(); }
+        w.runCommand(dll, c.id, tracks, way);
+        std::lock_guard l(mutex);
+        CHECK(told.size() == 1 && told[0].tracks.size() == 2 && told[0].tracks[1].tags.size() == 1);
+        return told[0].tracks[1].tags[0].second;
+    };
+    const auto text = [](const auto& self, const std::vector<MenuEntry>& list) -> std::string { std::string s; for (auto& e : list) { s += e.text + std::to_string(e.flags); if (!e.entries.empty()) s += "(" + self(self, e.entries) + ")"; s += ","; } return s; };
+    const std::string rest = "16,A & B10,4,Not now1,More0(2 tracks2,),None1,"; // Hidden, Checked | Radio, Separator, Off
+    CHECK(text(text, w.listEntries(dll, all[2].id, tracks)) == rest);
+    CHECK(text(text, w.listEntries(dll, all[2].id, tracks)) == "Now and then0," + rest);
+    for (int again = 0; again < 2; ++again) CHECK(chosen(all[2], {{1, "A & B"}}) == "A & B" && chosen(all[2], {{4, "More"}, {0, "2 tracks"}}) == "2 tracks"); // also where it is not any more
+    for (const MenuWay& way : {MenuWay{}, MenuWay{{0, "Gone"}}, MenuWay{{3, "Not now"}}, MenuWay{{4, "More"}}, MenuWay{{9, "Not seen"}}}) CHECK_THROWS(w.runCommand(dll, all[2].id, tracks, way), WorkerError);
+    CHECK(text(text, w.listEntries(dll, all[3].id, tracks)) == std::string("Careless0,")); // no menu after all
+    CHECK(chosen(all[3], {{0, "Careless"}}) == "Careless");
 }
 
 static void switching(const WorkerOptions& opt, const std::string& dll, Stage gain, const Stage& hold) {

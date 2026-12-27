@@ -594,6 +594,20 @@ void configure(uint32_t id, uint32_t stage) {
     sendPreset(Msg::Preset, id, stage, stagePreset(stage));
 }
 
+metadb_handle_list readTracks(Reader& r) { // and what is known of them
+    metadb_handle_list tracks;
+    for (uint32_t n = r.count(12); n; --n) {
+        TrackData t;
+        get(r, t);
+        tracks.add_item(trackAt(t.path.c_str(), t.subsong));
+        if (!t.known) continue;
+        file_info_impl info;
+        fill(info, t);
+        learn(tracks[tracks.get_count() - 1], info);
+    }
+    return tracks;
+}
+
 // ---- Decoding ----
 
 struct DecodeJob { Request request; std::vector<input_entry::ptr> inputs; }; // inputs: OpenInput only
@@ -824,26 +838,29 @@ void handleOnMain(const Request& q) {
         send(Msg::CommandList, q.id, w.data);
         return;
     }
+    case Msg::ListEntries: {
+        const auto& c = component(r.str());
+        const std::string id = r.str();
+        const metadb_handle_list tracks = readTracks(r);
+        r.end();
+        announceStart();
+        put(w, c.commands.entries(id, tracks));
+        send(Msg::EntryList, q.id, w.data);
+        return;
+    }
     case Msg::RunCommand: { // others may run meanwhile, each inside the message loop of the one before
         const auto& c = component(r.str());
         const std::string id = r.str();
-        metadb_handle_list tracks;
-        for (uint32_t n = r.count(12); n; --n) {
-            TrackData t;
-            get(r, t);
-            tracks.add_item(trackAt(t.path.c_str(), t.subsong));
-            if (!t.known) continue;
-            file_info_impl info;
-            fill(info, t);
-            learn(tracks[tracks.get_count() - 1], info);
-        }
+        const metadb_handle_list tracks = readTracks(r);
+        MenuWay way;
+        get(r, way);
         r.end();
         const auto before = openWindows();
         g_dialogs.push_back({0, before});
         struct Guard { ~Guard() { g_dialogs.pop_back(); } } guard;
         const Talking talking;
         announceStart();
-        c.commands.run(id, tracks);
+        c.commands.run(id, tracks, way);
         waitForWindows(before, true);
         saveConfig();
         send(Msg::Ok, q.id);

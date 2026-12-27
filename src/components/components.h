@@ -73,7 +73,8 @@ public:
     void openViewer(const std::string& viewer);   // a library, until its window is closed
     void openVisual(const std::string& id);       // a visualisation with a window of its own, until that is closed
     void play(const core::Track& track) { given_->play(track); } // before tell() says so
-    void runCommand(const std::string& id, const std::vector<std::shared_ptr<const core::Track>>& tracks); // until its windows are closed and its work is done
+    std::vector<bridge::MenuEntry> listEntries(const std::string& id, const std::vector<std::shared_ptr<const core::Track>>& tracks); // of a command that is a group
+    void runCommand(const std::string& id, const std::vector<std::shared_ptr<const core::Track>>& tracks, const bridge::MenuWay& way = {}); // until its windows are closed and its work is done
     void showPanel(const std::string& id, const bridge::Bytes& settings, uint32_t width, uint32_t height); // any other, inside a window of ours
     void sound(const bridge::SoundData& sound) { worker_.sound(sound); }
     // The tracks in a folder that only this component knows; none if it does not. May take minutes
@@ -88,6 +89,7 @@ public:
     uint64_t id = 0; // for whoever makes it
 private:
     friend class Decoders;
+    std::vector<bridge::TrackData> give(const std::vector<std::shared_ptr<const core::Track>>& tracks);
     const Component component_;
     const std::shared_ptr<Given> given_;
     Sources sources_;

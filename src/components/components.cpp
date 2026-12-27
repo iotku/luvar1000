@@ -211,12 +211,14 @@ Host::Host(const Component& c, bridge::WorkerClient::CommandCallback onCommand, 
     : component_(c), given_(given ? std::move(given) : std::make_shared<Given>()),
       sources_(std::move(supply), given_, [this](const bridge::SourceAnswer& a) { worker_.answer(a); }),
       worker_(workerOptions(c.wide), {}, std::move(onCommand), std::move(pages), {}, [this](bridge::SourceQuestion q) { sources_.ask(std::move(q)); }) {}
-void Host::runCommand(const std::string& id, const std::vector<std::shared_ptr<const core::Track>>& tracks) {
+std::vector<bridge::TrackData> Host::give(const std::vector<std::shared_ptr<const core::Track>>& tracks) {
     std::vector<bridge::TrackData> all;
     all.reserve(tracks.size());
     for (auto& t : tracks) if (t) all.push_back(given_->add(*t));
-    worker_.runCommand(bridge::toWinePath(component_.path), id, all);
+    return all;
 }
+std::vector<bridge::MenuEntry> Host::listEntries(const std::string& id, const std::vector<std::shared_ptr<const core::Track>>& tracks) { return worker_.listEntries(bridge::toWinePath(component_.path), id, give(tracks)); }
+void Host::runCommand(const std::string& id, const std::vector<std::shared_ptr<const core::Track>>& tracks, const bridge::MenuWay& way) { worker_.runCommand(bridge::toWinePath(component_.path), id, give(tracks), way); }
 void Host::showPage(uint32_t page, uint32_t width, uint32_t height) { worker_.showPage(bridge::toWinePath(component_.path), page, width, height); }
 bool Host::openSettings(uint32_t page) { return worker_.openSettings(bridge::toWinePath(component_.path), component_.name + " settings", page); }
 void Host::openViewer(const std::string& viewer) { worker_.openViewer(bridge::toWinePath(component_.path), viewer, viewer); }

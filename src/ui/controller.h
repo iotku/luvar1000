@@ -128,7 +128,10 @@ public:
     void settingsApplied(const std::string& path, bool changed, const QString& problem);
     void openViewer(const QString& component, const QString& viewer); // a library that the component shows. What is chosen there goes into playlists
     void openVisual(const QString& component, const QString& id); // a visualisation that opens a window itself
-    void runCommand(const QString& component, const QString& id, const std::vector<core::TrackRef>& tracks); // of a component, from the menu of tracks
+    void runCommand(const QString& component, const QString& id, const std::vector<core::TrackRef>& tracks, const bridge::MenuWay& way = {}); // of a component, from the menu of tracks
+    // What is in a command that is a group, for these tracks. ready() gets that or what is wrong: before this returns if a worker runs and is
+    // quick, so that menus open complete, or later in this thread
+    void listEntries(const QString& component, const QString& id, const std::vector<core::TrackRef>& tracks, std::function<void(const std::vector<bridge::MenuEntry>&, const QString& problem)> ready);
     size_t commandsRunning() const; // or their windows are open
     std::vector<components::Dsp> readDsps(const QJsonArray& saved) const;
     static QJsonArray writeDsps(const std::vector<components::Dsp>& dsps);
@@ -303,6 +306,7 @@ private:
         int running = 0;
         bool old = false; // its component or the settings changed
     };
+    bool withCommander(const QString& component, const QString& id, std::function<void(components::Host&)> work, std::function<void(const QString& problem)> done); // work is in another thread, done in this one; whether a worker for it runs already
     HostRef makeHost(const components::Component& component, bridge::PageCallbacks pages = {}); // in another thread; null if we are quitting
     void follow(uint64_t id, const HostRef& host, uint32_t skip, const std::string& listensFor = "");
     void openWindow(const components::Component& component, const std::string& viewer, uint32_t page = bridge::kEnd); // page: of the preferences

@@ -392,7 +392,8 @@ hidden at first.
 
 Components can add commands of their own, such as those of foo_bpm, in the menus where they want them. They are under *Commands of
 components* on that page, once there are any. The player decodes the tracks for them, and writes the tags that they change, so
-*Library > Undo file changes...* takes that back.
+*Library > Undo file changes...* takes that back. Some components have submenus that depend on the tracks. They are filled when they open, which
+takes a moment the first time, while the component starts.
 
 *Cut*, *Copy* and *Paste* (Ctrl+X, C, V) move tracks within and between playlists. Pasting goes after what is selected, and also takes files
 copied in a file manager. *Sort...* sorts only what is selected.

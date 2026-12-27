@@ -118,7 +118,8 @@ int workInBackground(); // of components, that is not done yet
 struct Commands {
     std::vector<contextmenu_item::ptr> items;
     std::vector<lv::bridge::TrackCommand> list() const;
-    void run(const std::string& id, metadb_handle_list_cref tracks) const; // throws
+    std::vector<lv::bridge::MenuEntry> entries(const std::string& id, metadb_handle_list_cref tracks) const; // of one that is a group; throws
+    void run(const std::string& id, metadb_handle_list_cref tracks, const lv::bridge::MenuWay& way) const; // throws
 };
 bool isFiltered(MSG& m); // and done with, by a component that has a look at all messages
 // Has the player change the files of those for which change() returns true. False if the tags of some are not known

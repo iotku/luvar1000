@@ -34,6 +34,7 @@ void visit(const QMenu* menu, const QString& before, const std::function<void(co
     for (auto* a : menu->actions()) {
         if (a->isSeparator()) continue;
         const QString name = before + QString(a->text()).replace("&&", "\1").remove('&').replace('\1', '&').remove("...");
+        if (a->menu() && componentGroup(a->menu())) { each(name + " / ...", a); continue; } // what is in it depends on the tracks
         if (a->menu()) { if (a->isEnabled()) visit(a->menu(), name + " / ", each); }
         else each(name, a);
     }
@@ -47,8 +48,33 @@ std::unique_ptr<QMenu> trackMenu(Controller* c, MainWindow* window, const std::v
     return menu;
 }
 // Runs a command of this menu once we are back in the event loop
-Answer run(std::unique_ptr<QMenu> menu, const QString& name, MainWindow* window) {
+Answer run(std::unique_ptr<QMenu> menu, const QString& name, MainWindow* window, Controller* c, const std::vector<core::TrackRef>& tracks) {
     QAction* found = nullptr;
+    QString group;
+    visit(menu.get(), "", [&](const QString& n, QAction* a) {
+        if (!a->menu() || !group.isEmpty()) return;
+        if (const QString start = same(n.chopped(3)); same(name).startsWith(start)) { found = a; group = start; }
+    });
+    if (found && found->isEnabled()) { // a component says what is in it, which may take a moment
+        const auto at = *componentGroup(found->menu());
+        c->listEntries(at.component, at.id, tracks, [c, at, tracks, name, wanted = same(name).mid(group.size())](const std::vector<bridge::MenuEntry>& entries, const QString& problem) {
+            if (!problem.isEmpty()) return emit c->message(name + ": " + problem);
+            const std::function<bool(const std::vector<bridge::MenuEntry>&, const QString&, bridge::MenuWay)> find = [&](auto& all, const QString& before, bridge::MenuWay way) {
+                for (size_t i = 0; i < all.size(); ++i) {
+                    auto& e = all[i];
+                    if (e.flags & (bridge::MenuEntry::Hidden | bridge::MenuEntry::Separator | bridge::MenuEntry::Off)) continue;
+                    way.push_back({uint32_t(i), e.text});
+                    const QString here = before + same(qt(e.text));
+                    if (e.entries.empty() && here == wanted) { c->runCommand(at.component, at.id, tracks, way); return true; }
+                    if (!e.entries.empty() && find(e.entries, here + "/", way)) return true;
+                    way.pop_back();
+                }
+                return false;
+            };
+            if (!find(entries, "", {})) emit c->message("There is no command \"" + name + "\" for these tracks");
+        });
+        return {};
+    }
     visit(menu.get(), "", [&](const QString& n, QAction* a) { if (!found && same(n) == same(name)) found = a; });
     if (!found) return {"There is no command \"" + name + "\" for tracks. --list-commands shows them all.", true};
     if (!found->isEnabled()) return {"\"" + name + "\" cannot be used now", true};
@@ -130,13 +156,13 @@ Answer carryOut(const Request& r, Controller* c, MainWindow* w) {
         }
         else if (what == "quit") QTimer::singleShot(0, w, &MainWindow::quit);
         else if (what == "command") note(runMain(name, w));
-        else if (what == "playlist-command") note(run(trackMenu(c, w, w->playlist()->selectedTracks()), name, w));
+        else if (what == "playlist-command") note(run(trackMenu(c, w, w->playlist()->selectedTracks()), name, w, c, w->playlist()->selectedTracks()));
         else if (what == "playing-command") {
-            if (const auto t = c->track()) note(run(trackMenu(c, w, {t}), name, w));
+            if (const auto t = c->track()) note(run(trackMenu(c, w, {t}), name, w, c, {t}));
             else note({"Nothing is played", true});
         }
         else if (what == "track-command") c->gather(r.files, [c, w, name](const std::vector<core::TrackRef>& tracks) {
-            if (const Answer a = run(trackMenu(c, w, tracks), name, w); a.failed) emit c->message(a.text); // the answer has gone out already
+            if (const Answer a = run(trackMenu(c, w, tracks), name, w, c, tracks); a.failed) emit c->message(a.text); // the answer has gone out already
         });
         else if (what == "list-commands") {
             for (auto& i : commands(w)) lines.append("--command \"" + i.name + "\"");

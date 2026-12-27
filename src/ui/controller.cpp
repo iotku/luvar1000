@@ -750,8 +750,9 @@ void Controller::loadComponents() {
             offer.extensions = strings(o["extensions"]);
             for (auto v : o["versions"].toArray()) offer.versions.push_back({std8(v.toObject()["name"].toString()), std8(v.toObject()["version"].toString()), std8(v.toObject()["about"].toString())});
             for (auto v : o["visuals"].toArray()) offer.visuals.push_back({std8(v.toObject()["id"].toString()), std8(v.toObject()["name"].toString()), v.toObject()["panel"].toBool()});
-            for (auto v : o["commands"].toArray()) offer.commands.push_back({std8(v.toObject()["id"].toString()), std8(v.toObject()["name"].toString()), std8(v.toObject()["about"].toString()), strings(v.toObject()["menu"]), v.toObject()["usual"].toBool()});
-            if (!o.contains("versions") || !o.contains("visuals") || !o.contains("commands")) continue; // from an older version, which did not ask
+            for (auto v : o["commands"].toArray()) offer.commands.push_back({std8(v.toObject()["id"].toString()), std8(v.toObject()["name"].toString()), std8(v.toObject()["about"].toString()), strings(v.toObject()["menu"]), v.toObject()["usual"].toBool(), v.toObject()["group"].toBool()});
+            const auto commands = o["commands"].toArray();
+            if (!o.contains("versions") || !o.contains("visuals") || !o.contains("commands") || std::any_of(commands.begin(), commands.end(), [](const auto& c) { return !c.toObject().contains("group"); })) continue; // from an older version, which did not ask
             for (auto p : o["settings"].toArray()) offer.settings.push_back(strings(p));
             offer.folder = std8(o["folder"].toString());
             offer.viewers = strings(o["viewers"]);
@@ -785,7 +786,7 @@ void Controller::examineComponents() {
                 QJsonArray visuals;
                 for (auto& v : o.visuals) visuals.append(QJsonObject{{"id", qt(v.id)}, {"name", qt(v.name)}, {"panel", v.panel}});
                 QJsonArray commands;
-                for (auto& c : o.commands) commands.append(QJsonObject{{"id", qt(c.id)}, {"name", qt(c.name)}, {"about", qt(c.about)}, {"menu", strings(c.menu)}, {"usual", c.usual}});
+                for (auto& c : o.commands) commands.append(QJsonObject{{"id", qt(c.id)}, {"name", qt(c.name)}, {"about", qt(c.about)}, {"menu", strings(c.menu)}, {"usual", c.usual}, {"group", c.group}});
                 QJsonArray pages;
                 for (auto& p : o.settings) pages.append(strings(p));
                 all.append(QJsonObject{{"path", qt(o.component.path)}, {"changed", double(stamp(o.component))}, {"versions", versions}, {"dsps", dsps}, {"decoders", strings(o.decoders)}, {"extensions", strings(o.extensions)}, {"settings", pages}, {"folder", qt(o.folder)}, {"viewers", strings(o.viewers)}, {"visuals", visuals}, {"commands", commands}, {"listens", o.listens}});

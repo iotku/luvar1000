@@ -164,6 +164,9 @@ Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above 
   asks the player for the sound. Tags that a component changes are compared before and after, and only the difference goes to the player.
 - With Wine 10, `wait_for()` of `std::condition_variable` keeps the mutex, so whoever should wake it waits, too. Wine 11 does not.
   The worker uses the functions of Windows itself.
+- Whether a command is a menu of its own only shows when it is instantiated. The worker does so without tracks, as the
+  original does for its list of shortcuts. A component that fails at that, even with an access violation, counts as one that may have a menu.
+- Rosetta ends the process where Windows would report an access violation, so that part is only tested on real x86 (`LUVAR_NO_FAULTS` skips it).
 - Dialogs that derive from `message_filter_impl_base` crash in their constructor without the service `message_loop`.
 
 ## Visualisations

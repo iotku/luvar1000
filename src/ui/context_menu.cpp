@@ -3,11 +3,13 @@
 #include "file_dialogs.h"
 #include "playlist_view.h"
 
+#include <QActionGroup>
 #include <QApplication>
 #include <QClipboard>
 #include <QHeaderView>
 #include <QLabel>
 #include <QMenu>
+#include <QPointer>
 #include <QPushButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -45,9 +47,55 @@ bool contextShown(const QSettings& s, const QString& id) { return isShown(s, id,
 static QString idOf(const QString& component, const bridge::TrackCommand& c) { return QString("%1/%2/%3").arg(kComponents, component, qt(c.id)); }
 bool contextShown(const QSettings& s, const QString& component, const bridge::TrackCommand& c) { return isShown(s, idOf(component, c), c.usual); }
 
+static constexpr const char* kGroup = "component_group";
+std::optional<ComponentGroup> componentGroup(const QMenu* menu) {
+    const QStringList at = menu->property(kGroup).toStringList();
+    if (at.size() != 2) return {};
+    return ComponentGroup{at[0], at[1]};
+}
+static QString plain(QString s) { return s.replace("&", "&&"); }
+static void addEntries(QMenu* menu, const std::vector<bridge::MenuEntry>& entries, const bridge::MenuWay& before, const std::function<void(const bridge::MenuWay&)>& run) {
+    using E = bridge::MenuEntry;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        const E& e = entries[i];
+        if (e.flags & E::Hidden) continue;
+        if (e.flags & E::Separator) { menu->addSeparator(); continue; }
+        bridge::MenuWay way = before;
+        way.push_back({uint32_t(i), e.text});
+        QAction* a;
+        if (!e.entries.empty()) {
+            QMenu* m = menu->addMenu(plain(qt(e.text)));
+            addEntries(m, e.entries, way, run);
+            a = m->menuAction();
+        } else a = menu->addAction(plain(qt(e.text)), menu, [run, way] { run(way); });
+        a->setEnabled(!(e.flags & E::Off));
+        if (!(e.flags & E::Checked) || !e.entries.empty()) continue;
+        a->setCheckable(true);
+        a->setChecked(true);
+        if (e.flags & E::Radio) (new QActionGroup(a))->addAction(a); // for the round mark
+    }
+}
+static QMenu* addGroup(QMenu* to, Controller* c, const QString& component, const bridge::TrackCommand& command, const Tracks& tracks) {
+    QMenu* m = to->addMenu(plain(qt(command.name)));
+    m->setProperty(kGroup, QStringList{component, qt(command.id)});
+    m->addAction("Loading...")->setEnabled(false); // an empty menu would not open
+    QObject::connect(m, &QMenu::aboutToShow, c, [m, c, component, id = qt(command.id), tracks] {
+        if (m->property("asked").toBool()) return;
+        m->setProperty("asked", true);
+        c->listEntries(component, id, tracks, [m = QPointer<QMenu>(m), c = QPointer<Controller>(c), component, id, tracks](const std::vector<bridge::MenuEntry>& entries, const QString& problem) {
+            if (!m || !c) return;
+            const auto old = m->actions();
+            addEntries(m, entries, {}, [c, component, id, tracks](const bridge::MenuWay& way) { if (c) c->runCommand(component, id, tracks, way); });
+            if (m->actions().size() == old.size()) m->addAction(problem.isEmpty() ? "Nothing for these tracks" : plain(problem))->setEnabled(false);
+            for (auto* a : old) { m->removeAction(a); a->deleteLater(); } // last, so that the menu is never empty
+            if (!problem.isEmpty()) m->setProperty("asked", false); // again next time
+        });
+    });
+    return m;
+}
+
 // Each goes where the component wants it, also into menus of ours
 static void addCommands(QMenu* menu, Controller* c, const Tracks& tracks, bool all) {
-    const auto plain = [](QString s) { return s.replace("&", "&&"); };
     for (auto& o : c->offers()) {
         const QString component = qt(o.component.name);
         for (auto& command : o.commands) {
@@ -56,12 +104,12 @@ static void addCommands(QMenu* menu, Controller* c, const Tracks& tracks, bool a
             for (auto& m : command.menu) {
                 const QString name = plain(qt(m));
                 const auto actions = to->actions();
-                const auto there = std::find_if(actions.begin(), actions.end(), [&](auto* a) { return a->menu() && a->text() == name && a->isEnabled(); });
+                const auto there = std::find_if(actions.begin(), actions.end(), [&](auto* a) { return a->menu() && a->text() == name && a->isEnabled() && !componentGroup(a->menu()); });
                 if (there != actions.end()) { to = (*there)->menu(); continue; }
                 to = to->addMenu(name);
                 to->setToolTipsVisible(true);
             }
-            QAction* a = to->addAction(plain(qt(command.name)), c, [c, component, id = qt(command.id), tracks] { c->runCommand(component, id, tracks); });
+            QAction* a = command.group ? addGroup(to, c, component, command, tracks)->menuAction() : to->addAction(plain(qt(command.name)), c, [c, component, id = qt(command.id), tracks] { c->runCommand(component, id, tracks); });
             a->setToolTip(qt(command.about).toHtmlEscaped());
             a->setEnabled(!tracks.empty());
         }

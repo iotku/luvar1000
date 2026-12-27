@@ -699,6 +699,64 @@ struct TrackCommands : contextmenu_item_simple {
 };
 contextmenu_item_factory_t<TrackCommands> g_trackCommands;
 
+// Menus that depend on the tracks
+struct Entry : contextmenu_item_node_root {
+    std::string name;
+    t_type type = type_command;
+    unsigned flags = 0;
+    bool hidden = false;
+    std::vector<std::unique_ptr<Entry>> children;
+    Entry(std::string n, t_type t = type_command, unsigned f = 0, bool h = false) : name(std::move(n)), type(t), flags(f), hidden(h) {}
+    Entry* add(std::string n, t_type t = type_command, unsigned f = 0, bool h = false) { children.push_back(std::make_unique<Entry>(std::move(n), t, f, h)); return children.back().get(); }
+    bool get_display_data(pfc::string_base& out, unsigned& f, metadb_handle_list_cref, const GUID&) override { out = name.c_str(); f = flags; return !hidden; }
+    t_type get_type() override { return type; }
+    t_size get_children_count() override { return children.size(); }
+    contextmenu_item_node* get_child(t_size i) override { return children[i].get(); }
+    bool get_description(pfc::string_base&) override { return false; }
+    GUID get_guid() override { return pfc::guid_null; }
+    bool is_mappable_shortcut() override { return false; }
+    void execute(metadb_handle_list_cref tracks, const GUID&) override {
+        struct Filter : file_info_filter {
+            std::string name;
+            bool apply_filter(metadb_handle_ptr, t_filestats, file_info& info) override { info.meta_set("chosen", name.c_str()); return true; }
+        };
+        auto filter = fb2k::service_new<Filter>();
+        filter->name = name;
+        metadb_io_v2::get()->update_info_async(tracks, filter, core_api::get_main_window(), 0, nullptr);
+    }
+};
+struct TrackMenus : contextmenu_item_v2 {
+    GUID get_parent() override { return id(110); }
+    unsigned get_num_items() override { return 2; }
+    t_enabled_state get_enabled_state(unsigned) override { return DEFAULT_ON; }
+    void get_item_name(unsigned i, pfc::string_base& out) override { out = i ? "Careless" : "Choose"; }
+    bool get_item_description(unsigned, pfc::string_base&) override { return false; }
+    GUID get_item_guid(unsigned i) override { return id((unsigned char)(113 + i)); }
+    void item_execute_simple(unsigned, const GUID&, metadb_handle_list_cref, const GUID&) override {}
+    contextmenu_item_node_root* instantiate_item(unsigned i, metadb_handle_list_cref tracks, const GUID&) override {
+        if (i) { // expects tracks, and is no menu
+            if (!tracks.get_count()) {
+                if (GetEnvironmentVariableW(L"LUVAR_NO_FAULTS", nullptr, 0)) throw pfc::exception_invalid_params(); // some emulators end at the other
+                *static_cast<volatile int*>(nullptr) = 1;
+            }
+            return new Entry("Careless");
+        }
+        auto* all = new Entry("Choose", Entry::type_group);
+        if (tracks.get_count() > 2) { all->hidden = true; return all; }
+        static int made = 0; // what comes first changes each time
+        if (++made % 2) all->add("Now and then");
+        all->add("Not seen", Entry::type_command, 0, true);
+        all->add("A & B", Entry::type_command, Entry::FLAG_CHECKED | Entry::FLAG_RADIOCHECKED);
+        all->add("", Entry::type_separator);
+        all->add("Not now", Entry::type_command, Entry::FLAG_DISABLED_GRAYED);
+        auto* more = all->add("More", Entry::type_group);
+        more->add(pfc::format(tracks.get_count(), " tracks").c_str(), Entry::type_command, Entry::FLAG_CHECKED);
+        all->add("None", Entry::type_group);
+        return all;
+    }
+};
+contextmenu_item_factory_t<TrackMenus> g_trackMenus;
+
 dsp_factory_nopreset_t<Gain> f1;
 dsp_factory_nopreset_t<HalfRate> f2;
 dsp_factory_nopreset_t<Hold> f3;

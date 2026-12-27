@@ -25,6 +25,10 @@ struct ContextActions {
     std::function<void()> play, enqueue, unqueue, send, properties;
     bool keys = false; // shows the shortcuts of lists
 };
+// Menus that a component makes for the tracks are filled when they open. For whoever wants what is in one without opening it:
+struct ComponentGroup { QString component, id; };
+std::optional<ComponentGroup> componentGroup(const QMenu* menu);
+
 // all: also what is not to be shown
 void fillContextMenu(QMenu* menu, Controller* c, const std::vector<core::TrackRef>& tracks, const ContextActions& actions, QWidget* window, bool all = false);
 void addContextPart(QMenu* menu, Controller* c, const std::vector<core::TrackRef>& tracks, const char* id, QWidget* window, bool all = false); // one with parts

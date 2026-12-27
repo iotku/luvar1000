@@ -109,6 +109,19 @@ Fields differences(const file_info& before, const file_info& after) {
 
 } // namespace
 
+// Whether it is a menu, as far as can be told without tracks. Some components do not expect that there are none, which must
+// not be the end of the worker. Those may be one: what it really is shows once there are tracks
+static bool isGroup(contextmenu_item* item, unsigned i) {
+    try {
+        const std::unique_ptr<contextmenu_item_node_root> node(item->instantiate_item(i, metadb_handle_list(), contextmenu_item::caller_keyboard_shortcut_list));
+        return !node || node->get_type() == contextmenu_item_node::type_group;
+    } catch (...) { return true; }
+}
+static bool isGroupOrFails(contextmenu_item* item, unsigned i) {
+    __try { return isGroup(item, i); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return true; }
+}
+
 std::vector<TrackCommand> Commands::list() const {
     std::vector<TrackCommand> out;
     for (auto& item : items) {
@@ -121,25 +134,69 @@ std::vector<TrackCommand> Commands::list() const {
             pfc::string8 name, about;
             item->get_item_name(i, name);
             if (!item->get_item_description(i, about)) about = "";
-            out.push_back({idOf(item->get_item_guid(i)), name.c_str(), about.c_str(), menu, state == contextmenu_item::DEFAULT_ON});
+            out.push_back({idOf(item->get_item_guid(i)), name.c_str(), about.c_str(), menu, state == contextmenu_item::DEFAULT_ON, isGroupOrFails(item.get_ptr(), i)});
         }
     }
     return out;
 }
 
-void Commands::run(const std::string& id, metadb_handle_list_cref tracks) const {
+static const GUID& kCaller = contextmenu_item::caller_active_playlist_selection;
+using Root = std::unique_ptr<contextmenu_item_node_root>;
+
+static Root makeRoot(const std::vector<contextmenu_item::ptr>& items, const std::string& id, metadb_handle_list_cref tracks) {
     for (auto& item : items)
-        for (unsigned i = 0, n = item->get_num_items(); i < n; ++i) {
-            if (idOf(item->get_item_guid(i)) != id) continue;
-            const GUID& from = contextmenu_item::caller_active_playlist_selection;
-            const std::unique_ptr<contextmenu_item_node_root> node(item->instantiate_item(i, tracks, from));
-            pfc::string8 name;
-            unsigned flags = 0;
-            if (!node || !node->get_display_data(name, flags, tracks, from) || (flags & contextmenu_item_node::FLAG_DISABLED)) throw exception_io_data("the component does not offer this for these tracks");
-            if (node->get_type() != contextmenu_item_node::type_command) throw exception_io_data("this is a menu that the component makes itself, which does not work here");
-            return node->execute(tracks, from);
-        }
+        for (unsigned i = 0, n = item->get_num_items(); i < n; ++i)
+            if (idOf(item->get_item_guid(i)) == id) return Root(item->instantiate_item(i, tracks, kCaller));
     throw exception_io_data("the component has no such command");
+}
+static MenuEntry look(contextmenu_item_node& node, metadb_handle_list_cref tracks, int depth) {
+    MenuEntry e;
+    if (node.get_type() == contextmenu_item_node::type_separator) { e.flags = MenuEntry::Separator; return e; }
+    pfc::string8 name;
+    unsigned flags = 0;
+    if (!node.get_display_data(name, flags, tracks, kCaller)) { e.flags = MenuEntry::Hidden; return e; }
+    e.text = name.c_str();
+    if (flags & contextmenu_item_node::FLAG_DISABLED_GRAYED) e.flags |= MenuEntry::Off;
+    if (flags & contextmenu_item_node::FLAG_CHECKED) e.flags |= MenuEntry::Checked;
+    if (flags & contextmenu_item_node::FLAG_RADIOCHECKED) e.flags |= MenuEntry::Checked | MenuEntry::Radio;
+    if (node.get_type() != contextmenu_item_node::type_group) return e;
+    if (depth < kDeepestMenu)
+        for (size_t i = 0, n = node.get_children_count(); i < n; ++i) {
+            auto* child = node.get_child(i);
+            if (child) e.entries.push_back(look(*child, tracks, depth + 1));
+            else { e.entries.emplace_back(); e.entries.back().flags = MenuEntry::Hidden; }
+        }
+    if (e.entries.empty()) e.flags |= MenuEntry::Off; // or it would look like a command
+    return e;
+}
+
+std::vector<MenuEntry> Commands::entries(const std::string& id, metadb_handle_list_cref tracks) const {
+    const Root root = makeRoot(items, id, tracks);
+    if (!root) return {};
+    MenuEntry all = look(*root, tracks, 0);
+    if (all.flags & (MenuEntry::Hidden | MenuEntry::Off)) return {};
+    if (root->get_type() == contextmenu_item_node::type_group) return std::move(all.entries);
+    return {std::move(all)}; // no group after all
+}
+
+void Commands::run(const std::string& id, metadb_handle_list_cref tracks, const MenuWay& way) const {
+    const Root root = makeRoot(items, id, tracks);
+    pfc::string8 name;
+    unsigned flags = 0;
+    const auto offered = [&](contextmenu_item_node* n) { flags = 0; return n && n->get_display_data(name, flags, tracks, kCaller) && !(flags & contextmenu_item_node::FLAG_DISABLED); };
+    contextmenu_item_node* node = root.get();
+    if (!offered(node)) throw exception_io_data("the component does not offer this for these tracks");
+    if (node->get_type() == contextmenu_item_node::type_group)
+        for (auto& step : way) {
+            const auto is = [&](size_t i) { auto* n = node->get_child(i); return n && n->get_type() != contextmenu_item_node::type_separator && offered(n) && step.name == name.c_str(); };
+            const size_t count = node->get_children_count();
+            size_t at = step.index;
+            if (at >= count || !is(at)) for (at = 0; at < count && !is(at); ++at) {}
+            if (at == count) throw exception_io_data("the component does not offer this any more");
+            node = node->get_child(at);
+        }
+    if (node->get_type() != contextmenu_item_node::type_command) throw exception_io_data("this is a menu");
+    node->execute(tracks, kCaller);
 }
 
 bool isFiltered(MSG& m) {

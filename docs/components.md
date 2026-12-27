@@ -167,8 +167,8 @@ What to expect:
 - **Visualisations** are supported as panels, in windows and on the whole screen. How well one works depends on what it needs.
   Many need a Wine that can use the graphics card. The one from `nix develop` cannot outside NixOS; use that of your distribution.
 - **Other panels** for the main window and other parts of the user interface do not work.
-- **Commands in the menu of tracks** are supported, with the sound of the tracks and changes to their tags. Submenus that a
-  component builds only while the menu opens are not.
+- **Commands in the menu of tracks** are supported, with the sound of the tracks and changes to their tags, also in
+  submenus that a component fills for the tracks when they open (later than version 0.1.0). Those were tried with a test component only.
 
 To report how a component went, [open an issue](https://github.com/iotku/luvar1000/issues) with its name and version, what you
 tried, and the messages in *View > Console*. When a component misses something in the player, this names it:

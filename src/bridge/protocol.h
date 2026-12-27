@@ -18,7 +18,7 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 14;
+constexpr uint32_t kVersion = 15;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
@@ -30,8 +30,8 @@ enum class Msg : uint32_t {
     ListViewers = 40, OpenViewer, SetPlayer, Plays, CloseWindow, Listens, Listen, ListFolder, FindArtwork, ListVersions,
     ShowPage = 60, PageInput, ApplyPages, ResetPage, SetColours, SetScreen,
     ListVisuals = 70, OpenVisual, ShowPanel, Sound,
-    ListCommands = 80, RunCommand, Answer,
-    Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed, ViewerList, FolderList, PageShown, Artwork, VersionList, VisualList, CommandList,
+    ListCommands = 80, RunCommand, Answer, ListEntries,
+    Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed, ViewerList, FolderList, PageShown, Artwork, VersionList, VisualList, CommandList, EntryList,
     PresetChanged = 200, Command, Picture, Choices, Copied, Menu, PanelChanged, StageSwitched, Question,
 };
 
@@ -155,7 +155,7 @@ struct PageChoices { uint32_t page = 0; int32_t x = 0, y = 0, width = 0, current
 // A menu, which the player shows as well. PageInput::Choose answers with the number of the entry, counting all from
 // 0 in the order they are sent: each one before those of its submenu
 struct MenuEntry {
-    enum Flags : uint32_t { Off = 1, Checked = 2, Separator = 4, Radio = 8 }; // Radio: how it is marked if Checked
+    enum Flags : uint32_t { Off = 1, Checked = 2, Separator = 4, Radio = 8, Hidden = 16 }; // Radio: how it is marked if Checked. Hidden: only there so that the numbers of the others are right
     std::string text; // with & before the letter to press
     uint32_t flags = 0;
     std::vector<MenuEntry> entries; // of its submenu, if any
@@ -320,15 +320,21 @@ struct TrackCommand {
     std::string name, about;
     std::vector<std::string> menu; // the menus that it is in, from the outside
     bool usual = true;             // whether it is there unless the user wants it
-    bool operator==(const TrackCommand& o) const { return id == o.id && name == o.name && about == o.about && menu == o.menu && usual == o.usual; }
+    bool group = false;            // a menu whose entries depend on the tracks, or may be one
+    bool operator==(const TrackCommand& o) const { return id == o.id && name == o.name && about == o.about && menu == o.menu && usual == o.usual && group == o.group; }
 };
+// The way to an entry of such a menu, from the outside. The menu is made anew for each use, so the name says whether the number still holds
+struct MenuStep { uint32_t index = 0; std::string name; };
+using MenuWay = std::vector<MenuStep>;
+inline void put(Writer& w, const MenuWay& way) { w.u32(uint32_t(way.size())); for (auto& s : way) { w.u32(s.index); w.str(s.name); } }
+inline void get(Reader& r, MenuWay& way) { way.resize(r.count(8)); for (auto& s : way) { s.index = r.u32(); s.name = r.str(); } }
 inline void put(Writer& w, const TrackCommand& c) {
-    w.str(c.id); w.str(c.name); w.str(c.about); w.u32(c.usual);
+    w.str(c.id); w.str(c.name); w.str(c.about); w.u32(c.usual); w.u32(c.group);
     w.u32(uint32_t(c.menu.size()));
     for (auto& m : c.menu) w.str(m);
 }
 inline void get(Reader& r, TrackCommand& c) {
-    c.id = r.str(); c.name = r.str(); c.about = r.str(); c.usual = r.u32() != 0;
+    c.id = r.str(); c.name = r.str(); c.about = r.str(); c.usual = r.u32() != 0; c.group = r.u32() != 0;
     c.menu.resize(r.count(4));
     for (auto& m : c.menu) m = r.str();
 }

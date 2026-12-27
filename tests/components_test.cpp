@@ -249,7 +249,7 @@ static void decoders() {
 // What a component does with tracks: it gets their sound from us, and says which tags are to be written
 static void commands() {
     const auto offers = examine({{"foo_fake", "/c/foo_fake.dll", true}, {"plain", "/c/plain.dll", true}});
-    CHECK(offers[0].commands.size() == 3 && offers[1].commands.empty());
+    CHECK(offers[0].commands.size() == 4 && offers[0].commands[3].group && offers[1].commands.empty());
     CHECK((offers[0].commands[0] == bridge::TrackCommand{"00000000000000000000000000000001", "Measure & write", "Writes down how long tracks are.", {"Fake tools"}, true}));
     struct Tone : audio::Source { // two seconds in all
         audio::TrackInfo info_;

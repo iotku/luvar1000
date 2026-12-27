@@ -299,12 +299,24 @@ int main(int argc, char** argv) {
                 break;
             case Msg::ListCommands:
                 if (r.str().find("foo_fake") == std::string::npos) { w.u32(0); send(Msg::CommandList, h.id, w.data); break; }
-                w.u32(3);
+                w.u32(4);
                 put(w, TrackCommand{"00000000000000000000000000000001", "Measure & write", "Writes down how long tracks are.", {"Fake tools"}, true});
                 put(w, TrackCommand{"00000000000000000000000000000002", "Seldom used", "", {"Tagging"}, false});
                 put(w, TrackCommand{"00000000000000000000000000000003", "Crash", "", {"Fake tools", "More"}, true});
+                put(w, TrackCommand{"00000000000000000000000000000004", "Pick", "", {"Fake tools"}, true, true});
                 send(Msg::CommandList, h.id, w.data);
                 break;
+            case Msg::ListEntries: { // none for a single track
+                r.str(); r.str();
+                std::vector<TrackData> tracks(r.count(12));
+                for (auto& t : tracks) get(r, t);
+                r.end();
+                std::vector<MenuEntry> all;
+                if (tracks.size() > 1) all = {{"Unseen", MenuEntry::Hidden, {}}, {"A & B", MenuEntry::Checked | MenuEntry::Radio, {}}, {"", MenuEntry::Separator, {}}, {"Off", MenuEntry::Off, {}}, {"More", 0, {{std::to_string(tracks.size()) + " tracks", 0, {}}}}};
+                put(w, all);
+                send(Msg::EntryList, h.id, w.data);
+                break;
+            }
             case Msg::RunCommand: {
                 r.str();
                 const std::string which = r.str();
@@ -312,7 +324,10 @@ int main(int argc, char** argv) {
                 job.id = h.id;
                 job.tracks.resize(r.count(12));
                 for (auto& t : job.tracks) get(r, t);
+                MenuWay way;
+                get(r, way);
                 r.end();
+                if (which.back() == '4') { std::string s = "chosen"; for (auto& step : way) s += " " + std::to_string(step.index) + " " + step.name; sendError(h.id, s); break; }
                 if (which.back() == '3') abort();
                 if (which.back() != '1') { sendError(h.id, "not for these tracks"); break; }
                 job.next();

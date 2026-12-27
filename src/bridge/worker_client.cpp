@@ -580,10 +580,25 @@ std::vector<TrackCommand> WorkerClient::listCommands(const std::string& componen
     r.end();
     return out;
 }
-void WorkerClient::runCommand(const std::string& component, const std::string& id, const std::vector<TrackData>& tracks) {
+static Writer onTracks(const std::string& component, const std::string& id, const std::vector<TrackData>& tracks) {
     Writer w;
     w.str(component); w.str(id); w.u32(uint32_t(tracks.size()));
     for (auto& t : tracks) put(w, t);
+    return w;
+}
+std::vector<MenuEntry> WorkerClient::listEntries(const std::string& component, const std::string& id, const std::vector<TrackData>& tracks) {
+    const Writer w = onTracks(component, id, tracks);
+    if (w.data.size() > kMaxPayload) throw WorkerError("these are too many tracks at once");
+    const Bytes b = call(Msg::ListEntries, w.data, Msg::EntryList, kNoTimeout); // others may be at work in the same worker, so it must not end for this
+    Reader r(b);
+    std::vector<MenuEntry> out;
+    get(r, out);
+    r.end();
+    return out;
+}
+void WorkerClient::runCommand(const std::string& component, const std::string& id, const std::vector<TrackData>& tracks, const MenuWay& way) {
+    Writer w = onTracks(component, id, tracks);
+    put(w, way);
     if (w.data.size() > kMaxPayload) throw WorkerError("these are too many tracks at once");
     call(Msg::RunCommand, w.data, Msg::Ok, kNoTimeout);
 }

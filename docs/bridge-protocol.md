@@ -1,4 +1,4 @@
-# Bridge protocol, version 14
+# Bridge protocol, version 15
 
 Framed messages over the worker's stdin (requests) and stdout (replies, events).
 stderr is free-form diagnostics. The single source of truth for constants is
@@ -10,7 +10,7 @@ version 4 the settings of components, version 5 windows that show a library,
 version 6 the places of preferences pages,
 version 7 pages inside the player's own window, version 8 its colours,
 version 9 covers, version 10 names and versions, version 11 visualisations, menus and switching DSPs off,
-version 12 the player's screen, version 13 commands on tracks, version 14 covers for components.
+version 12 the player's screen, version 13 commands on tracks, version 14 covers for components, version 15 menus that components make for tracks.
 
 ## Frame
 
@@ -54,8 +54,9 @@ payload gets an `Error` reply and the stream carries on.
 | ResetPage | | Ok. Sets the page shown to its defaults, not applied yet |
 | SetColours | u32 1 if dark, u32 count, count times: u32 number of a Windows colour (COLOR_...), u32 0xRRGGBB | none. For all windows of components, also those that are open |
 | SetScreen | u32 x, u32 y: the middle of the screen that the player is on, in 65536ths of all screens together | none. Where windows of components open |
-| ListCommands | string component | CommandList: u32 n, n × (string id, string name, string description, u32 k, k × string: the menus that it is in, from the outside, u32 1 if it is to be shown at first) |
-| RunCommand | string component, string id, u32 n, n × track (`TrackData`) | Ok, once its windows are closed and its work in the background is done. Others may run meanwhile |
+| ListCommands | string component | CommandList: u32 n, n × (string id, string name, string description, u32 k, k × string: the menus that it is in, from the outside, u32 1 if it is to be shown at first, u32 1 if it is a menu that depends on the tracks, or may be one) |
+| ListEntries | string component, string id, u32 n, n × track (`TrackData`) | EntryList: what is in that menu for these tracks, as in Menu; nothing if it is not offered. Entries with the flag Hidden only count |
+| RunCommand | string component, string id, u32 n, n × track (`TrackData`), u32 k, k × (u32 number, string name): the way to an entry of a menu, from the outside; 0 for a command | Ok, once its windows are closed and its work in the background is done. Others may run meanwhile |
 | Answer | u32 number of the Question, string problem (empty if it went well), u32 1 if it can seek, track, chunks, blob picture (`SourceAnswer`). No chunks after a Read means the end | none |
 | ListViewers | string component | ViewerList: u32 n, n × string name of a library it can show, string how addresses begin that ListFolder takes (empty if unknown) |
 | ListVisuals | string component | VisualList: u32 n, n × (string id, string name, u32 panel). Those that are no panels open a window themselves |
@@ -110,6 +111,9 @@ frames than asked for.
 
 RunCommand gives the tracks with their tags. If the component changes tags, a Command of kind Tag has the files, each with
 only the tags that change and all their values; a single empty value removes a tag. The player writes them.
+
+A component makes its menus anew each time they are asked for, so RunCommand does not rely on the number of an entry alone: if
+another name stands there now, the first entry with the right name is taken, and none is an error.
 
 A component may decode the tracks to look at their sound. What no loaded component decodes comes from the player: Question
 Open with the path, then Read, Seek and Close with the number of that Open as `source`. The worker names files as the

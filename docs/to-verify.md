@@ -306,6 +306,8 @@ bypasses the desktop volume.
         a double-click fills the screen
 - [ ] After `tools/build-worker.sh`, foo_bpm with a Navidrome track: it gives a number instead of "Invalid path". How long does it take?
       *Update files* says that the song is on a server
+- [ ] After `tools/build-worker.sh`, if you have a component with a submenu of its own in the menu of tracks: it says "Loading..." for
+      a moment the first time, then has its entries, and is drawn in full under Wayland, also near the bottom of the screen
 - [ ] After `tools/build-worker.sh`, foo_bpm: right-click tracks > BPM Analyser. So far tried in a VM with made-up beats
   - [ ] *Automatically analyse BPMs* gives believable values for real music, and *Update files* writes them
   - [ ] *Double* and *Halve* change them, and *Library > Undo file changes...* takes it back

@@ -12,6 +12,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <condition_variable>
+#include <mutex>
 
 namespace lv::ui {
 
@@ -141,11 +143,10 @@ size_t Controller::commandsRunning() const {
     for (auto& [id, c] : commanders_) n += size_t(c.second.running);
     return n;
 }
-void Controller::runCommand(const QString& component, const QString& id, const std::vector<core::TrackRef>& tracks) {
+bool Controller::withCommander(const QString& component, const QString& id, std::function<void(components::Host&)> work, std::function<void(const QString&)> done) {
     const auto offer = std::find_if(offers_.begin(), offers_.end(), [&](auto& o) { return o.component.name == std8(component); });
-    if (offer == offers_.end()) return report(component + " is not installed any more");
-    const auto command = std::find_if(offer->commands.begin(), offer->commands.end(), [&](auto& c) { return c.id == std8(id); });
-    if (command == offer->commands.end()) return report(component + " has no such command");
+    if (offer == offers_.end()) return done(component + " is not installed any more"), false;
+    if (std::none_of(offer->commands.begin(), offer->commands.end(), [&](auto& c) { return c.id == std8(id); })) return done(component + " has no such command"), false;
     HostRef host;
     for (auto& [n, c] : commanders_) if (c.first == offer->component.path && !c.second.old && c.second.host->alive()) host = c.second.host;
     // One that talks to a server does so from a single worker
@@ -156,8 +157,9 @@ void Controller::runCommand(const QString& component, const QString& id, const s
         c.host = h;
         ++c.running;
     };
-    if (host) started(host);
-    windowPool_.start([this, started, component = offer->component, name = qt(command->name), id = command->id, tracks, host]() mutable {
+    const bool runs = host != nullptr;
+    if (runs) started(host);
+    windowPool_.start([this, started, component = offer->component, work = std::move(work), done = std::move(done), host]() mutable {
         QString problem;
         try {
             if (!host) {
@@ -167,10 +169,10 @@ void Controller::runCommand(const QString& component, const QString& id, const s
                     started(host);
                 });
             }
-            host->runCommand(id, tracks);
+            work(*host);
         } catch (const std::exception& e) { problem = qt(e.what()); }
-        QMetaObject::invokeMethod(this, [this, name, problem, id = host ? host->id : 0] {
-            if (!problem.isEmpty()) report(name + ": " + problem);
+        QMetaObject::invokeMethod(this, [this, done, problem, id = host ? host->id : 0] {
+            done(problem);
             const auto at = commanders_.find(id);
             if (at == commanders_.end()) return;
             --at->second.second.running;
@@ -179,6 +181,35 @@ void Controller::runCommand(const QString& component, const QString& id, const s
         });
         host.reset(); // not the last one, as commanders_ has it
     });
+    return runs;
+}
+void Controller::runCommand(const QString& component, const QString& id, const std::vector<core::TrackRef>& tracks, const bridge::MenuWay& way) {
+    QString name = way.empty() ? QString() : qt(way.back().name);
+    if (way.empty()) for (auto& o : offers_) if (o.component.name == std8(component)) for (auto& c : o.commands) if (c.id == std8(id)) name = qt(c.name);
+    withCommander(component, id, [id = std8(id), tracks, way](components::Host& h) { h.runCommand(id, tracks, way); },
+                  [this, name](const QString& problem) { if (!problem.isEmpty()) report(name.isEmpty() ? problem : name + ": " + problem); });
+}
+void Controller::listEntries(const QString& component, const QString& id, const std::vector<core::TrackRef>& tracks, std::function<void(const std::vector<bridge::MenuEntry>&, const QString&)> ready) {
+    struct Asked {
+        std::mutex mutex;
+        std::condition_variable answered;
+        bool there = false, given = false; // to ready()
+        std::vector<bridge::MenuEntry> entries;
+    };
+    const auto asked = std::make_shared<Asked>();
+    const auto give = [asked, ready](const QString& problem) { if (!std::exchange(asked->given, true)) ready(asked->entries, problem); }; // in this thread
+    const bool runs = withCommander(component, id, [asked, id = std8(id), tracks](components::Host& h) {
+        auto entries = h.listEntries(id, tracks);
+        std::lock_guard l(asked->mutex);
+        asked->entries = std::move(entries);
+        asked->there = true;
+        asked->answered.notify_all();
+    }, give);
+    if (!runs) return;
+    std::unique_lock l(asked->mutex);
+    if (!asked->answered.wait_for(l, std::chrono::milliseconds(150), [&] { return asked->there; })) return;
+    l.unlock();
+    give("");
 }
 void Controller::dropCommanders(const std::string& path) {
     for (auto i = commanders_.begin(); i != commanders_.end();) {

@@ -141,7 +141,8 @@ public:
     void sound(const SoundData& sound); // does not wait for the worker
     // What components do with tracks
     std::vector<TrackCommand> listCommands(const std::string& component);
-    void runCommand(const std::string& component, const std::string& id, const std::vector<TrackData>& tracks); // blocks until that is done, and its windows are closed. Files have Windows paths
+    std::vector<MenuEntry> listEntries(const std::string& component, const std::string& id, const std::vector<TrackData>& tracks); // of a command that is a group, for these tracks. The text has no letters to press
+    void runCommand(const std::string& component, const std::string& id, const std::vector<TrackData>& tracks, const MenuWay& way = {}); // way: to an entry of a group. Blocks until that is done, and its windows are closed. Files have Windows paths
     void answer(const SourceAnswer& answer); // does not wait for the worker
     // Components that want to know what is played, such as those that report it to a server
     bool listens(const std::string& component);
