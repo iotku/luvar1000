@@ -52,7 +52,8 @@ bypasses the desktop volume.
 
 ## JACK (`-d jack`, or `pw-jack build/luvar-play -d jack` with PipeWire)
 
-- [ ] Plays, and connects to the right outputs.
+- [ ] Plays, and connects to the right outputs. Automated testing in a VM: the 0.1.3 Flatpak plays through the JACK of PipeWire
+      and is connected to the default output (2026-12-27); not tried with a JACK server of its own
 
 ## ReplayGain, cue sheets, resampling
 
@@ -205,8 +206,8 @@ bypasses the desktop volume.
 - [ ] The same page: messages on song change, with the cover, and on pause and volume. Also in the Flatpak
 - [ ] Stations and Navidrome over https:// still play, now that certificates are checked. If one is refused, the console says why, and
       Preferences > Networking can turn the check off. Also in the Flatpak
-- [ ] Preferences > Networking with a proxy that wants a password, on KDE and on GNOME, also in the Flatpak. So far tried with a
-      stand-in for the password store only
+- [ ] Preferences > Networking with a proxy that wants a password, on KDE and on GNOME, also in the Flatpak. Automated testing in a VM:
+      the 0.1.3 Flatpak moves the password into GNOME Keyring and has it again after a restart (2026-12-27). Not tried with KWallet
   - [ ] After Apply the password is in KWallet or GNOME Keyring, not in `luvar1000.ini`, and Saved Passwords lists it
   - [ ] After a restart a station plays through the proxy. With the store locked, the desktop asks to unlock it, the window is
         there meanwhile, and the station begins afterwards
@@ -495,7 +496,7 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 
 ## Scripted panels
 
-- [ ] In the next Flatpak, a scripted panel shows one of the samples
+- [ ] In the Flatpak, a scripted panel shows one of the samples. Automated testing in a VM: all three do in 0.1.3 (2026-12-27)
 - [ ] With QuickJS installed (Debian and Ubuntu: `libquickjs`), the player builds on your system and CMake says "with QuickJS".
       Checked in a VM, with QuickJS 2025-04-26
 - [ ] The three samples work with it: cover and text, dragging in the seekbar, buttons with tooltips and the menu for the order
