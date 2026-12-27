@@ -18,6 +18,7 @@
 #include "ui/main_window.h"
 #include "ui/menus.h"
 #include "ui/mpris.h"
+#include "ui/tag_question.h"
 #include "ui/toolbar_parts.h"
 #include "ui/tray.h"
 #include "ui/panels.h"
@@ -2257,7 +2258,7 @@ static void background() {
         CHECK(list->topLevelItem(0)->toolTip(0).contains("only while it is open") == !was);
         QTimer::singleShot(50, [was] {
             auto* m = qobject_cast<QMenu*>(QApplication::activePopupWidget());
-            CHECK(m && m->actions().size() == 4 && m->actions()[3]->text() == "Tell it what is played in the background" && m->actions()[3]->isChecked() == was);
+            CHECK(m && m->actions().size() == 6 && m->actions()[3]->text() == "Tell it what is played in the background" && m->actions()[3]->isChecked() == was);
             m->actions()[3]->trigger();
             m->close();
         });
@@ -3738,7 +3739,7 @@ static void componentPages() {
             const auto menu = [&](int row, bool canGo, const char* says) {
                 QTimer::singleShot(50, [&, canGo] {
                     auto* m = qobject_cast<QMenu*>(QApplication::activePopupWidget());
-                    CHECK(m && m->actions().size() == (canGo ? 4 : 2) && m->actions()[0]->text() == "About" && m->actions()[1]->text() == "Remove" && m->actions()[1]->isEnabled() == canGo);
+                    CHECK(m && m->actions().size() == (canGo ? 6 : 2) && m->actions()[0]->text() == "About" && m->actions()[1]->text() == "Remove" && m->actions()[1]->isEnabled() == canGo);
                     m->actions()[0]->trigger();
                     m->close();
                 });
@@ -3750,6 +3751,21 @@ static void componentPages() {
             };
             menu(0, true, "Fake component 1.2\nfoo_fake, 64-bit\n\nBy <nobody>\nFree");
             menu(list->indexOfTopLevelItem(const_cast<QTreeWidgetItem*>(sox)), false, "LGPL");
+            { // What it may do with tags, once and for all
+                const auto rule = [&](const char* text) {
+                    QTimer::singleShot(50, [&, text] {
+                        auto* m = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+                        CHECK(m);
+                        for (auto* a : m->actions()) if (a->menu()) for (auto* b : a->menu()->actions()) if (b->text() == text) { CHECK(!b->isChecked()); b->trigger(); }
+                        m->close();
+                    });
+                    emit list->customContextMenuRequested(list->visualItemRect(list->topLevelItem(0)).center());
+                    return c->tagRule("foo_fake");
+                };
+                using Rule = Controller::TagRule;
+                CHECK(rule("Never allow") == Rule::Never && list->topLevelItem(0)->toolTip(0).contains("May not change tags"));
+                CHECK(rule("Always allow") == Rule::Always && rule("Ask me") == Rule::Ask && !list->topLevelItem(0)->toolTip(0).contains("change tags"));
+            }
             list->setCurrentItem(nullptr);
             CHECK(!removable());
             list->setCurrentItem(list->topLevelItem(0));
@@ -4484,6 +4500,7 @@ static void componentCommands() {
         auto* view = w.playlist();
         view->selectAll();
         { QMenu m; view->fillMenu(&m, false); CHECK(!find(m, "Fake tools")); }
+        bridge::setEnvironment("LUVAR_FAKE_PAGE", path("answers").c_str());
         c->installComponents({qt(path("foo_fake.dll"))});
         CHECK(until([&] { return !c->offers().empty() && c->offers()[0].commands.size() == 4; }));
         {
@@ -4531,7 +4548,25 @@ static void componentCommands() {
         CHECK(ask("fake tools/pick/more/2 tracks") == "2 tracks: chosen 4 More 0 2 tracks" && ask("Fake tools / Pick / Off") == "There is no command \"Fake tools / Pick / Off\" for these tracks");
         CHECK(carryOut(readRequest({"--list-commands"}), c.get(), &w).text.contains("\"Fake tools / Pick / ...\""));
         CHECK(until([&] { return !c->commandsRunning(); }));
+        // Nothing is written until the user agrees. Asked again meanwhile, there is still one question
+        const auto question = [&]() -> TagQuestion* { for (auto* d : w.findChildren<TagQuestion*>()) if (d->isVisible()) return d; return nullptr; };
+        const auto told = [&] { QFile f(qt(path("answers"))); QByteArray out; if (f.open(QIODevice::ReadOnly)) for (auto& s : f.readAll().split(' ')) if (s.startsWith("tags")) out += s + " "; return out; };
+        for (int i = 0; i < 2; ++i) {
+            run(view, "Measure && write");
+            CHECK(until([&] { return question() && !c->commandsRunning(); }));
+        }
+        CHECK(until([&] { const auto r = c->tagRequests("foo_fake"); return r.size() == 1 && r[0]->from.size() == 2; }) && w.findChildren<TagQuestion*>().size() == 1);
+        auto* asked = question()->findChild<QTreeWidget*>();
+        CHECK(asked->topLevelItemCount() == 6 && asked->findItems("GENRE", Qt::MatchExactly, 1)[0]->text(2) == "A; B" && asked->findItems("COMMENT", Qt::MatchExactly, 1)[0]->text(2) == "(removed)");
+        CHECK(question()->findChild<QLabel*>()->text().contains("foo_fake") && question()->findChild<QLabel*>()->text().contains("2 files"));
+        if (qEnvironmentVariableIsSet("LUVAR_PICTURES")) question()->grab().save(qEnvironmentVariable("LUVAR_PICTURES") + "/tag_question.png");
+        CHECK(!until([&] { return !told().isEmpty() || library::readTags(a) != wasA; }, 300));
+        question()->close(); // which is a no
+        CHECK(until([&] { return told() == "tags1 tags1 "; }) && !question() && library::readTags(a) == wasA && values(0, "bpm").empty() && c->tagRequests("foo_fake").empty());
+        const auto answer = [&](const char* name) { CHECK(until([&] { return question(); })); question()->findChild<QPushButton*>(name)->click(); CHECK(!question()); };
         run(view, "Measure && write");
+        answer("once");
+        CHECK(c->tagRule("foo_fake") == Controller::TagRule::Ask);
         CHECK(until([&] { return values(0, "bpm") == std::vector<std::string>{"7"} && values(1, "bpm") == std::vector<std::string>{"17"}; })); // from 0.3 s on
         CHECK(values(0, "genre") == (std::vector<std::string>{"A", "B"}) && values(0, "comment").empty() && values(0, "title") == std::vector<std::string>{"One"});
         CHECK(until([&] { return !c->commandsRunning(); }) && workers().size() == before + 1);
@@ -4544,8 +4579,24 @@ static void componentCommands() {
         CHECK(until([&] { return p->finished(); }) && library::readTags(a) == wasA);
         delete p;
         // The same worker does the next one. Another takes the place of one that crashed
+        CHECK(until([&] { return told() == "tags1 tags1 tags0 "; }));
         run(view, "Measure && write");
+        answer("always");
         CHECK(until([&] { return values(0, "bpm").size() == 1 && !c->commandsRunning(); }) && workers().size() == before + 1);
+        // It does not ask again, until that is taken back
+        CHECK(until([&] { return told().endsWith("tags0 tags0 "); }));
+        c->writeTags({*c->lists().find(c->active())->items[0].track, *c->lists().find(c->active())->items[1].track}, {{"bpm", {}}});
+        CHECK(until([&] { return values(0, "bpm").empty() && values(1, "bpm").empty(); }));
+        run(view, "Measure && write");
+        CHECK(until([&] { return values(0, "bpm").size() == 1; }) && !question());
+        CHECK(until([&] { return told().count("tags0") == 3; }));
+        c->setTagRule("foo_fake", Controller::TagRule::Ask);
+        run(view, "Measure && write");
+        CHECK(until([&] { return question(); }));
+        c->setTagRule("foo_fake", Controller::TagRule::Never); // which answers that
+        CHECK(until([&] { return told().count("tags1") == 3; }) && !question());
+        run(view, "Measure && write");
+        CHECK(until([&] { return told().count("tags1") == 4; }) && !question() && !c->commandsRunning());
         const auto said = messages.size();
         c->runCommand("foo_fake", "00000000000000000000000000000003", {});
         CHECK(until([&] { return messages.size() > said && !c->commandsRunning(); }) && messages.back().startsWith("Crash: "));

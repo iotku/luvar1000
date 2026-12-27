@@ -208,10 +208,13 @@ bool isFiltered(MSG& m) {
     return false;
 }
 
-bool changeTags(metadb_handle_list_cref tracks, const std::function<bool(size_t, file_info&)>& change) {
+static std::map<uint32_t, std::function<void(uint32_t result)>> g_tagsAsked; // by the number of the command
+
+void changeTags(metadb_handle_list_cref tracks, const std::function<bool(size_t, file_info&)>& change, std::function<void(metadb_io::t_update_info_state)> done) {
     PlayerCommand c;
     c.kind = PlayerCommand::Tag;
     size_t unknown = 0;
+    std::vector<std::pair<metadb_handle_ptr, file_info_impl>> changed;
     for (size_t i = 0; i < tracks.get_count(); ++i) {
         file_info_impl before;
         if (!tracks[i]->get_info(before)) { ++unknown; continue; }
@@ -224,9 +227,24 @@ bool changeTags(metadb_handle_list_cref tracks, const std::function<bool(size_t,
         t.subsong = tracks[i]->get_subsong_index();
         t.known = true;
         c.tracks.push_back(std::move(t));
-        learn(tracks[i], after);
+        changed.emplace_back(tracks[i], after);
     }
     if (unknown) fprintf(stderr, "The tags of %zu tracks are not known here, so they stay as they are\n", unknown);
-    if (!c.tracks.empty()) tellPlayer(c);
-    return !unknown;
+    const auto rest = unknown ? metadb_io::update_info_errors : metadb_io::update_info_success;
+    if (c.tracks.empty()) return done(rest);
+    static uint32_t last = 0;
+    c.index = ++last;
+    g_tagsAsked[c.index] = [changed = std::move(changed), rest, done = std::move(done)](uint32_t result) {
+        if (result == metadb_io::update_info_success) for (auto& [track, info] : changed) learn(track, info);
+        done(result == metadb_io::update_info_success ? rest : result == metadb_io::update_info_aborted ? metadb_io::update_info_aborted : metadb_io::update_info_errors);
+    };
+    tellPlayer(c);
 }
+void tagsAnswered(uint32_t number, uint32_t result) {
+    const auto at = g_tagsAsked.find(number);
+    if (at == g_tagsAsked.end()) return;
+    const auto done = std::move(at->second);
+    g_tagsAsked.erase(at); // first, as the component may go on with others
+    try { done(result); } catch (std::exception const& e) { fprintf(stderr, "after changing tags: %s\n", e.what()); }
+}
+bool tagsWait() { return !g_tagsAsked.empty(); }

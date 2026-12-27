@@ -53,8 +53,8 @@ Controller::HostRef Controller::makeHost(const components::Component& component,
     const uint64_t id = nextFollower_++;
     QMetaObject::invokeMethod(this, [this, name = qt(component.name), wide = component.wide] { log(QString("Starting a %1-bit worker for %2").arg(wide ? 64 : 32).arg(name)); });
     const auto given = std::make_shared<components::Given>();
-    auto host = std::make_shared<components::Host>(component, [this, id, given](bridge::PlayerCommand command) {
-        QMetaObject::invokeMethod(this, [this, id, given, command = std::move(command)] { obey(id, command, given); });
+    auto host = std::make_shared<components::Host>(component, [this, id, given, name = qt(component.name)](bridge::PlayerCommand command) {
+        QMetaObject::invokeMethod(this, [this, id, given, name, command = std::move(command)] { obey(id, name, command, given); });
     }, std::move(pages), components::Supply{[this](const audio::Track& t) { return opener()(t); },
         [this](const core::Track& t, uint32_t which, const std::function<bool()>& unwanted) { return artworkFile(t, decoders().get(), unwanted, which); }, askServer}, given);
     host->id = id;
@@ -223,8 +223,9 @@ void Controller::dropCommanders(const std::string& path) {
         i = commanders_.erase(i);
     }
 }
-void Controller::changeTags(const bridge::PlayerCommand& c, const components::Given& given) {
-    std::vector<std::pair<core::Track, TagChanges>> work;
+void Controller::changeTags(uint64_t from, const QString& component, const bridge::PlayerCommand& c, const components::Given& given) {
+    TagRequest asked{component, {}, {{from, c.index}}};
+    auto& work = asked.work;
     for (auto& t : c.tracks) {
         auto track = given.find(t.path, t.subsong);
         if (!track && track_ && track_->path == t.path && track_->subsong == t.subsong) track = *track_; // it asked what is played
@@ -240,7 +241,62 @@ void Controller::changeTags(const bridge::PlayerCommand& c, const components::Gi
         }
         if (!changes.empty()) work.emplace_back(std::move(*track), std::move(changes));
     }
-    if (!work.empty()) writeEach(std::move(work));
+    const TagRule rule = tagRule(component);
+    // There is nothing to agree to if all of it is on servers, where we change nothing
+    if (rule == TagRule::Always || std::all_of(work.begin(), work.end(), [](auto& w) { return audio::isAddress(w.first.path); })) return settle(std::move(asked), true);
+    if (rule == TagRule::Never) return settle(std::move(asked), false);
+    // One that is played again may be asked for again
+    const auto same = [](const TagRequest& a, const TagRequest& b) {
+        return a.component == b.component && std::equal(a.work.begin(), a.work.end(), b.work.begin(), b.work.end(), [](auto& x, auto& y) { return x.first.path == y.first.path && x.first.subsong == y.first.subsong && x.second == y.second; });
+    };
+    if (const auto before = std::find_if(tagRequests_.begin(), tagRequests_.end(), [&](auto& r) { return same(r, asked); }); before != tagRequests_.end()) {
+        before->from.push_back(asked.from[0]);
+        return;
+    }
+    tagRequests_.push_back(std::move(asked));
+    emit tagsAsked(component);
+}
+void Controller::settle(TagRequest request, bool allowed) {
+    const auto tell = [this, from = std::move(request.from)](bridge::TagResult result) {
+        std::lock_guard lock(hostsMutex_);
+        for (auto& [id, number] : from)
+            for (auto& h : hosts_)
+                if (auto host = h.lock(); host && host->id == id) componentPool_.start([host = std::move(host), number = number, result] { host->answerTags(number, result); });
+    };
+    if (allowed) return writeEach(std::move(request.work), {}, [tell](bool good) { tell(good ? bridge::TagResult::Written : bridge::TagResult::Failed); });
+    log(QString("%1 was not allowed to change the tags of %2").arg(request.component, request.work.size() == 1 ? qt(request.work[0].first.path) : QString("%1 tracks").arg(request.work.size())));
+    tell(bridge::TagResult::Refused);
+}
+std::vector<const Controller::TagRequest*> Controller::tagRequests(const QString& component) const {
+    std::vector<const TagRequest*> out;
+    for (auto& r : tagRequests_) if (r.component == component) out.push_back(&r);
+    return out;
+}
+QStringList Controller::componentsAsking() const {
+    QStringList out;
+    for (auto& r : tagRequests_) if (!out.contains(r.component)) out.append(r.component);
+    return out;
+}
+void Controller::answerTags(const QString& component, TagAnswer answer) {
+    if (answer == TagAnswer::Always || answer == TagAnswer::Never) settings_->setValue("tag_changes/" + component, answer == TagAnswer::Always ? "always" : "never");
+    std::vector<TagRequest> now;
+    for (auto& r : tagRequests_) if (r.component == component) now.push_back(std::move(r));
+    if (now.empty()) return;
+    std::erase_if(tagRequests_, [&](auto& r) { return r.component == component || r.work.empty(); });
+    for (auto& r : now) settle(std::move(r), answer == TagAnswer::Once || answer == TagAnswer::Always);
+    emit tagsAsked(component);
+}
+Controller::TagRule Controller::tagRule(const QString& component) const {
+    const QString rule = settings_->value("tag_changes/" + component).toString();
+    return rule == "always" ? TagRule::Always : rule == "never" ? TagRule::Never : TagRule::Ask;
+}
+void Controller::setTagRule(const QString& component, TagRule rule) {
+    if (rule == TagRule::Ask) settings_->remove("tag_changes/" + component);
+    else answerTags(component, rule == TagRule::Always ? TagAnswer::Always : TagAnswer::Never);
+}
+QString Controller::componentTitle(const QString& component) const {
+    for (auto& o : offers_) if (qt(o.component.name) == component && o.versions.size() == 1 && !o.versions[0].name.empty()) return qt(o.versions[0].name).simplified() + " (" + component + ")";
+    return component;
 }
 
 // Pages of preferences inside our window
@@ -416,7 +472,7 @@ void Controller::rescanAddresses() {
 
 // Commands from a library's window
 
-void Controller::obey(uint64_t from, const bridge::PlayerCommand& c, const std::shared_ptr<const components::Given>& given) {
+void Controller::obey(uint64_t from, const QString& component, const bridge::PlayerCommand& c, const std::shared_ptr<const components::Given>& given) {
     using Kind = bridge::PlayerCommand;
     Follower& w = followers_[from]; // the first command may be faster than follow()
     if (c.kind == Kind::Entries) { // it waits for them
@@ -470,7 +526,7 @@ void Controller::obey(uint64_t from, const bridge::PlayerCommand& c, const std::
     case Kind::Next: return next();
     case Kind::Previous: return previous();
     case Kind::Random: return playRandom();
-    case Kind::Tag: return changeTags(c, *given);
+    case Kind::Tag: return changeTags(from, component, c, *given);
     case Kind::Seek: if (std::isfinite(c.seconds)) seek(c.seconds); return;
     case Kind::Preferences: emit preferencesWanted(qt(c.name)); return;
     case Kind::Entries: return; // above

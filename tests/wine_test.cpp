@@ -404,7 +404,12 @@ static void onTracks(const WorkerOptions& opt, const std::string& dll) {
     int asked = 0;
     bool wrong = false;
     WorkerClient* worker = nullptr;
-    WorkerClient w(opt, {}, [&](PlayerCommand c) { std::lock_guard l(mutex); told.push_back(std::move(c)); }, {}, {}, [&](SourceQuestion q) {
+    TagResult answer = TagResult::Written;
+    WorkerClient w(opt, {}, [&](PlayerCommand c) {
+        std::lock_guard l(mutex);
+        if (c.kind == PlayerCommand::Tag) worker->answerTags(c.index, answer);
+        told.push_back(std::move(c));
+    }, {}, {}, [&](SourceQuestion q) {
         ++asked;
         if (q.kind == SourceQuestion::Close) { left.erase(q.source); return; }
         SourceAnswer a;
@@ -449,6 +454,15 @@ static void onTracks(const WorkerOptions& opt, const std::string& dll) {
         CHECK(tag(0, "artist") == "First;Second;" && tag(0, "title").empty() && tag(0, "comment") == ";" && tag(0, "replaygain_track_gain") == "-6.50 dB;");
     }
     CHECK(asked > 10);
+    // The user may refuse, of which the component hears
+    const auto refused = [&](const TrackCommand& c, const MenuWay& way) {
+        { std::lock_guard l(mutex); told.clear(); answer = TagResult::Refused; }
+        w.runCommand(dll, c.id, tracks, way);
+        std::lock_guard l(mutex);
+        answer = TagResult::Written;
+        return told.size() == 2 && told[0].kind == PlayerCommand::Tag && told[1].kind == PlayerCommand::Stop;
+    };
+    CHECK(refused(all[0], {}));
     CHECK_THROWS(w.runCommand(dll, all[1].id, tracks), WorkerError);
     CHECK_THROWS(w.runCommand(dll, std::string(32, '0'), tracks), WorkerError);
 
@@ -467,6 +481,7 @@ static void onTracks(const WorkerOptions& opt, const std::string& dll) {
     CHECK(text(text, w.listEntries(dll, all[2].id, tracks)) == rest);
     CHECK(text(text, w.listEntries(dll, all[2].id, tracks)) == "Now and then0," + rest);
     for (int again = 0; again < 2; ++again) CHECK(chosen(all[2], {{1, "A & B"}}) == "A & B" && chosen(all[2], {{4, "More"}, {0, "2 tracks"}}) == "2 tracks"); // also where it is not any more
+    CHECK(refused(all[2], {{4, "More"}, {0, "2 tracks"}}));
     for (const MenuWay& way : {MenuWay{}, MenuWay{{0, "Gone"}}, MenuWay{{3, "Not now"}}, MenuWay{{4, "More"}}, MenuWay{{9, "Not seen"}}}) CHECK_THROWS(w.runCommand(dll, all[2].id, tracks, way), WorkerError);
     CHECK(text(text, w.listEntries(dll, all[3].id, tracks)) == std::string("Careless0,")); // no menu after all
     CHECK(chosen(all[3], {{0, "Careless"}}) == "Careless");

@@ -130,8 +130,11 @@ struct Commands {
     void run(const std::string& id, metadb_handle_list_cref tracks, const lv::bridge::MenuWay& way) const; // throws
 };
 bool isFiltered(MSG& m); // and done with, by a component that has a look at all messages
-// Has the player change the files of those for which change() returns true. False if the tags of some are not known
-bool changeTags(metadb_handle_list_cref tracks, const std::function<bool(size_t track, file_info& info)>& change);
+// Has the player change the files of those for which change() returns true. done: later, or at once if there is nothing to change.
+// The user may refuse, and the tags of some may not be known
+void changeTags(metadb_handle_list_cref tracks, const std::function<bool(size_t track, file_info& info)>& change, std::function<void(metadb_io::t_update_info_state)> done);
+void tagsAnswered(uint32_t number, uint32_t result); // by the player
+bool tagsWait(); // for that
 
 // Pictures that components draw past the window. capture.cpp
 void watchDrawing(HWND window);          // in it, from now on. Again and again, as they may load what they draw with at any time

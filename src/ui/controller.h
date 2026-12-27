@@ -75,7 +75,7 @@ public:
     void watchFolders(); // after they or the setting changed; begins with the next scan
     using TagChanges = std::map<std::string, std::vector<std::string>>;
     void writeTags(const std::vector<core::Track>& tracks, const TagChanges& changes);
-    void writeEach(std::vector<std::pair<core::Track, TagChanges>> work, std::vector<library::PictureChange> pictures = {}); // different ones for each, as one step to undo; the pictures are for all
+    void writeEach(std::vector<std::pair<core::Track, TagChanges>> work, std::vector<library::PictureChange> pictures = {}, std::function<void(bool good)> after = {}); // different ones for each, as one step to undo; the pictures are for all
     // The same step by step, for work with a progress window: the first from any thread, giving the file's tracks as they are now
     // Changes the file of a track, and reads it again. Throws
     std::vector<core::Track> changeNow(const core::Track& track, const std::function<void(const std::string& path)>& change) const;
@@ -143,6 +143,20 @@ public:
     // quick, so that menus open complete, or later in this thread
     void listEntries(const QString& component, const QString& id, const std::vector<core::TrackRef>& tracks, std::function<void(const std::vector<bridge::MenuEntry>&, const QString& problem)> ready);
     size_t commandsRunning() const; // or their windows are open
+    // Components change tags only if the user agrees, each time or once and for all. Until then nothing is written
+    enum class TagAnswer { Once, Always, Refuse, Never };
+    enum class TagRule { Ask, Always, Never };
+    struct TagRequest {
+        QString component;
+        std::vector<std::pair<core::Track, TagChanges>> work;
+        std::vector<std::pair<uint64_t, uint32_t>> from; // hosts, and their numbers for it
+    };
+    std::vector<const TagRequest*> tagRequests(const QString& component) const; // that wait for an answer
+    QStringList componentsAsking() const;
+    void answerTags(const QString& component, TagAnswer answer); // to all of these
+    TagRule tagRule(const QString& component) const;
+    void setTagRule(const QString& component, TagRule rule); // this answers what waits, too
+    QString componentTitle(const QString& component) const; // as it calls itself, if it is one, and its file
     std::vector<components::Dsp> readDsps(const QJsonArray& saved) const;
     static QJsonArray writeDsps(const std::vector<components::Dsp>& dsps);
 
@@ -242,6 +256,7 @@ signals:
     void artworkChanged(); // where it is looked for, or pictures in files
     void proxyChanged(); // its password is known, or where that is kept
     void styleChanged(); // how playlists look, or what the viewers follow
+    void tagsAsked(const QString& component); // tagRequests() has more or less of it
     void preferencesWanted(const QString& page); // one of ours by its name, a component's by all from the top, on a line each
     void stateChanged();
     void positionChanged();
@@ -333,8 +348,10 @@ private:
     void listenAll();                                // those that are missing, once track_ is known
     void restartListeners(const std::string& path = ""); // of this component, or all
     void closeWindows();
-    void obey(uint64_t from, const bridge::PlayerCommand& command, const std::shared_ptr<const components::Given>& given);
-    void changeTags(const bridge::PlayerCommand& command, const components::Given& given);
+    void obey(uint64_t from, const QString& component, const bridge::PlayerCommand& command, const std::shared_ptr<const components::Given>& given);
+    void changeTags(uint64_t from, const QString& component, const bridge::PlayerCommand& command, const components::Given& given);
+    void settle(TagRequest request, bool allowed);
+    std::vector<TagRequest> tagRequests_;
     void dropCommanders(const std::string& path = ""); // of this component, or all, once they are done
     void followPlayback();
     // Folders of the library that only components know. In the thread of a scan

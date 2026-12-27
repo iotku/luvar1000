@@ -373,6 +373,7 @@ int main(int argc, char** argv) {
                 break;
             }
             case Msg::Answer: { SourceAnswer a; get(r, a); r.end(); job.answered(a); break; }
+            case Msg::TagsAnswered: r.u32(); noteInput("tags" + std::to_string(r.u32())); r.end(); break;
             case Msg::OpenVisual: // until it is raised or closed
                 r.str(); noteInput("visual-" + r.str().substr(0, 4)); r.end();
                 visualId = h.id;

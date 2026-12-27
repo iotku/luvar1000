@@ -767,7 +767,7 @@ struct Measure : threaded_process_callback {
         filter->tracks = tracks;
         filter->results = results;
         filter->asked = asked;
-        metadb_io_v2::get()->update_info_async(tracks, filter, core_api::get_main_window(), 0, fb2k::makeCompletionNotify([](unsigned code) { if (code == metadb_io::update_info_success) new Window; }));
+        metadb_io_v2::get()->update_info_async(tracks, filter, core_api::get_main_window(), 0, fb2k::makeCompletionNotify([](unsigned code) { if (code == metadb_io::update_info_success) new Window; if (code == metadb_io::update_info_aborted) playback_control::get()->stop(); }));
     }
 };
 contextmenu_group_popup_factory g_menu(id(110), contextmenu_groups::root, "Fixture tools");
@@ -806,7 +806,16 @@ struct Entry : contextmenu_item_node_root {
         };
         auto filter = fb2k::service_new<Filter>();
         filter->name = name;
-        metadb_io_v2::get()->update_info_async(tracks, filter, core_api::get_main_window(), 0, nullptr);
+        if (name != "2 tracks") return metadb_io_v2::get()->update_info_async(tracks, filter, core_api::get_main_window(), 0, nullptr);
+        std::vector<file_info_impl> infos(tracks.get_count()); // and the old way, which waits
+        pfc::list_t<file_info*> all;
+        for (size_t i = 0; i < infos.size(); ++i) { tracks[i]->get_info(infos[i]); infos[i].meta_set("chosen", name.c_str()); all.add_item(&infos[i]); }
+#ifdef __clang__
+#pragma clang diagnostic ignored "-Wdeprecated-declarations" // older components do this
+#else
+#pragma warning(suppress : 4996)
+#endif
+        if (metadb_io::get()->update_info_multi(tracks, all, core_api::get_main_window(), false) == metadb_io::update_info_aborted) playback_control::get()->stop();
     }
 };
 struct TrackMenus : contextmenu_item_v2 {

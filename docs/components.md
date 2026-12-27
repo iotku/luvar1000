@@ -190,6 +190,10 @@ What to expect:
 - **Visualisations** are supported as panels, in windows and on the whole screen. How well one works depends on what it needs.
   Many need a Wine that can use the graphics card. The one from `nix develop` cannot outside NixOS; use that of your distribution.
 - **Other panels** for the main window and other parts of the user interface do not work.
+- **Tags** are only changed if you allow it. When a component wants to change some, a window lists the files, the tags and the new
+  values: *Allow once*, *Always allow*, *Don't allow* or *Never allow*. The last answers for a component can be changed under *Preferences > Components*,
+  in its right-click menu. This covers what components ask the player to do, which is the usual way; Wine does not keep one from
+  writing to files by itself.
 - **Commands in the menu of tracks** are supported, with the sound of the tracks and changes to their tags, also in
   submenus that a component fills for the tracks when they open (from version 0.1.1 on). Those were tried with a test component only.
 

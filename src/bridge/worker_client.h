@@ -145,6 +145,7 @@ public:
     std::vector<MenuEntry> listEntries(const std::string& component, const std::string& id, const std::vector<TrackData>& tracks); // of a command that is a group, for these tracks. The text has no letters to press
     void runCommand(const std::string& component, const std::string& id, const std::vector<TrackData>& tracks, const MenuWay& way = {}); // way: to an entry of a group. Blocks until that is done, and its windows are closed. Files have Windows paths
     void answer(const SourceAnswer& answer); // does not wait for the worker
+    void answerTags(uint32_t number, TagResult result); // PlayerCommand::Tag, by its index. The same
     // Components that want to know what is played, such as those that report it to a server
     bool listens(const std::string& component);
     void listen(const std::string& component); // from now on it is told

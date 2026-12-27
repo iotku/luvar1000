@@ -1,4 +1,5 @@
 #include "main_window.h"
+#include "tag_question.h"
 #include "look.h"
 #include "columns/import.h"
 #include "fth_import.h"
@@ -220,6 +221,8 @@ MainWindow::MainWindow(Controller* controller)
     connect(c_, &Controller::optionsChanged, this, &MainWindow::showOptions);
     connect(c_, &Controller::preferencesWanted, this, &MainWindow::showPreferences);
     connect(c_, &Controller::outputFailed, this, &MainWindow::showOutputFailure);
+    connect(c_, &Controller::tagsAsked, this, &MainWindow::askAboutTags);
+    for (auto& name : c_->componentsAsking()) askAboutTags(name);
     connect(c_, &Controller::stateChanged, this, [this] { if (failure_ && c_->state() != Controller::State::Paused) failure_->close(); }); // tried again, or stopped
     connect(c_, &Controller::message, this, [this](const QString& text) { say(text); });
     connect(c_, &Controller::scanProgress, this, [this](qulonglong done, qulonglong total) {
@@ -725,6 +728,12 @@ void MainWindow::showOutputFailure(const QString& why) {
     connect(failure_->addButton("Try again", QMessageBox::AcceptRole), &QPushButton::clicked, c_, [this] { if (c_->state() == Controller::State::Paused) c_->playOrPause(); });
     connect(failure_->addButton("Output settings...", QMessageBox::ActionRole), &QPushButton::clicked, this, [this] { showPreferences("Output"); });
     failure_->show();
+}
+
+void MainWindow::askAboutTags(const QString& component) {
+    if (c_->tagRequests(component).empty()) return;
+    for (auto* d : findChildren<TagQuestion*>()) if (d->component() == component && d->isVisible()) return; // it has this, too
+    (new TagQuestion(c_, component, this))->show();
 }
 
 void MainWindow::showPreferences(const QString& page) {

@@ -373,6 +373,10 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [ ] A `.mid` that foo_midi cannot play stays in the playlist, the reason is at the bottom left without other text
       over it, and it plays once the component is set up
 - [ ] Files that only a component plays (.dsf, .miniusf) appear in the library
+- [ ] After `tools/build-worker.sh`: a component that changes tags, such as foo_bpm, or OpenLyrics set to save to tags, asks first.
+      Nothing is in the file before *Allow once*; after *Don't allow* the component goes on as before. While music plays and
+      OpenLyrics saves by itself, there is one window that collects the files. The window appears on the player's screen and
+      does not take the keyboard from another program
 - [ ] After `tools/build-worker.sh`: a component with a library of its own, such as foo_navidrome. Where not
       ticked, it has only been tried with a test component:
   - [x] It is in the *Library* menu, and its window shows the server's music (2026-12-24)

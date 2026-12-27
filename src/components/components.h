@@ -83,6 +83,7 @@ public:
     // The tracks in a folder that only this component knows; none if it does not. May take minutes
     std::optional<std::vector<core::Track>> listFolder(const std::string& address, const std::function<void(size_t)>& progress);
     void listen();                                // what tell() says of playback goes to the component from now on
+    void answerTags(uint32_t number, bridge::TagResult result) { worker_.answerTags(number, result); }
     void tell(const bridge::PlayerState& state) { worker_.setPlayer(state); }
     void raise(uint32_t page) { worker_.raiseWindow(0, page); }     // the open window, to the front
     void close() { worker_.closeWindow(); }       // it, as the user does, so what it remembers is kept

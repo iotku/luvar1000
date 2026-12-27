@@ -479,7 +479,7 @@ void raiseWindows(uint32_t stage) {
 void waitForWindows(const std::set<HWND>& before, bool work = false) {
     for (;;) {
         const std::set<HWND> now = openWindows();
-        if (std::includes(before.begin(), before.end(), now.begin(), now.end()) && !(work && (workInBackground() || callbacksWait()))) return;
+        if (std::includes(before.begin(), before.end(), now.begin(), now.end()) && !(work && (workInBackground() || callbacksWait() || tagsWait()))) return;
         MSG m;
         const BOOL got = GetMessageW(&m, nullptr, 0, 0);
         if (got <= 0) { if (!got) PostQuitMessage(int(m.wParam)); return; }
@@ -922,6 +922,12 @@ void handleOnMain(const Request& q) {
         r.end();
         if (!state.on) soundOver();
         usePlayer(std::move(state));
+        return; // no reply
+    }
+    case Msg::TagsAnswered: {
+        const uint32_t number = r.u32(), result = r.u32();
+        r.end();
+        tagsAnswered(number, result);
         return; // no reply
     }
     case Msg::Listens: {

@@ -27,6 +27,8 @@
 #include <algorithm>
 #include <cstring>
 #include <map>
+#include <memory>
+#include <optional>
 #include <set>
 #include <mutex>
 #include <string>
@@ -159,7 +161,18 @@ public:
     bool is_file_updating_blocked() override { return false; }
     void highlight_running_process() override {}
     t_load_info_state load_info_multi(Tracks, t_load_info_type, fb2k::hwnd_t, bool) override { return load_info_errors; }
-    t_update_info_state update_info_multi(Tracks t, const pfc::list_base_const_t<file_info*>& now, fb2k::hwnd_t, bool) override { return changeTags(t, [&](size_t i, file_info& info) { info = *now[i]; return true; }) ? update_info_success : update_info_errors; }
+    t_update_info_state update_info_multi(Tracks t, const pfc::list_base_const_t<file_info*>& now, fb2k::hwnd_t, bool) override {
+        const auto state = std::make_shared<std::optional<t_update_info_state>>();
+        changeTags(t, [&](size_t i, file_info& info) { info = *now[i]; return true; }, [state](t_update_info_state s) { *state = s; });
+        for (MSG m; !*state;) { // as while a dialog is open
+            const BOOL got = GetMessageW(&m, nullptr, 0, 0);
+            if (got <= 0) { if (!got) PostQuitMessage(int(m.wParam)); return update_info_aborted; }
+            if (isFiltered(m)) continue;
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+        return **state;
+    }
     t_update_info_state rewrite_info_multi(Tracks, fb2k::hwnd_t, bool) override { return update_info_errors; }
     t_update_info_state remove_info_multi(Tracks, fb2k::hwnd_t, bool) override { return update_info_errors; }
     void hint_multi(Tracks t, const pfc::list_base_const_t<const file_info*>& infos, const Stats& stats, const bit_array& fresh) override {
@@ -175,10 +188,10 @@ public:
     // The player writes the files. It says itself what goes wrong there
     static void change(Tracks t, Notify n, const std::function<bool(const metadb_handle_ptr&, file_info&)>& how) {
         fb2k::inMainThread([tracks = metadb_handle_list(t), n, how] { // later, as the player does
-            bool good = false;
-            try { good = changeTags(tracks, [&](size_t i, file_info& info) { return how(tracks[i], info); }); }
+            const auto done = [n](t_update_info_state state) { if (n.is_valid()) n->on_completion(state); };
+            try { return changeTags(tracks, [&](size_t i, file_info& info) { return how(tracks[i], info); }, done); }
             catch (std::exception const& e) { fprintf(stderr, "changing tags: %s\n", e.what()); }
-            if (n.is_valid()) n->on_completion(good ? update_info_success : update_info_errors);
+            done(update_info_errors);
         });
     }
     void update_info_async(Tracks t, service_ptr_t<file_info_filter> f, fb2k::hwnd_t, t_uint32, Notify n) override { change(t, n, [f](const metadb_handle_ptr& track, file_info& info) { return f->apply_filter(track, track->get_filestats(), info); }); }

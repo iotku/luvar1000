@@ -609,6 +609,14 @@ void WorkerClient::answer(const SourceAnswer& answer) {
     if (const std::string problem = write(Msg::Answer, 0, w.data); !problem.empty()) fail(problem);
 }
 
+void WorkerClient::answerTags(uint32_t number, TagResult result) {
+    if (!alive()) return;
+    Writer w;
+    w.u32(number);
+    w.u32(uint32_t(result));
+    if (const std::string problem = write(Msg::TagsAnswered, 0, w.data); !problem.empty()) fail(problem);
+}
+
 void WorkerClient::setPlayer(const PlayerState& state) {
     if (!alive()) return;
     Writer w;

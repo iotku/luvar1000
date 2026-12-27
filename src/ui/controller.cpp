@@ -689,9 +689,9 @@ void Controller::writeTags(const std::vector<Track>& tracks, const TagChanges& c
     for (auto& t : tracks) work.push_back({t, changes});
     writeEach(std::move(work));
 }
-void Controller::writeEach(std::vector<std::pair<Track, TagChanges>> work, std::vector<library::PictureChange> pictures) {
+void Controller::writeEach(std::vector<std::pair<Track, TagChanges>> work, std::vector<library::PictureChange> pictures, std::function<void(bool)> after) {
     const bool tags = std::any_of(work.begin(), work.end(), [](auto& w) { return !w.second.empty(); });
-    later([this, work = std::move(work), pictures = std::move(pictures), step = history_.begin(tags ? "Edit tags" : "Change pictures")]() mutable {
+    later([this, work = std::move(work), pictures = std::move(pictures), after = std::move(after), step = history_.begin(tags ? "Edit tags" : "Change pictures")]() mutable {
         std::vector<Track> fresh;
         QStringList problems, afar;
         std::set<std::string> done;
@@ -709,10 +709,11 @@ void Controller::writeEach(std::vector<std::pair<Track, TagChanges>> work, std::
         if (!step->problem().empty()) problems.append(qt(step->problem()));
         if (!afar.isEmpty()) problems.append("Not changed, as it is no file here but on a server: " + afar[0] + (afar.size() > 1 ? QString(" and %1 more").arg(afar.size() - 1) : ""));
         step.reset();
-        QMetaObject::invokeMethod(this, [this, fresh, problems, shown = !pictures.empty()] {
+        QMetaObject::invokeMethod(this, [this, fresh, problems, after = std::move(after), shown = !pictures.empty()] {
             for (auto& p : problems) report(p);
             tagsWritten(fresh);
             if (shown) emit artworkChanged();
+            if (after) after(problems.isEmpty());
         });
     });
 }
@@ -961,6 +962,8 @@ void Controller::removeComponent(const QString& name) {
     auto left = offers_;
     std::erase_if(left, [&](auto& o) { return o.component.name == std8(name); });
     useOffers(std::move(left));
+    answerTags(name, TagAnswer::Refuse);
+    settings_->remove("tag_changes/" + name); // if it ever comes back, it asks
 }
 
 std::unique_ptr<audio::Source> Controller::open(const audio::Track& t, bool dsd, components::Decoders& components, const Own& own, const std::function<void(const std::string&)>& failed) {

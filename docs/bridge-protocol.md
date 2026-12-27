@@ -1,4 +1,4 @@
-# Bridge protocol, version 17
+# Bridge protocol, version 18
 
 Framed messages over the worker's stdin (requests) and stdout (replies, events).
 stderr is free-form diagnostics. The single source of truth for constants is
@@ -11,7 +11,8 @@ version 6 the places of preferences pages,
 version 7 pages inside the player's own window, version 8 its colours,
 version 9 covers, version 10 names and versions, version 11 visualisations, menus and switching DSPs off,
 version 12 the player's screen, version 13 commands on tracks, version 14 covers for components, version 15 menus that components make for tracks,
-version 16 requests to servers, version 17 entries of playlists only on request.
+version 16 requests to servers, version 17 entries of playlists only on request,
+version 18 what became of changed tags.
 
 ## Frame
 
@@ -59,6 +60,7 @@ payload gets an `Error` reply and the stream carries on.
 | ListEntries | string component, string id, u32 n, n × track (`TrackData`) | EntryList: what is in that menu for these tracks, as in Menu; nothing if it is not offered. Entries with the flag Hidden only count |
 | RunCommand | string component, string id, u32 n, n × track (`TrackData`), u32 k, k × (u32 number, string name): the way to an entry of a menu, from the outside; 0 for a command | Ok, once its windows are closed and its work in the background is done. Others may run meanwhile |
 | Answer | u32 number of the Question, string problem (empty if it went well), u32 1 if it can seek, track, chunks, blob picture, string status, string headers, blob body (`SourceAnswer`). No chunks after a Read means the end | none |
+| TagsAnswered | u32 number, the index of the Command of kind Tag, u32 result: 0 written, 1 refused by the user, 2 failed | none |
 | ListViewers | string component | ViewerList: u32 n, n × string name of a library it can show, string how addresses begin that ListFolder takes (empty if unknown) |
 | ListVisuals | string component | VisualList: u32 n, n × (string id, string name, u32 kind: 0 opens a window itself, 1 a visualisation as a panel, 2 another panel) |
 | OpenVisual | string component, string id | Ok, once the window closes |
@@ -111,7 +113,9 @@ frames than asked for.
 ## Commands on tracks
 
 RunCommand gives the tracks with their tags. If the component changes tags, a Command of kind Tag has the files, each with
-only the tags that change and all their values; a single empty value removes a tag. The player writes them.
+only the tags that change and all their values; a single empty value removes a tag. The player
+asks the user, writes them if that is allowed, and says how it went with TagsAnswered. The component hears of it only then, and
+a RunCommand waits for that, too.
 
 A component makes its menus anew each time they are asked for, so RunCommand does not rely on the number of an entry alone: if
 another name stands there now, the first entry with the right name is taken, and none is an error.
