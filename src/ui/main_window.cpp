@@ -655,7 +655,7 @@ void MainWindow::showPosition() {
     const auto* component = c_->decoder();
     show(decoder_, !open ? "" : component ? qt(component->decoders.empty() ? component->component.name : component->decoders[0]) : "FFmpeg",
          !component ? "Built-in decoder. Click for all decoders" : "Decoded by " + qt(component->component.name) + (component->settings.empty() ? ", which has no settings" : ". Click for its settings"));
-    show(output_, open ? output_->fontMetrics().elidedText(qt(s.device), Qt::ElideMiddle, 340) + (s.bitPerfect ? " | bit-perfect" : "") : "",
+    show(output_, open ? output_->fontMetrics().elidedText(qt(s.device), Qt::ElideMiddle, 340) + (s.rate ? " | " + qt(audio::rateName(s.rate)) : "") + (s.bitPerfect ? " | bit-perfect" : "") : "",
          qt(s.output) + (s.bitPerfect ? "\nBit-perfect" : "\nNot bit-perfect: " + qt(s.why)) + "\nClick for the output settings");
 }
 

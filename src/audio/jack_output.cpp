@@ -79,6 +79,7 @@ public:
     std::string rateReason() const override { return "JACK runs at " + rateName(format_.rate); }
     std::vector<Condition> conditions(const Format&) const override { return {{"Direct access to the device", false, "JACK may mix in other sound"}}; }
     std::string brief() const override { return "JACK"; }
+    uint32_t deviceRate() const override { return format_.rate; }
     std::string description() const override { return "JACK, " + rateName(format_.rate); }
 };
 

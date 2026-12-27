@@ -3326,7 +3326,7 @@ static void componentPages() {
 
         // The status bar names the decoder and the output, and leads to their settings
         auto *decoder = w.findChild<QToolButton*>("decoder"), *output = w.findChild<QToolButton*>("output");
-        CHECK(until([&] { return decoder->isVisible() && decoder->text().startsWith("Fake") && output->isVisible() && output->text() == "silence, 44.1 kHz" && output->toolTip().contains("Not bit-perfect: "); }));
+        CHECK(until([&] { return decoder->isVisible() && decoder->text().startsWith("Fake") && output->isVisible() && output->text() == "silence | 44.1 kHz" && output->toolTip().contains("Not bit-perfect: "); }));
         int opened = 0;
         const auto examined = QObject::connect(c.get(), &Controller::componentsChanged, [&] { ++opened; });
         decoder->click();

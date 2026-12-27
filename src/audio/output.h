@@ -34,6 +34,7 @@ public:
     virtual std::vector<Condition> conditions(const Format& format) const = 0; // for samples to reach the device unchanged; the first ones matter most
     virtual std::string description() const = 0;
     virtual std::string brief() const { return description(); } // the sound server, the device, and whether we are alone there
+    virtual uint32_t deviceRate() const { return 0; } // that it runs at now; 0 if that is not known
     virtual unsigned underruns() const { return 0; }
     // open() may wait for a device to come back, until this says so. Called without locks held
     std::function<bool()> unwanted = [] { return false; };

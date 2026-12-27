@@ -42,6 +42,8 @@ public:
     bool pause(bool) override { return false; }
     double delay() override { return std::max(0.0, std::chrono::duration<double>(end_ - Clock::now()).count()); }
     std::vector<Condition> conditions(const Format&) const override { return {}; }
+    std::string brief() const override { return "silence"; }
+    uint32_t deviceRate() const override { return format_.rate; }
     std::string description() const override { return "silence, " + rateName(format_.rate); }
 };
 // One that could not even be made.

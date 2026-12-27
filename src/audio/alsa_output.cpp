@@ -383,6 +383,7 @@ public:
         const std::string container = std::to_string(encoding_->bits) + "-bit container";
         return brief() + ", " + (direct() ? device_ + ", " : "") + rateName(format_.rate) + ", " + container + (bits_ < encoding_->bits ? " (" + std::to_string(bits_) + " used)" : "");
     }
+    uint32_t deviceRate() const override { return direct() && encoding_ ? format_.rate : 0; } // whatever is behind another name may convert
     unsigned underruns() const override { return underruns_; }
 };
 

@@ -395,6 +395,11 @@ public:
         if (device.empty()) device = target_;
         return "PipeWire" + (device.empty() ? "" : ": " + device) + (exclusive_ ? ", exclusive" : "");
     }
+    uint32_t deviceRate() const override { // the device's own word, or else that of the server
+        if (!stream_) return 0;
+        Lock lock(loop_);
+        return watch_.rate ? watch_.rate : graphRate_;
+    }
     std::string description() const override {
         const uint32_t cycle = cycle_;
         return brief() + ", " + rateName(format_.rate) + (cycle ? ", buffer " + std::to_string(cycle) : "");

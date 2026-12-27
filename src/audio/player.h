@@ -25,6 +25,7 @@ public:
         TrackInfo info;
         std::string output;  // device and format
         std::string device;  // shorter: where it goes
+        uint32_t rate = 0;   // that the device runs at, or 0 if that is not known
         bool bitPerfect = false;
         std::string why;     // why not, if so
         std::vector<Condition> conditions; // of the file and the output, met or not; not those that the user sets here, such as the volume

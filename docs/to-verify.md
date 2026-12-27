@@ -109,7 +109,7 @@ bypasses the desktop volume.
       rename, and with files on the NAS
 - [ ] Preferences > Playback > Output: PipeWire, ALSA and JACK as buttons, with the devices of each in the drop-down under
       their full names. Changing between PipeWire and ALSA while something plays goes on playing
-- [ ] The output in the status bar is short: the sound server, the device's name, "exclusive" or "direct", and "bit-perfect" when it is
+- [ ] The output in the status bar is short: the sound server, the device's name, "exclusive" or "direct", and "bit-perfect" when it is. The rate there, such as "44.1 kHz", is that of your interface, and follows with files of other rates
 - [ ] View > Playlist manager opens the list of playlists in a window: a click shows one, a double-click renames it, dragging reorders them
 - [ ] Right-click on tracks: the order is that of the original. Cut, copy and paste work between playlists (also Ctrl+X, C, V),
       and pasting files copied in the file manager adds them. Preferences > Display > Context Menu chooses what is there
