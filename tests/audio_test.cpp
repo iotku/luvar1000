@@ -704,6 +704,14 @@ static void cue() {
 
     auto inside = parseCue("FILE \"whatever\" WAVE\nTRACK 1 AUDIO\nINDEX 01 00:00:00\nTRACK 2 AUDIO\nTITLE Caf\xE9 \x80\nINDEX 01 00:01:00", image, true);
     CHECK(inside.size() == 2 && inside[1].path == image && tag(inside[1], "title") == "Caf\u00E9 \u20AC");
+    for (const bool big : {false, true}) for (const bool mark : {false, true}) { // as Windows' editor may save them
+        std::string wide;
+        const std::u16string text = std::u16string(mark ? u"\uFEFF" : u"") + u"TITLE \"\u4E16\u754C\"\r\nTRACK 1 AUDIO\r\nTITLE \"Caf\u00E9 \U0001F3B5\"\r\nINDEX 01 00:00:00\r\n";
+        for (const char16_t c : text) { wide += char(big ? c >> 8 : c & 255); wide += char(big ? c & 255 : c >> 8); }
+        const auto t = parseCue(wide, image, true);
+        CHECK(t.size() == 1 && tag(t[0], "title") == "Caf\u00E9 \U0001F3B5" && tag(t[0], "album") == "\u4E16\u754C");
+        for (size_t n = 0; n < wide.size(); ++n) parseCue(wide.substr(0, n), image, true); // cut anywhere
+    }
     CHECK(cueTracks(image).empty());
     CHECK_THROWS(cueTracks(g_dir + "/none.cue"), Error);
     for (const char* bad : {"", "TRACK", "INDEX 01 00:00:00", "FILE", "FILE \"", "TRACK 1 AUDIO\nINDEX 01 xx", "TRACK 1 AUDIO\nINDEX 01 00:00:00"}) CHECK(parseCue(bad, image, false).empty());

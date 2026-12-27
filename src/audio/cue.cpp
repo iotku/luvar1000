@@ -29,8 +29,38 @@ bool validUtf8(const std::string& s) {
     return true;
 }
 
+// With or without a mark at the start: a sheet begins with a letter or a space of ASCII
+bool isUtf16(const std::string& s, bool& big) {
+    if (s.size() < 2) return false;
+    const auto a = uint8_t(s[0]), b = uint8_t(s[1]);
+    big = (a == 0xFE && b == 0xFF) || (!a && b);
+    return big || (a == 0xFF && b == 0xFE) || (a && !b);
+}
+std::string fromUtf16(const std::string& s, bool big) {
+    const auto unit = [&](size_t i) { return char32_t(uint8_t(s[i + !big]) << 8 | uint8_t(s[i + big])); };
+    std::u32string out;
+    for (size_t i = 0; i + 1 < s.size(); i += 2) {
+        char32_t c = unit(i);
+        if (c >= 0xD800 && c < 0xE000) {
+            const char32_t next = c < 0xDC00 && i + 3 < s.size() ? unit(i + 2) : 0;
+            if (next >= 0xDC00 && next < 0xE000) { c = 0x10000 + ((c - 0xD800) << 10) + (next - 0xDC00); i += 2; }
+            else c = 0xFFFD;
+        }
+        if (c != 0xFEFF) out += c;
+    }
+    std::string text;
+    for (const char32_t c : out) {
+        if (c < 0x80) { text += char(c); continue; }
+        const int more = c < 0x800 ? 1 : c < 0x10000 ? 2 : 3;
+        text += char((more == 1 ? 0xC0 : more == 2 ? 0xE0 : 0xF0) | c >> 6 * more);
+        for (int i = more - 1; i >= 0; --i) text += char(0x80 | (c >> 6 * i & 63));
+    }
+    return text;
+}
+
 // Old sheets are in the ripping computer's code page, most often Windows-1252.
 std::string toUtf8(std::string s) {
+    if (bool big = false; isUtf16(s, big)) return fromUtf16(s, big);
     if (s.rfind("\xEF\xBB\xBF", 0) == 0) return s.substr(3);
     if (validUtf8(s)) return s;
     constexpr uint16_t high[32] = {0x20AC, 0xFFFD, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160,
