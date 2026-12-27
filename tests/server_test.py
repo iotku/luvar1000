@@ -26,7 +26,7 @@ def flac(path, samples, rate, bits):
 
 
 def wav_floats(path, raw=False):
-    out = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-f", "f32le", "-"], capture_output=True).stdout
+    out = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-f", "f32le", "-"], capture_output=True).stdout
     return array.array("f", out[:len(out) // 8 * 8])
 
 
@@ -192,6 +192,20 @@ def pipewire(d):
         report("PipeWire uses the buffer size asked for, and by default one that suits the server and other programs", sizes == [128, 256, 64, 1024, 256], str(sizes))
 
         report("PipeWire: the status tells the buffer size in use", shown == sizes, f"{shown}, not {sizes}")
+
+        # A device that lacks the file's rate: the server would follow the file, and convert for the device itself
+        fixed = "luvar-fixed"
+        subprocess.run(["pw-cli", "create-node", "adapter", "{ factory.name=support.null-audio-sink node.name=" + fixed +
+                        " media.class=Audio/Sink object.linger=true audio.rate=44100 audio.position=[ FL FR ] }"], check=True, stdout=subprocess.DEVNULL)
+        time.sleep(0.5)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=1000:r=32000:d=3", "-c:a", "pcm_s16le", f"{d}/32000.wav"], check=True)
+        p = subprocess.Popen([player, "-d", "pipewire:" + fixed, f"{d}/32000.wav"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        time.sleep(1.8)
+        top = subprocess.run(["pw-top", "-b", "-n", "2"], capture_output=True, text=True).stdout
+        text = p.communicate(timeout=30)[0].decode()
+        subprocess.run(["pw-cli", "destroy", fixed], stdout=subprocess.DEVNULL)
+        rates = [l.split()[3] for l in top.splitlines() if l.startswith("R") and l.split()[-1] == fixed]
+        report("PipeWire runs at the rate of a device that lacks the file's, and the status says why", rates[-1:] == ["44100"] and "does not take the file's rate" in text, f"{rates}\n{text}\n{top}")
 
         # The user has fixed the server at another rate.
         settings = ["pw-metadata", "-n", "settings", "0", "clock.force-rate"]

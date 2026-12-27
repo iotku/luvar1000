@@ -53,6 +53,8 @@ Source (FFmpeg or component) -> decoded sound -> ReplayGain, DSP chain -> proces
   that is always the format, as they hold no exact samples.
 - PipeWire is asked to run at the file's rate (`node.force-rate`), as it otherwise stays at 48 kHz
   and converts with a lesser resampler. If something keeps it at another rate, soxr converts here.
+  So it does if the device lacks the file's rate, as many do with the 32 kHz of SNES music: PipeWire would follow the file and
+  convert for the device, so it is told to run at the device's rate instead.
   Samples up to 24 bits arrive unchanged as long as its mixer is at 100% and nothing else plays, but
   since neither can be promised the status never says bit-perfect. It does say when the mixer is lower.
 - After it changed its rate for us, PipeWire loses the second cycle it gets, 23 ms at 44.1 kHz. So playback begins with

@@ -34,6 +34,8 @@ bypasses the desktop volume.
 
 ## PipeWire (no `-d`)
 
+- [ ] An `.spc` file on the onboard sound card, with the SNES Decoder's sample rate back at its default: no artifacts, and the
+      status bar shows 44.1 or 48 kHz. The tooltip says that the device does not take the file's rate
 - [ ] The status bar says `PipeWire: ` and the name of the device, and its tooltip `44.1 kHz` for a CD-quality file, and it sounds right.
 - [ ] A track that begins without silence is heard from its very beginning, also after going back to the start with a seek.
       Measured with virtual devices only, not with a real sound card

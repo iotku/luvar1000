@@ -18,6 +18,7 @@ Components are not part of this project and are not distributed with it. Get the
 | [DSD Decoder](#dsd-decoder) (`foo_input_dsd`) | 3.0.6 | Decoder | Plays | 64-bit, 32-bit |
 | [Super Audio CD Decoder](#super-audio-cd-decoder) (`foo_input_sacd`) | 2.0.30 | Decoder | - | 64-bit, 32-bit |
 | [USF decoder](#usf-decoder) (`foo_input_usf`) | not noted | Decoder | Plays | - |
+| [SNES Decoder](#snes-decoder) (`foo_input_snes`) | 1.0.2 | Decoder | Plays, see below | 64-bit |
 | [Graphic Equalizer](#graphic-equalizer) (`foo_dsp_xgeq`) | 0.4.8 | DSP | Works | 64-bit; 32-bit window only |
 | [Amplify](#amplify) | not noted | DSP | Works | - |
 | [Dehum](#dehum) (`foo_dsp_dehum`) | 1.1.3 | DSP | - | 64-bit, 32-bit |
@@ -60,6 +61,13 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 
 - Desktop: `.miniusf` files play perfectly fine, and convert to WAV.
 - The `.usflib` file that a `.miniusf` names has to be in the same folder. If it is not, the message says which one is missing.
+
+### SNES Decoder
+
+- Desktop: `.spc` files play. Up to 0.0.10 of the player, there were audible faults through PipeWire on a sound card that ran at
+  44.1 kHz, and none with the decoder's own sample rate set to that. The music is at 32 kHz, which many cards lack. The player
+  now converts it to the card's rate itself; whether that ends the faults has not been heard yet.
+- Automated testing: a `.spc` file converts to WAV with its length, at 32 kHz.
 
 ## DSPs
 

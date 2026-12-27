@@ -52,6 +52,7 @@ class PipewireOutput : public RingOutput {
     std::string error_;   // guarded by the loop's lock, as is state_
     pw_stream_state state_ = PW_STREAM_STATE_UNCONNECTED;
     uint32_t graphRate_ = 0;
+    bool unsupported_ = false; // the device cannot run at the file's rate
     std::atomic<float> volume_{1}; // ours in the system's mixer
     // Until it is connected again. Callback only
     bool settled_ = false;
@@ -330,6 +331,18 @@ class PipewireOutput : public RingOutput {
         return f.rate;
     }
 
+    // What the device runs at, though the server may be at another rate. 0 if that is not told. It may still be about to
+    // change to that of the server, so another one only counts if it stays.
+    uint32_t settledDeviceRate() {
+        uint32_t rate = 0;
+        for (int i = 0; i < 40 && !unwanted(); ++i) {
+            { Lock lock(loop_); rate = watch_.rate; }
+            if (rate == graphRate_ || (!rate && i >= 10)) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return rate;
+    }
+
 protected:
     double deviceDelay() override {
         if (!stream_) return 0;
@@ -361,16 +374,22 @@ public:
             if (std::chrono::steady_clock::now() > until || unwanted()) throw Error("PipeWire has no output called " + target_);
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
+        unsupported_ = false;
         graphRate_ = connect(f);
-        if (graphRate_ == f.rate) return f;
-        // Something keeps the server at another rate. Our resampler is better than the server's.
+        if (graphRate_ == f.rate) {
+            const uint32_t device = settledDeviceRate();
+            if (!device || device == f.rate) return f;
+            unsupported_ = true; // the server follows us, and converts for its device
+            graphRate_ = device;
+        } // or else something keeps the server at another rate
+        // Our resampler is better than the server's.
         Format other = f;
         other.rate = graphRate_;
         other.bits = 0;
         connect(other);
         return other;
     }
-    std::string rateReason() const override { return "PipeWire runs at " + rateName(graphRate_); }
+    std::string rateReason() const override { return unsupported_ ? "the device does not take the file's rate and runs at " + rateName(graphRate_) : "PipeWire runs at " + rateName(graphRate_); }
     std::vector<Condition> conditions(const Format& f) const override {
         const float v = volume_;
         const auto turned = [](float to) { return to == 0 ? std::string("muted") : "turned to " + percent(to); };
