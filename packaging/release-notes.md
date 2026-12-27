@@ -2,28 +2,23 @@ An early version. It works, but expect rough edges, and keep backups of files yo
 
 ## New
 
-- **Lyrics with OpenLyrics**: [foo_openlyrics](https://github.com/jacquesh/foo_openlyrics) works as a panel in the layout or in a window of its own. It shows lyrics from files, scrolls them with the music, and can find missing ones online. Install it under *Preferences > Components*, then add its panel in layout editing mode. Panels of other components can work the same way.
-- **Themes from foobar2000**: *View > Layout > Import layout* reads the `.fth` files of its Default User Interface: layout, tabs, columns, colours, fonts and toolbars. Not yet: how the playlist is grouped, and the options of single panels. What is left out is listed before you import, and it can be undone.
-- **Toolbar**: right-click it for switchers of the DSP preset, output device, playlist, ReplayGain and audio stream, an oscilloscope, a peak meter, a VU meter and layout editing. *Customize buttons* puts any command of the menus there.
-- **Converter**: a choice of FLAC's compression level, which is now 8 at first, and new files can go beside the originals, which are never overwritten.
-- **Cue sheets inside FLAC files**, in the block that the format has for them, divide a file into tracks.
-- **ReplayGain scan**: can look for true peaks, under *Preferences > Advanced*.
+- **Components ask before they change tags.** A window lists the files, the tags and the new values, and nothing is written until you allow it: once, always, not now or never. The last answers can be changed under *Preferences > Components*, in the right-click menu of the component. This covers changes that a component asks the player to make, which is the usual way.
+- **DSP presets**: "Off" is always there, for no DSPs at all. The page *DSP Manager* now follows the switcher in the toolbar, which is locked while bit-perfect output is attempted.
 
 ## Fixed
 
-- **Typing in a very long playlist** no longer stops the window. A key looks for a title that begins with it, which took about 25 seconds with 200,000 tracks and is now immediate.
+- **A sound card "(not found now)" under PipeWire**, after it had been used directly through ALSA. PipeWire gives it another number each time it comes back, and the player only knew the old one.
+- **The switchers in the toolbar** could get stuck: they no longer opened, nor showed what was chosen elsewhere.
+- **OpenLyrics**: Japanese, Chinese and Korean are shown if there are fonts for them, *Preferences* in its menu opens its page, and its external window is no longer white. That window begins with the next track, and its background cannot be see-through.
+- **Windows that a component opens over its page** in the preferences, such as the choice of a font, appear on the screen where the player is.
 
 ## Better
 
-- **Much less memory** with the large library of a server. In one test with 194,000 tracks in a playlist, 237 MB instead of 465 MB.
-- **Visualisations** no longer keep a process of their own in the background when none is shown.
-- **Files that nothing can play yet** stay in the playlist, so they play once you have installed a decoder.
-- **Dragging tracks** beside a cover that is taller than its album shows the right place, and no longer moves other tracks.
-- **The View menu** no longer lists the settings of every DSP.
+- **Less memory for components.** Each has a process of its own, which now only loads what the component uses. In one test OpenLyrics took 50 MB instead of 169 MB.
 
 If you build it yourself, build the player and the worker (`tools/build-worker.sh`) together, as the protocol between them has changed.
 
-For what came before, see the notes of [0.1.1](https://github.com/iotku/luvar1000/releases/tag/v0.1.1) and [0.1.0](https://github.com/iotku/luvar1000/releases/tag/v0.1.0).
+For what came before, see the notes of [0.1.2](https://github.com/iotku/luvar1000/releases/tag/v0.1.2), with lyrics and imported themes, and [0.1.1](https://github.com/iotku/luvar1000/releases/tag/v0.1.1).
 
 ## Known
 

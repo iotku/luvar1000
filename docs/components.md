@@ -113,9 +113,9 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 - Needs version 0.1.2 of the player or a later one. Before, it was not offered, and its worker would have stopped.
 - Its editor and its messages keep the keyboard while they are open (tried with KWin on Wayland). Opened from the menu of a track, the
   editor takes a moment to appear, and what is typed until then goes to the playlist.
-- After version 0.1.2, with the new worker: *Preferences* in its menu opens its page, and Japanese, Chinese and Korean show if the
+- From version 0.1.3 on: *Preferences* in its menu opens its page, and Japanese, Chinese and Korean show if the
   system has fonts for them, such as Noto Sans CJK. Tried with lyrics. Typing them with an input method in its search is not tried.
-- After version 0.1.2, with the new worker: *Open external window* shows the lyrics. Before, the window stayed white. It begins with the next
+- From version 0.1.3 on: *Open external window* shows the lyrics. Before, the window stayed white. It begins with the next
   track, as OpenLyrics itself does it, and until then it has the artist and title. Its background cannot be see-through, as Wine
   lacks what that takes, so its setting for that is always on when the worker starts.
 - Without lyrics in the file, it found them online, showed them, and saved them to
@@ -190,7 +190,7 @@ What to expect:
 - **Visualisations** are supported as panels, in windows and on the whole screen. How well one works depends on what it needs.
   Many need a Wine that can use the graphics card. The one from `nix develop` cannot outside NixOS; use that of your distribution.
 - **Other panels** for the main window and other parts of the user interface do not work.
-- **Tags** are only changed if you allow it. When a component wants to change some, a window lists the files, the tags and the new
+- **Tags** are only changed if you allow it, from version 0.1.3 on. When a component wants to change some, a window lists the files, the tags and the new
   values: *Allow once*, *Always allow*, *Don't allow* or *Never allow*. The last answers for a component can be changed under *Preferences > Components*,
   in its right-click menu. This covers what components ask the player to do, which is the usual way; Wine does not keep one from
   writing to files by itself.
