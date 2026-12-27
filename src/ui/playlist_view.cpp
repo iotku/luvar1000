@@ -344,7 +344,7 @@ TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent) : S
         setAcceptDrops(true);
         setDragDropMode(DragDrop);
         setDefaultDropAction(Qt::MoveAction);
-        setDropIndicatorShown(true);
+        setDropIndicatorShown(false); // see dropLine()
     }
     header()->setSectionsClickable(true);
     header()->setHighlightSections(false);
@@ -680,8 +680,34 @@ void TrackView::coverKnown(const QString& path, double tall) {
     if (model_->rowCount() != rows) fit();
     viewport()->update();
 }
+// Qt would show places in the gaps, though what is dropped in one goes to the end of the album above it
+int TrackView::dropLine(const QPoint& at) const {
+    const QModelIndex i = indexAt(at);
+    if (!i.isValid()) return -1;
+    const QRect r = visualRect(i);
+    int row = i.row() + (at.y() >= r.center().y()); // it goes before this one, as Qt sees it
+    while (model_->isGap(row - 1)) --row;
+    return r.top() + (row - i.row()) * r.height();
+}
+void TrackView::showDropLine(int y) { if (std::exchange(line_, y) != y) viewport()->update(); }
+void TrackView::dragMoveEvent(QDragMoveEvent* e) {
+    QTreeView::dragMoveEvent(e);
+    showDropLine(e->isAccepted() ? dropLine(e->position().toPoint()) : -1);
+}
+void TrackView::dragLeaveEvent(QDragLeaveEvent* e) { showDropLine(-1); QTreeView::dragLeaveEvent(e); }
+void TrackView::dropEvent(QDropEvent* e) { showDropLine(-1); QTreeView::dropEvent(e); }
+
 void TrackView::paintEvent(QPaintEvent* e) {
     QTreeView::paintEvent(e);
+    paintCovers();
+    if (line_ < 0) return;
+    QPainter p(viewport());
+    QStyleOption o;
+    o.initFrom(this);
+    o.rect = QRect(0, line_, viewport()->width(), 0);
+    style()->drawPrimitive(QStyle::PE_IndicatorItemViewItemDrop, &o, &p, this);
+}
+void TrackView::paintCovers() {
     const int column = model_->coverColumn();
     if (column < 0 || !model_->grouped()) return;
     const QModelIndex top = indexAt({0, 0}), bottom = indexAt({0, viewport()->height() - 1});
@@ -710,13 +736,17 @@ void TrackView::paintEvent(QPaintEvent* e) {
         p.drawPixmap(QRectF(QPointF(x + (place.width() - shown.width()) / 2, y + 2 + (space.square ? std::max(0.0, (std::min(room.width(), room.height()) - shown.height()) / 2) : 0)), shown), *cover, QRectF(cover->rect()));
     }
 }
-void TrackView::mouseMoveEvent(QMouseEvent* e) { if (!onHeader_) QTreeView::mouseMoveEvent(e); }
-void TrackView::mouseReleaseEvent(QMouseEvent* e) { if (!std::exchange(onHeader_, false)) QTreeView::mouseReleaseEvent(e); }
+void TrackView::mouseMoveEvent(QMouseEvent* e) { if (!apart_) QTreeView::mouseMoveEvent(e); }
+void TrackView::mouseReleaseEvent(QMouseEvent* e) { if (!std::exchange(apart_, false)) QTreeView::mouseReleaseEvent(e); }
 void TrackView::mousePressEvent(QMouseEvent* e) {
     // A header stands for its tracks
     const auto* group = e->button() == Qt::MiddleButton ? nullptr : model_->header(indexAt(e->pos()).row());
-    if (!group) return QTreeView::mousePressEvent(e);
-    onHeader_ = true;
+    apart_ = group || model_->isGap(indexAt(e->pos()).row());
+    if (!apart_) return QTreeView::mousePressEvent(e);
+    if (!group) { // like below the last track; Qt would drag the selection from here
+        if (e->button() == Qt::LeftButton && !(e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier))) clearSelection();
+        return;
+    }
     const QModelIndex first = model_->index(model_->row(group->first), 0), last = model_->index(model_->row(group->first + group->count - 1), model_->columnCount() - 1);
     const bool more = e->modifiers() & Qt::ControlModifier;
     if (e->button() == Qt::RightButton && selectionModel()->isSelected(first)) return;

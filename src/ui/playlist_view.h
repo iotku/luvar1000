@@ -63,6 +63,7 @@ public:
     const Group* header(int row) const;      // null if this is no header
     size_t item(int row) const;              // SIZE_MAX if this is no track
     size_t itemFrom(int row) const;          // the first at or after it
+    bool isGap(int row) const { return row >= 0 && row < rowCount() && item(row) == SIZE_MAX && !header(row); } // makes room for a cover
     int row(size_t item) const { return grouped() ? rowOf_[item] : int(item); }
     std::vector<core::TitleFormat> grouping() const; // what the headers go by, the outermost first; none without headers
     bool grouped() const { return !groups_.empty(); }
@@ -144,6 +145,9 @@ protected:
     void mousePressEvent(QMouseEvent* e) override;
     void mouseMoveEvent(QMouseEvent* e) override;
     void mouseReleaseEvent(QMouseEvent* e) override;
+    void dragMoveEvent(QDragMoveEvent* e) override;
+    void dragLeaveEvent(QDragLeaveEvent* e) override;
+    void dropEvent(QDropEvent* e) override;
     void paintEvent(QPaintEvent* e) override;
     void drawRow(QPainter* p, const QStyleOptionViewItem& o, const QModelIndex& index) const override;
     void keyPressEvent(QKeyEvent* e) override;
@@ -162,6 +166,9 @@ private:
     void coverKnown(const QString& path, double tall);
     TrackModel::CoverSpace coverSpace(int column = -1) const; // as set, and as wide as the column is, or would be
     void headerMenu(const QPoint& at);
+    void paintCovers();
+    int dropLine(const QPoint& at) const; // how high up it is, for something held there; -1: none
+    void showDropLine(int y);
     void activate(const QModelIndex& index);
 
     Controller* c_;
@@ -169,7 +176,8 @@ private:
     const bool playlist_;
     QTimer selected_, resized_;
     Covers covers_;
-    bool onHeader_ = false; // the mouse was pressed there
+    int line_ = -1; // see dropLine()
+    bool apart_ = false; // the mouse was pressed on a header or in a gap, which Qt is not to know
     bool fitting_ = false, moving_ = false; // not by the user
 };
 

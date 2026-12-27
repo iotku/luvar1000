@@ -3197,6 +3197,91 @@ static void groups() {
     CHECK(!m->grouped() && m->rowCount() == 300);
 }
 
+// The empty rows that make room for a tall cover belong to no track
+static void gaps() {
+    struct View : TrackView {
+        using TrackView::TrackView;
+        int drags = 0;
+        void startDrag(Qt::DropActions) override { ++drags; }
+    };
+    auto c = open();
+    auto columns = defaultColumns();
+    columns.insert(columns.begin(), {"Cover", "%album_cover%", 120});
+    setPlaylistStyle(c.get(), columns, kAlbumHeader);
+    std::vector<core::TrackRef> tracks;
+    CHECK(QDir(g_dir->path()).mkpath("none"));
+    for (int i = 0; i < 6; ++i) { // three albums of two
+        core::Track t;
+        t.path = path("none/") + std::to_string(i) + ".flac";
+        t.tags = {{"artist", "A"}, {"album", std::to_string(i / 2)}, {"title", std::to_string(i)}};
+        tracks.push_back(std::make_shared<core::Track>(t));
+    }
+    c->lists().insert(c->active(), 0, tracks);
+    c->edited();
+    View v(c.get(), true);
+    v.setAttribute(Qt::WA_DontShowOnScreen);
+    v.resize(800, 700);
+    v.show();
+    auto* m = v.model();
+    CHECK(until([&] { return m->items().size() == 6 && m->groups().size() == 3 && m->groups()[2].rows == 2; })); // no covers
+    for (const int first : {0, 2, 4}) m->setCover(path("none/") + std::to_string(first) + ".flac", 1);
+    const int last = m->row(1), next = m->row(2) - 1; // of the first album, and the second one's header
+    CHECK(next - last > 3 && m->header(next) && m->item(last + 1) == SIZE_MAX && m->item(next - 1) == SIZE_MAX);
+    const auto at = [&](int row, double part = 0.5) { const QRect r = v.visualRect(m->index(row, 3)); return QPoint(r.center().x(), r.y() + int(r.height() * part)); };
+    const auto mouse = [&](QEvent::Type type, QPoint p, Qt::MouseButton button = Qt::LeftButton, Qt::KeyboardModifiers keys = {}) {
+        QMouseEvent e(type, p, v.viewport()->mapToGlobal(p), type == QEvent::MouseMove ? Qt::NoButton : button, type == QEvent::MouseButtonRelease ? Qt::NoButton : button, keys);
+        QApplication::sendEvent(v.viewport(), &e);
+    };
+    const auto pull = [&](int row) { // press there and move
+        v.drags = 0;
+        mouse(QEvent::MouseButtonPress, at(row));
+        for (int i = 1; i < 6; ++i) mouse(QEvent::MouseMove, at(row) + QPoint(10 * i, 0));
+        mouse(QEvent::MouseButtonRelease, at(row) + QPoint(50, 0));
+        return v.drags > 0;
+    };
+    const auto click = [&](int row, Qt::MouseButton button = Qt::LeftButton, Qt::KeyboardModifiers keys = {}) { mouse(QEvent::MouseButtonPress, at(row), button, keys); mouse(QEvent::MouseButtonRelease, at(row), button, keys); return v.selection(); };
+    using Rows = std::vector<size_t>;
+    CHECK(click(last) == Rows({1}) && pull(last));
+    CHECK(click(last) == Rows({1}) && !pull(last + 2) && v.selection().empty());
+    CHECK(click(last) == Rows({1}) && click(last + 2).empty());
+    for (const auto key : {Qt::ControlModifier, Qt::ShiftModifier}) CHECK(click(last) == Rows({1}) && click(last + 2, Qt::LeftButton, key) == Rows({1})); // as below the list
+    CHECK(click(last + 2, Qt::RightButton) == Rows({1})); // its menu is for the selection
+    CHECK(click(m->row(3), Qt::LeftButton, Qt::ShiftModifier) == Rows({1, 2, 3}));
+    click(last + 2);
+
+    // The line where something would be dropped, and where it then goes
+    const auto picture = [&] { return v.viewport()->grab().toImage(); };
+    const QImage none = picture();
+    QMimeData files;
+    files.setUrls({QUrl::fromLocalFile(wav("dropped.wav", 1))});
+    const std::unique_ptr<QMimeData> own(m->mimeData({m->index(m->row(5), 0)}));
+    for (QMimeData* what : {own.get(), &files}) {
+        const auto over = [&](QPoint p) {
+            QDragEnterEvent enter(p, Qt::MoveAction | Qt::CopyAction, what, Qt::LeftButton, {});
+            QApplication::sendEvent(v.viewport(), &enter);
+            QDragMoveEvent move(p, Qt::MoveAction | Qt::CopyAction, what, Qt::LeftButton, {});
+            QApplication::sendEvent(v.viewport(), &move);
+            CHECK(move.isAccepted());
+            return picture();
+        };
+        const QImage below = over(at(last, 0.8));
+        CHECK(below != none && over(at(last, 0.2)) != below);
+        for (int row = last + 1; row < next; ++row) for (const double part : {0.2, 0.8}) CHECK(over(at(row, part)) == below);
+        CHECK(over(at(next, 0.2)) == below && over(at(next, 0.8)) != below);
+        QDragLeaveEvent leave;
+        QApplication::sendEvent(v.viewport(), &leave);
+        CHECK(picture() == none);
+        over(at(last + 3));
+        QDropEvent drop(at(last + 3), what == &files ? Qt::CopyAction : Qt::MoveAction, what, Qt::LeftButton, {});
+        QApplication::sendEvent(v.viewport(), &drop);
+        const auto& items = c->lists().find(c->active())->items;
+        CHECK(until([&] { return items.size() == (what == &files ? 7u : 6u) && items[2].track->path == (what == &files ? path("dropped.wav") : path("none/5.flac")); }));
+        CHECK(c->lists().undo(c->active()));
+        c->edited();
+        CHECK(until([&] { return m->items().size() == 6 && m->items()[2].track->path == path("none/2.flac") && m->groups()[0].rows > 5; }) && until([&] { return picture() == none; }));
+    }
+}
+
 static void visualisation() {
     // A tone at half of full scale is 6 dB down, in the band that holds its pitch and nowhere else
     std::vector<float> tone(kSpectrumFrames);
@@ -6380,6 +6465,7 @@ int main(int argc, char** argv) {
     else if (t == "component_commands") componentCommands();
     else if (t == "inserted") inserted();
     else if (t == "background") background();
+    else if (t == "gaps") gaps();
     else if (t == "effect_panels") effectPanels();
     else if (t == "dsp_switches") dspSwitches();
     else if (t == "files") { files(); quitWhileMoving(); }
