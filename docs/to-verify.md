@@ -429,6 +429,11 @@ bypasses the desktop volume.
 - [ ] Layout editing > Scratchbox: typing works, also letters that are shortcuts, and the text is there after a restart
 - [ ] Selection properties: the new parts (Location, ReplayGain, Playback Statistics), and selecting a very long playlist stays quick
 
+## Memory
+
+- [ ] With the whole server in a playlist and foo_navidrome listening: `grep RssAnon /proc/$(pgrep -n luvar1000)/status` while a track plays; it was 234 MB with 194,000 tracks
+- [ ] There, foo_navidrome still scrobbles and shows what is playing
+
 ## Scripted panels
 
 - [ ] In the next Flatpak, a scripted panel shows one of the samples

@@ -660,13 +660,17 @@ int main(int argc, char** argv) {
     { // A folder that only the component knows
         WorkerClient w(opt);
         size_t parts = 0;
-        const auto all = w.listFolder(dll, "fixture://box", [&](size_t) { ++parts; });
+        const auto list = [&](const char* address) {
+            std::vector<TrackData> out;
+            return w.listFolder(dll, address, [&](TrackData&& t) { out.push_back(std::move(t)); }, [&](size_t) { ++parts; }) ? std::optional(out) : std::nullopt;
+        };
+        const auto all = list("fixture://box");
         CHECK(all && all->size() == 1500 && parts == 2);
         CHECK(all->front().path == "fixture://box/1.mp3" && all->front().length == 7 && all->back().path == "fixture://box/More/1499.mp3");
         CHECK(all->back().tags == (Fields{{"title", "box/More/1499.mp3"}}));
-        CHECK(!w.listFolder(dll, "other://box") && !w.listFolder(dll, "Z:\\tmp"));
-        CHECK_THROWS(w.listFolder(dll, "fixture://closed"), WorkerError);
-        CHECK(w.listFolder(dll, "fixture://box")->size() == 1500);
+        CHECK(!list("other://box") && !list("Z:\\tmp"));
+        CHECK_THROWS(list("fixture://closed"), WorkerError);
+        CHECK(list("fixture://box")->size() == 1500);
     }
     pass("a component's folder is listed with everything in it");
     { // Covers. One that takes long holds up neither files nor whoever does not want it any more

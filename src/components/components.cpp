@@ -225,11 +225,16 @@ void Host::openViewer(const std::string& viewer) { worker_.openViewer(bridge::to
 void Host::openVisual(const std::string& id) { worker_.openVisual(bridge::toWinePath(component_.path), id); }
 void Host::showPanel(const std::string& id, const bridge::Bytes& settings, uint32_t width, uint32_t height) { worker_.showPanel(bridge::toWinePath(component_.path), id, settings, width, height); }
 std::optional<std::vector<core::Track>> Host::listFolder(const std::string& address, const std::function<void(size_t)>& progress) {
-    const auto found = worker_.listFolder(bridge::toWinePath(component_.path), address, progress);
-    if (!found) return {};
     std::vector<core::Track> out;
-    out.reserve(found->size());
-    for (auto& t : *found) out.push_back(toTrack(t));
+    core::Packer packer;
+    const auto keep = [&](const bridge::TrackData& data) { // packed at once, as a server may have hundreds of thousands
+        core::Track t = toTrack(data);
+        t.path = packer.path(data.path);
+        t.tags = packer.fields(t.tags.pack());
+        t.info = packer.fields(t.info.pack());
+        out.push_back(std::move(t));
+    };
+    if (!worker_.listFolder(bridge::toWinePath(component_.path), address, keep, progress)) return {};
     return out;
 }
 void Host::listen() { worker_.listen(bridge::toWinePath(component_.path)); }

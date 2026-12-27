@@ -149,9 +149,9 @@ public:
     void listen(const std::string& component); // from now on it is told
     void setPlayer(const PlayerState& state); // does not wait for the worker
 
-    // All tracks in a folder that only the component knows, such as "scheme://name"; none if it does not know it.
-    // May take minutes. progress(done) comes from this thread.
-    std::optional<std::vector<TrackData>> listFolder(const std::string& component, const std::string& address, const std::function<void(size_t)>& progress = {});
+    // All tracks in a folder that only the component knows, such as "scheme://name"; false if it does not know it.
+    // May take minutes. each() and progress(done) come from this thread.
+    bool listFolder(const std::string& component, const std::string& address, const std::function<void(TrackData&&)>& each, const std::function<void(size_t)>& progress = {});
 
     // The front cover of a track that only the component knows, as the bytes of a picture; empty if it has none.
     // This may wait for a server. Once unwanted() says so, it returns empty, and the worker goes on as before.

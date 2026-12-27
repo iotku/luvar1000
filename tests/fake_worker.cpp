@@ -2,6 +2,7 @@
 // argv[1] selects a behaviour.
 #include "bridge/protocol.h"
 
+#include <algorithm>
 #include <map>
 #include <cmath>
 #include <cstdio>
@@ -398,6 +399,23 @@ int main(int argc, char** argv) {
                 if (address.rfind("fake://shelf", 0)) { w.u32(kEnd); w.u32(0); send(Msg::FolderList, h.id, w.data); break; }
                 const char* down = std::getenv("LUVAR_FAKE_DOWN");
                 if (down && access(down, F_OK) == 0) { sendError(h.id, "server is down"); break; }
+                if (const char* many = std::getenv("LUVAR_FAKE_MANY")) { // as many as a large server has, with what one says of each
+                    const uint32_t all = uint32_t(std::atoi(many)), end = std::min(all, from + 1000);
+                    w.u32(all);
+                    w.u32(end - from);
+                    for (uint32_t i = from; i < end; ++i) {
+                        const auto n = [](uint32_t v) { return std::to_string(v); };
+                        TrackData t;
+                        t.path = address + "/track?id=0a8f3c1e56d84b449d5a" + n(100000000 + i) + "&suffix=flac";
+                        t.known = true; t.length = 180 + i % 100; t.trackGain = -7.25 - i % 10; t.albumGain = -7.9; t.trackPeak = 0.98; t.albumPeak = 1;
+                        t.tech = {{"codec", "FLAC"}, {"bitrate", n(900 + i % 100)}, {"samplerate", "44100"}, {"channels", "2"}, {"bitspersample", "16"}};
+                        t.tags = {{"ARTIST", "Some Artist " + n(i / 120)}, {"ALBUM ARTIST", "Some Artist " + n(i / 120)}, {"ALBUM", "An Album Title " + n(i / 12)}, {"TITLE", "A Song With Some Title " + n(i)},
+                                  {"TRACKNUMBER", n(i % 12 + 1)}, {"DISCNUMBER", "1"}, {"DATE", "2001"}, {"GENRE", "Alternative Rock"}};
+                        put(w, t);
+                    }
+                    send(Msg::FolderList, h.id, w.data);
+                    break;
+                }
                 w.u32(3);
                 w.u32(from ? 1 : 2);
                 for (uint32_t i = from; i < (from ? 3u : 2u); ++i) {

@@ -232,6 +232,10 @@ struct PlayerState {
         uint32_t count = 0;
         bool changed = false; // since the last time; only then addresses are given
         std::vector<std::pair<uint32_t, TrackData>> addresses; // entries that are no files, by index
+        // Those that add() took, as they are sent: a long playlist would take several times as much in addresses
+        Bytes packed{};
+        uint32_t packedCount = 0;
+        void add(uint32_t index, const std::string& path, uint32_t subsong);
     };
     uint32_t commands = 0; // how many of the worker's have been carried out
     uint32_t active = 0;   // key
@@ -275,13 +279,24 @@ inline void get(Reader& r, TrackData& t) {
     for (double* v : {&t.length, &t.trackGain, &t.albumGain, &t.trackPeak, &t.albumPeak}) *v = r.f64();
     get(r, t.tech); get(r, t.tags);
 }
+inline void PlayerState::List::add(uint32_t index, const std::string& path, uint32_t subsong) {
+    Writer w;
+    w.data = std::move(packed);
+    TrackData t;
+    t.path = path;
+    t.subsong = subsong;
+    w.u32(index); put(w, t);
+    packed = std::move(w.data);
+    ++packedCount;
+}
 inline void put(Writer& w, const PlayerState& s) {
     w.u32(s.commands); w.u32(s.active);
     w.u32(uint32_t(s.lists.size()));
     for (auto& l : s.lists) {
         w.u32(l.key); w.str(l.name); w.u32(l.count); w.u32(l.changed);
-        w.u32(uint32_t(l.addresses.size()));
+        w.u32(uint32_t(l.addresses.size()) + l.packedCount);
         for (auto& [i, t] : l.addresses) { w.u32(i); put(w, t); }
+        w.data.insert(w.data.end(), l.packed.begin(), l.packed.end());
     }
     w.u32(s.playing); w.u32(s.index); w.u32(s.on); w.u32(s.paused); w.u32(s.canSeek); w.f64(s.position); w.u32(s.started); w.u32(s.reported);
     put(w, s.track);

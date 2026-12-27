@@ -536,5 +536,6 @@ playlists, order and queue can still change.
 
 `ui-test speed 50000` times the interface with a large library, `ui-test scan FOLDER` a scan and
 the starts after it, `ui-test memory 50000 [FOLDER]` measures memory with a library of that size over
-repeated scans, or while reading the files in a folder, `ui-test picture OUT FOLDER` writes
+repeated scans, or while reading the files in a folder, `ui-test memory 194000 server ./fake-worker` with as many
+tracks of a server, played with a component that listens, `ui-test picture OUT FOLDER` writes
 pictures of the windows, and `ui-test wine OUT MUSIC COMPONENT...` tries real components.

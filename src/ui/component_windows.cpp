@@ -542,11 +542,7 @@ void Controller::tellFollowers() {
                 f.unsure.insert(p.id);
                 for (size_t i = 0; i < p.items.size(); ++i) {
                     const core::Track& t = *p.items[i].track;
-                    if (!audio::isAddress(t.path)) continue;
-                    bridge::TrackData about;
-                    about.path = t.path;
-                    about.subsong = t.subsong;
-                    l.addresses.emplace_back(uint32_t(i), std::move(about));
+                    if (const std::string path = t.path; audio::isAddress(path)) l.add(uint32_t(i), path, t.subsong);
                 }
             }
             s.lists.push_back(std::move(l));
@@ -566,11 +562,16 @@ void Controller::tellFollowers() {
             s.reported = replaced || f.skip == started_;
             s.track = components::fromTrack(*track());
         }
-        tellPool_.start([host = f.host, s = std::move(s), now = s.on ? track_ : nullptr] {
+        size_t size = 0;
+        for (auto& l : s.lists) size += l.packed.size();
+        const bool much = size > (1u << 20);
+        tellPool_.start([this, much, host = f.host, s = std::move(s), now = s.on ? track_ : nullptr]() mutable {
             const auto h = host.lock();
             if (!h) return;
             if (now) h->play(*now);
             try { h->tell(s); } catch (const std::exception&) {} // it ended
+            s = {};
+            if (much) giveBackMemory();
         });
     }
 }

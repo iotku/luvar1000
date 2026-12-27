@@ -395,7 +395,8 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
     result.errors = std::move(walk.errors);
     auto unreadable = walk.doubtful(); // folders whose tracks must stay
     std::map<std::string, Stamp>& found = walk.files;
-    std::map<std::string, std::vector<Track>> listed; // what is at the addresses
+    std::vector<Track> afar; // what is at the addresses
+    std::unordered_map<const std::string*, std::vector<uint32_t>> listed; // which of them each path in found has
     for (auto& root : addresses) {
         if (stopped()) break;
         bool any = false;
@@ -405,8 +406,10 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
                 const std::string path = t.path;
                 if (!inside(path, root)) continue;
                 any = true;
-                found[path] = {contents(t, found[path].modified), 0, 0};
-                listed[path].push_back(std::move(t));
+                const auto at = found.try_emplace(path).first;
+                at->second = {contents(t, at->second.modified), 0, 0};
+                listed[&at->first].push_back(uint32_t(afar.size()));
+                afar.push_back(std::move(t));
             }
         } catch (const std::exception& e) { any = false; if (!stopped()) result.errors.push_back(root + ": " + e.what()); }
         if (!any) unreadable.push_back(root);
@@ -466,7 +469,12 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
     for (size_t i = 0; i < count; ++i)
         readers.emplace_back([&] {
             for (size_t n; !stopped() && (n = next++) < work.size();) {
-                try { const auto l = listed.find(work[n].first); reads[n].tracks = l != listed.end() ? std::move(l->second) : reader(work[n].first); if (reads[n].tracks.empty()) reads[n].error = "no tracks"; }
+                try {
+                    const auto l = listed.find(&found.find(work[n].first)->first);
+                    if (l == listed.end()) reads[n].tracks = reader(work[n].first);
+                    else for (const uint32_t i : l->second) reads[n].tracks.push_back(std::move(afar[i]));
+                    if (reads[n].tracks.empty()) reads[n].error = "no tracks";
+                }
                 catch (const std::exception& e) { reads[n].error = e.what(); }
                 catch (...) { reads[n].error = "unknown error"; }
                 if (!reads[n].error.empty()) reads[n].readable = isReadable(work[n].first);

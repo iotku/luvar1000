@@ -628,20 +628,20 @@ void WorkerClient::listen(const std::string& component) {
     call(Msg::Listen, w.data, Msg::Ok, opt_.callTimeout);
 }
 
-std::optional<std::vector<TrackData>> WorkerClient::listFolder(const std::string& component, const std::string& address, const std::function<void(size_t)>& progress) {
-    std::vector<TrackData> out;
-    for (;;) {
+bool WorkerClient::listFolder(const std::string& component, const std::string& address, const std::function<void(TrackData&&)>& each, const std::function<void(size_t)>& progress) {
+    for (uint32_t known = 0;;) {
         Writer w;
-        w.str(component); w.str(address); w.u32(uint32_t(out.size()));
+        w.str(component); w.str(address); w.u32(known);
         const Bytes b = call(Msg::ListFolder, w.data, Msg::FolderList, kNoTimeout);
         Reader r(b);
         const uint32_t total = r.u32();
-        if (total == kEnd) return {};
+        if (total == kEnd) return false;
         const uint32_t n = r.count(12);
-        for (uint32_t i = 0; i < n; ++i) get(r, out.emplace_back());
+        for (uint32_t i = 0; i < n; ++i) { TrackData t; get(r, t); each(std::move(t)); }
         r.end();
-        if (progress) progress(out.size());
-        if (!n || out.size() >= total) return out;
+        known += n;
+        if (progress) progress(known);
+        if (!n || known >= total) return true;
     }
 }
 

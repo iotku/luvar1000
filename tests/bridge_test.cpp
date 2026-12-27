@@ -47,6 +47,25 @@ static void codec() {
     // frames * channels must not wrap.
     Writer wrap; wrap.u32(1); wrap.u32(48000); wrap.u32(32); wrap.u32(0); wrap.u32(0x08000001); wrap.f64(0);
     CHECK_THROWS([&] { Reader t(wrap.data); t.chunks(); }(), ProtocolError);
+
+    // Entries of a playlist are read the same, however they were put in
+    PlayerState state;
+    state.lists.resize(2);
+    state.lists[0].addresses = {{1, {}}};
+    state.lists[0].addresses[0].second.path = "there://one";
+    state.lists[0].add(3, "there://two", 4);
+    state.lists[0].add(7, "", 0);
+    state.lists[1].name = "After it";
+    state.position = 5;
+    Writer told;
+    put(told, state);
+    Reader told_(told.data);
+    PlayerState back;
+    get(told_, back);
+    told_.end();
+    const auto& got = back.lists[0].addresses;
+    CHECK(got.size() == 3 && got[0].first == 1 && got[0].second.path == "there://one" && got[1].first == 3 && got[1].second.path == "there://two" && got[1].second.subsong == 4);
+    CHECK(got[2].first == 7 && got[2].second.path.empty() && back.lists[1].name == "After it" && back.lists[1].addresses.empty() && back.position == 5);
     // A picture never says that it is where the page is not
     const auto fits = [](PagePicture p) {
         Writer out;

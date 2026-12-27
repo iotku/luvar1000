@@ -105,11 +105,10 @@ TrackModel::TrackModel(Controller* controller, QObject* parent) : QAbstractTable
 
 void TrackModel::setItems(std::vector<core::Item> items, uint64_t list) {
     beginResetModel();
-    kept_ = std::move(items_);
+    const auto before = std::move(items_); // its tracks must not make way for new ones at the same addresses
     items_ = std::move(items);
     list_ = list;
-    arrange();
-    kept_.clear();
+    arrange(before);
     endResetModel();
 }
 void TrackModel::setColumns(std::vector<Column> columns) {
@@ -127,7 +126,7 @@ void TrackModel::setColumns(std::vector<Column> columns) {
 void TrackModel::setGrouping(const QString& pattern, const CoverSpace& covers) {
     if (pattern == pattern_ && covers == space_) return;
     beginResetModel();
-    if (pattern != pattern_) { known_.clear(); titles_.clear(); }
+    if (pattern != pattern_) { keys_.clear(); titles_.clear(); }
     pattern_ = pattern;
     space_ = covers;
     const QStringList levels = pattern.split(kLevel, Qt::SkipEmptyParts);
@@ -155,23 +154,26 @@ int TrackModel::rowsWith(const CoverSpace& covers) const {
     for (auto& g : groups_) rows += padded(g.first, g.count, covers) - g.rows;
     return rows;
 }
-void TrackModel::arrange() {
+void TrackModel::arrange() { arrange(items_); }
+void TrackModel::arrange(const std::vector<core::Item>& before) {
     groups_.clear();
     outer_.clear();
     rows_.clear();
     rowOf_.clear();
-    if ((pattern_.isEmpty() && !space_.width) || items_.empty()) { known_.clear(); return; }
-    if (titles_.size() > 2 * items_.size() + 1000) { known_.clear(); titles_.clear(); } // mostly of tracks that are gone
+    if ((pattern_.isEmpty() && !space_.width) || items_.empty()) { keys_.clear(); return; }
+    if (titles_.size() > 2 * items_.size() + 1000) { keys_.clear(); titles_.clear(); } // mostly of tracks that are gone
     // Titles are worked out once for each track, as a long playlist would otherwise be slow to edit.
     std::unordered_map<const core::Track*, uint32_t> known;
     known.reserve(items_.size());
+    for (size_t i = 0; i < std::min(keys_.size(), before.size()); ++i) known.emplace(before[i].track.get(), keys_[i]);
     keys_.resize(items_.size());
     for (size_t i = 0; i < items_.size(); ++i) {
         const core::Track* t = items_[i].track.get();
-        const auto old = known_.find(t);
-        keys_[i] = known[t] = old != known_.end() ? old->second : titles_.emplace(titlesOf(*t), uint32_t(titles_.size())).first->second;
+        const auto [at, fresh] = known.try_emplace(t);
+        if (fresh) at->second = titles_.emplace(titlesOf(*t), uint32_t(titles_.size())).first->second;
+        keys_[i] = at->second;
     }
-    known_ = std::move(known);
+    known = {};
     std::vector<const std::string*> names(titles_.size());
     for (auto& [name, key] : titles_) names[key] = &name;
     rowOf_.resize(items_.size());

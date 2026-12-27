@@ -9,13 +9,18 @@ stopped, so the next one reads only the rest. If the player is closed during a s
 next start, even with *Autoscan* off. Searches run in memory on a snapshot that a scan does not disturb.
 
 The snapshot holds every track, so its size decides how much memory the player takes: 350 to 400 bytes for
-a track with 17 tags, 700 with its place in the album list and a playlist. The whole program takes about
+a track with 17 tags, 600 to 700 with its place in the album list and a playlist. The whole program takes about
 100 MB with 50,000 of them, two thirds of that Qt, FFmpeg and other libraries. Tags and paths are packed
 into blocks of 256 KB (`core::Packer`), where an album's folder and common tags are kept once. Small
 pieces of memory for each would take several times as much, and leave gaps that cannot be given back.
 Whatever refers to a track refers to its whole snapshot, so after a scan everything that keeps tracks
 (playlists, their undo steps, the queue, the selection) must move to the new one;
 `Playlists::refresh()` does that.
+
+What is large for a moment matters, too: glibc puts it into gaps that were given back before, and keeps those from then on.
+So what a server lists is packed as it arrives, a playlist goes to a component in the form in which it is sent
+(`PlayerState::List::add()`), and `Controller::giveBackMemory()` follows whatever took much. With 194,000 tracks of a
+server in one playlist, the player's own memory is about 130 MB while it plays and 120 MB after that.
 
 The album list sorts everything once for each view, a second or so for 200,000 tracks. Its filter then only takes
 away from that, and searches on up to 8 threads; `ui-test filter COUNT` measures it.

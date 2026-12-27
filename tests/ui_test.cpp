@@ -6482,6 +6482,44 @@ int main(int argc, char** argv) {
             std::printf("%-30s %5.1f MB, in use %5.1f MB, highest with libraries %4ld MB\n", what, double(rss) / 1024, double(used) / 1048576, peak / 1024);
             std::fflush(stdout);
         };
+        if (argc > 4) { // ui-test memory COUNT server WORKER: a server has them, which only a component knows
+            bridge::setEnvironment("LUVAR_WORKER", QByteArray(argv[4]) + " gain");
+            bridge::setEnvironment("LUVAR_FAKE_MANY", std::to_string(n).c_str());
+            writeDll("foo_fake.dll");
+            for (int start = 1; start <= 2; ++start) { // the second time all is known
+                auto c = open();
+                MainWindow w(c.get());
+                w.show();
+                if (start == 1) {
+                    c->installComponents({qt(path("foo_fake.dll"))});
+                    CHECK(until([&] { return !c->examining() && c->offers().size() == 1; }));
+                    now("program started");
+                    c->library().addFolder("fake://shelf");
+                } else { until([] { return false; }, 3000); now("started again"); }
+                c->rescan({false, {"fake://shelf"}, {}});
+                CHECK(until([&] { return !c->scanning() && c->library().tracks()->size() == size_t(n); }, 120000));
+                until([] { return false; }, 3000);
+                now("server scanned");
+                if (start == 1) {
+                    albums(w)->tree()->selectAll();
+                    sendToCurrent(c.get(), albums(w)->selectedTracks(), "");
+                    until([] { return false; }, 1500);
+                    now("all in a playlist");
+                    c->save();
+                }
+                c->playItem(c->active(), 5);
+                until([] { return false; }, 3000);
+                now("playing one");
+                c->stop();
+                until([] { return false; }, 1500);
+                now("stopped");
+#ifdef __GLIBC__
+                malloc_trim(0);
+                now("(all free memory given back)");
+#endif
+            }
+            return 0;
+        }
         for (int i = 0; i < n; ++i) {
             const std::string folder = "large/Some Artist " + std::to_string(i / 120) + "/2001 - An Album Title " + std::to_string(i / 12);
             if (i % 12 == 0) CHECK(QDir(g_dir->path()).mkpath(qt(folder)));

@@ -91,6 +91,7 @@ private:
     uint64_t list_ = 0;
     // Grouping
     void arrange();
+    void arrange(const std::vector<core::Item>& before); // the entries that keys_ is of
     std::string titlesOf(const core::Track& track) const;
     QString pattern_;
     core::TitleFormat groupFormat_;
@@ -105,8 +106,6 @@ private:
     std::vector<int> rowOf_;  // of each item
     std::vector<uint32_t> keys_;                          // of each item: its group's title
     std::unordered_map<std::string, uint32_t> titles_;    // and the number of each
-    std::unordered_map<const core::Track*, uint32_t> known_; // worked out before; items_ keeps these tracks
-    std::vector<core::Item> kept_;
 };
 
 void openFolderOf(const core::Track& track); // in the file manager

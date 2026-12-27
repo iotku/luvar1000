@@ -41,7 +41,7 @@ using core::Value;
 Controller::Controller(const std::string& libraryPath, const std::string& playlistsPath, QSettings* settings)
     : settings_(settings), library_(libraryPath, false), store_(playlistsPath), componentStore_((fs::path(libraryPath).parent_path() / "components").string()), history_((fs::path(libraryPath).parent_path() / "undo").string()), run_(std::to_string(QDateTime::currentMSecsSinceEpoch())) {
     left_.setSingleShot(true);
-    connect(&left_, &QTimer::timeout, this, [this] { leaving_.reset(); });
+    connect(&left_, &QTimer::timeout, this, [this] { leaving_.reset(); giveBackMemory(); });
 #ifdef __GLIBC__
     mallopt(M_ARENA_MAX, 2); // each thread would get its own store of memory, most of it unused
     mallopt(M_MMAP_THRESHOLD, 128 * 1024); // large pieces, as of pictures, always go back to the system when freed
@@ -1545,6 +1545,7 @@ void Controller::ended(bool fade) {
         left_.start(int(seconds * 1000) + 700); // and what the device takes to play it
     }
     player_.reset(); // lets other programs have the device
+    giveBackMemory();
     status_ = {};
     track_ = heard_ = nullptr;
     choice_ = {};
