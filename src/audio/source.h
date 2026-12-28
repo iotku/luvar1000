@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -85,6 +86,8 @@ inline uint32_t defaultMask(uint32_t channels) { // the usual speakers for that 
 
 std::unique_ptr<Source> openNative(const Track& track); // a decoder in native/ if one is for such files, else FFmpeg
 std::unique_ptr<Source> openFfmpeg(const Track& track); // always that
+
+void setFfmpegOptions(std::set<std::string> on); // those of ffmpegOptions(), from the next file on. Thread-safe
 
 // How to reach servers, from the next connection on. Not for what components do themselves.
 struct Network {

@@ -132,6 +132,8 @@ bypasses the desktop volume.
 - [ ] Preferences > Shell Integration, with an installed player (`cmake --install`): turn on FLAC, and a double-click on such a file in Dolphin
       opens it here. Turned off again, the program from before has it. The file plays at once,
       in the playlist "Opened files", also if the player was not running
+- [ ] Preferences > Playback > Decoding > FFmpeg: with a surround file playing, *Mix down to stereo* and Apply is heard at once. Tried
+      with AC-3 that FFmpeg wrote; not with E-AC-3, DTS or TrueHD
 - [ ] Preferences > Playback: Decoding is the first page, with the pages of components below it. Turning a decoder off or
       dragging it changes what plays the current file, which the status bar names
 - [ ] Preferences > Playback > Output: the buffer size is below the device, and only there for PipeWire

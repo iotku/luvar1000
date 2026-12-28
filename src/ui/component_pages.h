@@ -7,10 +7,12 @@
 #include <QTimer>
 #include <QWidget>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 
+class QCheckBox;
 class QComboBox;
 class QMenu;
 class QPushButton;
@@ -170,13 +172,26 @@ public:
     void reset();
 
 signals:
-    void settingsWanted(const QString& component);
+    void settingsWanted(const QString& component); // for ours the id of the decoder
 
 private:
     void show();
     Controller* c_;
     MovingList* list_;
     QStringList order_, off_; // by id; none in order_: as usual
+};
+
+// What one of our own decoders can be told, a switch for each option
+class DecoderOptionsPage : public QWidget {
+public:
+    using Values = std::map<std::string, bool>; // by id
+    DecoderOptionsPage(const std::vector<audio::DecoderOption>& options, const Values& now, std::function<void(const Values&)> use);
+    void apply();
+    void reset();
+
+private:
+    std::vector<std::pair<const audio::DecoderOption*, QCheckBox*>> boxes_;
+    const std::function<void(const Values&)> use_;
 };
 
 // Changes are heard at once; revert() takes them back.

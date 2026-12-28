@@ -3,6 +3,7 @@
 #pragma once
 #include "file_history.h"
 #include "secrets.h"
+#include "audio/file_formats.h"
 #include "audio/player.h"
 #include "components/components.h"
 #include "core/playlists.h"
@@ -105,6 +106,9 @@ public:
     std::vector<Decoder> decoding(const QStringList& order, const QStringList& off) const;
     std::vector<Decoder> decoding() const { return decoding(settings_->value("decoding/order").toStringList(), settings_->value("decoding/off").toStringList()); }
     void setDecoding(const QStringList& order, const QStringList& off); // by id. The track that plays is opened again if that changes what plays it
+    // What a decoder of ours is told, see audio::ffmpegOptions()
+    bool ffmpegOption(const audio::DecoderOption& o) const { return settings_->value(QString("decoder_ffmpeg/") + o.id, o.usual).toBool(); }
+    void setFfmpegOptions(const std::map<std::string, bool>& now); // by id. The track that plays is opened again if that changes it
     std::shared_ptr<components::Decoders> decoders() const { std::lock_guard lock(decodersMutex_); return decoders_; } // null until componentsChanged()
     std::function<std::unique_ptr<audio::Source>(const audio::Track&)> opener() const; // for converting; usable from any thread
 
@@ -198,6 +202,7 @@ public:
     void chooseStream(int stream); // of the file that plays, see audio::TrackInfo::streams. Remembered for it until the program ends
     void applyDop();
     void applyNetwork();
+    void applyFfmpeg();
     // The proxy that is chosen here. Its password is in the desktop's password store, and known once that has answered
     struct Proxy {
         QString server;

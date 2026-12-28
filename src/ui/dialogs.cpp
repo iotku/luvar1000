@@ -316,9 +316,15 @@ PreferencesDialog::PreferencesDialog(Controller* controller, QWidget* parent) : 
     add("Saved Passwords", new SavedPasswordsPage(c_), add("Networking", networkPage()));
     auto* playback = add("Playback", playbackPage());
     auto* decoding = new DecodingPage(c_); // the pages of decoders go below it
-    add("Decoding", decoding, playback);
+    auto* decoders = add("Decoding", decoding, playback);
     known(decoding);
+    DecoderOptionsPage::Values told;
+    for (auto& o : audio::ffmpegOptions()) told[o.id] = c_->ffmpegOption(o);
+    auto* ffmpeg = new DecoderOptionsPage(audio::ffmpegOptions(), told, [this](auto& now) { c_->setFfmpegOptions(now); });
+    add("FFmpeg", ffmpeg, decoders);
+    known(ffmpeg);
     connect(decoding, &DecodingPage::settingsWanted, this, [this](const QString& component) {
+        if (component.startsWith("ffmpeg:")) return showPage("FFmpeg");
         for (QTreeWidgetItemIterator i(pages_); *i; ++i) if ((*i)->data(0, kComponent).toString() == component) return pages_->setCurrentItem(*i);
         c_->openComponentSettings(component);
     });

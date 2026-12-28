@@ -24,6 +24,7 @@
 #include <QMimeDatabase>
 
 #include <algorithm>
+#include <cstring>
 #include <cmath>
 #include <ctime>
 #include <filesystem>
@@ -99,6 +100,7 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     log(QString(APP_NAME " " APP_VERSION ", Qt %1, %2, %3").arg(qVersion(), QGuiApplication::platformName(), QSysInfo::prettyProductName()));
     moveProxyPassword();
     applyAdvanced();
+    applyFfmpeg();
     connect(&secrets_, &Secrets::removed, this, [this](const SecretKey& key) {
         if (!proxyPassword_ || key != proxy().key()) return;
         proxyPassword_.reset();
@@ -833,7 +835,11 @@ std::vector<Controller::Decoder> Controller::decoding(const QStringList& order, 
     }
     for (auto& d : native::decoders()) all.push_back({"native:" + qt(d.id), qt(d.name) + " (Native)", "", d.extensions});
     const size_t fresh = all.size(); // these go first when they are new
-    for (auto& f : audio::ffmpegFormats()) all.push_back({QString("ffmpeg:") + f.id, QString(f.name) + " (FFmpeg)", "", {f.extensions.begin(), f.extensions.end()}});
+    for (auto& f : audio::ffmpegFormats()) {
+        const auto& options = audio::ffmpegOptions();
+        const bool any = std::any_of(options.begin(), options.end(), [&](auto& o) { return std::any_of(o.formats.begin(), o.formats.end(), [&](auto* id) { return !std::strcmp(id, f.id); }); });
+        all.push_back({QString("ffmpeg:") + f.id, QString(f.name) + " (FFmpeg)", "", {f.extensions.begin(), f.extensions.end()}, any});
+    }
     std::vector<std::pair<qsizetype, Decoder>> placed;
     for (size_t i = 0; i < all.size(); ++i) {
         all[i].on = !off.contains(all[i].id);
@@ -861,6 +867,27 @@ void Controller::setDecoding(const QStringList& order, const QStringList& off) {
     if (!track_ || audio::isAddress(track_->path)) return;
     const std::string kind = std8(QFileInfo(qt(track_->path)).suffix().toLower());
     if (const QString by = playerOf(now, kind); !by.isEmpty() && by != playerOf(before, kind)) reloadTrack();
+}
+
+void Controller::applyFfmpeg() {
+    std::set<std::string> on;
+    for (auto& o : audio::ffmpegOptions()) if (ffmpegOption(o)) on.insert(o.id);
+    audio::setFfmpegOptions(std::move(on));
+}
+void Controller::setFfmpegOptions(const std::map<std::string, bool>& now) {
+    std::set<std::string> codecs; // for which something is new
+    for (auto& o : audio::ffmpegOptions()) {
+        const auto wanted = now.find(o.id);
+        if (wanted == now.end() || wanted->second == ffmpegOption(o)) continue;
+        const QString key = QString("decoder_ffmpeg/") + o.id;
+        if (wanted->second == o.usual) settings_->remove(key); else settings_->setValue(key, wanted->second);
+        codecs.insert(o.codecs.begin(), o.codecs.end());
+        log(QString("FFmpeg: ") + o.name + (wanted->second ? " is on" : " is off"));
+    }
+    if (codecs.empty()) return;
+    applyFfmpeg();
+    tick(); // what is heard may have changed since
+    if (track_ && !audio::isAddress(track_->path) && codecs.count(status_.info.codec)) reloadTrack();
 }
 
 void Controller::useDecoders(const components::Decoders* before) {

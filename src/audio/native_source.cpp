@@ -28,6 +28,11 @@ static Network& network = *new Network; // stays to the very end: a connection t
 Network networkNow() { std::lock_guard lock(networkMutex); return network; }
 void setNetwork(Network n) { std::lock_guard lock(networkMutex); network = std::move(n); }
 
+static std::mutex optionsMutex;
+static std::set<std::string>& options = *new std::set<std::string>; // likewise
+static bool optionOn(const char* id) { std::lock_guard lock(optionsMutex); return options.count(id); }
+void setFfmpegOptions(std::set<std::string> on) { std::lock_guard lock(optionsMutex); options = std::move(on); }
+
 namespace {
 
 void check(int code, const std::string& what) {
@@ -450,7 +455,9 @@ public:
         check(avcodec_parameters_to_context(codec_.get(), stream_->codecpar), "cannot decode " + path_);
         codec_->pkt_timebase = stream_->time_base;
         AVDictionary* how = nullptr;
-        av_dict_set(&how, "drc_scale", "0", 0); // AC-3 can say how to make it less dynamic, which FFmpeg would do. Others do not know this
+        // Decoders that do not know these leave them alone
+        av_dict_set(&how, "drc_scale", optionOn("compression") ? "1" : "0", 0); // FFmpeg would do it unasked
+        if (optionOn("stereo")) av_dict_set(&how, "downmix", "stereo", 0);
         const int ready = avcodec_open2(codec_.get(), decoder, &how);
         av_dict_free(&how);
         check(ready, "cannot decode " + path_);

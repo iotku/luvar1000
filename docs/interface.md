@@ -357,7 +357,8 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
 - *Preferences > Playback > Decoding* lists all decoders: those of components, and the built-in ones for each kind of
   file. The first one that is on and knows a file plays it; dragging a row changes the order. A component with several
   decoders is one row. Files whose decoders are all off stay in the library, but do not play. Tags are read
-  regardless, and internet radio always uses the built-in decoder.
+  regardless, and internet radio always uses the built-in decoder. *FFmpeg* below it has what the built-in decoders can be told;
+  what plays is opened again if that matters to it.
 - *Preferences > Media Library > Library viewers* lists the libraries that components show, such as a browser for
   a music server, and *Activate* opens one. They are in the *Library* menu, too. Each opens in a
   window of its own, in the colours of the player. What is chosen there goes into ordinary playlists. The

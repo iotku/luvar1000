@@ -3,6 +3,8 @@
 #include "registry.h"
 #include "steady.h"
 
+#include <QGroupBox>
+#include <QCheckBox>
 #include <QActionGroup>
 #include <QApplication>
 #include <QComboBox>
@@ -307,7 +309,10 @@ DecodingPage::DecodingPage(Controller* controller, QWidget* parent) : QWidget(pa
         off_.removeAll(id);
         if (i->checkState(0) != Qt::Checked) off_.append(id);
     });
-    connect(list_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* i, int column) { if (column == 1 && !i->text(1).isEmpty()) emit settingsWanted(i->data(0, kDecoderComponent).toString()); });
+    connect(list_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* i, int column) { if (column == 1 && !i->text(1).isEmpty()) {
+        const QString component = i->data(0, kDecoderComponent).toString();
+        emit settingsWanted(component.isEmpty() ? i->data(0, kDecoderId).toString() : component);
+    } });
     connect(c_, &Controller::componentsChanged, this, &DecodingPage::show);
     for (auto& d : c_->decoding()) { order_.append(d.id); if (!d.on) off_.append(d.id); }
     show();
@@ -331,6 +336,35 @@ void DecodingPage::show() {
     }
 }
 void DecodingPage::apply() { c_->setDecoding(order_, off_); }
+
+DecoderOptionsPage::DecoderOptionsPage(const std::vector<audio::DecoderOption>& options, const Values& now, std::function<void(const Values&)> use) : use_(std::move(use)) {
+    auto* layout = new QVBoxLayout(this);
+    std::map<std::string, QVBoxLayout*> groups;
+    for (auto& o : options) {
+        auto*& in = groups[o.group];
+        if (!in) {
+            auto* group = new QGroupBox(o.group);
+            in = new QVBoxLayout(group);
+            layout->addWidget(group);
+        }
+        auto* box = new QCheckBox(o.name);
+        box->setObjectName(QString("decoder_") + o.id);
+        const auto value = now.find(o.id);
+        box->setChecked(value == now.end() ? o.usual : value->second);
+        auto* note = new QLabel(o.note);
+        note->setWordWrap(true);
+        in->addWidget(box);
+        in->addWidget(note);
+        boxes_.emplace_back(&o, box);
+    }
+    layout->addStretch(1);
+}
+void DecoderOptionsPage::reset() { for (auto& [o, box] : boxes_) box->setChecked(o->usual); }
+void DecoderOptionsPage::apply() {
+    Values now;
+    for (auto& [o, box] : boxes_) now[o->id] = box->isChecked();
+    use_(now);
+}
 
 // Library viewers
 

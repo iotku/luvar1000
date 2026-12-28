@@ -2801,6 +2801,38 @@ static void decoding() {
         QApplication::sendEvent(list->viewport(), &e);
     }
     CHECK(tree->currentItem()->text(0) != "Decoding" && !list->isVisible());
+
+    // The one of an FFmpeg decoder leads to ours. What is chosen there is kept once it is applied
+    p.showPage("Decoding");
+    CHECK(list->topLevelItem(row("AC-3 (FFmpeg)"))->text(1) == "configure" && list->topLevelItem(row("FLAC (FFmpeg)"))->text(1).isEmpty());
+    list->itemClicked(list->topLevelItem(row("AC-3 (FFmpeg)")), 1);
+    CHECK(tree->currentItem()->text(0) == "FFmpeg" && tree->currentItem()->parent()->text(0) == "Decoding");
+    if (const QString shot = qEnvironmentVariable("LV_SHOT"); !shot.isEmpty()) p.grab().save(shot + "-ffmpeg.png");
+    auto *less = p.findChild<QCheckBox*>("decoder_compression"), *stereo = p.findChild<QCheckBox*>("decoder_stereo");
+    CHECK(less->isVisible() && !less->isChecked() && !stereo->isChecked());
+    stereo->setChecked(true);
+    CHECK(!c->settings().contains("decoder_ffmpeg/stereo"));
+    apply();
+    CHECK(c->settings().value("decoder_ffmpeg/stereo").toBool() && !c->settings().contains("decoder_ffmpeg/compression"));
+    p.findChild<QPushButton*>("reset_page")->click();
+    CHECK(!stereo->isChecked() && c->settings().contains("decoder_ffmpeg/stereo"));
+    apply();
+    CHECK(!c->settings().contains("decoder_ffmpeg/stereo"));
+
+    // A file that plays is opened again for it, where it is
+    const QString six = qt(path("six.ac3"));
+    if (QProcess::execute("ffmpeg", {"-v", "error", "-y", "-f", "lavfi", "-i", "sine=440:duration=20", "-ac", "6", six})) return void(std::puts("no ffmpeg program here, so AC-3 was not tried"));
+    const size_t had = count(*c);
+    c->addFiles({six}, c->active(), had);
+    CHECK(until([&] { return count(*c) == had + 1 && !c->unread(); }));
+    c->playItem(c->active(), had);
+    CHECK(until([&] { return c->status().info.format.channels == 6 && c->status().position > 0.3; }));
+    stereo->setChecked(true);
+    apply();
+    CHECK(until([&] { return c->status().info.format.channels == 2 && c->status().position > 0.3; }) && c->state() == State::Playing);
+    c->stop();
+    p.findChild<QPushButton*>("reset_page")->click();
+    apply();
 }
 
 struct Heard : QObject { // from the player
@@ -7240,7 +7272,7 @@ int main(int argc, char** argv) {
         p.setAttribute(Qt::WA_DeleteOnClose, false);
         p.show();
         CHECK(p.grab().save(QString(argv[2]) + "/preferences.png"));
-        for (auto* name : {"Components", "DSP Manager", "Keyboard Shortcuts", "Media Library", "Networking", "Advanced", "Background and Notifications", "Colours and fonts", "Default User Interface", "Playlist View", "Album List", "Facets", "Shell Integration"}) {
+        for (auto* name : {"Components", "DSP Manager", "FFmpeg", "Keyboard Shortcuts", "Media Library", "Networking", "Advanced", "Background and Notifications", "Colours and fonts", "Default User Interface", "Playlist View", "Album List", "Facets", "Shell Integration"}) {
             p.showPage(name);
             CHECK(p.grab().save(QString(argv[2]) + "/" + QString(name).section(' ', 0, 0).toLower() + ".png"));
         }

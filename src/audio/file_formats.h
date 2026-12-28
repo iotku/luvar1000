@@ -17,4 +17,20 @@ inline const std::vector<FileFormat>& ffmpegFormats() {
     return all;
 }
 
+// What a decoder of ours can be told, as a page of the preferences shows it. The name of a setting is kept with what the user chose
+struct DecoderOption {
+    const char *id, *group, *name, *note;
+    bool usual;
+    std::vector<const char*> codecs, formats; // where it matters: as TrackInfo::codec, and by FileFormat::id
+};
+
+inline const std::vector<DecoderOption>& ffmpegOptions() {
+    static const std::vector<DecoderOption> all{
+        {"compression", "AC-3 and E-AC-3", "Dynamic range compression", "Makes loud and quiet parts more alike, as far as a file asks for it. Off, it plays as it was mixed.", false, {"ac3", "eac3"}, {"ac3", "matroska"}},
+        {"stereo", "Surround sound", "Mix down to stereo", "For AC-3 and E-AC-3. DTS and TrueHD only have a stereo mix if the file brings one, and keep all channels otherwise.", false,
+         {"ac3", "eac3", "dts", "truehd", "mlp"}, {"ac3", "dts", "matroska"}},
+    };
+    return all;
+}
+
 } // namespace lv::audio
