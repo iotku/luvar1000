@@ -1177,6 +1177,34 @@ static void toolbarHeader() {
     CHECK(shown() == now && sameLayout(l->layout(), all));
     toggle("Reset toolbar");
     CHECK(shown() == QStringList({"Playlist switcher"}));
+    // Buttons that are chosen are shown, and where there were none, the choice starts with none
+    {
+        auto* bar = header()->findChild<QToolBar*>("Header: Playback buttons");
+        const auto customize = [&](int had, const std::function<void(ButtonsDialog&)>& how) {
+            toggle("Customize buttons...");
+            ButtonsDialog* d = nullptr;
+            for (auto* x : w.findChildren<ButtonsDialog*>()) if (x->isVisible()) d = x;
+            CHECK(d && d->names().size() == had);
+            how(*d);
+            d->accept();
+            QApplication::processEvents();
+            QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        };
+        CHECK(!bar->isVisible());
+        customize(0, [](ButtonsDialog& d) {
+            auto* all = d.findChild<QListWidget*>("commands");
+            all->setCurrentItem(all->findItems("Edit / Undo", Qt::MatchExactly).value(0));
+            d.findChild<QPushButton*>("add")->click();
+        });
+        CHECK(bar->isVisible() && bar->actions().size() == 1 && shown() == QStringList({"Playlist switcher", "Playback buttons"}));
+        customize(1, [](ButtonsDialog& d) { d.findChild<QPushButton*>("remove")->click(); });
+        CHECK(!bar->isVisible() && shown() == QStringList({"Playlist switcher"}));
+        toggle("Playback buttons"); // ticked by itself, it has the usual ones
+        CHECK(bar->isVisible() && bar->actions().size() == 6);
+        customize(6, [](ButtonsDialog&) {});
+        CHECK(bar->isVisible() && bar->actions().size() == 6);
+        toggle("Playback buttons");
+    }
     // Without any part it stays, to be clicked, also when it is read again
     toggle("Playlist switcher");
     for (int i = 0; i < 2; ++i) {

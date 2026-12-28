@@ -132,11 +132,13 @@ QMenu* ToolbarHeader::createPopupMenu() {
         QStringList names;
         for (auto& i : commands(window())) names << i.name;
         names.removeDuplicates();
-        auto* d = new ButtonsDialog(names, buttons_.isEmpty() ? buttons::standard() : buttons_, this);
+        auto* d = new ButtonsDialog(names, !buttons_.isEmpty() ? buttons_ : buttonBar_->isHidden() ? QStringList() : buttons::standard(), this);
         d->setAttribute(Qt::WA_DeleteOnClose);
         connect(d, &QDialog::accepted, this, [this, d] {
             buttons_ = d->names() == buttons::standard() ? QStringList() : d->names();
             fillButtons();
+            buttonBar_->setVisible(!d->names().isEmpty()); // or it would seem that nothing was done
+            showEmpty();
         });
         d->open();
     });

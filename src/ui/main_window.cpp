@@ -584,7 +584,7 @@ void MainWindow::customizeButtons() {
     names.removeDuplicates();
     auto* d = new ButtonsDialog(names, buttons::load(c_->settings()), this);
     d->setAttribute(Qt::WA_DeleteOnClose);
-    connect(d, &QDialog::accepted, this, [this, d] { buttons::store(c_->settings(), d->names()); fillButtons(); });
+    connect(d, &QDialog::accepted, this, [this, d] { buttons::store(c_->settings(), d->names()); fillButtons(); buttonBar_->show(); });
     d->open();
 }
 void MainWindow::lockToolbar(bool on) {
