@@ -1342,6 +1342,18 @@ LONG CALLBACK onGivingUp(EXCEPTION_POINTERS* e) {
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
+// A component gave a function of the C runtime something that it does not take, such as a path for which there is no room.
+// The runtime would end the process. With this it returns an error instead, and what was asked for is not done
+void __cdecl onMisuse(const wchar_t*, const wchar_t*, const wchar_t*, unsigned, uintptr_t) {
+    static std::atomic<int> times{0};
+    if (++times > 5) return;
+    CONTEXT here = {};
+    here.ContextFlags = CONTEXT_FULL;
+    RtlCaptureContext(&here);
+    fprintf(stderr, "worker: a component made a mistake, such as with a very long path, and goes on\n");
+    tellCalls(here);
+}
+
 LONG WINAPI onCrash(EXCEPTION_POINTERS* e) {
     fprintf(stderr, "worker crashed: 0x%08lX at %p\n", e->ExceptionRecord->ExceptionCode, e->ExceptionRecord->ExceptionAddress);
     if (e->ExceptionRecord->ExceptionCode != 0xAA67913C && e->ExceptionRecord->ExceptionCode != EXCEPTION_STACK_OVERFLOW) tellCalls(*e->ContextRecord);
@@ -1412,8 +1424,11 @@ int main() {
     AddVectoredExceptionHandler(1, onGivingUp);
     // A component that gives up would end the process in an orderly way, which waits forever for its other threads
     signal(SIGABRT, onAbort);
-    if (const HMODULE theirs = LoadLibraryW(L"ucrtbase.dll")) // which has a list of its own
+    _set_invalid_parameter_handler(onMisuse);
+    if (const HMODULE theirs = LoadLibraryW(L"ucrtbase.dll")) { // which has a list of its own
         if (const auto set = reinterpret_cast<decltype(&signal)>(GetProcAddress(theirs, "signal"))) set(SIGABRT, onAbort);
+        if (const auto set = reinterpret_cast<decltype(&_set_invalid_parameter_handler)>(GetProcAddress(theirs, "_set_invalid_parameter_handler"))) set(onMisuse);
+    }
 
     g_mainThread = GetCurrentThreadId();
     OleInitialize(nullptr);

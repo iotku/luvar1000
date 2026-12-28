@@ -160,6 +160,8 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 - Automated testing: as a panel it kept drawing, also while the window changed its size, at about 20 to 30 pictures a second on
   two slow cores without a graphics card.
 - Needs version 0.1.0 of the player or later. Before, it could not be loaded.
+- Presets whose path has 260 characters or more no longer end it, from the version after 0.1.4 on. That happened now and then, when
+  *Scan for presets recursively* is on and its turn came to such a preset. Tried in a VM: it draws on, and the console names the mistake.
 - It brings no presets. Until there are some it shows a plain wave and its list of presets, whose first line says in which
   folder it looks.
 - It gets the cover of the playing track. Not tried: presets that show it, its settings and its own full screen.

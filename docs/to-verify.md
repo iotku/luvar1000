@@ -366,6 +366,8 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
   - [ ] *Double* and *Halve* change them, and *Library > Undo file changes...* takes it back
   - [ ] *Manually tap BPM for current track* counts clicks and writes the result while that track plays
   - [ ] Its windows open on the monitor of the player
+- [ ] After `tools/build-worker.sh`: MilkDrop 2 no longer stops now and then with `worker crashed: 0xC0000417`. When a preset with a very
+      long path comes, the console says "a component made a mistake, such as with a very long path, and goes on", and it draws on
 - [ ] After `tools/build-worker.sh`: MilkDrop 2 in a panel: Scroll Lock keeps the preset, and lets it go again. Also in our full screen (F11)
       and in its own, which are not tried yet
 - [ ] After `tools/build-worker.sh`: a component with a visualisation. So far tried with test components, and Geiss as a panel:

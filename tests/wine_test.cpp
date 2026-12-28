@@ -854,6 +854,16 @@ int main(int argc, char** argv) {
         pass(abort ? "component that always gives up ends up bypassed" : "component that always crashes ends up bypassed");
     }
 
+    {
+        setenv("LUVAR_FIXTURE_LONG", "1", 1);
+        WorkerClient w(opt);
+        w.setChain({stage(Crashes)});
+        for (int i = 0; i < 10; ++i) CHECK(w.process(in).chunks[0].samples == in[0].samples);
+        CHECK(w.alive());
+        unsetenv("LUVAR_FIXTURE_LONG");
+        pass("component that has no room for a long text goes on");
+    }
+
     auto big = noise(192000, 2, 4096);
     c.setChain({stage(Gain), stage(PresetGain), stage(Gain), stage(PresetGain)});
     std::vector<double> ms;
