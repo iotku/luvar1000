@@ -394,12 +394,12 @@ static void planning() {
     for (const bool old : {false, true}) {
         const auto p = columns::plan(bars(old), 0, false, {});
         const auto at = [&](int i) { return in(p.layout, {i}); };
-        CHECK(p.layout["children"].toArray().size() == 6 && at(0)["type"] == "horizontal" && at(1)["bars"] == (QJsonArray{"Seekbar"}) && at(2)["type"] == "playlist" && at(3)["type"] == "spectrum");
-        CHECK(in(p.layout, {0, 0})["bars"] == (QJsonArray{"Playback buttons", "Spectrum"}) && in(p.layout, {0, 0})["buttons"] == (QJsonArray{"Playback / Stop", "", "Playback / Pause"}) && in(p.layout, {0, 1})["bars"] == (QJsonArray{"Volume"}));
+        CHECK(p.layout["children"].toArray().size() == 6 && at(0)["type"] == "horizontal" && at(1)["bars"].toArray() == (QJsonArray{"Seekbar"}) && at(2)["type"] == "playlist" && at(3)["type"] == "spectrum");
+        CHECK(in(p.layout, {0, 0})["bars"].toArray() == (QJsonArray{"Playback buttons", "Spectrum"}) && in(p.layout, {0, 0})["buttons"].toArray() == (QJsonArray{"Playback / Stop", "", "Playback / Pause"}) && in(p.layout, {0, 1})["bars"].toArray() == (QJsonArray{"Volume"}));
         CHECK(p.missing.join(' ').contains("A button that is not known") && p.missing.join(' ').contains("Menus within") && p.missing.join(' ').contains("that are hidden"));
     }
     const auto rows = columns::plan(fcl::read(file({layout(kColumn, splitter({{kRow, splitter({{kButtons, {}, 200, false}, {kVolume, {}, 90, false}}), 30, false}, {kSeekbar, {}, 25, false}, {kPlaylistView, {}, 500, false}}))})), 0, false, {});
-    CHECK(rows.layout["children"].toArray().size() == 2 && in(rows.layout, {0})["bars"] == (QJsonArray{"Playback buttons", "Volume", "|Seekbar"}) && rows.layout["sizes"].toArray() == (QJsonArray{55, 500}));
+    CHECK(rows.layout["children"].toArray().size() == 2 && in(rows.layout, {0})["bars"].toArray() == (QJsonArray{"Playback buttons", "Volume", "|Seekbar"}) && rows.layout["sizes"].toArray() == (QJsonArray{55, 500}));
 
     // Panels of components: with one, waiting for one, and ours in place of one
     const fcl::File strangers = fcl::read(file({layout(kRow, splitter({{kStranger, {}}, {kOutput, {}}}))}, {{kStranger, "Peak Meter"}}));
