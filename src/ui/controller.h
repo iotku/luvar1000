@@ -137,6 +137,8 @@ public:
     using HostRef = std::shared_ptr<components::Host>;
     bool settingsOpen(const QString& component) const; // in their own window
     void openPages(const components::Component& component, bridge::PageCallbacks callbacks, std::function<void(HostRef, QString)> ready);
+    HostRef makeHost(const components::Component& component, bridge::PageCallbacks pages = {}); // in another thread; null if we are quitting. It is told nothing
+    void waitElsewhere(std::function<void()> work) { componentPool_.start(std::move(work)); } // what may have to wait for Wine
     void closePages(HostRef host, std::shared_ptr<QThreadPool> work, bool patient); // once that work is done, which is not waited for long unless patient
     void settingsApplied(const std::string& path, bool changed, const QString& problem);
     // Whether a component has a worker all the time, to hear what is played. Its open windows and panels do in any case
@@ -356,7 +358,6 @@ private:
         bool old = false; // its component or the settings changed
     };
     bool withCommander(const QString& component, const QString& id, std::function<void(components::Host&)> work, std::function<void(const QString& problem)> done); // work is in another thread, done in this one; whether a worker for it runs already
-    HostRef makeHost(const components::Component& component, bridge::PageCallbacks pages = {}); // in another thread; null if we are quitting
     void follow(uint64_t id, const HostRef& host, uint32_t skip, const std::string& listensFor = "");
     void openWindow(const components::Component& component, const std::string& viewer, uint32_t page = bridge::kEnd); // page: of the preferences
     void openWindow(const components::Component& component, const WindowKey& key, HostRef in, uint32_t page = 0); // null: in a worker of its own

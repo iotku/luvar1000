@@ -1,5 +1,6 @@
 // Makes a video of a visualisation from a file, as fast as the computer can.
 #pragma once
+#include "components/components.h"
 #include "convert/converter.h"
 #include "convert/video_file.h"
 #include "core/playlists.h"
@@ -24,10 +25,19 @@ class FileHearing;
 class ProgressDialog;
 class Visualisation;
 
+// A visualisation of a component, which its worker draws
+struct ComponentPicture {
+    std::string id; // of components::Offer::visuals. Empty: it is one of ours
+    bridge::Bytes settings;
+    std::function<std::shared_ptr<components::Host>(bridge::PageCallbacks)> open; // in another thread, as Wine has to start. Null if there is no use for it any more
+    std::function<void(std::function<void()>)> later; // does something that may have to wait for that
+};
 struct RenderSettings {
     QString kind = "spectrum"; // of Visualisation::kinds()
     QJsonObject options;       // as Visualisation::setOptions() takes them
     convert::VideoSettings video;
+    ComponentPicture component;
+    core::Track track; // what a component is told of it
 };
 struct Rendered { // times are in seconds. Drawing and encoding go on at the same time
     size_t pictures = 0;
@@ -52,7 +62,7 @@ public:
 
 private:
     struct Work;
-    const std::shared_ptr<Work> work_;
+    std::shared_ptr<Work> work_;
     std::unique_ptr<FileHearing> hearing_;
     std::unique_ptr<Visualisation> picture_;
     Rendered result_;

@@ -5,8 +5,10 @@
 #include "places.h"
 #include "audio/cue.h"
 #include "convert/batch.h"
+#include "component_visual.h"
 #include "visualisation.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -26,6 +28,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <mutex>
@@ -92,6 +95,13 @@ struct VideoRender::Work {
     std::exception_ptr error;
     Rendered result;
     std::thread reader, encoder;
+    // Of a component
+    std::thread film;
+    std::shared_ptr<components::Host> host; // once it is there
+    std::deque<bridge::FilmPicture> drawings; // from it
+    size_t made = 0;     // pictures
+    double music = 0;    // seconds
+    double drawing = 0;  // seconds that we waited for it
 
     static std::string temporary(const std::string& path) {
         const size_t dot = path.rfind('.');
@@ -103,13 +113,21 @@ struct VideoRender::Work {
         track.cancelled = [this] { return stopped.load(); };
         reader = std::thread([this] { guarded([this] { readAll(); }); });
         encoder = std::thread([this] { guarded([this] { encodeAll(); }); });
+        if (!settings.component.id.empty()) film = std::thread([this] { guarded([this] { filmAll(); }); });
     }
     ~Work() {
-        { std::lock_guard lock(mutex); stopped = true; }
-        changed.notify_all();
+        stop();
+        if (film.joinable()) film.join();
         reader.join();
         encoder.join();
     }
+    void stop() {
+        std::shared_ptr<components::Host> h;
+        { std::lock_guard lock(mutex); stopped = true; h = host; }
+        changed.notify_all();
+        if (h) h->kill(); // it may be busy
+    }
+
     template <class F> void guarded(F f) {
         try { f(); }
         catch (...) {
@@ -136,6 +154,103 @@ struct VideoRender::Work {
         }
         std::lock_guard lock(mutex);
         read = true;
+    }
+
+    // In place of go(): asks the component for some pictures ahead, so that it need not wait for us
+    void filmAll() {
+        constexpr size_t kAhead = 3;
+        constexpr double kSoundAhead = 0.5; // seconds, as some look at what is about to be heard
+        const int rate = settings.video.rate;
+        bridge::PageCallbacks calls;
+        calls.film = [this](bridge::FilmPicture p) { { std::lock_guard lock(mutex); drawings.push_back(std::move(p)); } changed.notify_all(); };
+        auto opened = settings.component.open(std::move(calls));
+        std::unique_lock lock(mutex);
+        host = opened;
+        changed.wait(lock, [this] { return over() || format; });
+        if (over() || !opened) return;
+        const audio::Format f = *format;
+        lock.unlock();
+        opened->film(uint32_t(rate));
+        bridge::PlayerState state;
+        state.number = state.active = state.playing = state.started = 1;
+        state.lists.resize(1);
+        state.lists[0].key = state.lists[0].count = 1;
+        state.lists[0].changed = true;
+        state.index = 0;
+        state.on = true;
+        state.track = components::fromTrack(settings.track);
+        opened->tell(state);
+        opened->showPanel(settings.component.id, settings.component.settings, uint32_t(settings.video.width), uint32_t(settings.video.height));
+
+        size_t have = 0, sent = 0; // frames that were taken from sound, and that it knows
+        std::vector<bridge::Chunk> fresh;
+        size_t asked = 0;
+        QImage last;
+        for (;;) {
+            lock.lock();
+            const auto began = Clock::now();
+            const size_t from = size_t(std::llround(double(asked) * f.rate / rate)), wanted = from + size_t((kSoundAhead + 1.0 / rate) * f.rate);
+            bool all = false;
+            const auto take = [&] {
+                bool took = false;
+                while (have < wanted && !sound.empty()) {
+                    audio::Block b = std::move(sound.front());
+                    sound.pop_front();
+                    ready -= b.seconds();
+                    have += b.frames();
+                    fresh.push_back({f.rate, f.channels, f.mask, b.samples});
+                    waiting.push_back(std::move(b));
+                    took = true;
+                }
+                all = read && sound.empty();
+                return took;
+            };
+            bool more = false, ask = false;
+            const bool waits = drawings.empty() && asked > made;
+            changed.wait(lock, [&] {
+                if (take()) more = true;
+                ask = (have >= wanted || (all && from < have)) && asked - made < kAhead;
+                return over() || more || ask || (pictures < kMostPictures && !drawings.empty()) || (all && from >= have && made == asked) || !host->alive();
+            });
+            if (waits) drawing += since(began);
+            if (over()) return;
+            if (drawings.empty() && !opened->alive()) throw audio::Error("the visualisation stopped working");
+            if (all && from >= have && made == asked) {
+                if (!made) throw audio::Error("there is no sound in it");
+                music = double(have) / f.rate;
+                drawn = true;
+                return; // the others are told
+            }
+            std::optional<bridge::FilmPicture> p;
+            QImage onto;
+            if (pictures < kMostPictures && !drawings.empty()) {
+                p = std::move(drawings.front());
+                drawings.pop_front();
+                if (!spare.empty()) { onto = std::move(spare.back()); spare.pop_back(); }
+            }
+            lock.unlock();
+            if (more) changed.notify_all();
+            if (ask) {
+                opened->filmStep(uint32_t(asked + 1), {double(asked) / rate, true, double(sent) / f.rate, std::exchange(fresh, {})});
+                sent = have;
+                ++asked;
+            }
+            if (!p) continue;
+            const int width = settings.video.width, height = settings.video.height;
+            if (!p->pixels.empty()) {
+                if (int(p->width) != width || int(p->height) != height) throw audio::Error("the visualisation cannot be that large");
+                last = {}; // it may be the same one
+                if (onto.isNull()) onto = QImage(width, height, QImage::Format_RGB32);
+                std::memcpy(onto.bits(), p->pixels.data(), p->pixels.size());
+                last = onto;
+            } else if (last.isNull()) { last = QImage(width, height, QImage::Format_RGB32); last.fill(Qt::black); }
+            lock.lock();
+            ++made;
+            ++pictures;
+            waiting.push_back(last);
+            lock.unlock();
+            changed.notify_all();
+        }
     }
 
     void encodeAll() {
@@ -180,7 +295,11 @@ struct VideoRender::Work {
 
 VideoRender::VideoRender(convert::Open open, audio::Track track, std::string path, RenderSettings settings)
     : work_(std::make_shared<Work>(std::move(open), std::move(track), std::move(path), std::move(settings))), began_(Clock::now()) {}
-VideoRender::~VideoRender() = default;
+VideoRender::~VideoRender() {
+    if (work_->settings.component.id.empty() || !work_->settings.component.later) return;
+    work_->stop();
+    work_->settings.component.later([work = std::move(work_)] {}); // as Wine may be starting
+}
 double VideoRender::at() const { return double(result_.pictures) / work_->settings.video.rate; }
 double VideoRender::length() const { std::lock_guard lock(work_->mutex); return work_->length; }
 const Rendered& VideoRender::result() const { return result_; }
@@ -197,7 +316,14 @@ VideoRender::State VideoRender::go(double seconds) {
             result_.encoder = w.result.encoder;
             result_.refused = w.result.refused;
             result_.took = since(began_);
+            if (w.film.joinable()) { result_.music = w.music; result_.drawing = w.drawing; }
             return State::Done;
+        }
+        if (w.film.joinable()) {
+            result_.pictures = w.made;
+            over_ = w.encoded;
+            if (over_) continue;
+            return State::Waiting;
         }
         if (!w.format) return State::Waiting;
         const audio::Format format = *w.format;
@@ -248,6 +374,13 @@ VideoRender::State VideoRender::go(double seconds) {
 // The window
 
 static constexpr char kLast[] = "video/last";
+static const QString kOfComponent = "component/"; // followed by its name, "/" and the visualisation's id
+// As it is set where it was used last
+static bridge::Bytes settingsOf(Controller* c, const QString& component, const QString& id) {
+    for (auto* w : QApplication::allWidgets()) if (const auto* v = qobject_cast<ComponentVisual*>(w); v && v->component() == component && v->id() == id && !v->settings().empty()) return v->settings();
+    const QByteArray kept = c->settings().value("visualisations/" + component + "/" + id).toByteArray();
+    return {kept.begin(), kept.end()};
+}
 static constexpr std::pair<const char*, QSize> kSizes[] = {{"1280 x 720", {1280, 720}}, {"1920 x 1080", {1920, 1080}}, {"2560 x 1440", {2560, 1440}}, {"3840 x 2160 (4K)", {3840, 2160}}, {"1080 x 1920 (upright)", {1080, 1920}}, {"1080 x 1080 (square)", {1080, 1080}}};
 
 RenderDialog::RenderDialog(Controller* controller, std::vector<core::TrackRef> tracks, QWidget* parent)
@@ -259,6 +392,7 @@ RenderDialog::RenderDialog(Controller* controller, std::vector<core::TrackRef> t
     resize(480, 0);
     kind_->setObjectName("kind");
     for (auto& k : Visualisation::kinds()) kind_->addItem(k.name, k.id);
+    for (auto& o : c_->offers()) for (auto& v : o.visuals) if (v.panel && v.visual && o.problem.empty()) kind_->addItem(qt(v.name), kOfComponent + qt(o.component.name) + "/" + qt(v.id));
     optionRows_ = new QFormLayout(options_);
     optionRows_->setContentsMargins(0, 0, 0, 0);
     size_->setObjectName("size");
@@ -348,7 +482,7 @@ void RenderDialog::show(const QJsonObject& o) {
 
 namespace {
 
-struct Video { audio::Track track; std::string path; };
+struct Video { core::Track track; std::string path; };
 
 // One video after the other, drawn whenever the main thread has nothing else to do
 class Queue : public QObject {
@@ -392,7 +526,9 @@ private:
                 told_ = -1;
                 if (!replace_ && QFileInfo::exists(qt(v.path))) throw audio::Error("it exists");
                 if (!QDir().mkpath(QFileInfo(qt(v.path)).path())) throw audio::Error("cannot make its folder");
-                now_ = std::make_unique<VideoRender>(open_, v.track, v.path, settings_);
+                RenderSettings s = settings_;
+                s.track = v.track;
+                now_ = std::make_unique<VideoRender>(open_, audio::Track{v.track.path, v.track.subsong, v.track.start, v.track.end, v.track.tags}, v.path, std::move(s));
             }
             const auto state = now_->go(kAtOnce);
             timer_.setInterval(state == VideoRender::State::Waiting ? 2 : 0);
@@ -419,6 +555,13 @@ ProgressDialog* renderTracks(Controller* c, const std::vector<core::TrackRef>& t
     RenderSettings s;
     s.kind = o["kind"].toString();
     s.options = o["options"].toObject();
+    if (s.kind.startsWith(kOfComponent)) {
+        const QStringList parts = s.kind.split('/');
+        const auto offer = std::find_if(c->offers().begin(), c->offers().end(), [&](auto& o) { return parts.size() == 3 && qt(o.component.name) == parts[1]; });
+        if (offer == c->offers().end()) { QMessageBox::warning(parent, "Video", "That component is not installed any more."); return nullptr; }
+        s.component = {std8(parts[2]), settingsOf(c, parts[1], parts[2]), [c, component = offer->component](bridge::PageCallbacks calls) { return c->makeHost(component, std::move(calls)); },
+                       [c](std::function<void()> f) { c->waitElsewhere(std::move(f)); }};
+    }
     s.video.width = o["width"].toInt();
     s.video.height = o["height"].toInt();
     s.video.rate = o["rate"].toInt();
@@ -430,7 +573,7 @@ ProgressDialog* renderTracks(Controller* c, const std::vector<core::TrackRef>& t
     try {
         // Named as the converter names files, with another ending
         for (auto& j : convert::plan(all, std8(o["folder"].toString()), "", {}, false, convert::Join::None, o["beside"].toBool()))
-            videos.push_back({audio::Track{j.tracks[0].path, j.tracks[0].subsong, j.tracks[0].start, j.tracks[0].end, j.tracks[0].tags}, j.out.substr(0, j.out.rfind('.')) + "." + std8(o["file"].toString())});
+            videos.push_back({j.tracks[0], j.out.substr(0, j.out.rfind('.')) + "." + std8(o["file"].toString())});
     } catch (const std::exception& e) {
         QMessageBox::warning(parent, "Video", qt(e.what()));
         return nullptr;

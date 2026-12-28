@@ -17,6 +17,8 @@ namespace {
     std::fputs("usage: luvar-render [options] FILE VIDEO\n"
                "VIDEO ends in .mp4 (music as AAC) or .mkv (music as FLAC).\n"
                "  -v, --visualisation NAME  spectrum (default), spectrogram, oscilloscope, vu_meter or peak_meter\n"
+               "      --component NAME      an installed one, such as foo_vis_example, which has that visualisation. Without -v, lists what\n"
+               "                            it has. Needs Wine\n"
                "      --option KEY=N        as its right-click menu has them: bars, range and peaks; speed; ms\n"
                "      --size WxH            default: 1920x1080\n"
                "      --fps N               default: 60\n"
@@ -31,13 +33,15 @@ namespace {
 int run(const QStringList& arguments) {
     ui::RenderSettings settings;
     QStringList files;
-    bool light = false, replace = false;
+    bool light = false, replace = false, named = false;
+    std::string component;
     for (int i = 1; i < arguments.size(); ++i) {
         const QString a = arguments[i];
         const auto value = [&] { if (++i >= arguments.size()) usage(2); return arguments[i]; };
         const auto pair = [&](QChar by) { const QStringList p = value().split(by); if (p.size() != 2) usage(2); return p; };
         if (a == "-h" || a == "--help") usage(0);
-        else if (a == "-v" || a == "--visualisation") settings.kind = value();
+        else if (a == "-v" || a == "--visualisation") { settings.kind = value(); named = true; }
+        else if (a == "--component") component = value().toStdString();
         else if (a == "--option") { const auto p = pair('='); settings.options[p[0]] = p[1].toInt(); }
         else if (a == "--size") { const auto p = pair('x'); settings.video.width = p[0].toInt(); settings.video.height = p[1].toInt(); }
         else if (a == "--fps") settings.video.rate = value().toInt();
@@ -48,6 +52,21 @@ int run(const QStringList& arguments) {
         else if (a.size() > 1 && a.startsWith('-')) usage(2);
         else files.append(a);
     }
+    if (!component.empty()) {
+        std::vector<components::Component> found;
+        for (auto& c : components::Store(components::Store::defaultFolder()).list()) if (c.name == component) found.push_back(c);
+        if (found.empty()) throw audio::Error("not installed: " + component);
+        const auto offers = components::examine(found);
+        if (!offers[0].problem.empty()) throw audio::Error(component + ": " + offers[0].problem);
+        for (auto& v : offers[0].visuals) {
+            if (!v.panel) continue;
+            if (!named) std::printf("%s\n", v.name.c_str());
+            else if (v.name == settings.kind.toStdString()) settings.component.id = v.id;
+        }
+        if (!named) return 0;
+        if (settings.component.id.empty()) throw audio::Error(component + " has no such visualisation");
+        settings.component.open = [c = found[0]](bridge::PageCallbacks calls) { return std::make_shared<components::Host>(c, nullptr, std::move(calls)); };
+    }
     if (files.size() != 2) usage(2);
     if (!replace && QFileInfo::exists(files[1])) throw audio::Error(files[1].toStdString() + " exists");
     if (QFileInfo(files[0]) == QFileInfo(files[1])) throw audio::Error("that is the file itself");
@@ -57,6 +76,7 @@ int run(const QStringList& arguments) {
 
     audio::Track track;
     track.path = files[0].toStdString();
+    settings.track.path = files[0].toStdString();
     ui::VideoRender render(audio::openNative, track, files[1].toStdString(), settings);
     for (ui::VideoRender::State state; (state = render.go(0.5)) != ui::VideoRender::State::Done;) {
         std::fprintf(stderr, "\r%.0f of %.0f s", render.at(), render.length());

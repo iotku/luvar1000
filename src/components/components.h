@@ -80,6 +80,8 @@ public:
     void runCommand(const std::string& id, const std::vector<std::shared_ptr<const core::Track>>& tracks, const bridge::MenuWay& way = {}); // until its windows are closed and its work is done
     void showPanel(const std::string& id, const bridge::Bytes& settings, uint32_t width, uint32_t height); // any other, inside a window of ours
     void sound(const bridge::SoundData& sound) { worker_.sound(sound); }
+    void film(uint32_t rate) { worker_.film(rate); } // for a video, before showPanel(). See WorkerClient
+    void filmStep(uint32_t number, const bridge::SoundData& sound) { worker_.filmStep(number, sound); }
     // The tracks in a folder that only this component knows; none if it does not. May take minutes
     std::optional<std::vector<core::Track>> listFolder(const std::string& address, const std::function<void(size_t)>& progress);
     void listen();                                // what tell() says of playback goes to the component from now on

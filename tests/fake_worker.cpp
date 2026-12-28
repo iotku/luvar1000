@@ -375,6 +375,26 @@ int main(int argc, char** argv) {
             }
             case Msg::Answer: { SourceAnswer a; get(r, a); r.end(); job.answered(a); break; }
             case Msg::TagsAnswered: r.u32(); noteInput("tags" + std::to_string(r.u32())); r.end(); break;
+            case Msg::Film: noteInput("film" + std::to_string(r.u32())); r.end(); send(Msg::Ok, h.id, {}); break;
+            case Msg::FilmStep: { // each picture has the colour of its number, and every tenth is as the one before
+                static double end = 0;
+                FilmPicture p;
+                p.number = r.u32();
+                SoundData s;
+                get(r, s);
+                r.end();
+                if (std::abs(s.from - end) > 1e-3) noteInput("gap");
+                end = s.from;
+                for (auto& c : s.chunks) end += double(c.frames()) / c.rate;
+                if (s.now > end) noteInput("late");
+                if (p.number == 20 && std::getenv("LUVAR_FAKE_FILM_ENDS")) return 3;
+                p.width = pageWidth; p.height = pageHeight;
+                if (p.number % 10) p.pixels.assign(size_t(pageWidth) * pageHeight * 4, uint8_t(p.number * 2));
+                Writer out;
+                put(out, p);
+                send(Msg::FilmDrawn, 0, out.data);
+                break;
+            }
             case Msg::OpenVisual: // until it is raised or closed
                 r.str(); noteInput("visual-" + r.str().substr(0, 4)); r.end();
                 visualId = h.id;

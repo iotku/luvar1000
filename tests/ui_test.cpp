@@ -6269,6 +6269,40 @@ static void rendering() {
     QMenu menu;
     addConvertActions(&menu, c.get(), tracks, &w);
     CHECK(menu.actions().last()->text() == "Video of a visualisation...");
+
+    // Those of components are drawn by their workers
+    writeDll("foo_fake.dll");
+    bridge::setEnvironment("LUVAR_FAKE_NO_DSPS", "1");
+    bridge::setEnvironment("LUVAR_FAKE_PAGE", path("notes").c_str());
+    c->installComponents({qt(path("foo_fake.dll"))});
+    CHECK(until([&] { return !c->examining() && c->offers().size() == 1; }));
+    const QString kind = "component/foo_fake/0123456789abcdef0123456789abcdef";
+    const std::string blob = "\x07";
+    c->settings().setValue("visualisations/foo_fake/0123456789abcdef0123456789abcdef", QByteArray(blob.data(), 1));
+    RenderDialog other(c.get(), tracks, &w);
+    other.setAttribute(Qt::WA_DeleteOnClose, false);
+    choose(box(other, "kind"), kind);
+    choose(box(other, "encoder"), "software");
+    other.findChild<QLineEdit*>("folder")->setText(qt(path("videos")));
+    QJsonObject foreign = other.current();
+    CHECK(foreign["kind"] == kind && foreign["options"].toObject().isEmpty());
+    foreign["width"] = 320;
+    foreign["height"] = 180;
+    foreign["overwrite"] = true;
+    CHECK(finish(renderTracks(c.get(), tracks, foreign, &w)).isEmpty());
+    const auto film = library::readTracks(path("videos/one.mp4"));
+    CHECK(film.size() == 1 && std::abs(film[0].length - 2) < 0.1);
+    QFile f(qt(path("notes")));
+    CHECK(f.open(QIODevice::ReadOnly));
+    const QByteArray notes = f.readAll();
+    CHECK(notes.count("film60") == 2 && notes.contains("panel7") && !notes.contains("gap") && !notes.contains("late"));
+    bridge::setEnvironment("LUVAR_FAKE_FILM_ENDS", "1"); // it crashes
+    CHECK(finish(renderTracks(c.get(), {tracks[0]}, foreign, &w)).contains("one.mp4") && !QFile::exists(qt(path("videos/one.unfinished.mp4"))));
+    bridge::setEnvironment("LUVAR_FAKE_FILM_ENDS", nullptr);
+    p = renderTracks(c.get(), {c->lists().find(c->active())->items[2].track}, foreign, &w); // stopped while Wine starts
+    until([] { return false; }, 30);
+    delete p;
+    CHECK(!QFile::exists(qt(path("videos/long.unfinished.mp4"))));
 }
 
 static void places() {
@@ -7422,7 +7456,7 @@ int main(int argc, char** argv) {
     QTemporaryDir dir;
     g_dir = &dir;
     const std::string t = argv[1];
-    if (argc == 4 && (t == "unread" || t == "components" || t == "quiet_decoder" || t == "decoding" || t == "waveform" || t == "component_visuals" || t == "component_commands" || t == "inserted" || t == "background" || t == "effect_panels" || t == "dsp_switches" || t == "convert_afar")) { // the stand-in for Wine and its worker
+    if (argc == 4 && (t == "unread" || t == "components" || t == "quiet_decoder" || t == "decoding" || t == "waveform" || t == "component_visuals" || t == "rendering" || t == "component_commands" || t == "inserted" || t == "background" || t == "effect_panels" || t == "dsp_switches" || t == "convert_afar")) { // the stand-in for Wine and its worker
         bridge::setEnvironment("LUVAR_WORKER", QByteArray(argv[3]) + " gain");
         bridge::setEnvironment("LUVAR_WINEPREFIX", QByteArray::fromStdString(path("wine")));
     }
