@@ -378,7 +378,7 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
   - [ ] Its preferences open, and take the folder of a Winamp installation (one with `Plugins/vis_*.dll`)
   - [ ] After a restart, the plugins are in *View > Visualisations*, and in the panel under right-click > *Autostart Plugin*
   - [ ] A real plugin draws in the panel, in time with the music. The buttons above it work
-- [ ] After `tools/build-worker.sh`: AVS, both in Shpeck (`vis_avs.dll`, presets in `Plugins/avs`) and as `foo_vis_avs`. So far tried in a VM:
+- [x] AVS works well on the desktop (2026-12-28). These were not reported one by one:
   - [ ] It draws in the panel, in time with the music, and smoothly with a large panel
   - [ ] A double-click opens full screen on the monitor of the player, it keeps moving there, and Escape brings the panel back
   - [ ] Right-click opens its own menu, and presets can be chosen there. Space takes another one

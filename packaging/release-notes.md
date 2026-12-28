@@ -1,28 +1,22 @@
 An early version. It works, but expect rough edges, and keep backups of files you move or convert with it.
 
-## Fixed
+## New components that work
 
-- **MilkDrop 2** no longer stops now and then. It ended when its turn came to a preset with a very long path.
-- **OpenLyrics** searches for lyrics by itself again. *Search sources* in its preferences was empty, and *Apply* saved it like that. If that happened to you, click *Reset page* there and then *Apply*, which brings the usual sources back.
-- **Syntax help** in the preferences of OpenLyrics opens a window on title formatting. Before, it ended the component.
-- **Open containing folder** shows the file in the file manager, also in the Flatpak.
-- **Play and Pause** are separate in the menu of the tray icon, and the one that applies is marked.
+- **AVS** (`foo_vis_avs`) draws in its panel, and its full screen keeps moving. Before, the panel stayed blank.
+- **Shpeck** (`foo_vis_shpeck`), which runs visualisations made for Winamp, starts and shows them. It brings none: its preferences ask for a Winamp folder with `Plugins\vis_*.dll`. So far tried with AVS.
+- **TagBox** (`foo_tagbox`) shows and edits the tags of what is selected in the playlist. Before, its panel ended the component. So far only tried in automated tests.
 
-## New
-
-- **Options for FFmpeg**, under *Preferences > Playback > Decoding > FFmpeg*: mix surround sound down to stereo, and compression of loud and quiet parts for AC-3. Both are off at first.
+What is known of these and others is in the [list of tested components](https://github.com/iotku/luvar1000/blob/main/docs/components.md).
 
 ## Better
 
-- **AC-3 files** keep their full dynamics. Before, they were compressed as the files ask for.
-- **Imported Columns UI layouts** (`.fcl`): covers beside the groups, toolbars within the layout with their own buttons, columns that share the width, and panels of installed components.
-- **Title formatting** has more functions and fields, such as `$channels`, `%codec_long%` and `%queue_total%`, and its help lists more of them.
-- **The stream selector** says what the stream is, such as "MP3 / CBR, 128 kbps, 44100Hz, 2ch", also if there is only one.
-- **Buttons** is the new name of the toolbar part that was called "Playback buttons", as it can have any button.
+- **Waveform seekbar**: tracks that are slow to decode, such as those of game consoles, fill in much sooner. If you go far ahead, it continues from there and fills in the rest afterwards.
+- **Typing in a component's panel**: Delete, Ctrl+A and other keys for text go to its field, not to the playlist.
+- **When a component stops**, the console also names what it asked for last that the player does not have. Please include that line in a report.
 
-If you build it yourself, build the worker again, too, with `tools/build-worker.sh`. The one of 0.1.4 does not work with this version.
+If you build it yourself, build the worker again, too, with `tools/build-worker.sh`. The one of 0.1.5 does not work with this version.
 
-For what came before, see the notes of [0.1.4](https://github.com/iotku/luvar1000/releases/tag/v0.1.4), with DSD files without conversion and toolbars above any panel, and [0.1.3](https://github.com/iotku/luvar1000/releases/tag/v0.1.3), where components began to ask before they change tags.
+For what came before, see the notes of [0.1.5](https://github.com/iotku/luvar1000/releases/tag/v0.1.5), with options for FFmpeg and better import of Columns UI layouts, and [0.1.4](https://github.com/iotku/luvar1000/releases/tag/v0.1.4), with DSD files without conversion and toolbars above any panel.
 
 ## Known
 
