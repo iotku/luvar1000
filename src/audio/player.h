@@ -4,7 +4,7 @@
 //   DSP thread      that -> ReplayGain -> DSP chain -> buffer; may be slow (Wine)
 //   output thread   buffer -> device; never decodes
 #pragma once
-#include "bridge/chain_host.h"
+#include "bridge/processor.h"
 #include "output.h"
 #include "resampler.h"
 

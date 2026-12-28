@@ -15,7 +15,8 @@ trap 'rm -rf "$work"' EXIT
 curl -fsSL --retry 3 -o "$work/$name.tar.xz" "https://bellard.org/quickjs/$name.tar.xz"
 echo "$sum  $work/$name.tar.xz" | sha256sum -c --quiet
 tar -xf "$work/$name.tar.xz" -C "$work"
-make -C "$work/$name" libquickjs.a > /dev/null
+jobs=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
+make -j"$jobs" -C "$work/$name" libquickjs.a > /dev/null
 install -Dm644 "$work/$name/libquickjs.a" "$to/lib/quickjs/libquickjs.a"
 install -Dm644 -t "$to/include/quickjs" "$work/$name/quickjs.h" "$work/$name/quickjs-libc.h"
 install -Dm644 "$work/$name/LICENSE" "$to/share/licenses/quickjs/LICENSE"

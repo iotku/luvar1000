@@ -1,11 +1,10 @@
 // Small DSPs that are always there: limiters, channel conversions, a crossfader, and one that skips silence.
 // All of them leave audio that is not their concern exactly as it is.
 #pragma once
-#include "bridge/worker_client.h"
+#include "bridge/processor.h"
 #include "source.h"
 
 #include <deque>
-#include <functional>
 #include <mutex>
 
 namespace lv::audio {

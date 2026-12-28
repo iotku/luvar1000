@@ -1,5 +1,8 @@
 #include "components.h"
+#include "audio/equalizer.h"
+#include "audio/resampler_dsp.h"
 #include "audio/standard_dsps.h"
+#include "bridge/chain_host.h"
 #include "archive.h"
 #include "core/text.h"
 #include "core/query.h"

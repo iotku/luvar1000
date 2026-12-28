@@ -1,5 +1,7 @@
 // Drives the real windows without a screen, playing into silence.
 #include "../src/ui/component_pages.h"
+#include "audio/equalizer.h"
+#include "audio/resampler_dsp.h"
 #include "check.h"
 #include "ui/file_history.h"
 #include "convert/batch.h"

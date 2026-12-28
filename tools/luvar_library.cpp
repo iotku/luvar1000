@@ -10,6 +10,7 @@
 #include <memory>
 #include <map>
 #include <iterator>
+#include <filesystem>
 #include <fstream>
 #include <algorithm>
 #include <sstream>

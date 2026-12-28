@@ -12,6 +12,7 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
     <CharacterSet>Unicode</CharacterSet>
     <PlatformToolset>v143</PlatformToolset>
   </PropertyGroup>
@@ -24,24 +25,45 @@
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
+      <Optimization>MaxSpeed</Optimization>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <StringPooling>true</StringPooling>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <DebugInformationFormat>None</DebugInformationFormat>
       <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
       <WarningLevel>Level3</WarningLevel>
-      <AdditionalIncludeDirectories>$(ProjectDir)sdk\foobar2000;$(ProjectDir)sdk</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)sdk\foobar2000;$(ProjectDir)sdk</AdditionalIncludeDirectories>
       <FloatingPointModel>Precise</FloatingPointModel>
       <LanguageStandard>stdcpp17</LanguageStandard>
+      <PrecompiledHeader>Use</PrecompiledHeader>
+      <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
+      <ForcedIncludeFiles>pch.h;%(ForcedIncludeFiles)</ForcedIncludeFiles>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <PreprocessorDefinitions>WIN32;NDEBUG;NOMINMAX;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
+      <GenerateDebugInformation>false</GenerateDebugInformation>
+      <OptimizeReferences>true</OptimizeReferences>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <AdditionalDependencies>$(ProjectDir)sdk\foobar2000\shared\shared-$(Platform).lib;uxtheme.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
-  <ItemGroup><ClCompile Include="main.cpp" /><ClCompile Include="host_files.cpp" /><ClCompile Include="host_player.cpp" /><ClCompile Include="host_config.cpp" /><ClCompile Include="host_playlists.cpp" /><ClCompile Include="remote.cpp" /><ClCompile Include="viewer.cpp" /><ClCompile Include="commands.cpp" /><ClCompile Include="visual.cpp" /><ClCompile Include="sound.cpp" /><ClCompile Include="capture.cpp" /><ClCompile Include="capture_vulkan.cpp" /><ClCompile Include="services.cpp" /><ClCompile Include="screens.cpp" /><ClCompile Include="formatting.cpp" /><ClCompile Include="fonts.cpp" /><ClCompile Include="shaders.cpp" /><ClCompile Include="settings.cpp" /><ClCompile Include="mirror.cpp" /><ClCompile Include="colours.cpp" /><ClCompile Include="runtime.cpp" /><ClCompile Include="..\src\tags\tags.cpp" /><ClCompile Include="..\src\core\titleformat.cpp"><LanguageStandard>stdcpp20</LanguageStandard></ClCompile><ClCompile Include="..\src\core\track_fields.cpp"><LanguageStandard>stdcpp20</LanguageStandard></ClCompile><ClCompile Include="..\src\core\statistics.cpp"><LanguageStandard>stdcpp20</LanguageStandard></ClCompile><ClCompile Include="..\src\core\fields.cpp"><LanguageStandard>stdcpp20</LanguageStandard></ClCompile><ClCompile Include="..\src\core\text.cpp"><LanguageStandard>stdcpp20</LanguageStandard></ClCompile></ItemGroup>
-  <ItemGroup><ClCompile Include="main.cpp" /><ClCompile Include="host_files.cpp" /><ClCompile Include="host_player.cpp" /><ClCompile Include="host_config.cpp" /><ClCompile Include="host_playlists.cpp" /><ClCompile Include="remote.cpp" /><ClCompile Include="viewer.cpp" /><ClCompile Include="commands.cpp" /><ClCompile Include="visual.cpp" /><ClCompile Include="sound.cpp" /><ClCompile Include="capture.cpp" /><ClCompile Include="film.cpp" /><ClCompile Include="services.cpp" /><ClCompile Include="screens.cpp" /><ClCompile Include="formatting.cpp" /><ClCompile Include="fonts.cpp" /><ClCompile Include="shaders.cpp" /><ClCompile Include="settings.cpp" /><ClCompile Include="mirror.cpp" /><ClCompile Include="colours.cpp" /><ClCompile Include="runtime.cpp" /><ClCompile Include="..\src\tags\tags.cpp" /><ClCompile Include="..\src\core\titleformat.cpp"><LanguageStandard>stdcpp20</LanguageStandard></ClCompile><ClCompile Include="..\src\core\track_fields.cpp"><LanguageStandard>stdcpp20</LanguageStandard></ClCompile><ClCompile Include="..\src\core\statistics.cpp"><LanguageStandard>stdcpp20</LanguageStandard></ClCompile><ClCompile Include="..\src\core\fields.cpp"><LanguageStandard>stdcpp20</LanguageStandard></ClCompile><ClCompile Include="..\src\core\text.cpp"><LanguageStandard>stdcpp20</LanguageStandard></ClCompile></ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="sdk\pfc\pfc.vcxproj"><Project>{ebfffb4e-261d-44d3-b89c-957b31a0bf9c}</Project></ProjectReference>
+    <ClCompile Include="pch.cpp"><PrecompiledHeader>Create</PrecompiledHeader><ForcedIncludeFiles></ForcedIncludeFiles></ClCompile>
+    <ClCompile Include="main.cpp" /><ClCompile Include="host_files.cpp" /><ClCompile Include="host_player.cpp" /><ClCompile Include="host_config.cpp" /><ClCompile Include="host_playlists.cpp" /><ClCompile Include="remote.cpp" /><ClCompile Include="viewer.cpp" /><ClCompile Include="commands.cpp" /><ClCompile Include="visual.cpp" /><ClCompile Include="sound.cpp" /><ClCompile Include="capture.cpp" /><ClCompile Include="capture_vulkan.cpp" /><ClCompile Include="film.cpp" /><ClCompile Include="services.cpp" /><ClCompile Include="screens.cpp" /><ClCompile Include="formatting.cpp" /><ClCompile Include="fonts.cpp" /><ClCompile Include="shaders.cpp" /><ClCompile Include="settings.cpp" /><ClCompile Include="mirror.cpp" /><ClCompile Include="colours.cpp" /><ClCompile Include="runtime.cpp" />
+    <ClCompile Include="..\src\tags\tags.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><ForcedIncludeFiles></ForcedIncludeFiles></ClCompile>
+    <ClCompile Include="..\src\core\titleformat.cpp"><LanguageStandard>stdcpp20</LanguageStandard><PrecompiledHeader>NotUsing</PrecompiledHeader><ForcedIncludeFiles></ForcedIncludeFiles></ClCompile>
+    <ClCompile Include="..\src\core\track_fields.cpp"><LanguageStandard>stdcpp20</LanguageStandard><PrecompiledHeader>NotUsing</PrecompiledHeader><ForcedIncludeFiles></ForcedIncludeFiles></ClCompile>
+    <ClCompile Include="..\src\core\statistics.cpp"><LanguageStandard>stdcpp20</LanguageStandard><PrecompiledHeader>NotUsing</PrecompiledHeader><ForcedIncludeFiles></ForcedIncludeFiles></ClCompile>
+    <ClCompile Include="..\src\core\fields.cpp"><LanguageStandard>stdcpp20</LanguageStandard><PrecompiledHeader>NotUsing</PrecompiledHeader><ForcedIncludeFiles></ForcedIncludeFiles></ClCompile>
+    <ClCompile Include="..\src\core\text.cpp"><LanguageStandard>stdcpp20</LanguageStandard><PrecompiledHeader>NotUsing</PrecompiledHeader><ForcedIncludeFiles></ForcedIncludeFiles></ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The SDK first: it replaces two functions of pfc, and the linker takes the first it finds -->
     <ProjectReference Include="sdk\foobar2000\SDK\foobar2000_SDK.vcxproj"><Project>{e8091321-d79d-4575-86ef-064ea1a4a20d}</Project></ProjectReference>
+    <ProjectReference Include="sdk\pfc\pfc.vcxproj"><Project>{ebfffb4e-261d-44d3-b89c-957b31a0bf9c}</Project></ProjectReference>
     <ProjectReference Include="sdk\foobar2000\foobar2000_component_client\foobar2000_component_client.vcxproj"><Project>{71ad2674-065b-48f5-b8b0-e1f9d3892081}</Project></ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

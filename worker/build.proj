@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition="'$(Configuration)'==''">Release</Configuration>
+    <PlatformSet Condition="'$(PlatformSet)'==''">All</PlatformSet>
+    <PlatformToolset Condition="'$(PlatformToolset)'==''">v143</PlatformToolset>
+    <BuildFixture Condition="'$(BuildFixture)'==''">true</BuildFixture>
+    <SharedDir>$(MSBuildThisFileDirectory)sdk\foobar2000\shared\</SharedDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <TargetPlatform Include="x64" Condition="'$(PlatformSet)'=='All' Or '$(PlatformSet)'=='x64'">
+      <SharedDll>$(SharedDir)x64\$(Configuration)\shared.dll</SharedDll>
+    </TargetPlatform>
+    <TargetPlatform Include="Win32" Condition="'$(PlatformSet)'=='All' Or '$(PlatformSet)'=='Win32'">
+      <SharedDll>$(SharedDir)$(Configuration)\shared.dll</SharedDll>
+    </TargetPlatform>
+  </ItemGroup>
+
+  <ItemGroup>
+    <SdkProjects Include="$(SharedDir)shared.vcxproj" Condition="'$(PlatformSet)'=='All' Or '$(PlatformSet)'=='x64'">
+      <Properties>Configuration=$(Configuration);Platform=x64;PlatformToolset=$(PlatformToolset)</Properties>
+    </SdkProjects>
+    <SdkProjects Include="$(MSBuildThisFileDirectory)sdk\foobar2000\SDK\foobar2000_SDK.vcxproj" Condition="'$(PlatformSet)'=='All' Or '$(PlatformSet)'=='x64'">
+      <Properties>Configuration=$(Configuration);Platform=x64;PlatformToolset=$(PlatformToolset)</Properties>
+    </SdkProjects>
+    <SdkProjects Include="$(MSBuildThisFileDirectory)sdk\foobar2000\foobar2000_component_client\foobar2000_component_client.vcxproj" Condition="'$(PlatformSet)'=='All' Or '$(PlatformSet)'=='x64'">
+      <Properties>Configuration=$(Configuration);Platform=x64;PlatformToolset=$(PlatformToolset)</Properties>
+    </SdkProjects>
+    <SdkProjects Include="$(SharedDir)shared.vcxproj" Condition="'$(PlatformSet)'=='All' Or '$(PlatformSet)'=='Win32'">
+      <Properties>Configuration=$(Configuration);Platform=Win32;PlatformToolset=$(PlatformToolset)</Properties>
+    </SdkProjects>
+    <SdkProjects Include="$(MSBuildThisFileDirectory)sdk\foobar2000\SDK\foobar2000_SDK.vcxproj" Condition="'$(PlatformSet)'=='All' Or '$(PlatformSet)'=='Win32'">
+      <Properties>Configuration=$(Configuration);Platform=Win32;PlatformToolset=$(PlatformToolset)</Properties>
+    </SdkProjects>
+    <SdkProjects Include="$(MSBuildThisFileDirectory)sdk\foobar2000\foobar2000_component_client\foobar2000_component_client.vcxproj" Condition="'$(PlatformSet)'=='All' Or '$(PlatformSet)'=='Win32'">
+      <Properties>Configuration=$(Configuration);Platform=Win32;PlatformToolset=$(PlatformToolset)</Properties>
+    </SdkProjects>
+
+    <AppProjects Include="$(MSBuildThisFileDirectory)worker.vcxproj" Condition="'$(PlatformSet)'=='All' Or '$(PlatformSet)'=='x64'">
+      <Properties>Configuration=$(Configuration);Platform=x64;PlatformToolset=$(PlatformToolset)</Properties>
+    </AppProjects>
+    <AppProjects Include="$(MSBuildThisFileDirectory)fixture\fixture.vcxproj" Condition="'$(BuildFixture)'=='true' And ('$(PlatformSet)'=='All' Or '$(PlatformSet)'=='x64')">
+      <Properties>Configuration=$(Configuration);Platform=x64;PlatformToolset=$(PlatformToolset)</Properties>
+    </AppProjects>
+    <AppProjects Include="$(MSBuildThisFileDirectory)worker.vcxproj" Condition="'$(PlatformSet)'=='All' Or '$(PlatformSet)'=='Win32'">
+      <Properties>Configuration=$(Configuration);Platform=Win32;PlatformToolset=$(PlatformToolset)</Properties>
+    </AppProjects>
+    <AppProjects Include="$(MSBuildThisFileDirectory)fixture\fixture.vcxproj" Condition="'$(BuildFixture)'=='true' And ('$(PlatformSet)'=='All' Or '$(PlatformSet)'=='Win32')">
+      <Properties>Configuration=$(Configuration);Platform=Win32;PlatformToolset=$(PlatformToolset)</Properties>
+    </AppProjects>
+  </ItemGroup>
+
+  <Target Name="BuildSdk">
+    <MSBuild Projects="@(SdkProjects)" BuildInParallel="true" />
+  </Target>
+
+  <Target Name="Build" DependsOnTargets="BuildSdk">
+    <MSBuild Projects="@(AppProjects)" BuildInParallel="true" />
+    <Copy SourceFiles="%(TargetPlatform.SharedDll)"
+          DestinationFiles="$(MSBuildThisFileDirectory)build\%(TargetPlatform.Identity)\shared.dll"
+          SkipUnchangedFiles="true" />
+  </Target>
+</Project>

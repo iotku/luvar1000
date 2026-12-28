@@ -1,6 +1,7 @@
 // Plays files from the command line.
 #include "audio/cue.h"
 #include "audio/player.h"
+#include "bridge/chain_host.h"
 
 #include <chrono>
 #include <climits>

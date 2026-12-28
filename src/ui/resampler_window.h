@@ -1,5 +1,6 @@
 // The settings of the player's own resampler. What is changed is heard at once; Cancel takes it back.
 #pragma once
+#include "audio/resampler_dsp.h"
 #include "controller.h"
 
 #include <QDialog>

@@ -1,5 +1,14 @@
 build*/
+.ccache/
 *.fb2k-component
 *.dll
 *.exe
+*.pdb
+*.ilk
+*.user
+worker/sdk/**/Release/
+worker/sdk/**/Debug/
+worker/sdk/**/x64/
+worker/sdk/**/Win32/
+worker/sdk/foobar2000/shared/shared-*.lib
 .DS_Store

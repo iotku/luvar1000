@@ -1,6 +1,6 @@
 // Turns a track into a file of another format, with its tags and pictures.
 #pragma once
-#include "bridge/worker_client.h"
+#include "bridge/processor.h"
 #include "core/track.h"
 #include "encoder.h"
 #include "library/tag_file.h"

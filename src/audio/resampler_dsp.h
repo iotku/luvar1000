@@ -1,6 +1,6 @@
 // The rate conversion of resampler.h as a DSP that the user can choose.
 #pragma once
-#include "bridge/worker_client.h"
+#include "bridge/processor.h"
 #include "resampler.h"
 
 #include <map>

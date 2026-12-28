@@ -10,18 +10,54 @@ permissions:
 jobs:
   worker:
     runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: x64, sdk_dir: x64/Release }
+          - { platform: Win32, sdk_dir: Release }
     steps:
       - uses: actions/checkout@v7
-      - run: ./worker/build.ps1
+      - name: Record runner image version
+        shell: pwsh
+        run: Add-Content -Path $env:GITHUB_ENV -Value "IMAGE_VERSION=$env:ImageVersion"
+      - name: Cache vendored SDK outputs
+        id: sdk-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            worker/sdk/pfc/${{ matrix.sdk_dir }}
+            worker/sdk/foobar2000/SDK/${{ matrix.sdk_dir }}
+            worker/sdk/foobar2000/foobar2000_component_client/${{ matrix.sdk_dir }}
+            worker/sdk/foobar2000/shared/${{ matrix.sdk_dir }}
+            worker/sdk/foobar2000/shared/shared-${{ matrix.platform }}.lib
+          key: worker-sdk-${{ matrix.platform }}-${{ env.IMAGE_VERSION }}-${{ hashFiles('worker/sdk/**') }}
+      - name: Refresh cached SDK timestamps for MSBuild
+        if: steps.sdk-cache.outputs.cache-hit == 'true'
+        shell: pwsh
+        run: |
+          $now = Get-Date
+          $dirs = @(
+            "worker/sdk/pfc/${{ matrix.sdk_dir }}",
+            "worker/sdk/foobar2000/SDK/${{ matrix.sdk_dir }}",
+            "worker/sdk/foobar2000/foobar2000_component_client/${{ matrix.sdk_dir }}",
+            "worker/sdk/foobar2000/shared/${{ matrix.sdk_dir }}"
+          ) | Where-Object { Test-Path $_ }
+          $files = $dirs | ForEach-Object { Get-ChildItem -Path $_ -Recurse -File }
+          $files | Where-Object { $_.Extension -in '.pch', '.idb' } | ForEach-Object { $_.LastWriteTime = $now.AddSeconds(1) }
+          $files | Where-Object { $_.Extension -eq '.obj' } | ForEach-Object { $_.LastWriteTime = $now.AddSeconds(2) }
+          $files | Where-Object { $_.Extension -in '.lib', '.exp', '.dll' } | ForEach-Object { $_.LastWriteTime = $now.AddSeconds(3) }
+          $files | Where-Object { $_.Extension -eq '.tlog' } | ForEach-Object { $_.LastWriteTime = $now.AddSeconds(4) }
+          $importLib = "worker/sdk/foobar2000/shared/shared-${{ matrix.platform }}.lib"
+          if (Test-Path $importLib) { (Get-Item $importLib).LastWriteTime = $now.AddSeconds(4) }
+      - run: ./worker/build.ps1 -Platform ${{ matrix.platform }}
         shell: pwsh
       - uses: actions/upload-artifact@v7
         with:
-          name: worker
+          name: worker-${{ matrix.platform }}
           path: |
-            worker/build/x64/*.exe
-            worker/build/x64/*.dll
-            worker/build/Win32/*.exe
-            worker/build/Win32/*.dll
+            worker/build/${{ matrix.platform }}/*.exe
+            worker/build/${{ matrix.platform }}/*.dll
           if-no-files-found: error
 
   native:
@@ -29,14 +65,37 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        options: ["", "-DSANITIZE=ON", "-DSANITIZE_THREAD=ON"]
+        include:
+          - { name: default, options: "" }
+          - { name: asan, options: "-DSANITIZE=ON" }
+          - { name: tsan, options: "-DSANITIZE_THREAD=ON" }
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 2G
+      CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
+      CCACHE_BASEDIR: ${{ github.workspace }}
     steps:
       - uses: actions/checkout@v7
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dbus pkg-config libavformat-dev libavcodec-dev libavutil-dev libasound2-dev libdbus-1-dev libsoxr-dev libsqlite3-dev libtag1-dev zlib1g-dev qt6-base-dev ffmpeg libpipewire-0.3-dev libjack-jackd2-dev xvfb xauth lame flac wavpack opus-tools vorbis-tools
-      - run: tools/build-quickjs.sh build-quickjs # Ubuntu's is too old
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_PREFIX_PATH="$PWD/build-quickjs" ${{ matrix.options }}
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build ccache mold dbus pkg-config libavformat-dev libavcodec-dev libavutil-dev libasound2-dev libdbus-1-dev libsoxr-dev libsqlite3-dev libtag1-dev zlib1g-dev qt6-base-dev ffmpeg libpipewire-0.3-dev libjack-jackd2-dev xvfb xauth lame flac wavpack opus-tools vorbis-tools
+      - name: Cache QuickJS
+        id: quickjs-cache
+        uses: actions/cache@v6
+        with:
+          path: build-quickjs
+          key: quickjs-ubuntu-24.04-${{ hashFiles('tools/build-quickjs.sh') }}
+      - if: steps.quickjs-cache.outputs.cache-hit != 'true'
+        run: tools/build-quickjs.sh build-quickjs # Ubuntu's is too old
+      - name: Cache ccache
+        uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: ccache-native-${{ matrix.name }}-${{ github.sha }}
+          restore-keys: |
+            ccache-native-${{ matrix.name }}-
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_PREFIX_PATH="$PWD/build-quickjs" -DBUILD_WINE_TEST=OFF ${{ matrix.options }}
       - run: grep -q '^QUICKJS_LIBRARY:.*=/' build/CMakeCache.txt # or the tests of scripts would be skipped
       - run: cmake --build build -j4 # more at once need more memory than there is
+      - run: ccache --show-stats
       - run: ctest --test-dir build --output-on-failure -j4
 
   wine:
@@ -51,17 +110,34 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
-        with: { name: worker, path: worker/build }
-      - run: docker build --target ${{ matrix.target }} -t wine-env -f docker/wine.Dockerfile docker
+        with: { name: worker-x64, path: worker/build/x64 }
+      - uses: actions/download-artifact@v8
+        with: { name: worker-Win32, path: worker/build/Win32 }
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: docker
+          file: docker/wine.Dockerfile
+          target: ${{ matrix.target }}
+          tags: wine-env
+          load: true
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
       - run: |
           docker run --rm -v "$PWD:/src:ro" wine-env sh -c '
-            cmake -S /src -B /tmp/b -G Ninja -DCMAKE_BUILD_TYPE=Release -DAUDIO=OFF && cmake --build /tmp/b &&
+            cmake -S /src -B /tmp/b -G Ninja -DCMAKE_BUILD_TYPE=Release -DAUDIO=OFF -DBUILD_TOOLS=OFF -DBUILD_TESTING=OFF -DBUILD_WINE_TEST=ON &&
+            cmake --build /tmp/b --target wine-test &&
             timeout 300 xvfb-run -a /tmp/b/wine-test /src/worker/build/${{ matrix.platform }} /src/worker/build/${{ matrix.other }}'
 
   # The setup documented for Linux developers, start to finish: Nix shell, clang-cl
   # cross-build, then the Wine tests on its output.
   nix:
     runs-on: ubuntu-24.04
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 2G
+      CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
+      CCACHE_BASEDIR: ${{ github.workspace }}
     steps:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v32
@@ -69,12 +145,20 @@ jobs:
         with:
           path: ~/.cache/luvar-xwin
           key: xwin-${{ hashFiles('tools/build-worker.sh') }}
+      - name: Cache ccache
+        uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: ccache-nix-${{ github.sha }}
+          restore-keys: |
+            ccache-nix-
       - run: nix flake check --all-systems --no-build
       - run: nix develop --command tools/build-worker.sh --accept-license
       - run: |
           nix develop --command bash -c '
             cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release &&
             cmake --build build &&
+            ccache --show-stats &&
             ctest --test-dir build --output-on-failure -j4'
       # Wine from Nix finds no graphics driver outside NixOS. The other jobs test Direct3D and OpenGL.
       - run: LUVAR_ONLY_GDI=1 nix develop --command timeout 300 xvfb-run -a build/wine-test worker/build/x64 worker/build/Win32
@@ -90,7 +174,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
-        with: { name: worker, path: worker/build }
+        with: { name: worker-x64, path: worker/build/x64 }
+      - uses: actions/download-artifact@v8
+        with: { name: worker-Win32, path: worker/build/Win32 }
       - run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils appstream-compose librsvg2-common dbus-user-session xvfb xauth
           # Ubuntu 24.04 otherwise keeps programs from making a sandbox

@@ -56,7 +56,7 @@ modules:
   - name: quickjs
     buildsystem: simple
     build-commands:
-      - make libquickjs.a
+      - make -j$(nproc) libquickjs.a
       - install -Dm644 -t /app/lib/quickjs libquickjs.a
       - install -Dm644 -t /app/include/quickjs quickjs.h quickjs-libc.h
       - install -Dm644 -t /app/share/licenses/quickjs LICENSE

@@ -1,5 +1,6 @@
 // The player's own equalizer, as a window or a panel. What is changed is heard at once.
 #pragma once
+#include "audio/equalizer.h"
 #include "controller.h"
 
 #include <QDialog>

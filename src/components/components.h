@@ -1,10 +1,7 @@
 // Windows components: installing them, what they offer, and using them for playback.
 // 64-bit and 32-bit ones need different workers; everything here hides that.
 #pragma once
-#include "audio/equalizer.h"
-#include "audio/resampler_dsp.h"
 #include "audio/source.h"
-#include "bridge/chain_host.h"
 #include "core/track.h"
 #include "sources.h"
 
@@ -15,6 +12,8 @@
 #include <atomic>
 #include <optional>
 #include <map>
+
+namespace lv::bridge { class ChainHost; }
 
 namespace lv::components {
 

@@ -3,7 +3,6 @@
 #include "core/query.h"
 
 #include <atomic>
-#include <filesystem>
 #include <functional>
 #include <map>
 #include <mutex>

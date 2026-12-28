@@ -2,7 +2,6 @@
 // Follows the org.freedesktop.ReserveDevice1 convention that PipeWire, PulseAudio and JACK share.
 #pragma once
 #include <memory>
-#include <string>
 
 namespace lv::audio {
 

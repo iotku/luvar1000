@@ -1,5 +1,7 @@
 #include "database.h"
 
+#include <filesystem>
+
 namespace lv::library {
 
 sqlite3* openDatabase(const std::string& path, int version, const char* tables, const std::vector<const char*>& upgrades) {

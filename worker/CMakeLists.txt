@@ -10,6 +10,15 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
+option(USE_PCH "Use precompiled headers to speed up builds" ON)
+option(USE_CCACHE "Use sccache or ccache when available" ON)
+if(USE_CCACHE AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
+  find_program(_compiler_launcher NAMES sccache ccache)
+  if(_compiler_launcher)
+    message(STATUS "Compiler cache: ${_compiler_launcher}")
+    set(CMAKE_CXX_COMPILER_LAUNCHER "${_compiler_launcher}")
+  endif()
+endif()
 if(CMAKE_SIZEOF_VOID_P EQUAL 8)
   set(BITS 64)
 else()
@@ -26,22 +35,38 @@ function(sdk_options target)
 endfunction()
 
 file(GLOB PFC_SOURCES CONFIGURE_DEPENDS "${SDK}/pfc/*.cpp")
-list(REMOVE_ITEM PFC_SOURCES "${SDK}/pfc/nix-objects.cpp")
+list(REMOVE_ITEM PFC_SOURCES
+  "${SDK}/pfc/nix-objects.cpp"
+  "${SDK}/pfc/synchro_nix.cpp"
+  "${SDK}/pfc/stdafx.cpp"
+  "${SDK}/pfc/selftest.cpp")
 add_library(pfc STATIC ${PFC_SOURCES})
 sdk_options(pfc)
+if(USE_PCH)
+  target_precompile_headers(pfc PRIVATE "${SDK}/pfc/pfc-lite.h")
+endif()
 
 file(GLOB SDK_SOURCES CONFIGURE_DEPENDS "${SDK}/foobar2000/SDK/*.cpp")
+list(REMOVE_ITEM SDK_SOURCES "${SDK}/foobar2000/SDK/stdafx.cpp")
 add_library(sdk STATIC ${SDK_SOURCES})
 sdk_options(sdk)
+if(USE_PCH)
+  target_precompile_headers(sdk PRIVATE "${SDK}/foobar2000/SDK/foobar2000-sdk-pch.h")
+endif()
 
 add_library(component_client STATIC "${SDK}/foobar2000/foobar2000_component_client/component_client.cpp")
 sdk_options(component_client)
 
 # Components import helpers from a DLL with exactly this name.
 file(GLOB SHARED_SOURCES CONFIGURE_DEPENDS "${SDK}/foobar2000/shared/*.cpp")
-list(REMOVE_ITEM SHARED_SOURCES "${SDK}/foobar2000/shared/shared-nix.cpp")
+list(REMOVE_ITEM SHARED_SOURCES
+  "${SDK}/foobar2000/shared/shared-nix.cpp"
+  "${SDK}/foobar2000/shared/stdafx.cpp")
 add_library(shared SHARED ${SHARED_SOURCES})
 sdk_options(shared)
+if(USE_PCH)
+  target_precompile_headers(shared PRIVATE "${SDK}/foobar2000/shared/shared.h")
+endif()
 target_compile_definitions(shared PRIVATE _CRT_SECURE_NO_WARNINGS SHARED_EXPORTS _WINDLL)
 target_link_libraries(shared PRIVATE pfc comctl32 imagehlp uxtheme dbghelp)
 
@@ -60,6 +85,10 @@ add_executable(luvar-worker main.cpp host_files.cpp host_player.cpp host_config.
 set_target_properties(luvar-worker PROPERTIES OUTPUT_NAME luvar-worker${BITS})
 target_link_libraries(luvar-worker PRIVATE component_common player_text uxtheme advapi32)
 target_link_options(luvar-worker PRIVATE /MANIFEST:EMBED) # names the newer controls, see main.cpp
+if(USE_PCH)
+  target_precompile_headers(luvar-worker PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/pch.h")
+  set_source_files_properties(../src/tags/tags.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+endif()
 
 add_library(foo_dsp_fixture SHARED fixture/fixture.cpp fixture/visuals.cpp)
 target_link_libraries(foo_dsp_fixture PRIVATE component_common d2d1 d3d11 d3dcompiler d3d9 ddraw opengl32)

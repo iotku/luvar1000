@@ -1,6 +1,6 @@
 // An 18-band graphic equalizer, half an octave a band.
 #pragma once
-#include "bridge/worker_client.h"
+#include "bridge/processor.h"
 
 #include <array>
 #include <mutex>

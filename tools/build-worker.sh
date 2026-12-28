@@ -5,7 +5,7 @@ set -euo pipefail
 
 usage() {
   cat <<'U'
-usage: tools/build-worker.sh [--clean] [--accept-license] [x64|x86|all]
+usage: tools/build-worker.sh [--clean] [--reconfigure] [--accept-license] [x64|x86|all]
 
 The first run downloads the Microsoft C++ runtime and Windows SDK with xwin (cached in
 $LUVAR_XWIN_DIR, default ~/.cache/luvar-xwin). Microsoft's license applies to those
@@ -14,13 +14,14 @@ if you have read and accept the license: https://go.microsoft.com/fwlink/?LinkId
 U
 }
 
-arches="x64 x86" clean=0 accept=()
+arches="x64 x86" clean=0 reconfigure=0 accept=()
 args=("$@")
 while (($#)); do
   case $1 in
     x64 | x86) arches=$1 ;;
     all) arches="x64 x86" ;;
     --clean) clean=1 ;;
+    --reconfigure) reconfigure=1 ;;
     --accept-license) accept=(--accept-license) ;;
     -h | --help) usage; exit ;;
     *) usage >&2; exit 2 ;;
@@ -64,13 +65,19 @@ if [[ ! -e $splat/.complete ]]; then
   rm -rf "$cache/download"
 fi
 
+# Allow ccache to cache PCH-consuming clang-cl invocations cleanly.
+export CCACHE_SLOPPINESS="${CCACHE_SLOPPINESS:-pch_defines,time_macros,include_file_mtime,include_file_ctime}"
+export CCACHE_BASEDIR="${CCACHE_BASEDIR:-$root}"
+
 for arch in $arches; do
   platform=x64
   [[ $arch == x86 ]] && platform=Win32
   build=$root/build-worker/$arch out=$root/worker/build/$platform
   ((clean)) && rm -rf "$build"
-  cmake -S "$root/worker" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_TOOLCHAIN_FILE="$root/cmake/clang-cl-xwin.cmake" -DXWIN_DIR="$splat" -DWIN_ARCH="$arch"
+  if ((reconfigure)) || [[ ! -f $build/CMakeCache.txt ]]; then
+    cmake -S "$root/worker" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_TOOLCHAIN_FILE="$root/cmake/clang-cl-xwin.cmake" -DXWIN_DIR="$splat" -DWIN_ARCH="$arch"
+  fi
   cmake --build "$build"
   mkdir -p "$out"
   cp "$build"/luvar-worker??.exe "$build/shared.dll" "$build/foo_dsp_fixture.dll" "$out/"

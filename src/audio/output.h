@@ -2,7 +2,7 @@
 #pragma once
 #include "source.h"
 
-#include <istream>
+#include <iosfwd>
 
 namespace lv::audio {
 

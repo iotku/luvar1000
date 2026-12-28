@@ -19,6 +19,8 @@
             packages = [
               pkgs.cmake
               pkgs.ninja
+              pkgs.ccache
+              pkgs.mold
               pkgs.pkg-config
               pkgs.ffmpeg
               pkgs.alsa-lib
