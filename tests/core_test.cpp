@@ -87,8 +87,20 @@ static void titleformat() {
     bare.path = "/x/.hidden";
     CHECK(TitleFormat("%title%|%artist%|%length%")(bare) == ".hidden|?|?");
 
+    format("$channels() %channel_mask% %codec_long% %replaygain_album_peak_db%", "stereo FL FR FLAC ?");
+    format("%_foobar2000_version%", APP_NAME " " APP_VERSION);
+    CHECK(TitleFormat("%codec%|%codec_long%|%channel_mask%")(bare) == "?|?|?");
+    bare.path = "/x/a.Mp3";
+    bare.info = {{"channels", "6"}, {"codec_profile", "CBR"}, {"channel_mask", "FL FR FC LFE SL SR"}};
+    bare.tags = {{"replaygain_track_peak", "0.5"}, {"replaygain_album_peak", "1.000000"}};
+    CHECK(TitleFormat("%codec%|%codec_long%|%channel_mask%|%replaygain_track_peak_db%|%replaygain_album_peak_db%")(bare) == "MP3|MP3 / CBR|FL FR FC LFE SL SR|-6.02 dB|+0.00 dB");
+    bare.info = {{"channels", "6"}};
+    CHECK(TitleFormat("$channels() %channel_mask%")(bare) == "6ch FL FR FC LFE BL BR");
+    bare.path = "http://example.com";
+    CHECK(TitleFormat("%codec%")(bare) == "?");
+
     // Functions
-    format("$add(1,2,3) $sub(10,3,2) $mul(2,3) $div(7,2) $div(-7,2) $mod(7,3) $div(1,0) $mod(1,0)", "6 5 6 3 -3 1 0 0");
+    format("$add(1,2,3) $sub(10,3,2) $mul(2,3) $div(7,2) $div(-7,2) $mod(7,3) $div(5,0) $mod(5,0) $div(100,5,2) $mod(-7,3)", "6 5 6 3 -3 1 5 5 10 -1");
     format("$muldiv(-10,2,3) $muldiv(10,-1,4) $muldiv(1,1,-3) $muldiv(5,1,0) $muldiv(9223372036854775807,9223372036854775807,9223372036854775807)", "-7 -3 0 0 9223372036854775807");
     format("$muldiv(-9223372036854775807,4,1) $muldiv(9223372036854775806,3,9223372036854775807) $muldiv(-9223372036854775808,1,-1)", "-9223372036854775808 3 9223372036854775807");
     format("$max(3,9,4) $min(3,9,4) $muldiv(10,2,3) $muldiv(9223372036854775807,2,2)", "9 3 7 9223372036854775807");
@@ -100,6 +112,7 @@ static void titleformat() {
     format("$if($strcmp(a,a),1,0)$if($strcmp(a,A),1,0)$if($stricmp(\u00e9,\u00c9),1,0)$if($longer(ab,a),1,0)", "1011");
     format("$caps(hello wORLD don''t) $caps2(hello wORLD)", "Hello World Don't Hello WORLD");
     format("$upper(\u00e9\u0436) $ascii(\u00c9\u00df\u0142\u4e2d)", "\u00c9\u0416 Essl?");
+    format("$ansi(\u00c9\u00df\u20ac\u0107\u4e2d)", "\u00c9\u00df\u20acc?");
     format("$left(%title%,4)|$right(%title%,3)|$substr(abcdef,2,4)|$substr(abc,5,9)|$cut(abc,9)", "Caf\u00e9|Mar|bcd||abc");
     format("$insert(abc,X,1) $repeat(ab,3) $replace(a-b-c,-,+,c,d) $trim(  a b  )|", "aXbc ababab a+b+d a b|");
     format("$pad(ab,4)|$pad_right(ab,4,.)|$padcut(abcdef,3)|$padcut_right(a,3,0)", "ab  |..ab|abc|00a");

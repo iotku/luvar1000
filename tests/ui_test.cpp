@@ -1240,7 +1240,7 @@ static void formatHelp() { // as a component asks for it
     CHECK(all.size() == 1 && all[0]->isVisible());
     auto* view = all[0]->findChild<QTextBrowser*>();
     const QString text = view->toPlainText();
-    CHECK(text.startsWith("Title formatting") && text.contains("%play_count%") && text.contains("$blend(") && !text.contains("Not yet compared"));
+    CHECK(text.startsWith("Title formatting") && text.contains("%play_count%") && text.contains("$blend(") && text.contains("%queue_total%"));
     if (const QString to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) all[0]->grab().save(to + "/format_help.png");
     all[0]->close();
     QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
@@ -3361,7 +3361,10 @@ static int trayIcon(bool shown) { // shown: on a platform where Qt can show it, 
             for (auto* a : now->menu()->actions()) CHECK(a->isEnabled());
             entry("Add to playback queue")->trigger();
             CHECK(c->lists().queue().size() == 1 && c->lists().queue()[0].track->path == path("b.wav") && c->lists().queue()[0].list == c->active());
+            const auto queue = [&] { return core::TitleFormat("%queue_index%/%queue_total%")(*c->track(), c->extra()); };
+            CHECK(queue() == "1/1");
             c->lists().clearQueue();
+            CHECK(queue() == "?/?");
             c->seek(20);
             CHECK(until([&] { return c->status().position >= 20; }));
             entry("Play")->trigger();

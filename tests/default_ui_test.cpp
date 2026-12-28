@@ -628,7 +628,19 @@ static void sections() { // what Properties say of one track, and of several
     CHECK(details({}).empty());
 }
 
+static void speakers() { // named only where they are not those that the number of channels means anyway
+    const auto named = [](uint32_t channels, uint32_t mask) {
+        audio::TrackInfo i;
+        i.format = {48000, channels, mask, 16, false};
+        core::Track t;
+        t.info = library::about(i, 0);
+        return std::string(t.information("channel_mask").value_or("-"));
+    };
+    CHECK(named(2, 3) == "-" && named(6, 0x3F) == "-" && named(2, 0) == "-" && named(6, 0x60F) == "FL FR FC LFE SL SR");
+}
+
 static void properties() {
+    speakers();
     // Reading fields out of names
     const auto read = [](const char* pattern, const char* text) { QStringList out; if (const auto f = readFields(pattern, text)) for (auto& [name, value] : *f) out.append(name + "=" + value); return out.join("|"); };
     CHECK(read("%tracknumber% - %title%", "03 - One - Two") == "title=One - Two|tracknumber=03");

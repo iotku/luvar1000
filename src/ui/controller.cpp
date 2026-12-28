@@ -1791,12 +1791,12 @@ core::TitleFormat::Extra Controller::extra(uint64_t list, size_t index) {
             return Value{std::string(total.size() - std::min(total.size(), n.size()), '0') + n, true};
         }
         if (name == "playlist_name") return p ? Value{p->name, true} : Value{"?", false};
-        if (name == "queue_index" || name == "queue_indexes") {
+        if (name == "queue_index" || name == "queue_indexes" || name == "queue_total") { // each only for queued tracks
             std::string all;
             if (p && index < p->items.size())
                 for (size_t i = 0; i < lists_.queue().size(); ++i)
                     if (lists_.queue()[i].item == p->items[index].id && (all.empty() || name == "queue_indexes")) all += (all.empty() ? "" : ",") + std::to_string(i + 1);
-            return all.empty() ? Value{"?", false} : Value{all, true};
+            return all.empty() ? Value{"?", false} : Value{name == "queue_total" ? std::to_string(lists_.queue().size()) : all, true};
         }
         if (name == "isplaying") return flag(here);
         if (name == "ispaused") return flag(here && status_.state == State::Paused);

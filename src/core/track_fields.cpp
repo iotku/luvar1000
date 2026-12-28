@@ -5,6 +5,9 @@
 #include <cmath>
 #include <cstdio>
 #include <ctime>
+#include <iomanip>
+#include <iterator>
+#include <sstream>
 
 namespace lv::core {
 
@@ -126,7 +129,40 @@ Value trackField(const Track& t, std::string_view name) {
     if (name == "totaltracks") return total(t, {"totaltracks", "tracktotal"}, "tracknumber");
     if (name == "totaldiscs") return total(t, {"totaldiscs", "disctotal"}, "discnumber");
 
-    if (name == "codec" || name == "codec_profile" || name == "bitrate" || name == "samplerate") return information(t, name);
+    if (name == "codec") {
+        const Value v = information(t, name);
+        const auto dot = file.rfind('.');
+        if (v.truth || dot == std::string::npos || dot == 0 || path.find("://") != std::string::npos) return v;
+        std::string extension = file.substr(dot + 1);
+        for (char& c : extension) if (c >= 'a' && c <= 'z') c = char(c - 32);
+        return extension.empty() ? v : yes(extension);
+    }
+    if (name == "codec_long") {
+        if (const Value v = information(t, name); v.truth) return v;
+        Value v = trackField(t, "codec");
+        if (const Value profile = information(t, "codec_profile"); v.truth && profile.truth) v.text += " / " + profile.text;
+        return v;
+    }
+    if (name == "channel_mask") { // kept only if it is not the usual one, see library::about
+        static const char* const usual[] = {"", "FC", "FL FR", "FL FR FC", "FL FR BL BR", "FL FR FC BL BR", "FL FR FC LFE BL BR", "FL FR FC LFE BC SL SR", "FL FR FC LFE BL BR SL SR"};
+        if (const Value v = information(t, name); v.truth) return v;
+        const long long n = toInteger(information(t, "channels").text);
+        return n > 0 && n < (long long)std::size(usual) ? yes(usual[n]) : kMissing;
+    }
+    if (name == "replaygain_album_peak_db" || name == "replaygain_track_peak_db") {
+        const Value v = joined(t, name.substr(0, name.size() - 3));
+        double peak = 0;
+        std::istringstream in(v.text);
+        in.imbue(std::locale::classic());
+        if (!v.truth || !(in >> peak) || peak <= 0) return kMissing;
+        std::ostringstream out;
+        out.imbue(std::locale::classic());
+        const double db = std::round(20 * std::log10(peak) * 100) / 100;
+        out << std::fixed << std::setprecision(2) << std::showpos << (db == 0 ? 0.0 : db) << " dB";
+        return yes(out.str());
+    }
+    if (name == "_foobar2000_version") return yes(APP_NAME " " APP_VERSION); // what patterns call the player they run in
+    if (name == "codec_profile" || name == "bitrate" || name == "samplerate") return information(t, name);
     if (name == "channels") {
         const Value v = information(t, "channels");
         return v.text == "1" ? yes("mono") : v.text == "2" ? yes("stereo") : v.truth ? yes(v.text + "ch") : v;

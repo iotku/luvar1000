@@ -77,7 +77,7 @@ void showFormatHelp(QWidget* window) {
         auto* view = new QTextBrowser;
         view->setOpenLinks(false); // those within the documentation lead nowhere here
         QObject::connect(view, &QTextBrowser::anchorClicked, view, [](const QUrl& to) { QDesktopServices::openUrl(QUrl("https://github.com/iotku/luvar1000/blob/main/docs/").resolved(to)); });
-        view->setMarkdown(text.left(text.indexOf("\n## Not yet compared")));
+        view->setMarkdown(text);
         (new QVBoxLayout(open))->addWidget(view);
     }
     open->show();

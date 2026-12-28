@@ -65,8 +65,8 @@ template <class F> Value foldNumbers(Context& c, const Nodes& a, F f) {
 long long wrapAdd(long long a, long long b) { return (long long)((unsigned long long)a + (unsigned long long)b); }
 long long wrapSub(long long a, long long b) { return (long long)((unsigned long long)a - (unsigned long long)b); }
 long long wrapMul(long long a, long long b) { return (long long)((unsigned long long)a * (unsigned long long)b); }
-long long divide(long long a, long long b) { return b == 0 ? 0 : b == -1 ? wrapSub(0, a) : a / b; }
-long long modulo(long long a, long long b) { return b == 0 || b == -1 ? 0 : a % b; }
+long long divide(long long a, long long b) { return b == 0 ? a : b == -1 ? wrapSub(0, a) : a / b; }
+long long modulo(long long a, long long b) { return b == 0 ? a : b == -1 ? 0 : a % b; }
 
 std::u32string cutTo(std::u32string s, long long n) { return s.substr(0, size_t(clamp(n))); }
 
@@ -307,6 +307,18 @@ const std::unordered_map<std::string, Function>& functions() {
             for (char32_t& x : s) if (x >= 0x80) x = '?';
             return {encode(s), v.truth};
         }}},
+        {"ansi", {1, 1, F { // only what Windows' Western code page has
+            const Value v = run(a[0], c);
+            std::string out;
+            for (const char32_t x : decode(v.text)) {
+                constexpr std::u32string_view more = U"\u20ac\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\u017d\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\u017e\u0178";
+                const auto kept = [&](char32_t k) { return k < 0x80 || (k >= 0xA0 && k <= 0xFF) || more.find(k) != more.npos; };
+                const std::string one = encode(std::u32string(1, x));
+                const std::u32string plain = kept(x) ? std::u32string(1, x) : decode(withoutAccents(one));
+                out += std::all_of(plain.begin(), plain.end(), kept) ? encode(plain) : "?";
+            }
+            return {out, v.truth};
+        }}},
         {"left", {2, 2, F { const long long n = number(c, a, 1); return onText(c, a, [n](auto& s) { s = cutTo(std::move(s), n); }); }}},
         {"cut", {2, 2, F { const long long n = number(c, a, 1); return onText(c, a, [n](auto& s) { s = cutTo(std::move(s), n); }); }}},
         {"right", {2, 2, F { const auto n = size_t(clamp(number(c, a, 1))); return onText(c, a, [n](auto& s) { if (s.size() > n) s.erase(0, s.size() - n); }); }}},
@@ -454,6 +466,7 @@ const std::unordered_map<std::string, Function>& functions() {
         }}},
         {"meta_num", {1, 1, F { const auto n = meta(c, a).size(); return result((long long)n, n > 0); }}},
         {"meta_test", {1, many, F { for (auto& n : a) if (!c.track.has(lower(run(n, c).text))) return truth(false); return {"1", true}; }}},
+        {"channels", {0, 0, [](Context& c, const Nodes&) -> Value { return trackField(c.track, "channels"); }}},
         {"info", {1, 1, F { const auto s = c.track.information(lower(text(c, a, 0))); return s ? Value{std::string(*s), true} : Value{}; }}},
 
         // Variables

@@ -17,6 +17,12 @@ core::Fields about(const audio::TrackInfo& i, double bitrate) {
     info("codec", codec);
     info("samplerate", std::to_string(i.format.rate));
     info("channels", std::to_string(i.format.channels));
+    if (const uint32_t mask = i.format.mask; mask && mask != audio::defaultMask(i.format.channels)) { // the usual ones need no memory
+        static const char* const speakers[] = {"FL", "FR", "FC", "LFE", "BL", "BR", "FLC", "FRC", "BC", "SL", "SR", "TC", "TFL", "TFC", "TFR", "TBL", "TBC", "TBR"};
+        std::string names;
+        for (size_t n = 0; n < std::size(speakers); ++n) if (mask >> n & 1) (names += names.empty() ? "" : " ") += speakers[n];
+        info("channel_mask", names);
+    }
     info("bitspersample", std::to_string(i.format.bits));
     info("encoding", i.format.bits || codec == "PCM" || codec == "DSD" ? "lossless" : "lossy");
     if (bitrate > 0) info("bitrate", std::to_string(std::llround(bitrate)));

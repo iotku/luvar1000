@@ -35,6 +35,7 @@ add_library(core STATIC src/core/text.cpp src/core/fields.cpp src/core/track_fie
                         src/core/playlists.cpp src/core/playlist_files.cpp src/core/fpl.cpp src/core/moved_files.cpp
                         src/core/file_names.cpp src/core/statistics.cpp)
 target_include_directories(core PUBLIC src)
+target_compile_definitions(core PRIVATE APP_NAME="${APP_NAME}" APP_VERSION="${PROJECT_VERSION}")
 target_link_libraries(core PRIVATE Threads::Threads)
 
 add_executable(bridge-cli tools/bridge_cli.cpp)
@@ -204,6 +205,7 @@ if(AUDIO AND UI AND NOT SANITIZE_THREAD)
 endif()
 add_executable(core-test tests/core_test.cpp)
 target_link_libraries(core-test PRIVATE core)
+target_compile_definitions(core-test PRIVATE APP_NAME="${APP_NAME}" APP_VERSION="${PROJECT_VERSION}")
 foreach(t text titleformat query playlists playback playlist_files fpl moved_files file_names fields statistics)
   add_test(NAME core.${t} COMMAND core-test ${t})
   set_tests_properties(core.${t} PROPERTIES TIMEOUT 60)

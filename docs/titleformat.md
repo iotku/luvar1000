@@ -26,25 +26,39 @@ Any tag works by its name. Several values are joined with `, `. These have more 
 - `%title%`: the file name if there is no title
 - `%tracknumber%` has two digits or more, `%track number%` as few as possible. `%totaltracks%`,
   `%discnumber%` and `%totaldiscs%` also understand `3/12`
-- `%codec%`, `%bitrate%`, `%samplerate%`, `%channels%`, and `%__name%` for anything else about the audio
+- `%codec%` (the extension of the file if it is not known), `%codec_profile%`, `%codec_long%` (both), `%bitrate%`, `%samplerate%`,
+  and `%__name%` for anything else about the audio
+- `%channels%` is `mono`, `stereo` or such as `6ch`; `%channel_mask%` names them, such as `FL FR FC LFE SL SR`
+- `%replaygain_track_gain%`, `%replaygain_track_peak%`, `%replaygain_track_peak_db%`, and the same with `album`
 - `%length%`, `%length_ex%`, `%length_seconds%`, `%length_seconds_fp%`, `%length_samples%`
 - `%filename%`, `%filename_ext%`, `%directoryname%`, `%path%`, `%subsong%`, `%filesize%`,
   `%filesize_natural%`, `%last_modified%`, `%added%`
 - `%play_count%` (0 if never), `%first_played%`, `%last_played%`, `%rating%` (1 to 5) and `%rating_stars%`, see [interface.md](interface.md#playback-statistics).
   Without a rating given in the player, `%rating%` is the file's tag of that name
+- `%_foobar2000_version%`: the name and version of this player, for patterns that ask
+
+Only for the playing track, such as in the window title and the status bar:
+
+- `%playback_time%`, `%playback_time_remaining%`, and both with `_seconds` at the end
+
+Only in playlists and for the playing track:
+
+- `%isplaying%`, `%ispaused%`, `%playlist_name%`
+- `%list_index%`, `%list_total%`
+- `%queue_index%`, `%queue_indexes%` if it is queued more than once, `%queue_total%`; only for queued tracks
 
 ## Functions
 
-- Numbers: `add sub mul div mod max min muldiv rand`
+- Numbers: `add sub mul div mod max min muldiv rand`. Dividing by 0 with `div` or `mod` gives the first number
 - Logic: `and or not xor greater longer strcmp stricmp`
 - Choices: `if if2 if3 ifequal ifgreater iflonger select`
-- Text: `abbr ascii caps caps2 char crc32 crlf cut fix_eol hex insert left len len2 longest lower num
+- Text: `abbr ansi ascii caps caps2 char crc32 crlf cut fix_eol hex insert left len len2 longest lower num
   pad pad_right padcut padcut_right progress progress2 repeat replace right roman rot13 shortest
   strchr strrchr strstr stripprefix substr swapprefix tab trim upper`
 - Colours: `rgb hsl blend transition`, see below
 - Paths: `directory directory_path ext filename`
 - Dates: `date day_of_month month time year`
-- Tags as they are: `meta meta_sep meta_num meta_test info`
+- Tags as they are: `meta meta_sep meta_num meta_test info channels`
 - Variables: `put puts get`
 
 Characters are Unicode ones, not bytes.
@@ -60,16 +74,15 @@ files, they give nothing, so a pattern can be used there as it is.
 - `$blend(colour1,colour2,part,total)` is a colour between two others: `$blend($rgb(0,128,0),$rgb(255,0,0),%bitrate%,320)`
 - `$transition(text,colour1,colour2)` goes from one colour to the other within a text
 
-## Not yet compared with the original
+## Where the documentation is not clear
 
-The documentation leaves these open, so we chose:
+The public documentation of the original leaves these open, so we chose. None was compared with the original itself.
 
-- dividing by zero gives 0
+- `$div(-7,2)` gives `-3`: what is left over is dropped. `$muldiv` by 0 gives 0
 - arithmetic and text functions are true if an argument is
-- `$num(-7,3)` gives `-07`, counting the sign
 - `$caps` starts a new word after anything but letters, digits and apostrophes
 - `$substr(s,from,to)` includes both ends
 - `$abbr` drops round brackets and keeps square ones, as in the documented example
+- `$ansi` goes by the Western code page of Windows, and gives `?` for what that lacks
 - colours in the text given to `$transition` stay as they are, and the last colour goes on after it
-
-`%playback_time%`, `%list_index%` and similar fields come with the parts of the player that know them.
+- `%replaygain_track_peak_db%` and `%replaygain_album_peak_db%` have two decimals and a sign, such as `-6.02 dB`
