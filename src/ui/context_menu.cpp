@@ -127,7 +127,8 @@ void addContextPart(QMenu* menu, Controller* c, const Tracks& tracks, const char
         const std::string_view which = id;
         (which == "tagging" ? addTaggingActions : which == "files" ? addFileActions : which == "convert" ? addConvertActions : which == "statistics" ? addStatisticsActions : addGainActions)(m, c, tracks, window);
         for (auto* a : m->actions()) if (std::any_of(hidden.begin(), hidden.end(), [&](auto* part) { return a->text().startsWith(part); })) a->setVisible(false);
-        m->setEnabled(!tracks.empty() && (which == "statistics" || std::none_of(tracks.begin(), tracks.end(), [](auto& t) { return audio::isAddress(t->path); })));
+        const auto without = [&](auto what) { return std::none_of(tracks.begin(), tracks.end(), [&](auto& t) { return what(t->path); }); };
+        m->setEnabled(!tracks.empty() && (which == "statistics" || (which == "convert" ? without(audio::isStream) : without(audio::isAddress)))); // radio has no end
     }
 }
 

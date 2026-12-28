@@ -2,6 +2,7 @@
 #include "../src/ui/component_pages.h"
 #include "check.h"
 #include "ui/file_history.h"
+#include "convert/batch.h"
 #include "ui/advanced.h"
 #include "ui/album_list.h"
 #include "ui/columns/fcl.h"
@@ -4643,6 +4644,88 @@ static void convertedOnce() {
     }
 }
 
+// Tracks from a server that a component knows
+static void convertAfar() {
+    QImage green(300, 300, QImage::Format_RGB32);
+    green.fill(Qt::green);
+    CHECK(green.save(qt(path("afar.png"))));
+    bridge::setEnvironment("LUVAR_FAKE_COVER", path("afar.png").c_str());
+    writeDll("foo_fake.dll");
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    c->installComponents({qt(path("foo_fake.dll"))});
+    CHECK(until([&] { return c->offers().size() == 1 && !c->examining(); }));
+    QFile f(wav("served.wav", 3, 44100, true));
+    CHECK(f.open(QIODevice::ReadOnly));
+    const QByteArray all = f.readAll();
+    FileServer one(all, all.size()), two(all, all.size()), cut(all, all.size() / 2);
+    const auto track = [&](const FileServer& s, const char* title, const char* number) {
+        core::Track t;
+        t.path = "fake://elsewhere" + std8(QString(s.address).replace("file.wav", "Artist/1/file.wav"));
+        t.length = 3;
+        t.tags = core::Fields::List{{"title", title}, {"artist", "Afar"}, {"album", "Shelf"}, {"tracknumber", number}};
+        return std::make_shared<const core::Track>(t);
+    };
+    const std::vector<core::TrackRef> both{track(one, "Song/1", "1"), track(two, "Song 2", "2")};
+    const auto convertMenu = [&](const std::vector<core::TrackRef>& tracks) {
+        QMenu m;
+        addContextPart(&m, c.get(), tracks, "convert", &w);
+        CHECK(m.actions().size() == 1);
+        return m.actions()[0]->isEnabled();
+    };
+    core::Track radio;
+    radio.path = "http://127.0.0.1:1/live";
+    CHECK(convertMenu(both) && !convertMenu({both[0], std::make_shared<const core::Track>(radio)}));
+
+    ConverterDialog d(c.get(), both, &w);
+    d.setAttribute(Qt::WA_DeleteOnClose, false);
+    auto *beside = d.findChild<QCheckBox*>("beside"), *others = beside;
+    CHECK(!beside->isEnabled() && d.findChild<QLineEdit*>("folder")->isEnabled());
+    QJsonObject o = d.current();
+    o["folder"] = qt(path("fetched"));
+    o["pattern"] = ""; // it has no name of its own
+    o["beside"] = true; // from a preset, which cannot be for these
+    d.show(o);
+    CHECK(d.findChild<QLineEdit*>("folder")->isEnabled());
+    const auto finish = [&](ProgressDialog* p) { CHECK(p); p->setAttribute(Qt::WA_DeleteOnClose, false); CHECK(until([&] { return p->finished(); }, 30000)); const QString s = p->problems(); delete p; return s; };
+    const QString problems = finish(convertTracks(c.get(), both, d.current(), &w));
+    CHECK(problems.isEmpty());
+    const auto made = library::readTracks(path("fetched/01. Song-1.flac"))[0];
+    CHECK(made.values("title") == std::vector<std::string>{"Song/1"} && made.values("album") == std::vector<std::string>{"Shelf"} && std::fabs(made.length - 3) < 0.01);
+    CHECK(QFile::exists(qt(path("fetched/02. Song 2.flac"))) && one.asked().size() == 1);
+    const auto pictures = library::readPictures(path("fetched/01. Song-1.flac"));
+    CHECK(pictures.size() == 1 && pictures[0].front() && QImage::fromData(QByteArray::fromStdString(pictures[0].bytes)).pixelColor(9, 9) == QColor(Qt::green));
+    // Its sound is that of the server's file
+    const auto samples = [](const std::string& file) { auto s = audio::openNative({file}); std::vector<double> v; for (audio::Block b; s->read(b); b = {}) v.insert(v.end(), b.samples.begin(), b.samples.end()); return v; };
+    CHECK(samples(path("fetched/01. Song-1.flac")) == samples(path("served.wav")));
+
+    // Together with a file, which goes beside its original
+    CHECK(QDir(g_dir->path()).mkpath("here"));
+    const std::vector<core::TrackRef> mixed{std::make_shared<core::Track>(library::readTracks(std8(wav("here/own.wav", 1)))[0]), both[1]};
+    ConverterDialog m(c.get(), mixed, &w);
+    m.setAttribute(Qt::WA_DeleteOnClose, false);
+    others = m.findChild<QCheckBox*>("beside");
+    o["pattern"] = "sub/%title%";
+    m.show(o);
+    CHECK(others->isEnabled() && m.findChild<QLineEdit*>("folder")->isEnabled());
+    CHECK(finish(convertTracks(c.get(), mixed, m.current(), &w)).isEmpty());
+    CHECK(QFile::exists(qt(path("fetched/sub/Song 2.flac"))) && QDir(qt(path("here"))).entryList(QDir::Files).size() == 2);
+
+    // A connection that breaks leaves no file, and cancelling does not wait for the server
+    ProgressDialog* p = convertTracks(c.get(), {track(cut, "Cut", "3")}, o, &w);
+    CHECK(p && until([&] { return !cut.asked().empty(); }));
+    until([] { return false; }, 300);
+    QElapsedTimer taken;
+    taken.start();
+    p->setAttribute(Qt::WA_DeleteOnClose, false);
+    p->findChild<QPushButton*>()->click();
+    CHECK(until([&] { return p->finished(); }) && taken.elapsed() < 3000 && !QFile::exists(qt(path("fetched/sub/Cut.flac"))));
+    delete p;
+    CHECK(QDir(qt(path("fetched/sub"))).entryList(QDir::Files | QDir::Hidden).size() == 1);
+    CHECK_THROWS(convert::plan({*both[0]}, "", "%title%", {}, false), audio::Error);
+}
+
 // Changes of music files, taken back
 static void undoFilesTest() {
     CHECK(QDir(g_dir->path()).mkpath("lib"));
@@ -7272,7 +7355,7 @@ int main(int argc, char** argv) {
     QTemporaryDir dir;
     g_dir = &dir;
     const std::string t = argv[1];
-    if (argc == 4 && (t == "unread" || t == "components" || t == "quiet_decoder" || t == "decoding" || t == "waveform" || t == "component_visuals" || t == "component_commands" || t == "inserted" || t == "background" || t == "effect_panels" || t == "dsp_switches")) { // the stand-in for Wine and its worker
+    if (argc == 4 && (t == "unread" || t == "components" || t == "quiet_decoder" || t == "decoding" || t == "waveform" || t == "component_visuals" || t == "component_commands" || t == "inserted" || t == "background" || t == "effect_panels" || t == "dsp_switches" || t == "convert_afar")) { // the stand-in for Wine and its worker
         bridge::setEnvironment("LUVAR_WORKER", QByteArray(argv[3]) + " gain");
         bridge::setEnvironment("LUVAR_WINEPREFIX", QByteArray::fromStdString(path("wine")));
     }
@@ -7366,6 +7449,7 @@ int main(int argc, char** argv) {
     else if (t == "gaps") gaps();
     else if (t == "effect_panels") effectPanels();
     else if (t == "dsp_switches") dspSwitches();
+    else if (t == "convert_afar") convertAfar();
     else if (t == "files") { files(); quitWhileMoving(); }
     else if (t == "undo_files") undoFilesTest();
     else if (t == "device_options") deviceOptions();

@@ -1044,7 +1044,10 @@ std::vector<Track> Controller::readTracks(const std::string& path) const {
     return !audio::isAddress(path) && (library::isNativeAudioFile(path) || !d->handles(path)) ? library::readTracks(path) : d->read(path);
 }
 std::function<std::unique_ptr<audio::Source>(const audio::Track&)> Controller::opener() const {
-    return [d = decoders(), own = own()](const audio::Track& t) { return open(t, false, *d, *own, [](auto&) {}); };
+    return [this, d = decoders(), own = own()](const audio::Track& t) {
+        if (audio::isAddress(t.path)) awaitProxy(t.cancelled);
+        return open(t, false, *d, *own, [](auto&) {});
+    };
 }
 void Controller::applyDop() {
     const bool now = settings_->value("dop", false).toBool();

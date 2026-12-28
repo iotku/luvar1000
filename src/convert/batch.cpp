@@ -19,9 +19,11 @@ std::vector<Job> plan(const std::vector<core::Track>& tracks, const std::string&
     if (join == Join::None) for (auto& t : tracks) ++inFile[t.path];
     const core::TitleFormat whole(pattern.empty() ? "%filename%" : pattern), part(pattern.empty() ? "%tracknumber%. %title%" : pattern);
     const auto name = [&](const core::Track& t) {
-        const std::string base = folder.empty() || beside ? t.path.substr(0, t.path.rfind('/')) : folder;
-        std::string file = core::fileName(inFile[t.path] > 1 ? part : whole, t, portable);
-        if (beside) file.erase(0, file.rfind('/') + 1); // all of it if there is none
+        const bool afar = audio::isAddress(t.path);
+        if (afar && folder.empty()) throw audio::Error("Tracks from a server have no folder of their own. Choose one for them");
+        const std::string base = !afar && (folder.empty() || beside) ? t.path.substr(0, t.path.rfind('/')) : folder;
+        std::string file = core::fileName(inFile[t.path] > 1 || (afar && pattern.empty()) ? part : whole, t, portable);
+        if (beside && !afar) file.erase(0, file.rfind('/') + 1); // all of it if there is none
         return std::filesystem::absolute(base + "/" + file + extension).lexically_normal().string();
     };
     if (join == Join::All) return {{tracks, name(tracks.size() > 1 ? joined(tracks) : tracks[0])}};
@@ -92,7 +94,11 @@ struct Watcher { // tells an Activity, if there is one
 bool run(const std::vector<Job>& jobs, const Settings& settings, const Open& open, bridge::Processor* dsp, size_t threads,
          const std::function<void(const Progress&)>& progress, const std::atomic<bool>* cancel, Activity* activity) {
     if (dsp) threads = 1;
-    if (!threads) threads = std::max(1u, std::thread::hardware_concurrency());
+    if (!threads) {
+        threads = std::max(1u, std::thread::hardware_concurrency());
+        const auto afar = [](const Job& j) { return std::any_of(j.tracks.begin(), j.tracks.end(), [](auto& t) { return audio::isAddress(t.path); }); };
+        if (std::any_of(jobs.begin(), jobs.end(), afar)) threads = std::min<size_t>(threads, 4); // it may have others to serve
+    }
     std::atomic<size_t> next{0};
     std::mutex mutex;
     size_t done = 0, total = 0;

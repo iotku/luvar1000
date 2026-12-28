@@ -33,6 +33,19 @@ window shows each with its progress and speed: 20x realtime means that 20 second
 together, and the time left. `luvar-convert` shows the latter in a terminal. With a program as the encoder, the first half of a
 file's progress is reading it, and the second is the program's work.
 
+## Tracks from a server
+
+Tracks that a component plays from a server, such as those of `foo_navidrome`, can be converted in the player like files.
+
+- They have no folder here, so they go to the *Destination*, also with *Same folder as the original files*. Without a name
+  pattern they are called by track number and title.
+- Tags are those that the component gives. The cover is asked for from the server, too.
+- What is converted is what the server sends. If the component is set to have the server transcode, that is the source.
+- At most four are fetched at the same time. If the connection breaks, no file is made.
+- Radio stations have no end, so there is nothing to convert.
+
+## FFmpeg and other programs
+
 Encoding is done by FFmpeg, so no separate encoder programs are needed. They can be used all the same:
 
 ## The official encoders

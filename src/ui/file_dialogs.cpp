@@ -339,10 +339,13 @@ ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget*
     level_->setObjectName("level");
     level_->setRange(0, convert::kMostFlacLevel);
     level_->setToolTip("0 is the fastest, 8 gives the smallest files. The sound is the same with all");
-    folder_->setPlaceholderText("beside each file");
+    const auto address = [](auto& t) { return audio::isAddress(t->path); };
+    const bool afar = std::any_of(tracks_.begin(), tracks_.end(), address), onlyAfar = std::all_of(tracks_.begin(), tracks_.end(), address) && afar;
+    folder_->setPlaceholderText(afar ? "needed, as tracks come from a server" : "beside each file");
     folder_->setObjectName("folder");
     beside_->setObjectName("beside");
-    beside_->setToolTip("Each new file goes right beside its original. Folders in the name pattern are left out.\nOriginals are never replaced");
+    beside_->setEnabled(!onlyAfar);
+    beside_->setToolTip(onlyAfar ? "Tracks from a server have no folder here" : "Each new file goes right beside its original. Folders in the name pattern are left out.\nOriginals are never replaced" + QString(afar ? ".\nThose from a server go to the destination" : ""));
     pattern_->setObjectName("pattern");
     joinedPattern_->setObjectName("joined_pattern");
     for (auto* e : {pattern_, joinedPattern_}) e->setPlaceholderText("name of the source");
@@ -362,8 +365,8 @@ ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget*
     form->addRow("Profile", profile_);
     form->addRow(bitrateLabel_, bitrate_);
     form->addRow("Compression level", level_);
-    auto* destination = folderRow(folder_, this);
-    form->addRow("Destination", destination);
+    destination_ = folderRow(folder_, this);
+    form->addRow("Destination", destination_);
     form->addRow("", beside_);
     form->addRow("Files", join_);
     form->addRow("Name pattern", pattern_);
@@ -408,10 +411,8 @@ ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget*
         showExample();
     });
     connect(portable_, &QCheckBox::toggled, this, &ConverterDialog::showExample);
-    connect(beside_, &QCheckBox::toggled, this, [this, destination](bool on) {
-        for (int i = 0; i < destination->count(); ++i) destination->itemAt(i)->widget()->setEnabled(!on);
-        showExample();
-    });
+    connect(beside_, &QCheckBox::toggled, this, [this] { showFolder(); showExample(); });
+    showFolder();
     for (auto* e : {command_, extension_, folder_, pattern_, joinedPattern_}) connect(e, &QLineEdit::textChanged, this, &ConverterDialog::showExample);
     connect(join_, &QComboBox::currentIndexChanged, this, [this, form](int now) {
         form->setRowVisible(pattern_, now == 0);
@@ -464,6 +465,10 @@ void ConverterDialog::show(const QJsonObject& o) {
     dsps_->setChecked(o["dsps"].toBool());
     overwrite_->setChecked(o["overwrite"].toBool());
 }
+void ConverterDialog::showFolder() {
+    const bool counts = !beside_->isChecked() || std::any_of(tracks_.begin(), tracks_.end(), [](auto& t) { return audio::isAddress(t->path); });
+    for (int i = 0; i < destination_->count(); ++i) destination_->itemAt(i)->widget()->setEnabled(counts);
+}
 void ConverterDialog::showExample() {
     if (tracks_.empty()) return;
     try {
@@ -492,6 +497,12 @@ ProgressDialog* convertTracks(Controller* c, const Tracks& tracks, const QJsonOb
     s.replayGain.preamp = c->settings().value("replaygain/preamp", 0).toDouble();
     s.replayGain.preampWithout = c->settings().value("replaygain/preamp_without", 0).toDouble();
     s.replayGain.preventClipping = c->settings().value("replaygain/prevent_clipping", true).toBool();
+    s.pictures = [d = c->decoders()](const core::Track& t) {
+        const auto bytes = d ? d->artwork(t.path) : bridge::Bytes{};
+        std::vector<library::PictureData> out;
+        if (!bytes.empty()) out.push_back({std::string(bytes.begin(), bytes.end()), library::kFront, "", ""});
+        return out;
+    };
     std::vector<components::Dsp> dsps;
     if (o["dsps"].toBool()) dsps = c->dsps();
     for (auto& d : dsps)

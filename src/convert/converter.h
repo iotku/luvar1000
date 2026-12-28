@@ -3,6 +3,7 @@
 #include "bridge/worker_client.h"
 #include "core/track.h"
 #include "encoder.h"
+#include "library/tag_file.h"
 
 #include <atomic>
 
@@ -13,6 +14,7 @@ struct Settings {
     uint32_t rate = 0; // 0 keeps the source's where the format allows it
     audio::ReplayGainMode replayGain;
     bool replace = false; // existing files
+    std::function<std::vector<library::PictureData>(const core::Track&)> pictures{}; // of tracks that are no files here, see audio::isAddress(). From any thread
 };
 
 using Open = std::function<std::unique_ptr<audio::Source>(const audio::Track&)>;

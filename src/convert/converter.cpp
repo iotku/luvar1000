@@ -98,7 +98,7 @@ std::vector<std::string> convert(const std::vector<core::Track>& tracks, const s
         if (!settings.replace) throw Error("already exists: " + out);
     }
     const auto start = [&](const core::Track& t) {
-        const audio::Track what{t.path, t.subsong, t.start, t.end, t.tags};
+        const audio::Track what{t.path, t.subsong, t.start, t.end, t.tags, [cancel] { return cancel && *cancel; }};
         auto source = audio::cutToTrack(open(what), what);
         if (source->info().format.dop) throw Error("cannot convert DSD that is kept as DoP");
         return source;
@@ -216,8 +216,15 @@ std::vector<std::string> convert(const std::vector<core::Track>& tracks, const s
         std::vector<std::string> warnings;
         copyTags(joined(tracks), join ? cueSheet(tracks, starts, out, changed) : "", temporary, changed, warnings);
         try {
-            const auto pictured = join ? std::find_if(tracks.begin(), tracks.end(), [](auto& t) { return !library::readPictures(t.path).empty(); }) : tracks.begin();
-            if (pictured != tracks.end()) library::copyPictures(pictured->path, temporary);
+            for (auto& t : tracks) { // the first that has any
+                if (audio::isAddress(t.path)) {
+                    const auto pictures = settings.pictures ? settings.pictures(t) : std::vector<library::PictureData>{};
+                    if (pictures.empty()) continue;
+                    library::writePictures(temporary, pictures);
+                } else if (join && library::readPictures(t.path).empty()) continue;
+                else library::copyPictures(t.path, temporary);
+                break;
+            }
         } catch (const std::exception& e) { warnings.push_back(std::string("could not keep the pictures: ") + e.what()); }
         library::moveInto(temporary, out, settings.replace);
         return warnings;

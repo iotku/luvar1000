@@ -18,6 +18,7 @@ class QMenu;
 class QPlainTextEdit;
 class QProgressBar;
 class QPushButton;
+class QHBoxLayout;
 class QSpinBox;
 class QTimer;
 class QTreeWidget;
@@ -105,6 +106,8 @@ private:
     QCheckBox *portable_, *dsps_, *overwrite_;
     QLabel *example_, *bitsLabel_, *bitrateLabel_;
     void showExample();
+    void showFolder(); // whether it counts
+    QHBoxLayout* destination_;
 };
 ProgressDialog* convertTracks(Controller* c, const Tracks& tracks, const QJsonObject& settings, QWidget* parent); // null if there is nothing to do
 void addConvertActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent);

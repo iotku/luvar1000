@@ -13,7 +13,8 @@ struct Job { std::vector<core::Track> tracks; std::string out; }; // several are
 enum class Join { None, SameName, All };
 
 // folder: empty puts each file beside its source. pattern: empty keeps names, and numbers the tracks of
-// files that hold several. beside: right next to its source, whatever folder and the folders in the pattern say. Throws audio::Error if two would get the same name, unless that is what joins them.
+// files that hold several. beside: right next to its source, whatever folder and the folders in the pattern say. A track that is an address
+// has neither a folder nor a name of its own: it needs folder, also with beside, and is named by its tags without a pattern. Throws audio::Error if two would get the same name, unless that is what joins them.
 std::vector<Job> plan(const std::vector<core::Track>& tracks, const std::string& folder, const std::string& pattern,
                       const Encoding& encoding, bool portable, Join join = Join::None, bool beside = false);
 
@@ -42,7 +43,8 @@ private:
 };
 std::string speedText(double speed); // such as "20x realtime"; empty if there is none yet
 
-// progress comes from other threads, one call at a time. With a DSP chain, one file is done after the other.
+// progress comes from other threads, one call at a time. With a DSP chain, one file is done after the other,
+// and from servers a few at a time.
 // None of the files that are read is ever replaced, whatever the settings. False if any failed, or it was cancelled.
 bool run(const std::vector<Job>& jobs, const Settings& settings, const Open& open, bridge::Processor* dsp, size_t threads,
          const std::function<void(const Progress&)>& progress, const std::atomic<bool>* cancel, Activity* activity = nullptr);
