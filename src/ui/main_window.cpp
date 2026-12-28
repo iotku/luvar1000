@@ -821,7 +821,7 @@ void MainWindow::importForeign(const QString& path) {
         const auto bytes = columns::bytesOf(path);
         const QString name = QFileInfo(path).fileName();
         const Look now = loadLook(c_->settings());
-        d.emplace(forColumns ? columns::sourceOf(name, fcl::read(bytes), now) : sourceOf(name, fth::read(bytes), here(*c_, layout_->size())), preferences_ && preferences_->isVisible() ? static_cast<QWidget*>(preferences_) : this);
+        d.emplace(forColumns ? columns::sourceOf(name, fcl::read(bytes), now, here(*c_, layout_->size()).panels) : sourceOf(name, fth::read(bytes), here(*c_, layout_->size())), preferences_ && preferences_->isVisible() ? static_cast<QWidget*>(preferences_) : this);
     } catch (const std::exception& e) { QMessageBox::warning(this, "Import layout", qt(e.what())); return; }
     if (d->exec() != QDialog::Accepted) return;
     const columns::Plan plan = d->chosen();

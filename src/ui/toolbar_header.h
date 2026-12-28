@@ -11,7 +11,8 @@ class ToolbarHeader : public QMainWindow { // which can arrange toolbars. It is 
     Q_OBJECT
 
 public:
-    // node: "bars", names from left to right, with | before those that begin a row; "buttons", names of commands; "state", where each is
+    // node: "bars", names from left to right, with | before those that begin a row; "buttons", names of commands; "state", where each is; "bare", it has no
+    // element: it is only as high as its toolbars, while what is below is empty
     ToolbarHeader(Controller* controller, QWidget* content, const QJsonObject& node);
     void save(QJsonObject& node) const;
     void lock(bool on);
@@ -23,6 +24,7 @@ signals:
 
 protected:
     void showEvent(QShowEvent* e) override;
+    bool event(QEvent* e) override;
 
 private:
     void arrange(const QStringList& bars);
@@ -32,6 +34,7 @@ private:
     Controller* c_;
     std::vector<QToolBar*> bars_;
     QToolBar* buttonBar_;
+    const bool bare_;
     QToolBar* empty_; // there while no other is, so that something can be clicked
     QStringList buttons_; // none: the standard ones
 };

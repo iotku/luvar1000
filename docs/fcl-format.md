@@ -52,7 +52,7 @@ What version 2 changed over 1 is unconfirmed; the reader treats them alike.
 | `9AF6A28B-3EFF-4D1A-AD81-FA1759F1D66C` | Texts | items: 0 window title, 1 status bar, 2 tooltip of the tray icon, 5 status pane |
 | `165946E7-6165-4680-A08E-84B5768458E8` | Colours | below |
 | `A806A9CD-4117-43DA-805E-FE4EB348C90C` | Fonts | below |
-| `1D5291B1-392D-4469-B905-91202B80EB7B` | Look of the playlist view | items: 1 to 6 colours and 7, 8 fonts of old versions, 10 and 11 height added to rows, 12 indent groups, 15 show artwork, 18 width of the artwork, 21 group titles stay in sight; the rest are not used here |
+| `1D5291B1-392D-4469-B905-91202B80EB7B` | Look of the playlist view | items: 1 to 6 colours and 7, 8 fonts of old versions, 10 and 11 height added to rows, 12 indent groups, 15 show artwork, 18 width of the artwork. Files of older versions have neither; pictures of two such layouts show artwork beside the groups, 21 group titles stay in sight; the rest are not used here |
 | `1DE0CF38-5E8E-439C-8F01-B8999975AC0D` | Look of the playlist switcher | not used here |
 | `0A297BE7-DE43-49DA-8D8E-C8D888CF1014` | Fonts of old versions | not used here |
 | `AB22BBED-68AB-4AF8-B73E-7CF57196F621` | The window's place | not used here |
@@ -109,6 +109,7 @@ Panels without others in them, whose settings are not read:
 | `DEEAD6EC-F0B9-4919-B16D-280AEDDE7343` | Artwork view |
 | `8F6069CD-2E36-4EAD-B171-93F3DFF0073A` | Item properties |
 | `D947777C-94C7-409A-B02C-9B0EB9E374FA` | Spectrum analyser |
+| `F20BED8F-225B-46C3-9FC7-454CEDB6CDAD` | *Columns Playlist*, the playlist view of old versions |
 | `606E9CDD-45EE-4C3B-9FD5-49381CEBE8AE` | Album list panel, a component of its own. From a community wiki of 2013, unconfirmed |
 
 ### Toolbars
@@ -124,6 +125,13 @@ Panels without others in them, whose settings are not read:
 | `678FE380-ABBB-4C72-A0B3-72E769671125` | Seekbar |
 | `B3259290-CB68-4D37-B0F1-8094862A9524` | Volume |
 | `6E3B8B17-AEBD-40D2-A10F-9D3ACF74F091` | Filter search |
+| `C25E4FE6-B9A0-48C3-A4C0-443D69DAD36D` | Output device |
+
+All of them can also be panels in the layout.
+
+The settings of **Buttons** are: GUID of the form (`AFD89390-8E1F-434C-B9C5-A4C1261BB792` with version 1, `A7D77FE1-CEE2-4FEE-A007-E9FC97DD2BC7` with version 2),
+`u32` version, then items, of which the last has id 2 and the number of buttons. After it each button is `u32` size and so many bytes of items: 0 kind (0 a separator, 3 a
+command of the main menu), 3 GUID of the command; the rest is about its picture and text. Learned from public files, whose commands have the numbers in the public SDK.
 
 ### Columns
 

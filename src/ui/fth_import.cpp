@@ -268,6 +268,10 @@ columns::Plan plan(const fth::File& file, const Here& here) {
     p.rest();
     return out;
 }
+const char* commandOf(const fcl::Guid& guid) {
+    for (auto& [known, name] : kButtons) if (known == guid) return name;
+    return nullptr;
+}
 QStringList buttonsKnown() {
     QStringList out;
     for (auto& [guid, name] : kButtons) out << name;

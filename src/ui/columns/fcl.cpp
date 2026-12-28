@@ -104,6 +104,24 @@ void details(Panel& p, Reader in) {
     if (version >= 1) p.wraps = in.yes();
     if (version >= 2) { in.u32(); p.down = third(in.u32()); }
 }
+std::vector<Guid> buttons(Reader in) { // items, of which the last has the number of buttons, which come after it
+    static const Guid kNew = Guid::of("A7D77FE1-CEE2-4FEE-A007-E9FC97DD2BC7"), kOld = Guid::of("AFD89390-8E1F-434C-B9C5-A4C1261BB792");
+    if (const Guid form = in.guid(); form != kNew && form != kOld) throw Damaged("its form is not known");
+    in.version(2);
+    while (in.u32() != 2) in.sized();
+    if (in.u32() != 4) throw Damaged("its form is not known");
+    std::vector<Guid> all;
+    for (uint32_t n = in.count(4); n--;) {
+        uint32_t kind = 0;
+        Guid command;
+        items(in.sized(), [&](const Item& i) {
+            if (i.id == 0) kind = i.number();
+            if (i.id == 3) { Reader r(i.data); command = r.guid(); }
+        });
+        all.push_back(kind ? command : Guid{});
+    }
+    return all;
+}
 void contents(Panel& p, std::span<const uint8_t> data, int depth) {
     if (data.empty()) return; // as it is at first
     if (depth >= kDeepest) throw Damaged("its panels are nested too deeply");
@@ -118,6 +136,7 @@ void contents(Panel& p, std::span<const uint8_t> data, int depth) {
         if (!c.guid.none()) p.children.push_back(std::move(c));
     } else try { // one panel that is not understood is no reason to give up the others
         if (p.guid == panels::kDetails) details(p, in);
+        else if (p.guid == panels::kButtons) p.buttons = buttons(in);
         else if (p.guid == panels::kFilter) { Reader r = in; r.version(1); p.text = r.text(); }
     } catch (const Damaged&) {
         p.text.clear();
@@ -146,8 +165,9 @@ void toolbars(File& f, Reader in) {
         t.guid = in.guid();
         t.width = scaled(in.u32(), 96);
         t.newRow = in.yes();
-        in.sized();
-        all.push_back(t);
+        const auto settings = in.sized();
+        if (t.guid == panels::kButtons && !settings.empty()) try { t.buttons = buttons(Reader(settings)); } catch (const Damaged&) { t.settingsRead = false; }
+        all.push_back(std::move(t));
     }
     f.toolbars = std::move(all);
 }
@@ -207,14 +227,15 @@ void view(File& f, Reader in) {
     items(in, [&](const Item& i) {
         if (i.id == 0) variables = i.text();
         if (i.id == 1) style = i.text();
+        if (i.id == 3) f.fit = i.yes();
         if (i.id == 6) used = i.yes();
     });
     f.variables = used ? variables : "";
     f.style = style;
 }
 void viewLook(File& f, Reader in) {
-    std::optional<bool> on;
-    uint32_t width = 0;
+    bool on = true; // files of older versions do not say, and show it
+    uint32_t width = 100;
     items(in, [&](const Item& i) {
         if (i.id == 15) on = i.yes();
         if (i.id == 18) width = i.number();

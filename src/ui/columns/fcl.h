@@ -31,7 +31,9 @@ inline const Guid kRow = Guid::of("8FA0BC24-882A-4FFF-8A3B-215EA7FBD07F"), kColu
     // Toolbars. The spectrum is one, too
     kMenu = Guid::of("76E6DB50-0DE3-4F30-A7E4-93FD628B1401"), kButtons = Guid::of("D8E65660-64ED-42E7-850B-31D828C25294"),
     kOrder = Guid::of("ABA09E7E-9C95-443E-BDFC-049D66B324A0"), kSeekbar = Guid::of("678FE380-ABBB-4C72-A0B3-72E769671125"),
-    kVolume = Guid::of("B3259290-CB68-4D37-B0F1-8094862A9524"), kFilterSearch = Guid::of("6E3B8B17-AEBD-40D2-A10F-9D3ACF74F091");
+    kVolume = Guid::of("B3259290-CB68-4D37-B0F1-8094862A9524"), kFilterSearch = Guid::of("6E3B8B17-AEBD-40D2-A10F-9D3ACF74F091"),
+    kOutput = Guid::of("C25E4FE6-B9A0-48C3-A4C0-443D69DAD36D"),
+    kColumnsPlaylist = Guid::of("F20BED8F-225B-46C3-9FC7-454CEDB6CDAD"); // of old versions
 }
 
 struct Panel {
@@ -47,9 +49,10 @@ struct Panel {
     int across = 0, down = 0; // how item details are aligned: 0 left or top, 1 centre, 2 right or bottom
     bool wraps = false;
     bool settingsRead = true; // false: they are damaged or of a newer version
+    std::vector<Guid> buttons{}; // commands of a toolbar with buttons. None: a separator
 };
 struct Preset { std::string name; Panel panel; };
-struct Toolbar { Guid guid; int width; bool newRow; };
+struct Toolbar { Guid guid; int width; bool newRow; std::vector<Guid> buttons{}; bool settingsRead = true; };
 enum class Lists { All, Only, Except }; // the playlists something is for
 struct Column {
     std::string name, pattern, sort, style;
@@ -89,6 +92,7 @@ struct File {
     std::optional<std::vector<Column>> columns;
     std::optional<std::vector<Group>> groups;
     bool grouping = true;
+    std::optional<bool> fit; // whether the columns share the width
     std::optional<bool> artwork; // beside the groups
     int artworkWidth = 0;
     std::string variables, style; // scripts

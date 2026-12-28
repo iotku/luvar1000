@@ -4,11 +4,15 @@
 
 #include <QAction>
 #include <QComboBox>
+#include <QEvent>
 #include <QJsonArray>
 #include <QLabel>
 #include <QMenu>
+#include <QSplitter>
+#include <QTimer>
 #include <QToolBar>
 
+#include <algorithm>
 #include <set>
 
 namespace lv::ui {
@@ -30,7 +34,8 @@ public:
 QString nameOf(const QToolBar* bar) { return bar->property("bar").toString(); }
 } // namespace
 
-ToolbarHeader::ToolbarHeader(Controller* controller, QWidget* content, const QJsonObject& node) : c_(controller), buttonBar_(new QToolBar("Buttons")), empty_(new QToolBar) {
+ToolbarHeader::ToolbarHeader(Controller* controller, QWidget* content, const QJsonObject& node) : c_(controller), buttonBar_(new QToolBar("Buttons")),
+    bare_(node["bare"].toBool() && node["children"][0]["type"] == "empty" && node["children"][0]["wanted"].toString().isEmpty()), empty_(new QToolBar) {
     setWindowFlags(Qt::Widget);
     for (auto b : node["buttons"].toArray()) buttons_ << b.toString();
     buttonBar_->setProperty("bar", kButtons);
@@ -57,6 +62,7 @@ ToolbarHeader::ToolbarHeader(Controller* controller, QWidget* content, const QJs
     empty_->addWidget(hint);
     for (auto* bar : bars_) for (auto signal : {&QAction::toggled, &QAction::triggered}) connect(bar->toggleViewAction(), signal, this, &ToolbarHeader::showEmpty); // by the menu, it is hidden between the two
     setCentralWidget(content);
+    content->setHidden(bare_);
     QStringList wanted;
     for (auto b : node["bars"].toArray()) wanted << b.toString();
     arrange(node.contains("bars") ? wanted : kFirst);
@@ -104,6 +110,26 @@ void ToolbarHeader::lock(bool on) {
     for (auto* bar : bars_) bar->setMovable(!on);
 }
 
+bool ToolbarHeader::event(QEvent* e) {
+    const bool done = QMainWindow::event(e);
+    if (bare_ && (e->type() == QEvent::LayoutRequest || e->type() == QEvent::Show || e->type() == QEvent::Polish))
+        if (const int high = sizeHint().height(); high > 0 && high != minimumHeight()) {
+            const auto* around = qobject_cast<QSplitter*>(parentWidget());
+            setMinimumHeight(high);
+            setMaximumHeight(around && around->orientation() == Qt::Vertical ? high : QWIDGETSIZE_MAX); // what is beside it would be as low
+            if (around) QTimer::singleShot(0, this, [this] { // it does not give the room by itself
+                auto* s = qobject_cast<QSplitter*>(parentWidget());
+                if (!s) return;
+                QList<int> sizes = s->sizes();
+                int& mine = sizes[s->indexOf(this)];
+                const int more = minimumHeight() - mine;
+                mine += more;
+                if (auto most = std::max_element(sizes.begin(), sizes.end()); &*most != &mine) *most -= more;
+                s->setSizes(sizes);
+            });
+        }
+    return done;
+}
 void ToolbarHeader::showEvent(QShowEvent* e) {
     QMainWindow::showEvent(e);
     if (buttonBar_->actions().isEmpty()) fillButtons(); // the commands are those of the window around it

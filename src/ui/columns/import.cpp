@@ -1,6 +1,7 @@
 #include "import.h"
 #include "styling.h"
 #include "../facets.h"
+#include "../fth_import.h"
 #include "../layout.h"
 #include "../toolbar_parts.h"
 
@@ -26,12 +27,24 @@ namespace panels = fcl::panels;
 const Guid kPlaylistColours = Guid::of("C882D3AC-C014-44DF-9C7E-2DADF37645A0"), kPlaylistFont = Guid::of("19F8E0B3-E822-4F07-B200-D4A67E4872F9"),
            kTabsFont = Guid::of("942C36A4-4E28-4CEA-9644-F223C9A838EC"), kFilterFont = Guid::of("D93F1EF3-4AEE-4632-B5BF-0220CEC76DED");
 
+const char* barOf(const Guid& guid) { // ours for a toolbar
+    static const std::pair<Guid, const char*> all[] = {{panels::kMenu, "Menu"}, {panels::kButtons, "Playback buttons"}, {panels::kOrder, "Playback order"}, {panels::kSpectrum, "Spectrum"},
+        {panels::kSeekbar, "Seekbar"}, {panels::kVolume, "Volume"}, {panels::kFilterSearch, "Search"}, {panels::kOutput, "Output switcher"}};
+    for (auto& [theirs, ours] : all) if (theirs == guid) return ours;
+    return nullptr;
+}
+// Panels of components that ours can stand for, while these are not installed
+constexpr std::pair<const char*, const char*> kAlike[] = {{"Waveform minibar (mod)", "waveform"}, {"Waveform seekbar", "waveform"}, {"Spectrum Analyzer", "spectrum"}, {"Musical Spectrum", "spectrum"},
+    {"Channel spectrum panel", "spectrum"}, {"Peakmeter Spectrum", "spectrum"}, {"Peak Meter", "peak_meter"}, {"Analog VU Meter", "vu_meter"}};
+
 QString oneLine(QString s) { return s.remove('\r').remove('\n'); }
 void add(QStringList& missing, const QString& what) { if (!missing.contains(what)) missing.append(what); }
 
 class Planner {
     const fcl::File& f_;
     Plan& out_;
+    const std::set<QString>& installed_;
+    QStringList added_; // panels of components
     int panels_ = 0;
     bool filters_ = false; // they have their place
     bool beside_ = false, hiding_ = false, spread_ = false;
@@ -57,8 +70,41 @@ class Planner {
         out_.filters.push_back(one);
     }
 
+    QStringList buttons(const std::vector<Guid>& commands, bool read) {
+        if (!read) lost("Which buttons the toolbar has");
+        QStringList all;
+        for (auto& guid : commands) {
+            if (guid.none()) all << "";
+            else if (const char* name = commandOf(guid)) all << name;
+            else lost("A button that is not known here");
+        }
+        while (!all.isEmpty() && all.last().isEmpty()) all.removeLast();
+        return all;
+    }
+    // A toolbar as a panel. It has nothing below it
+    static bool bare(const QJsonObject& node) { return node.value("bare").toBool(); }
+    std::optional<QJsonObject> bar(const fcl::Panel& p) {
+        const char* name = barOf(p.guid);
+        if (p.guid == panels::kMenu) { lost("Menus within the layout: they are at the top of the window"); return {}; }
+        ++panels_;
+        QJsonObject out{{"type", "toolbar"}, {"bare", true}, {"bars", QJsonArray{name}}, {"children", QJsonArray{QJsonObject{{"type", "empty"}}}}};
+        if (p.guid == panels::kButtons) if (const QStringList all = buttons(p.buttons, p.settingsRead); !all.isEmpty()) out["buttons"] = QJsonArray::fromStringList(all);
+        return out;
+    }
+    static bool join(QJsonObject& one, const QJsonObject& next, bool stacked) { // into one toolbar, unless both have the same part
+        QStringList all = one["bars"].toVariant().toStringList(), more = next["bars"].toVariant().toStringList();
+        const auto name = [](const QString& s) { return s.startsWith('|') ? s.mid(1) : s; };
+        for (auto& a : all) for (auto& b : more) if (name(a) == name(b)) return false;
+        if (stacked) more[0] = '|' + name(more[0]);
+        one["bars"] = QJsonArray::fromStringList(all + more);
+        if (next.contains("buttons")) one["buttons"] = next["buttons"];
+        return true;
+    }
+
     std::optional<QJsonObject> splitter(const fcl::Panel& p) {
         const bool stacked = p.guid == panels::kColumn;
+        // A spectrum is a toolbar where it is among them, and a panel elsewhere
+        const bool strip = !stacked && std::ranges::all_of(p.children, [](auto& c) { return barOf(c.guid); }) && std::ranges::any_of(p.children, [](auto& c) { return c.guid != panels::kSpectrum; });
         QJsonArray children, sizes;
         int place = -1; // of the filters, if it is here
         for (auto& c : p.children) {
@@ -76,10 +122,19 @@ class Planner {
                 }
                 continue;
             }
-            auto node = panel(c);
+            if (barOf(c.guid) && c.guid != panels::kSpectrum && c.hidden) { lost("Toolbars within the layout that are hidden"); continue; }
+            auto node = strip ? bar(c) : panel(c);
             if (!node) continue;
+            if (bare(*node) && !c.caption && !c.hidden && !children.isEmpty()) {
+                QJsonObject last = children.last().toObject();
+                if (bare(last) && !last.contains("caption") && !last.contains("hidden") && join(last, *node, stacked)) {
+                    children[children.size() - 1] = last;
+                    if (stacked) sizes[sizes.size() - 1] = std::min(sizes.last().toInt() + size, 32767);
+                    continue;
+                }
+            }
             if (c.caption) (*node)["caption"] = true;
-            if (c.locked) (*node)["locked"] = true;
+            if (c.locked && !(bare(*node) && !c.caption && !c.hidden)) (*node)["locked"] = true; // toolbars have their height anyway
             if (c.hidden) (*node)["hidden"] = true;
             if (!c.title.empty()) (*node)["title"] = named(c.title, "");
             beside_ = beside_ || (c.caption && c.captionBeside);
@@ -88,7 +143,7 @@ class Planner {
             sizes.append(size);
         }
         if (children.isEmpty()) return {};
-        if (children.size() == 1 && place == 0) return children[0].toObject();
+        if (children.size() == 1 && (place == 0 || (bare(children[0].toObject()) && !children[0].toObject().contains("caption")))) return children[0].toObject();
         return QJsonObject{{"type", stacked ? "vertical" : "horizontal"}, {"children", children}, {"sizes", sizes}};
     }
     std::optional<QJsonObject> tabs(const fcl::Panel& p) {
@@ -106,7 +161,7 @@ class Planner {
     }
 
 public:
-    Planner(const fcl::File& file, Plan& out) : f_(file), out_(out) {}
+    Planner(const fcl::File& file, Plan& out, const std::set<QString>& installed) : f_(file), out_(out), installed_(installed) {}
 
     std::optional<QJsonObject> panel(const fcl::Panel& p) { // null: nothing is left of it
         if (p.guid == panels::kRow || p.guid == panels::kColumn) return splitter(p);
@@ -133,12 +188,26 @@ public:
             }
             return o;
         }
-        for (auto& [guid, type] : {std::pair{panels::kPlaylistView, "playlist"}, {panels::kSwitcher, "playlist_manager"}, {panels::kArtwork, "artwork"},
+        for (auto& [guid, type] : {std::pair{panels::kPlaylistView, "playlist"}, {panels::kColumnsPlaylist, "playlist"}, {panels::kSwitcher, "playlist_manager"}, {panels::kArtwork, "artwork"},
                                    {panels::kProperties, "properties"}, {panels::kSpectrum, "spectrum"}, {panels::kAlbumList, "album_list"}})
             if (p.guid == guid) { ++panels_; return QJsonObject{{"type", type}}; }
         const QString name = named(f_.nameOf(p.guid), "A panel");
-        lost("Panel " + name + ": not available here. Its place stays, with its name");
-        return QJsonObject{{"type", "empty"}, {"wanted", name}};
+        if (barOf(p.guid)) return bar(p);
+        // LayoutView fills it once a component has this panel. The settings in the file are for the panel in the other interface, so may not fit
+        const QString id = QByteArray(reinterpret_cast<const char*>(p.guid.bytes.data()), qsizetype(p.guid.bytes.size())).toHex();
+        if (installed_.contains(id)) {
+            ++panels_;
+            if (!added_.contains(name)) added_ << name;
+            lost("Panel " + name + ": its settings");
+        } else {
+            for (auto& [theirs, ours] : kAlike) if (!name.compare(theirs, Qt::CaseInsensitive)) {
+                ++panels_;
+                lost("Panel " + name + ": no installed component has it, so ours of that kind is in its place");
+                return QJsonObject{{"type", ours}};
+            }
+            lost("Panel " + name + ": no installed component has it. Its place stays, and is filled once one does");
+        }
+        return QJsonObject{{"type", "empty"}, {"wanted", name}, {"id", id}};
     }
     void layout(size_t preset) {
         if (preset >= f_.presets.size()) { lost("Layout: there is none in the file, so the present one stays"); return; }
@@ -146,6 +215,7 @@ public:
         out_.layout = panel(one.panel).value_or(QJsonObject{{"type", "empty"}});
         out_.taken << QString("Layout %1: %2 panels").arg(named(one.name, "without a name")).arg(panels_);
         if (!out_.filters.empty()) out_.taken << QString("Filters, as columns of one Facets panel: %1").arg(out_.filters.size());
+        if (!added_.isEmpty()) out_.taken << "Panels of components: " + added_.join(", ");
         if (spread_) lost("Filter panels in several places: all are in the first one");
         if (beside_) lost("Captions at the side: they are above the panels");
         if (hiding_) lost("Panels that hide by themselves: they stay open");
@@ -157,17 +227,20 @@ public:
         bool row = false;
         for (auto& t : *f_.toolbars) {
             row = row || t.newRow;
-            const char* ours = nullptr;
-            for (auto& [guid, name] : {std::pair{panels::kMenu, "Menu"}, {panels::kButtons, "Playback buttons"}, {panels::kOrder, "Playback order"}, {panels::kSpectrum, "Spectrum"}, {panels::kSeekbar, "Seekbar"}, {panels::kVolume, "Volume"}})
-                if (t.guid == guid) ours = name;
-            if (!ours) { lost("Toolbar " + (t.guid == panels::kFilterSearch ? "Filter search" : named(f_.nameOf(t.guid), "")) + ": not available here"); continue; }
+            const char* ours = barOf(t.guid);
+            if (!ours) { lost("Toolbar " + named(f_.nameOf(t.guid), "") + ": not available here"); continue; }
+            if (t.guid == panels::kFilterSearch) lost("Filter search: here it searches the library");
+            if (t.guid == panels::kButtons && out_.buttons.isEmpty()) {
+                out_.buttons = buttons(t.buttons, t.settingsRead);
+                if (!t.buttons.empty() && out_.buttons.isEmpty()) { lost("Toolbar Buttons: none of its buttons is known here"); continue; } // instead of the standard ones
+            }
             if (bars.contains(ours) || bars.contains(QString("|") + ours)) continue;
             bars << (row && !bars.isEmpty() ? "|" : "") + QString(ours);
             row = false;
         }
         if (bars.isEmpty()) return;
         out_.taken << QString("Toolbars: %1").arg(bars.size());
-        lost("Widths of toolbars, and which buttons they have");
+        lost("Widths of toolbars");
         if (!bars.contains("Menu") && !bars.contains("|Menu")) bars.prepend("Menu"); // there has to be one
         out_.bars = bars;
     }
@@ -180,11 +253,10 @@ public:
                 if (!c.shown) { hidden << name; continue; }
                 if (c.lists == fcl::Lists::Only) { lost(what + ": it is only for some playlists"); continue; }
                 if (c.lists == fcl::Lists::Except) lost(what + ": here it is in all playlists");
-                if (c.side == 1) lost(what + ": centred text is on the left");
                 if (c.ownStyle && !c.style.empty()) lost(what + ": its script for colours");
                 if (c.ownSort && !c.sort.empty()) lost(what + ": its own pattern for sorting");
                 if (c.pinned) lost(what + ": it is not pinned");
-                all.push_back({qt(c.name).simplified().left(200), text(what, c.pattern), std::clamp(c.width, 20, 4000), c.side == 2});
+                all.push_back({qt(c.name).simplified().left(200), text(what, c.pattern), std::clamp(c.width, 20, 4000), c.side == 2, c.side == 1});
             }
             if (!hidden.isEmpty()) lost("Columns that are not shown: " + hidden.join(", ").left(300));
             if (all.empty()) lost("Columns: none is left, so the present ones stay");
@@ -193,6 +265,7 @@ public:
                 out_.columns = std::move(all);
             }
         }
+        if (f_.fit) { out_.fit = f_.fit; if (*f_.fit) out_.taken << "Columns share the width of the playlist"; }
         if (f_.groups) {
             QStringList levels;
             for (int i = 0; auto& g : *f_.groups) {
@@ -293,9 +366,9 @@ QString fontOf(const QString& family, double points, int weight, bool italic, QS
     return f.toString();
 }
 
-Plan plan(const fcl::File& file, size_t preset, bool dark, const Look& now) {
+Plan plan(const fcl::File& file, size_t preset, bool dark, const Look& now, const std::set<QString>& installed) {
     Plan out;
-    Planner p(file, out);
+    Planner p(file, out, installed);
     p.layout(preset);
     p.toolbars();
     p.playlist();
@@ -308,6 +381,8 @@ Plan plan(const fcl::File& file, size_t preset, bool dark, const Look& now) {
 void take(QSettings& s, const Plan& p) {
     if (!p.layout.isEmpty()) s.setValue("layout", writeLayout(p.layout));
     if (p.columns) saveColumns(s, *p.columns);
+    if (p.fit) s.setValue("playlist_fit", *p.fit);
+    if (p.columns) s.setValue("playlist_cover_grows", false); // the file has their widths
     if (p.groups) s.setValue("playlist_group", *p.groups);
     if (p.look) saveLook(s, *p.look);
     if (p.windowTitle) s.setValue("window_title", *p.windowTitle);
@@ -324,14 +399,14 @@ fcl::Bytes bytesOf(const QString& path) {
     const QByteArray all = f.readAll();
     return {all.begin(), all.end()};
 }
-Source sourceOf(const QString& name, fcl::File file, const Look& now) {
+Source sourceOf(const QString& name, fcl::File file, const Look& now, const std::set<QString>& installed) {
     QStringList presets;
     for (auto& p : file.presets) presets << named(p.name, "Without a name");
     const size_t active = file.active;
     const bool dark = QApplication::palette().color(QPalette::Window).lightness() < 128;
     return {name + ", a layout from Columns UI",
             "It goes into the Columns interface, which is then in use. The Default interface stays as it is. Preferences > Display goes back to it, or to how Columns was before.",
-            presets, active, [file = std::move(file), now, dark](size_t preset) { return plan(file, preset, dark, now); }};
+            presets, active, [file = std::move(file), now, dark, installed](size_t preset) { return plan(file, preset, dark, now, installed); }};
 }
 
 ImportDialog::ImportDialog(Source source, QWidget* parent) : QDialog(parent), source_(std::move(source)), taken_(new QListWidget), missing_(new QListWidget) {

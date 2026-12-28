@@ -371,9 +371,9 @@ static void planning() {
     CHECK(p.look->theme == "dark" && p.look->colours == (QMap<QString, QString>{{"text", "#c0d0e0"}, {"background", "#001020"}, {"selection", "#204080"}}) && p.look->fonts["general"] == "kept");
     QFont font;
     CHECK(font.fromString(p.look->fonts["playlist"]) && font.family() == "DejaVu Serif" && font.pointSizeF() == 11.5 && font.bold() && font.fromString(p.look->fonts["tabs"]) && font.pointSizeF() == 9);
-    CHECK(p.bars == (QStringList{"Menu", "Playback buttons", "|Seekbar"}));
+    CHECK(p.bars == (QStringList{"Menu", "Playback buttons", "|Seekbar", "Search"}) && (*p.columns)[3].centre && !p.fit);
     const QString missing = p.missing.join('\n');
-    for (auto* part : {"Lyrics of a stranger", "Filter search", "Columns that are not shown: Hidden", "Column Title: its script", "Column Title: colours", "Column Length: centred", "colours and styles", "other layouts", "Of another component"})
+    for (auto* part : {"Lyrics of a stranger", "Filter search", "Columns that are not shown: Hidden", "Column Title: its script", "Column Title: colours", "Which buttons", "colours and styles", "other layouts", "Of another component"})
         if (!missing.contains(part)) { std::fprintf(stderr, "not reported: %s\n", part); CHECK(false); }
 
     CHECK(columns::plan(f, 1, false, {}).layout["type"] == "tabs" && columns::plan(f, 1, false, {}).layout["current"] == 1 && columns::plan(f, 2, false, {}).layout["type"] == "empty" && columns::plan(f, 99, false, {}).layout.isEmpty());
@@ -384,6 +384,36 @@ static void planning() {
     const auto spread = columns::plan(fcl::read(file({layout(kRow, splitter({{kColumn, splitter({one("Genre"), one("A;B")})}, {kPlaylistView, {}}, {kColumn, splitter({one("Date")})}, {kTabs, tabs({one("Codec")}, 0)}}))})), 0, false, {});
     CHECK(spread.layout["children"].toArray().size() == 2 && in(spread.layout, {0})["stacked"].toBool() && spread.filters.size() == 4 && spread.filters[1].format == "$if2(%a%,%b%)" && spread.missing.join(' ').contains("several places"));
     CHECK(!spread.columns && !spread.groups && !spread.look && !spread.bars);
+
+    // Toolbars as panels: those in a row are one, also with those in the row below. A spectrum is one only among them
+    const Guid stop = Guid::of("C3378028-165F-4374-966C-2FA2E0FCD3A8"), pause = Guid::of("FCEF5262-7FA5-452E-A527-C14E0CB582DE");
+    const auto bars = [&](bool old) {
+        return fcl::read(file({layout(kColumn, splitter({{kRow, splitter({{kButtons, fclwriter::buttons({stop, {}, pause, kRow, {}}, old), 200, false}, {kSpectrum, {}, 90, false}, {kMenu, {}, 90, false}, {kVolume, {}, 90, true}}), 30, false},
+                                                         {kSeekbar, {}, 25, false}, {kColumnsPlaylist, {}, 500, false}, {kSpectrum, {}, 90, false}, {kOutput, {}, 25, true, false, true}, {kSeekbar, {}, 25, false}, {kSeekbar, {}, 25, false}}))}));
+    };
+    for (const bool old : {false, true}) {
+        const auto p = columns::plan(bars(old), 0, false, {});
+        const auto at = [&](int i) { return in(p.layout, {i}); };
+        CHECK(p.layout["children"].toArray().size() == 6 && at(0)["type"] == "horizontal" && at(1)["bars"] == (QJsonArray{"Seekbar"}) && at(2)["type"] == "playlist" && at(3)["type"] == "spectrum");
+        CHECK(in(p.layout, {0, 0})["bars"] == (QJsonArray{"Playback buttons", "Spectrum"}) && in(p.layout, {0, 0})["buttons"] == (QJsonArray{"Playback / Stop", "", "Playback / Pause"}) && in(p.layout, {0, 1})["bars"] == (QJsonArray{"Volume"}));
+        CHECK(p.missing.join(' ').contains("A button that is not known") && p.missing.join(' ').contains("Menus within") && p.missing.join(' ').contains("that are hidden"));
+    }
+    const auto rows = columns::plan(fcl::read(file({layout(kColumn, splitter({{kRow, splitter({{kButtons, {}, 200, false}, {kVolume, {}, 90, false}}), 30, false}, {kSeekbar, {}, 25, false}, {kPlaylistView, {}, 500, false}}))})), 0, false, {});
+    CHECK(rows.layout["children"].toArray().size() == 2 && in(rows.layout, {0})["bars"] == (QJsonArray{"Playback buttons", "Volume", "|Seekbar"}) && rows.layout["sizes"].toArray() == (QJsonArray{55, 500}));
+
+    // Panels of components: with one, waiting for one, and ours in place of one
+    const fcl::File strangers = fcl::read(file({layout(kRow, splitter({{kStranger, {}}, {kOutput, {}}}))}, {{kStranger, "Peak Meter"}}));
+    const QString id = QByteArray(reinterpret_cast<const char*>(kStranger.bytes.data()), 16).toHex();
+    CHECK(in(columns::plan(strangers, 0, false, {}).layout, {0})["type"] == "peak_meter");
+    const auto there = columns::plan(strangers, 0, false, {}, {id});
+    CHECK(in(there.layout, {0})["type"] == "empty" && in(there.layout, {0})["id"] == id && there.taken.join(' ').contains("Panels of components: Peak Meter"));
+    CHECK(in(p.layout, {1, 2})["id"] == id);
+
+    // Files of older versions do not say whether covers are beside the groups. They are
+    const auto look = [](const Bytes& items) { return fcl::read(file({{Guid::of("2415AAE7-7F5E-4AD8-94E2-1E730A2139EF"), "", fclwriter::columns({{"Title", "%title%"}})}, {Guid::of("A89F68C6-B40A-4200-BA2A-68999F704FFD"), "", groups({"%album%"})},
+                                                                       {Guid::of("1D5291B1-392D-4469-B905-91202B80EB7B"), "", items}, {Guid::of("190F4811-899A-4366-A181-FF5161FC1C77"), "", Out().item(3, true).b}})); };
+    const auto covers = columns::plan(look(Out().item(10, 4).b), 0, false, {}), bare = columns::plan(look(Out().item(15, false).b), 0, false, {});
+    CHECK((*covers.columns)[0].format == kCover && (*covers.columns)[0].width == 100 && covers.fit == true && bare.columns->size() == 1);
 
     // Functions that are not known, columns for single playlists, and texts that do not end
     const auto odd = columns::plan(fcl::read(file({{Guid::of("2415AAE7-7F5E-4AD8-94E2-1E730A2139EF"), "", fclwriter::columns({{"Odd", "$nonsense(1)"}, {"", "$rgb(1"}})}})), 0, false, {});

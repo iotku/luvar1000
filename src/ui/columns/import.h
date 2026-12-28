@@ -10,6 +10,7 @@
 
 #include <functional>
 #include <optional>
+#include <set>
 
 class QListWidget;
 
@@ -24,10 +25,12 @@ struct Plan {
     QStringList buttons; // of the toolbar "Playback buttons", if that is among bars; none: the standard ones
     std::optional<QStringList> bars; // toolbars by name, with | before those that begin a row
     std::vector<Pattern> filters;    // columns of Facets
+    std::optional<bool> fit;         // the columns share the width of the playlist
     QStringList taken, missing;      // for the user
 };
 // dark: whether the desktop is, for those that follow it; now: what stays where the file says nothing
-Plan plan(const fcl::File& file, size_t preset, bool dark, const Look& now);
+// panels: of installed components, by their id
+Plan plan(const fcl::File& file, size_t preset, bool dark, const Look& now, const std::set<QString>& panels = {});
 void take(QSettings& settings, const Plan& plan); // into what is in use. "window/bars" is for MainWindow::adoptInterface()
 
 // For readers of other files, too
@@ -44,7 +47,7 @@ struct Source { // a file, for the dialog
     size_t active = 0;
     std::function<Plan(size_t preset)> plan;
 };
-Source sourceOf(const QString& name, fcl::File file, const Look& now);
+Source sourceOf(const QString& name, fcl::File file, const Look& now, const std::set<QString>& panels = {});
 
 // Shows what would be taken over and what not
 class ImportDialog : public QDialog {

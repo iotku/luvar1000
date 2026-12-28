@@ -27,13 +27,13 @@ Someone moves their layout file from foobar2000 to this player and gets **effect
 |---|---|---|
 | 1 | Imports of two `.fth` files were compared with pictures of the original: the panels of one and the toolbars of the other are in their places. Five `.fcl` files were compared, too, see below. The others were not | both |
 | 2 | In `.fth`, groups, sorting, and the settings of most panels are not understood. Seven kinds of toolbars are, and all buttons for standard commands; the numbers of the other toolbars are not known yet | `.fth` |
-| 3 | Panels of components become empty places. In `.fth`, those of installed ones are filled | `.fcl` |
+| 3 | Panels of installed components are filled in, but only from `.fth` with their settings | `.fcl` |
 | 4 | Many elaborate themes are mostly scripts. Ours follows Spider Monkey Panel; many newer themes use JScript Panel 3 or JSplitter, and some use web views | both |
 | 5 | Things that our interfaces cannot do yet, see below | both |
 
 Gap 5, from what the import reports as lost today: side captions, panels that hide by themselves, filter panels in several places,
-columns that are hidden or only for some playlists, centred text, patterns for sorting, pinned columns, scripts for colours,
-colours and fonts of single panels, and the widths and buttons of toolbars.
+columns that are hidden or only for some playlists, patterns for sorting, pinned columns, scripts for colours,
+colours and fonts of single panels, and the widths of toolbars.
 
 ## What nine real files showed
 
@@ -51,24 +51,15 @@ for scripts or free placement (mostly *Panel Stack Splitter* and *JSplitter*), s
 
 Five of the latter have a picture of the original that fits the file, and were imported and compared:
 
-| Layout | Ordinary panels | What arrives | What differs most |
-|---|---|---|---|
-| `metal2050/foo_fooqux` (`COLUMNSUI2022.fcl`) | all 7 | panels, filters, columns, groups | no covers beside the groups, no filter search, columns do not fill the width |
-| `segfo/foobar2kUICustomizeFile` | 4 of 6 | panels, columns, groups | no covers beside the groups; buttons and seekbar below the artwork are empty places |
-| `trampoholic/FooBurn` | 5 of 9 | tabs, spectrum, details, properties | the old *Columns Playlist* is an empty place, and so are the buttons |
-| `letsconfuse/foobar2000-64bit-column-ui-theme` | 5 of 11 | playlist, album list, artwork, dark colours | buttons in the layout, the output device, OpenLyrics |
-| `GemedetAdept/violet_exoplanet` | 3 of 7 | playlist and its colours | colours of the rest of the window, panels that hide by themselves |
+| Layout | What arrives | What still differs most |
+|---|---|---|
+| `metal2050/foo_fooqux` (`COLUMNSUI2022.fcl`) | all: panels, filters, columns that fill the width, groups with covers, toolbars with the search | a button that ejects, the status pane at the bottom |
+| `segfo/foobar2kUICustomizeFile` | all: panels, columns, groups with covers, buttons and seekbar below the artwork | drawing |
+| `trampoholic/FooBurn` | tabs, playlist, buttons, spectrum, details, properties, artwork | two panels of components; colours of the lists only |
+| `letsconfuse/foobar2000-64bit-column-ui-theme` | playlist, album list, artwork, spectrums, waveform, buttons, output device, dark colours | OpenLyrics until it is installed; a button for a command that we do not know; look of the spectrum |
+| `GemedetAdept/violet_exoplanet` | playlist and its colours | colours of the rest of the window, panels that hide by themselves |
 
-What to do, by how much it would help:
-
-1. Covers beside the groups if the file does not say: both pictures of such files show them. We take that for no
-2. Buttons, seekbar, order and menus as panels in the layout: they can be toolbars there now, as for `.fth`
-3. *Columns Playlist* as the playlist
-4. The toolbars *Filter search* and *Output device*, which we have by now
-5. Panels of installed components, such as OpenLyrics, as for `.fth`
-6. Columns that share the width of the playlist
-7. Centred text, and each toolbar's own buttons and width
-8. Colours for more than the lists
+Still open: colours for more than the lists, widths of toolbars, the settings of components' panels, and free placement.
 
 ## Design
 
@@ -135,7 +126,7 @@ The number to improve is the share of panels in the set that arrive as working p
 | | Step | Done when |
 |---|---|---|
 | 1 | Import `.fth`: structure, tabs, titles, columns, colours, fonts, status bar, toolbars | Built. Two of the four files compared with pictures of the original. Open: the others |
-| 2 | Keep what is not understood, and fill the places of installed components | Built for `.fth`: a place keeps the number and the settings, and is filled as soon as a component has that panel |
+| 2 | Keep what is not understood, and fill the places of installed components | Built, for `.fcl` without the settings: a place keeps the number and the settings, and is filled as soon as a component has that panel |
 | 3 | The other toolbars in `.fth`. Then groups, sorting and settings of single panels, by pairs, the most used first | Set aside on 2026-12-27: what is known of the format is enough for now, and no more pairs are being made |
 | 4 | Compare imported `.fcl` files with the original | Each report is right |
 | 5 | Close the gaps in our interfaces, the most frequent in the set first | |

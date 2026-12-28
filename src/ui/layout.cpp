@@ -338,7 +338,7 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
         auto* h = new ToolbarHeader(c_, child(0), node);
         connect(h, &ToolbarHeader::lockWanted, this, &LayoutView::toolbarLockWanted);
         connect(h, &ToolbarHeader::removeWanted, this, [this, h] {
-            for (auto& [at, w] : widgets_) if (w == h) return detach(Path(at));
+            for (auto& [at, w] : widgets_) if (w == h) return element(at)["bare"].toBool() && element(at)["children"][0]["type"] == "empty" ? remove(Path(at)) : detach(Path(at));
         }, Qt::QueuedConnection); // its menu is still open
         w = h;
     } else if (type == "playlist") w = new TrackView(c_, true);

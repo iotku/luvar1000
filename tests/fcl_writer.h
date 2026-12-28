@@ -77,6 +77,14 @@ inline Bytes groups(const std::vector<std::string>& all) {
     for (auto& g : all) levels.item(0, Out().item(0, g).item(1, 0u).item(2, ""));
     return Out().item(1, true).item(0, levels).b;
 }
+inline Bytes buttons(const std::vector<Guid>& all, bool old = false) { // a command each; none: a separator
+    Out o;
+    o.guid(Guid::of(old ? "AFD89390-8E1F-434C-B9C5-A4C1261BB792" : "A7D77FE1-CEE2-4FEE-A007-E9FC97DD2BC7")).u32(old ? 1 : 2).item(0, false).item(1, 0);
+    if (!old) o.item(3, 0).item(4, Out().u32(5).u32(96)).item(5, Out().u32(16).u32(96));
+    o.u32(2).u32(4).u32(uint32_t(all.size()));
+    for (auto& g : all) o.sized(Out().item(0, g.none() ? 0 : 3).item(1, 3).item(2, 0).item(3, Out().guid(g)).item(4, false).b);
+    return o.b;
+}
 inline Out font(const Guid& of, const std::string& family, uint32_t tenths, uint32_t weight = 400) {
     Out l; // LOGFONT
     l.u32(uint32_t(-16)).u32(0).u32(0).u32(0).u32(weight);

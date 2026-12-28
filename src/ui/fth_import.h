@@ -15,6 +15,7 @@ struct Here { // what the player has
 };
 Here here(Controller& controller, QSize room);
 columns::Plan plan(const fth::File& file, const Here& here);
+const char* commandOf(const fcl::Guid& guid); // of a button; null if it is not known
 QStringList buttonsKnown(); // the commands that buttons can become
 columns::Source sourceOf(const QString& name, fth::File file, const Here& here);
 

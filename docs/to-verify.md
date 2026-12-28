@@ -451,6 +451,9 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [ ] Only tried with files from public themes: export your layout in Columns UI (its preferences can do that), and
       import the `.fcl` file with View > Layout > Import layout. Does it open, and does the list of what is taken over fit? If it is refused, or
       something is wrong in it, that file helps to correct [the notes](fcl-format.md)
+- [ ] A layout with buttons, a seekbar or other toolbars among its panels: they are toolbars there, as high as they need, and can be moved and
+      customized. Covers are beside the groups, and columns fill the width if they did before
+- [ ] With OpenLyrics installed, a layout that has its panel shows it in that place. No component has been tried with this yet
 - [ ] The imported layout beside the original: sizes, captions, columns, groups, colours, fonts and toolbars
 - [ ] Preferences > Display > Undo the last import
 

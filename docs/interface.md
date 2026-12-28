@@ -316,8 +316,11 @@ Columns interface; *Undo the last import* in *Preferences > Display* brings back
 | Splitters, tabs, captions, hidden and locked panels | The same. Captions at the side go above the panel. |
 | Playlist view, playlist tabs, switcher, artwork, item details, item properties, spectrum, album list | Our panels |
 | Filter panels | Columns of one Facets panel, where the first of them was |
-| Other panels | An empty place with the panel's name |
-| Toolbars | Order, rows and which are shown |
+| Buttons, seekbar, volume, playback order, filter search and output device within the layout | Toolbars there, as high as they need. Those in a row, or one above the other, become one. Menus stay at the top of the window |
+| Panels of components | The component's, once it is installed, but not with the settings in the file. Until then, ours for spectrums, meters and waveforms, and else an empty place with the panel's name |
+| Toolbars | Order, rows and which are shown, and the buttons for commands that both programs have. Filter search searches the library |
+| Artwork beside the groups | A column with covers, also if a file of an older version does not say so |
+| Columns that share the width | The same |
 | Columns and groups | Name, pattern, width and side; each level of groups. Not: columns that are hidden or only for some playlists, patterns for sorting, and scripts for colours |
 | Variables of the playlist view | Are put into the patterns that use them |
 | Colours | Text, background and selection, with the light or dark theme |
