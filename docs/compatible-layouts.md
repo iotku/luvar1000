@@ -25,7 +25,7 @@ Someone moves their layout file from foobar2000 to this player and gets **effect
 
 | | Gap | Affects |
 |---|---|---|
-| 1 | Imports of two `.fth` files were compared with pictures of the original: the panels of one and the toolbars of the other are in their places. The other files, and all `.fcl` files, were not | both |
+| 1 | Imports of two `.fth` files were compared with pictures of the original: the panels of one and the toolbars of the other are in their places. Five `.fcl` files were compared, too, see below. The others were not | both |
 | 2 | In `.fth`, groups, sorting, and the settings of most panels are not understood. Seven kinds of toolbars are, and all buttons for standard commands; the numbers of the other toolbars are not known yet | `.fth` |
 | 3 | Panels of components become empty places. In `.fth`, those of installed ones are filled | `.fcl` |
 | 4 | Many elaborate themes are mostly scripts. Ours follows Spider Monkey Panel; many newer themes use JScript Panel 3 or JSplitter, and some use web views | both |
@@ -43,6 +43,32 @@ From public themes, four `.fth` and five `.fcl`, all small. A small sample: it s
   only a playlist, and one is a single script panel.
 - **`.fcl`:** all five open without a damaged part, and columns, groups, colours and fonts have sensible values. But of the four that have a layout, **none is
   usable here**: two hold everything in a *Panel Stack Splitter*, a component for free placement, and two consist of a single script panel.
+
+## Columns UI layouts against pictures of the original
+
+In December 2026 we looked at 58 `.fcl` files from 39 public repositories. All of them open without a damaged part. In 37 everything is within one or two panels
+for scripts or free placement (mostly *Panel Stack Splitter* and *JSplitter*), so little of those can arrive. The other 21 mix those with ordinary panels.
+
+Five of the latter have a picture of the original that fits the file, and were imported and compared:
+
+| Layout | Ordinary panels | What arrives | What differs most |
+|---|---|---|---|
+| `metal2050/foo_fooqux` (`COLUMNSUI2022.fcl`) | all 7 | panels, filters, columns, groups | no covers beside the groups, no filter search, columns do not fill the width |
+| `segfo/foobar2kUICustomizeFile` | 4 of 6 | panels, columns, groups | no covers beside the groups; buttons and seekbar below the artwork are empty places |
+| `trampoholic/FooBurn` | 5 of 9 | tabs, spectrum, details, properties | the old *Columns Playlist* is an empty place, and so are the buttons |
+| `letsconfuse/foobar2000-64bit-column-ui-theme` | 5 of 11 | playlist, album list, artwork, dark colours | buttons in the layout, the output device, OpenLyrics |
+| `GemedetAdept/violet_exoplanet` | 3 of 7 | playlist and its colours | colours of the rest of the window, panels that hide by themselves |
+
+What to do, by how much it would help:
+
+1. Covers beside the groups if the file does not say: both pictures of such files show them. We take that for no
+2. Buttons, seekbar, order and menus as panels in the layout: they can be toolbars there now, as for `.fth`
+3. *Columns Playlist* as the playlist
+4. The toolbars *Filter search* and *Output device*, which we have by now
+5. Panels of installed components, such as OpenLyrics, as for `.fth`
+6. Columns that share the width of the playlist
+7. Centred text, and each toolbar's own buttons and width
+8. Colours for more than the lists
 
 ## Design
 
