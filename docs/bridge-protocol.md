@@ -103,7 +103,7 @@ frames than asked for.
 | PresetChanged | u32 stage, blob. Sent while a dialog is open and the user changes something |
 | Command | what a component wants the player to do, below |
 | Picture | u32 page, u32 width, u32 height of the page, u32 x, y, w, h of the part that follows, its pixels as BGRX. The first one after ShowPage is the whole page |
-| Choices | u32 page, i32 x, y, width, current, u32 count, count strings: a drop-down list was opened. The player answers with PageInput Choose, -1 for none |
+| Choices | u32 page, i32 x, y, width, current, u32 count, count strings: a drop-down list was opened, also one of a component's own kind. The player answers with PageInput Choose, -1 for none |
 | Menu | u32 page, i32 x, y, entries (see `PageMenu`): the page opened a menu. The player answers with PageInput Choose and the number of the entry, -1 for none |
 | PanelChanged | blob, the settings of the panel, to be given to ShowPanel the next time |
 | Question | u32 number, u32 kind, u32 source, string path, u32 subsong, f64 seconds, string method, string headers, blob body (`SourceQuestion`): a component wants the sound of a track that only the player can decode, or its cover, or the answer of a server. The player replies with Answer, except to Close |

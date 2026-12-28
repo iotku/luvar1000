@@ -421,12 +421,51 @@ class Fields : public ui_element_instance, private playlist_callback_single_impl
         tell(pfc::format(type == contextmenu_item::caller_now_playing ? "played " : "selected ", titles(tracks)));
     }
 
+    // A drop-down list of its own kind: the text is in the second column, and it closes when it is no longer in use
+    inline static Fields* it_ = nullptr;
+    inline static WNDPROC button_ = nullptr;
+    static LRESULT CALLBACK onOpener(HWND w, UINT m, WPARAM wp, LPARAM lp) {
+        if (m == WM_LBUTTONUP) it_->open(w);
+        return CallWindowProcW(button_, w, m, wp, lp);
+    }
+    static LRESULT CALLBACK onPopup(HWND w, UINT m, WPARAM wp, LPARAM lp) {
+        auto& me = *it_;
+        const auto* n = reinterpret_cast<const NMITEMACTIVATE*>(lp);
+        if (m == WM_NOTIFY && n->hdr.code == NM_CLICK) { me.tell(pfc::format("entry ", n->iItem)); PostMessageW(w, WM_CLOSE, 0, 0); }
+        if (m == WM_ACTIVATE && LOWORD(wp) == WA_INACTIVE) PostMessageW(w, WM_CLOSE, 0, 0);
+        if (m == WM_CLOSE) { me.tell("closed"); DestroyWindow(w); return 0; }
+        return DefWindowProcW(w, m, wp, lp);
+    }
+    void open(HWND below) {
+        RECT r;
+        GetWindowRect(below, &r);
+        const HWND w = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, WC_STATICW, L"", WS_POPUP | WS_BORDER, r.left - 100, r.bottom, 200, 40, nullptr, nullptr, core_api::get_my_instance(), nullptr);
+        SetWindowLongPtrW(w, GWLP_WNDPROC, LONG_PTR(&onPopup));
+        const HWND list = CreateWindowExW(0, WC_LISTVIEWW, L"", WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SINGLESEL | LVS_NOCOLUMNHEADER, 0, 0, 198, 38, w, nullptr, core_api::get_my_instance(), nullptr);
+        SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_FULLROWSELECT, LVS_EX_FULLROWSELECT);
+        for (int i = 0; i < 2; ++i) { LVCOLUMNW c = {}; c.mask = LVCF_WIDTH; c.cx = i * 180; SendMessageW(list, LVM_INSERTCOLUMNW, WPARAM(i), LPARAM(&c)); }
+        const wchar_t* const names[] = {L"Clear", L"Restore", L"Copy", L"Paste", L"Last"};
+        for (int i = 0; i < 5; ++i) {
+            LVITEMW item = {};
+            item.iItem = i;
+            SendMessageW(list, LVM_INSERTITEMW, 0, LPARAM(&item));
+            item.iSubItem = 1;
+            item.pszText = const_cast<wchar_t*>(names[i]);
+            SendMessageW(list, LVM_SETITEMTEXTW, WPARAM(i), LPARAM(&item));
+        }
+        ShowWindow(w, SW_SHOW);
+        SetFocus(list);
+    }
+
 public:
     explicit Fields(HWND parent) : playlist_callback_single_impl_base(flag_on_items_selection_change | flag_on_playlist_switch) {
         window_ = CreateWindowExW(WS_EX_CONTROLPARENT, WC_STATICW, L"", WS_CHILD, 0, 0, 100, 100, parent, nullptr, core_api::get_my_instance(), nullptr);
         field_ = CreateWindowExW(0, WC_EDITW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0, 0, 100, 20, window_, nullptr, core_api::get_my_instance(), nullptr);
         own_ = CreateWindowExW(0, WC_BUTTONW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0, 20, 100, 20, window_, nullptr, core_api::get_my_instance(), nullptr);
         CreateWindowExW(0, WC_BUTTONW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0, 40, 100, 20, window_, nullptr, core_api::get_my_instance(), nullptr);
+        const HWND opener = CreateWindowExW(0, WC_BUTTONW, L"", WS_CHILD | WS_VISIBLE, 0, 60, 100, 20, window_, nullptr, core_api::get_my_instance(), nullptr);
+        it_ = this;
+        button_ = WNDPROC(SetWindowLongPtrW(opener, GWLP_WNDPROC, LONG_PTR(&onOpener)));
         ui_element_typable_window_manager::get()->add(own_);
         // Others that a component may ask for as it starts
         const auto random = genrand_service::g_create();

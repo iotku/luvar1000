@@ -48,6 +48,9 @@ class Mirror : public Handler {
     void* pixels_ = nullptr;
     HWND focus_ = nullptr; // when the page has it
     HWND list_ = nullptr;  // whose choices the player shows
+    HWND popup_ = nullptr; // or this one's, which is a component's own kind of drop-down list
+    std::vector<std::pair<HWND, int>> entries_; // of popup_: a list in it, and the place there. None once the player has answered
+    DWORD answered_ = 0; // when that was
     const Talking talking_;
     bool panel_ = false, wanted_ = true; // wanted_: the player has drawn the last picture
     std::atomic<DWORD> asking_{0}; // the thread whose menu the player shows. Some panels have one of their own
@@ -131,13 +134,107 @@ class Mirror : public Handler {
         sendEvent(Msg::Picture, w.data);
     }
 
+    static std::string textOf(HWND list, bool plain, int i) { // of a list box, or a list view with all of its columns
+        std::wstring all;
+        if (plain) {
+            all.resize(size_t(std::max<LRESULT>(SendMessageW(list, LB_GETTEXTLEN, WPARAM(i), 0), 0)) + 1);
+            all.resize(size_t(std::max<LRESULT>(SendMessageW(list, LB_GETTEXT, WPARAM(i), LPARAM(all.data())), 0)));
+        } else {
+            const HWND header = HWND(SendMessageW(list, LVM_GETHEADER, 0, 0));
+            for (int n = 0, columns = std::max(header ? int(SendMessageW(header, HDM_GETITEMCOUNT, 0, 0)) : 0, 1); n < columns; ++n) {
+                wchar_t text[512] = {};
+                LVITEMW item = {};
+                item.iSubItem = n;
+                item.pszText = text;
+                item.cchTextMax = 511;
+                SendMessageW(list, LVM_GETITEMTEXTW, WPARAM(i), LPARAM(&item));
+                if (*text) all += (all.empty() ? L"" : L"  ") + std::wstring(text);
+            }
+        }
+        return pfc::stringcvt::string_utf8_from_wide(all.c_str()).get_ptr();
+    }
+    // Some components have drop-down lists of their own kind: a window without a title that has nothing but a list. It opens
+    // beside the page, where nobody sees it, so the player shows its entries. Not if it leaves the focus where it was, as
+    // with suggestions, since the player's menu would take the keys of who types
+    void fetchList() {
+        if (popup_ && !IsWindowVisible(popup_)) popup_ = nullptr;
+        if (popup_ && entries_.empty() && GetTickCount() - answered_ > 300) { // it stays open, though nobody sees it
+            const HWND old = std::exchange(popup_, nullptr);
+            leave();
+            if (IsWindowVisible(old)) ShowWindow(old, SW_HIDE);
+        }
+        const HWND w = GetFocus() ? GetAncestor(GetFocus(), GA_ROOT) : nullptr;
+        if (!w || w == popup_ || w == window || !IsWindowVisible(w) || IsIconic(w) || known_.count(w)) return;
+        const auto style = GetWindowLongPtrW(w, GWL_STYLE);
+        RECT r;
+        if (!(style & WS_POPUP) || (style & WS_CAPTION) == WS_CAPTION || !GetWindowRect(w, &r) || MonitorFromRect(&r, MONITOR_DEFAULTTONULL)) return;
+        PageChoices c;
+        c.page = uint32_t(shown_);
+        std::vector<std::pair<HWND, int>> entries;
+        std::vector<std::pair<LONG, HWND>> lists; // from the left, such as what can be done, then the values there are
+        for (HWND c = GetWindow(w, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) if (RECT at; IsWindowVisible(c) && GetWindowRect(c, &at)) lists.emplace_back(at.left, c);
+        std::sort(lists.begin(), lists.end());
+        for (auto& [left, list] : lists) {
+            const bool plain = kindOf(list) == L"ListBox";
+            const HWND header = plain ? nullptr : FindWindowExW(list, nullptr, WC_HEADERW, nullptr); // as the class may have any name
+            if (!plain && !header) return;
+            const int count = int(std::min<LRESULT>(SendMessageW(list, plain ? LB_GETCOUNT : LVM_GETITEMCOUNT, 0, 0), 1000));
+            for (int i = 0; i < count; ++i) {
+                const std::string name = textOf(list, plain, i);
+                if (name.empty()) continue;
+                if (plain ? SendMessageW(list, LB_GETCURSEL, 0, 0) == i : (SendMessageW(list, LVM_GETITEMSTATE, WPARAM(i), LVIS_SELECTED) & LVIS_SELECTED) != 0) c.current = int32_t(c.names.size());
+                c.names.push_back(name);
+                entries.emplace_back(list, i);
+            }
+        }
+        if (entries.empty()) return;
+        popup_ = w;
+        entries_ = std::move(entries);
+        // It may be wide, with its text at the other end, so it is where the mouse is
+        c.x = std::clamp(mouse_.x, r.left - kAway, std::max(r.left, r.right - 1) - kAway);
+        c.y = std::max(mouse_.y, r.top - kAway);
+        Writer t;
+        t.u32(c.page);
+        for (const int32_t v : {c.x, c.y, c.width, c.current}) t.u32(uint32_t(v));
+        t.u32(uint32_t(c.names.size()));
+        for (auto& n : c.names) t.str(n);
+        sendEvent(Msg::Choices, t.data);
+    }
+    void chooseInPopup(int which) {
+        const auto entries = std::exchange(entries_, {});
+        answered_ = GetTickCount();
+        if (!IsWindowVisible(popup_)) return;
+        if (which >= 0 && size_t(which) < entries.size()) {
+            const auto [list, i] = entries[size_t(which)];
+            const bool plain = kindOf(list) == L"ListBox";
+            RECT all = {}, r = {LVIR_BOUNDS, 0, 0, 0};
+            if (plain) SendMessageW(list, LB_SETTOPINDEX, WPARAM(i), 0); else SendMessageW(list, LVM_ENSUREVISIBLE, WPARAM(i), FALSE);
+            GetClientRect(list, &all);
+            if (SendMessageW(list, plain ? LB_GETITEMRECT : LVM_GETITEMRECT, WPARAM(i), LPARAM(&r)) > 0 && IntersectRect(&r, &r, &all)) {
+                const LPARAM at = MAKELPARAM((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+                PostMessageW(list, WM_MOUSEMOVE, 0, at);
+                PostMessageW(list, WM_LBUTTONDOWN, MK_LBUTTON, at);
+                PostMessageW(list, WM_LBUTTONUP, 0, at);
+                return;
+            }
+        }
+        const HWND list = IsChild(popup_, GetFocus()) ? GetFocus() : entries.front().first;
+        PostMessageW(list, WM_KEYDOWN, VK_ESCAPE, 1);
+        PostMessageW(list, WM_KEYUP, VK_ESCAPE, LPARAM(1 | 3u << 30));
+    }
+    void leave() { // so that lists close which do so without the focus
+        if (GetActiveWindow() == window) return;
+        SetActiveWindow(window);
+        SetFocus(tabs_[shown_].window);
+    }
+
     // What a page opens is placed around it, so where nobody sees it, or in the middle of the first screen
     void fetchWindows() {
         std::set<HWND> open;
         const std::pair<Mirror*, std::set<HWND>*> with{this, &open};
         EnumThreadWindows(GetCurrentThreadId(), [](HWND w, LPARAM p) -> BOOL {
             auto& [self, open] = *reinterpret_cast<const std::pair<Mirror*, std::set<HWND>*>*>(p);
-            if (w == self->window || !IsWindowVisible(w) || !(GetWindowLongPtrW(w, GWL_STYLE) & WS_CAPTION)) return TRUE;
+            if (w == self->window || w == self->popup_ || !IsWindowVisible(w) || !(GetWindowLongPtrW(w, GWL_STYLE) & WS_CAPTION)) return TRUE;
             open->insert(w);
             RECT r;
             if (IsIconic(w) || !GetWindowRect(w, &r) || r.right <= r.left) return TRUE;
@@ -237,6 +334,7 @@ class Mirror : public Handler {
         return true;
     }
     void choose(int which) {
+        if (popup_ && !entries_.empty()) return chooseInPopup(which);
         const HWND box = std::exchange(list_, nullptr);
         if (!box || !IsWindow(box)) return;
         const auto tell = [&](WORD what) { if (IsWindow(box)) SendMessageW(GetParent(box), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(box), what), LPARAM(box)); };
@@ -509,7 +607,7 @@ public:
     void reset() { if (tabs_.count(shown_)) tabs_[shown_].reset(); }
 
     LRESULT on(UINT m, WPARAM w, LPARAM l) override {
-        if (m == WM_TIMER && w == 1) { watchDrawing(window); fetchWindows(); look(); return 0; }
+        if (m == WM_TIMER && w == 1) { watchDrawing(window); fetchList(); fetchWindows(); look(); return 0; }
         if (m == WM_TIMER && w == 2) { SetTimer(window, 2, 2000, nullptr); keepPanel(); return 0; }
         if (m == WM_LATER) { act(*std::unique_ptr<PageInput>(reinterpret_cast<PageInput*>(l))); return 0; }
         if (m == WM_DROPDOWN) { if (IsWindow(HWND(l))) dropDown(HWND(l)); return 0; }

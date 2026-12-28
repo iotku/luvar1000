@@ -388,6 +388,8 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
   - [ ] Typing there, also Delete, Ctrl+A and letters that are shortcuts, does nothing to the playlist
   - [ ] *Apply Changes*: the player asks, then the tags are in the file, and the playlist shows them
   - [ ] Its settings (the gear) open
+  - [ ] The arrow beside a field, such as Title or Genre: the list opens there and nothing is cut off, on the monitor of the player.
+        A click takes the entry; Escape or a click elsewhere closes it, and the next arrow opens at once
 - [ ] After `tools/build-worker.sh`: allow a component to change the tags of the track that plays. The new title is at once in the title bar,
       the tooltip of the tray icon and the playlist, playback goes on, and open panels of components show it, too
 - [ ] After `tools/build-worker.sh`: a component with a visualisation. So far tried with test components, and Geiss as a panel:

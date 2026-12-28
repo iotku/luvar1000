@@ -138,6 +138,8 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 - Needs version 0.1.6 of the player or later, and its worker. Before, the panel ended its worker.
 - While one of its fields has the focus, Delete, Ctrl+A and other keys for text are for the field, not for the player.
 - After version 0.1.6: it also shows tags that change elsewhere while the track stays selected. Automated testing.
+- After version 0.1.6 of the player (and its worker): the arrows beside its fields open their lists there, as wide as the text. Before, they
+  opened in the middle of the screen and were cut off. Tried in a VM: choosing *Clear* or a genre, and closing the list without a choice.
 - It follows the active playlist, not the selection in the library or in filters. If more than 5000 tracks are selected, it shows none.
 - Its fields suggest no values from the library while you type.
 - With a very long playlist of tracks from a server its worker takes more memory, as it goes through the whole playlist.

@@ -418,8 +418,10 @@ static void selecting(const WorkerOptions& opt, const std::string& dll) {
     std::string heard;
     std::vector<bool> typing;
     int asked = 0;
+    std::vector<PageChoices> choices;
     PageCallbacks calls;
     calls.picture = [](PagePicture) {};
+    calls.choices = [&](PageChoices c) { std::lock_guard lock(mutex); choices.push_back(std::move(c)); changed.notify_all(); };
     calls.changed = [&](Bytes b) { std::lock_guard lock(mutex); heard.assign(b.begin(), b.end()); changed.notify_all(); };
     calls.typing = [&](bool on) { std::lock_guard lock(mutex); typing.push_back(on); changed.notify_all(); };
     WorkerClient w(opt, {}, [&](PlayerCommand c) { std::lock_guard lock(mutex); if (c.kind == PlayerCommand::Selection) ++asked; changed.notify_all(); }, calls);
@@ -483,6 +485,18 @@ static void selecting(const WorkerOptions& opt, const std::string& dll) {
     CHECK(wait([&] { return typing.size() == 2 && !typing[1]; }));
     click(30);
     CHECK(wait([&] { return typing.size() == 3 && typing[2]; }));
+
+    // A drop-down list of the component's own kind, which has room for two entries
+    for (const auto& [n, told] : {std::pair{1, "entry 1\nclosed\n"}, {4, "entry 4\nclosed\n"}, {-1, "closed\n"}, {0, "entry 0\nclosed\n"}}) {
+        choices.clear();
+        click(70);
+        CHECK(wait([&] { return !choices.empty(); }));
+        CHECK(choices[0].names == (std::vector<std::string>{"Clear", "Restore", "Copy", "Paste", "Last"}) && choices[0].x == 50 && choices[0].y == 80);
+        std::this_thread::sleep_for(200ms); // it is not told of again
+        CHECK(choices.size() == 1);
+        send(I::Choose, 0, 0, 0, n);
+        hears(told);
+    }
 }
 
 // DSPs that are off, whether by the player or by a box in a component's window
