@@ -23,7 +23,7 @@ struct Kind {
     const char* name;
     AVHWDeviceType device; // that pictures have to be copied to; NONE if it does so itself
     AVPixelFormat pixels;
-    std::vector<std::pair<const char*, const char*>> options; // about as good as x264's crf 18
+    std::vector<std::pair<const char*, const char*>> options; // meant to be about as good as x264's crf 18
     int64_t bitrate = 0;
 };
 const std::vector<Kind>& kinds() {
@@ -33,10 +33,15 @@ const std::vector<Kind>& kinds() {
         {"h264_qsv", AV_HWDEVICE_TYPE_NONE, AV_PIX_FMT_NV12, {{"global_quality", "20"}}},
         {"h264_videotoolbox", AV_HWDEVICE_TYPE_NONE, AV_PIX_FMT_NV12, {}, 20'000'000},
         {"libx264", AV_HWDEVICE_TYPE_NONE, AV_PIX_FMT_NV12, {{"preset", "veryfast"}, {"crf", "18"}}},
-        {"libopenh264", AV_HWDEVICE_TYPE_NONE, AV_PIX_FMT_YUV420P, {}, 16'000'000}};
+        {"libopenh264", AV_HWDEVICE_TYPE_NONE, AV_PIX_FMT_YUV420P, {}, 16'000'000},
+        {"av1_nvenc", AV_HWDEVICE_TYPE_NONE, AV_PIX_FMT_NV12, {{"preset", "p4"}, {"rc", "vbr"}, {"cq", "26"}, {"b", "0"}}},
+        {"av1_vaapi", AV_HWDEVICE_TYPE_VAAPI, AV_PIX_FMT_NV12, {{"rc_mode", "CQP"}, {"global_quality", "90"}}}, // of 255
+        {"av1_qsv", AV_HWDEVICE_TYPE_NONE, AV_PIX_FMT_NV12, {{"global_quality", "26"}}},
+        {"libsvtav1", AV_HWDEVICE_TYPE_NONE, AV_PIX_FMT_YUV420P, {{"preset", "10"}, {"crf", "26"}}}};
     return all;
 }
 bool isSoftware(const Kind& k) { return std::string_view(k.name).starts_with("lib"); }
+std::string codecOf(const Kind& k) { return std::string_view(k.name).find("av1") == std::string_view::npos ? "h264" : "av1"; }
 
 std::string reason(int code) {
     char text[AV_ERROR_MAX_STRING_SIZE] = {};
@@ -219,12 +224,13 @@ VideoFile::VideoFile(const std::string& path, const VideoSettings& settings, con
 
     bool known = false;
     for (auto& k : kinds()) {
-        if (!settings.encoder.empty() && settings.encoder != k.name && !(settings.encoder == "software" && isSoftware(k))) continue;
+        const bool any = settings.encoder.empty() || (settings.encoder == "software" && isSoftware(k));
+        if (any ? codecOf(k) != settings.codec : settings.encoder != k.name) continue;
         known = true;
         try { s.open(k); break; }
         catch (const Error& e) { s.refused.push_back(std::string(k.name) + ": " + e.what()); s.close(); }
     }
-    if (!known) throw Error("unknown encoder: " + settings.encoder);
+    if (!known) throw Error(settings.encoder.empty() || settings.encoder == "software" ? "unknown codec: " + settings.codec : "unknown encoder: " + settings.encoder);
     if (!s.pictures.codec) {
         std::string all = "no encoder works";
         for (auto& r : s.refused) all += "\n  " + r;

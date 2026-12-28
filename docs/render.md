@@ -11,5 +11,7 @@ build/luvar-render -v spectrogram song.flac song.mp4
 - `.mp4` has the music as AAC, `.mkv` as FLAC.
 - The graphics card's encoder is used if FFmpeg has it and it works: NVENC, VA-API, then Quick Sync. Otherwise the computer
   encodes with x264. It says what was used, and why others were not. `--encoder` chooses one.
+- `--codec av1` makes AV1 instead of H.264: smaller files, but fewer programs and devices play them. Newer cards encode it,
+  such as AMD's from the RX 7000 on, through VA-API; otherwise SVT-AV1 does.
 - Each picture is drawn for its own moment of the music, so a slow computer takes longer but loses none.
 - Components' visualisations, such as MilkDrop, cannot be used yet.

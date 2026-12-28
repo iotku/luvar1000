@@ -19,7 +19,9 @@ namespace {
                "      --option KEY=N        as its right-click menu has them: bars, range and peaks; speed; ms\n"
                "      --size WxH            default: 1920x1080\n"
                "      --fps N               default: 60\n"
-               "      --encoder NAME        h264_nvenc, h264_vaapi, h264_qsv, libx264 or software; default: the first that works\n"
+               "      --codec NAME          h264 (default) or av1, which is smaller\n"
+               "      --encoder NAME        h264_nvenc, h264_vaapi (AMD, Intel), h264_qsv, libx264, av1_nvenc, av1_vaapi, av1_qsv,\n"
+               "                            libsvtav1 or software; default: the first for the codec that works\n"
                "      --light               dark on light\n"
                "      --overwrite           replace the video if it is there\n", code ? stderr : stdout);
     std::exit(code);
@@ -38,6 +40,7 @@ int run(const QStringList& arguments) {
         else if (a == "--option") { const auto p = pair('='); settings.options[p[0]] = p[1].toInt(); }
         else if (a == "--size") { const auto p = pair('x'); settings.video.width = p[0].toInt(); settings.video.height = p[1].toInt(); }
         else if (a == "--fps") settings.video.rate = value().toInt();
+        else if (a == "--codec") settings.video.codec = value().toStdString();
         else if (a == "--encoder") settings.video.encoder = value().toStdString();
         else if (a == "--light") light = true;
         else if (a == "--overwrite") replace = true;

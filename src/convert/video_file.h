@@ -6,7 +6,8 @@ namespace lv::convert {
 
 struct VideoSettings {
     int width = 1920, height = 1080, rate = 60; // both sizes even
-    std::string encoder;                        // of FFmpeg, such as "h264_vaapi", or "software"; empty: the first that works, a graphics card's if possible
+    std::string codec = "h264";                 // or "av1": smaller, but not everything plays it
+    std::string encoder;                        // of FFmpeg, whatever its codec, such as "h264_vaapi", or "software"; empty: the first that works, a graphics card's if possible
 };
 
 // The extension says what is made: .mkv keeps the music lossless, as FLAC, and .mp4 has it as AAC, which more programs play.

@@ -53,13 +53,22 @@ with tempfile.TemporaryDirectory() as folder:
     render(source, d / "light.mp4", "--light", "--option", "bars=10")
     check("--light", pictures(d / "light.mp4")[2].count(235) > WIDTH * HEIGHT / 2)
 
+    if "libsvtav1" in run("ffmpeg", "-v", "error", "-encoders"):
+        for ending in ("mp4", "mkv"):
+            video = d / f"av1.{ending}"
+            render(source, video, "-v", "spectrum", "--codec", "av1")
+            codec = run("ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=codec_name", "-of", "csv=p=0", video).strip()
+            check(f"AV1 in .{ending}", codec == "av1", codec)
+            shown, same = pictures(video), pictures(d / "spectrum.mp4")
+            check(f"AV1 in .{ending}: the same pictures", len(shown) == 75 and max(differ(a, b) for a, b in zip(shown, same)) < 60, (len(shown), [differ(a, b) for a, b in zip(shown, same)]))
+
     before = again.read_bytes()
     check("nothing is replaced unasked", render(source, again, ok=False).returncode == 1 and again.read_bytes() == before)
-    for name, options in {"other.avi": [], "odd.mp4": ["--size", "321x180"], "none.mp4": ["-v", "none"], "unknown.mp4": ["--encoder", "unknown"]}.items():
+    for name, options in {"other.avi": [], "odd.mp4": ["--size", "321x180"], "none.mp4": ["-v", "none"], "unknown.mp4": ["--encoder", "unknown"], "codec.mp4": ["--codec", "unknown"]}.items():
         r = render(source, d / name, *options, ok=False)
         check(f"{name}: an error", r.returncode == 1 and b"error: " in r.stderr, r)
     left = sorted(p.name for p in d.iterdir())
-    check("nothing half done stays", not any("unfinished" in n or n in ("other.avi", "odd.mp4", "none.mp4", "unknown.mp4") for n in left), left)
+    check("nothing half done stays", not any("unfinished" in n or n in ("other.avi", "odd.mp4", "none.mp4", "unknown.mp4", "codec.mp4") for n in left), left)
 
 print("failed" if failed else "ok")
 sys.exit(bool(failed))
