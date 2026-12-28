@@ -1,26 +1,28 @@
 An early version. It works, but expect rough edges, and keep backups of files you move or convert with it.
 
+## Fixed
+
+- **MilkDrop 2** no longer stops now and then. It ended when its turn came to a preset with a very long path.
+- **OpenLyrics** searches for lyrics by itself again. *Search sources* in its preferences was empty, and *Apply* saved it like that. If that happened to you, click *Reset page* there and then *Apply*, which brings the usual sources back.
+- **Syntax help** in the preferences of OpenLyrics opens a window on title formatting. Before, it ended the component.
+- **Open containing folder** shows the file in the file manager, also in the Flatpak.
+- **Play and Pause** are separate in the menu of the tray icon, and the one that applies is marked.
+
 ## New
 
-- **DSD files without conversion**: `.dsf` and uncompressed `.dff` files go to the device as they are, without a component, if so set under *Preferences > Playback > Output*: raw where an ALSA device takes that, else as DoP. Where the output cannot take DSD, such as PipeWire, they play as PCM. This is tested bit for bit, but not yet with a real DAC, so turn the volume down at first.
-- **Toolbars above any panel**, such as a playlist switcher as wide as the playlist. In the layout editing mode, right-click a panel and tick *Toolbar above*. A right-click on the toolbar then chooses its parts and its own buttons.
-- **A search box for the library**, for any toolbar. Enter shows what was found.
+- **Options for FFmpeg**, under *Preferences > Playback > Decoding > FFmpeg*: mix surround sound down to stereo, and compression of loud and quiet parts for AC-3. Both are off at first.
 
 ## Better
 
-- **Imported themes** (`.fth`): panels of components are put in their places with their settings, toolbars within the layout stay there, and buttons of toolbars and some options of panels are taken over.
-- **Playlist tabs** come and go like the toolbars, with *Playlist tabs above*, and the playlist stays.
-- **Preferences of a component** open with all of its pages in sight.
-- **The menu of the tray icon** marks whether the player is stopped, playing or paused.
-- **Playback statistics**: dates that foobar2000 wrote into tags are read.
+- **AC-3 files** keep their full dynamics. Before, they were compressed as the files ask for.
+- **Imported Columns UI layouts** (`.fcl`): covers beside the groups, toolbars within the layout with their own buttons, columns that share the width, and panels of installed components.
+- **Title formatting** has more functions and fields, such as `$channels`, `%codec_long%` and `%queue_total%`, and its help lists more of them.
+- **The stream selector** says what the stream is, such as "MP3 / CBR, 128 kbps, 44100Hz, 2ch", also if there is only one.
+- **Buttons** is the new name of the toolbar part that was called "Playback buttons", as it can have any button.
 
-## Fixed
+If you build it yourself, build the worker again, too, with `tools/build-worker.sh`. The one of 0.1.4 does not work with this version.
 
-- What is met in the list for bit-perfect output no longer has a tooltip that says why it is not.
-
-If you build it yourself, only the player needs to be built again, not the worker.
-
-For what came before, see the notes of [0.1.3](https://github.com/iotku/luvar1000/releases/tag/v0.1.3), where components began to ask before they change tags, and [0.1.2](https://github.com/iotku/luvar1000/releases/tag/v0.1.2), with lyrics and imported themes.
+For what came before, see the notes of [0.1.4](https://github.com/iotku/luvar1000/releases/tag/v0.1.4), with DSD files without conversion and toolbars above any panel, and [0.1.3](https://github.com/iotku/luvar1000/releases/tag/v0.1.3), where components began to ask before they change tags.
 
 ## Known
 
