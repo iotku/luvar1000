@@ -161,7 +161,12 @@ Value trackField(const Track& t, std::string_view name) {
         out << std::fixed << std::setprecision(2) << std::showpos << (db == 0 ? 0.0 : db) << " dB";
         return yes(out.str());
     }
-    if (name == "_foobar2000_version") return yes(APP_NAME " " APP_VERSION); // what patterns call the player they run in
+    if (name == "_foobar2000_version") // what patterns call the player they run in
+#ifdef APP_NAME
+        return yes(APP_NAME " " APP_VERSION);
+#else
+        return yes("component-worker"); // which is also built from this, see worker/
+#endif
     if (name == "codec_profile" || name == "bitrate" || name == "samplerate") return information(t, name);
     if (name == "channels") {
         const Value v = information(t, "channels");
