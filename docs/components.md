@@ -28,7 +28,8 @@ Components are not part of this project and are not distributed with it. Get the
 | [Geiss](#geiss) (`foo_vis_geiss`) | 0.0.6 | Visualisation | Works | 64-bit |
 | [Matrix](#matrix) (`foo_vis_matrix`) | 0.0.7 | Visualisation | Works | 64-bit |
 | [MilkDrop 2](#milkdrop-2) (`foo_vis_milk2`) | 0.10.5 | Visualisation | - | 64-bit |
-| [Shpeck](#shpeck) (`foo_vis_shpeck`) | 0.3.7 | Visualisation: runs those of Winamp | - | 32-bit, with a test plugin only |
+| [Shpeck](#shpeck) (`foo_vis_shpeck`) | 0.3.7 | Visualisation: runs those of Winamp | - | 32-bit, with AVS and a test plugin |
+| [AVS](#avs) (`foo_vis_avs`) | 0.0.20 | Visualisation | Full screen works; the panel stayed blank up to 0.1.5 | 64-bit, 32-bit |
 | [OpenLyrics](#openlyrics) (`foo_openlyrics`) | 1.14 | Panel: lyrics | - | 64-bit |
 | [TagBox](#tagbox) (`foo_tagbox`) | 0.222 | Panel: tags | - | 64-bit, 32-bit |
 | [BPM Analyser](#bpm-analyser) (`foo_bpm`) | 0.2.4.10 | Commands for tracks | - | 64-bit |
@@ -188,7 +189,20 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 - Automated testing: with a small test plugin, the panel draws and the plugin gets the sound. Right-click it > *Autostart Plugin*
   chooses which one runs. Without any plugin the panel is black and says "[ SHPECK ]".
 - Needs a version after 0.1.5 of the player, and its worker. Before, it said "worker closed its pipe".
-- Not tried: real plugins of Winamp, the buttons above the picture, its full screen, and plugins in windows of their own.
+- AVS (`vis_avs.dll`, 2.81d tried) in it: put its presets in a folder `avs` beside `vis_avs.dll`, so `Plugins\avs`. Folders in there
+  are fine, too. Right-click the picture for its menu with all presets, or press Space for one by chance, U and Y for the next and
+  the one before. A double-click opens its full screen, and Escape ends it.
+- Automated testing: AVS draws in the panel and in its full screen, goes on in the panel afterwards, and its menu and Space work.
+  That needs a version after 0.1.5 of the player. Before, the panel was blank and full screen stopped after one picture.
+- Not tried: other plugins of Winamp, the editor of AVS, the buttons above the picture, and plugins in windows of their own.
+
+### AVS
+
+- It is AVS as a component of its own, with presets, and needs neither Shpeck nor Winamp. The menu for a right-click on it has them all.
+- Desktop: its full screen works. The panel was blank up to version 0.1.5 of the player.
+- Automated testing: with a later version it draws in the panel, its menu chooses presets, and its full screen opens from there and
+  ends with Escape.
+- Not tried: its editor.
 
 ## Commands for tracks
 

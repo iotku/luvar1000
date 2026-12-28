@@ -16,8 +16,10 @@
 #include <d2d1.h>
 #include <d3d11.h>
 #include <d3d9.h>
+#include <ddraw.h>
 #include <GL/gl.h>
 #include <algorithm>
+#include <atomic>
 #include <memory>
 #include <vector>
 #include "../vulkan.h"
@@ -217,14 +219,42 @@ struct Vulkan : Painter { // found by name, as most do
         on("vkQueueWaitIdle", queue);
     }
 };
-const char* const kNames[] = {"Fixture GDI", "Fixture Direct2D", "Fixture Direct3D 11", "Fixture Direct3D 9", "Fixture OpenGL", "Fixture Vulkan", "Fixture facts"}; // the last is no visualisation
+// As AVS does: into a picture of DirectDraw, and from there with a function of Windows
+struct DirectDraw : Painter {
+    Ref<IDirectDraw> draw;
+    Ref<IDirectDrawSurface> picture;
+    void fill(HWND w, float r, float g, float b) override {
+        if (!draw.p) {
+            check(DirectDrawCreate(nullptr, draw.put(), nullptr));
+            check(draw->SetCooperativeLevel(w, DDSCL_NORMAL | DDSCL_NOWINDOWCHANGES));
+            DDSURFACEDESC d = {sizeof d};
+            d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+            d.dwWidth = d.dwHeight = 32;
+            d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY;
+            check(draw->CreateSurface(&d, picture.put(), nullptr));
+        }
+        HDC from = nullptr;
+        check(picture->GetDC(&from));
+        const RECT all = {0, 0, 32, 32};
+        const HBRUSH brush = CreateSolidBrush(RGB(r * 255 + .5f, g * 255 + .5f, b * 255 + .5f));
+        FillRect(from, &all, brush);
+        DeleteObject(brush);
+        const SIZE s = sizeOf(w);
+        const HDC to = GetDC(w);
+        StretchBlt(to, 0, 0, s.cx, s.cy, from, 0, 0, 32, 32, SRCCOPY);
+        ReleaseDC(w, to);
+        picture->ReleaseDC(from);
+    }
+};
+const char* const kNames[] = {"Fixture GDI", "Fixture Direct2D", "Fixture Direct3D 11", "Fixture Direct3D 9", "Fixture OpenGL", "Fixture Vulkan", "Fixture facts", "Fixture DirectDraw"}; // "facts" is no visualisation; the last has a thread of its own
 
 class Instance : public ui_element_instance {
     const int kind_;
-    HWND window_;
+    HWND window_, drawn_ = nullptr;
+    HANDLE thread_ = nullptr;
     std::unique_ptr<Painter> painter_;
     visualisation_stream_v3::ptr stream_;
-    unsigned pictures_ = 0, menus_ = 0;
+    unsigned pictures_ = 0, menus_ = 0, sizes_ = 0;
     uint8_t choice_ = 0;
     bool locked_ = false; // the setting, which makes it as red as that
     bool failed_ = false;
@@ -239,8 +269,28 @@ class Instance : public ui_element_instance {
             if (!stream_->get_spectrum_absolute(s, now - 0.05, 1024) || s.get_sample_count() != 512 || s.get_channels() != c.get_channels() || std::abs(s.get_data()[0] - loud) > 0.02 || s.get_data()[c.get_channels() * 20] > 0.01) loud = 1;
         }
         const float red = choice_ ? choice_ / 255.f : (++pictures_ % 2 ? 0.f : 1.f);
-        try { painter_->fill(window_, red, float(40 + kind_ % 6 * 40) / 255, float(loud)); }
+        try { painter_->fill(drawn_, red, float(40 + kind_ % 6 * 40) / 255, float(loud)); }
         catch (std::exception const& e) { failed_ = true; fprintf(stderr, "%s: %s\n", kNames[kind_], e.what()); }
+    }
+    // As AVS does, which may not hear of a new size before that is done, but has to afterwards. Red says how it went
+    void fillScreen() {
+        Ref<IDirectDraw> screen;
+        const LONG style = GetWindowLongW(drawn_, GWL_STYLE);
+        SetWindowLongW(drawn_, GWL_STYLE, LONG(WS_POPUP | WS_VISIBLE));
+        const HWND parent = SetParent(drawn_, nullptr);
+        try {
+            check(DirectDrawCreate(nullptr, screen.put(), nullptr));
+            sizes_ = 0;
+            check(screen->SetCooperativeLevel(drawn_, DDSCL_FULLSCREEN | DDSCL_EXCLUSIVE | DDSCL_NOWINDOWCHANGES));
+            check(screen->SetDisplayMode(DWORD(GetSystemMetrics(SM_CXSCREEN)), DWORD(GetSystemMetrics(SM_CYSCREEN)), 32));
+            const unsigned early = sizes_;
+            MSG m;
+            while (PeekMessageW(&m, drawn_, WM_SIZE, WM_SIZE, PM_REMOVE)) DispatchMessageW(&m);
+            choice_ = early ? 70 : sizes_ ? 60 : 80;
+            check(screen->SetCooperativeLevel(drawn_, DDSCL_NORMAL));
+        } catch (std::exception const& e) { choice_ = 90; fprintf(stderr, "full screen: %s\n", e.what()); }
+        SetParent(drawn_, parent);
+        SetWindowLongW(drawn_, GWL_STYLE, style);
     }
     static HMENU menu() {
         const HMENU m = CreatePopupMenu(), more = CreatePopupMenu();
@@ -255,7 +305,10 @@ class Instance : public ui_element_instance {
     static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         if (m == WM_NCCREATE) SetWindowLongPtrW(w, GWLP_USERDATA, LONG_PTR(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
         auto* self = reinterpret_cast<Instance*>(GetWindowLongPtrW(w, GWLP_USERDATA));
-        if (m == WM_TIMER && self) { self->draw(); return 0; }
+        if (m == WM_TIMER && self) { if (self->thread_) { const SIZE s = sizeOf(self->window_); MoveWindow(w, 0, 0, s.cx, s.cy, FALSE); } self->draw(); return 0; }
+        if (m == WM_KEYDOWN && wp == VK_SPACE && self) { self->choice_ = 50; return 0; }
+        if (m == WM_KEYDOWN && wp == VK_RETURN && self && self->thread_) { self->fillScreen(); return 0; }
+        if (m == WM_SIZE && self) { ++self->sizes_; return 0; }
         if (m == WM_ERASEBKGND) return 1;
         if (m == WM_PAINT) { ValidateRect(w, nullptr); return 0; }
         if (m == WM_KEYDOWN && wp == VK_SCROLL && self) { self->locked_ = GetKeyState(VK_SCROLL) & 1; return 0; } // as MilkDrop does
@@ -293,10 +346,29 @@ public:
         if (kind == 4) painter_ = std::make_unique<OpenGl>();
         if (kind == 5) painter_ = std::make_unique<Vulkan>();
         visualisation_manager::get()->create_stream(stream_, visualisation_manager::KStreamFlagNewFFT);
-        window_ = CreateWindowExW(0, L"FixtureVisual", L"", WS_CHILD, 0, 0, 100, 100, parent, nullptr, core_api::get_my_instance(), this);
+        if (kind == 7) {
+            painter_ = std::make_unique<DirectDraw>();
+            window_ = CreateWindowExW(0, WC_STATICW, L"", WS_CHILD, 0, 0, 100, 100, parent, nullptr, core_api::get_my_instance(), nullptr);
+            thread_ = CreateThread(nullptr, 0, [](void* p) -> DWORD { static_cast<Instance*>(p)->run(); return 0; }, this, CREATE_SUSPENDED, nullptr);
+            ResumeThread(thread_);
+            return;
+        }
+        drawn_ = window_ = CreateWindowExW(0, L"FixtureVisual", L"", WS_CHILD, 0, 0, 100, 100, parent, nullptr, core_api::get_my_instance(), this);
         SetTimer(window_, 1, 15, nullptr);
     }
-    ~Instance() { painter_.reset(); }
+    ~Instance() {
+        if (thread_) {
+            PostThreadMessageW(GetThreadId(thread_), WM_QUIT, 0, 0);
+            while (MsgWaitForMultipleObjects(1, &thread_, FALSE, 5000, QS_SENDMESSAGE) == WAIT_OBJECT_0 + 1) { MSG m; PeekMessageW(&m, nullptr, 0, 0, PM_NOREMOVE); } // it may tell our window something
+            CloseHandle(thread_);
+        }
+        painter_.reset();
+    }
+    void run() {
+        drawn_ = CreateWindowExW(0, L"FixtureVisual", L"", WS_CHILD | WS_VISIBLE, 0, 0, 100, 100, window_, nullptr, core_api::get_my_instance(), this);
+        SetTimer(drawn_, 1, 15, nullptr);
+        for (MSG m; GetMessageW(&m, nullptr, 0, 0) > 0;) { TranslateMessage(&m); DispatchMessageW(&m); }
+    }
     fb2k::hwnd_t get_wnd() override { return window_; }
     void set_configuration(ui_element_config::ptr) override {}
     ui_element_config::ptr get_configuration() override { return ui_element_config::g_create(get_guid(), &choice_, 1); }
@@ -320,6 +392,7 @@ service_factory_single_t<Element<3>> g3;
 service_factory_single_t<Element<4>> g4;
 service_factory_single_t<Element<5>> g5;
 service_factory_single_t<Element<6>> g6;
+service_factory_single_t<Element<7>> g7;
 
 // A panel for what is selected, with a field that is one of Windows, and one of its own. It tells in its settings what it hears
 class Fields : public ui_element_instance, private playlist_callback_single_impl_base, private ui_selection_callback_impl_base {

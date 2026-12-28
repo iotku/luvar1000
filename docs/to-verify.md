@@ -378,6 +378,11 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
   - [ ] Its preferences open, and take the folder of a Winamp installation (one with `Plugins/vis_*.dll`)
   - [ ] After a restart, the plugins are in *View > Visualisations*, and in the panel under right-click > *Autostart Plugin*
   - [ ] A real plugin draws in the panel, in time with the music. The buttons above it work
+- [ ] After `tools/build-worker.sh`: AVS, both in Shpeck (`vis_avs.dll`, presets in `Plugins/avs`) and as `foo_vis_avs`. So far tried in a VM:
+  - [ ] It draws in the panel, in time with the music, and smoothly with a large panel
+  - [ ] A double-click opens full screen on the monitor of the player, it keeps moving there, and Escape brings the panel back
+  - [ ] Right-click opens its own menu, and presets can be chosen there. Space takes another one
+  - [ ] Its editor opens, and what is changed there shows in the panel
 - [ ] After `tools/build-worker.sh`: TagBox. So far tried in a VM with one file (try it on copies):
   - [ ] Its panel shows the tags of what is selected in the playlist, also after another playlist is chosen, and with several tracks
   - [ ] Typing there, also Delete, Ctrl+A and letters that are shortcuts, does nothing to the playlist

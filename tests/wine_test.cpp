@@ -276,13 +276,13 @@ static void visualising(const WorkerOptions& opt, const std::string& dll) {
     using I = PageInput;
     const auto all = [&] { WorkerClient w(opt); return w.listVisuals(dll); }();
     const auto named = [&](const std::string& name) { const auto i = std::find_if(all.begin(), all.end(), [&](auto& v) { return v.name == name; }); CHECK(i != all.end()); return *i; };
-    CHECK(all.size() == 10 && named("Fixture GDI").panel && named("Fixture GDI").visual && !named("Fixture window").panel && named("Fixture facts").panel && !named("Fixture facts").visual);
+    CHECK(all.size() == 11 && named("Fixture GDI").panel && named("Fixture GDI").visual && !named("Fixture window").panel && named("Fixture facts").panel && !named("Fixture facts").visual);
     int kind = -1;
     std::vector<std::string> failed;
     const char* const finished = "/tmp/luvar-finished.txt";
     std::remove(finished);
     setenv("LUVAR_FIXTURE_END", "Z:\\tmp\\luvar-finished.txt", 1);
-    for (const char* name : {"Fixture GDI", "Fixture Direct2D", "Fixture Direct3D 11", "Fixture Direct3D 9", "Fixture OpenGL", "Fixture Vulkan", "Fixture facts"}) {
+    for (const char* name : {"Fixture GDI", "Fixture Direct2D", "Fixture Direct3D 11", "Fixture Direct3D 9", "Fixture OpenGL", "Fixture Vulkan", "Fixture facts", "Fixture DirectDraw"}) {
         if (++kind && kind != 6 && std::getenv("LUVAR_ONLY_GDI")) { std::fprintf(stderr, "%s: skipped, as LUVAR_ONLY_GDI is set\n", name); continue; } // where Wine finds no graphics driver
         std::mutex mutex;
         std::condition_variable changed;
@@ -378,6 +378,21 @@ static void visualising(const WorkerOptions& opt, const std::string& dll) {
             }
             CHECK_THROWS(w.showPanel(dll, named(name).id, {}, 100, 100), WorkerError);
             CHECK(std::system("test -z \"$(xdotool search --onlyvisible --name . 2>/dev/null)\"") == 0); // nothing on the desktop
+        }
+        if (kind == 7 && drawn) { // whose window belongs to another thread
+            send(I::Press, 30, 20, I::Right, I::Right);
+            send(I::Release, 30, 20, 0, I::Right);
+            CHECK(wait([&] { return menus.size() == 1; }) && menus[0].x == 30 && menus[0].y == 20 && menus[0].entries.size() == 4);
+            { std::lock_guard lock(mutex); before = pictures; }
+            CHECK(wait([&] { return pictures > before + 5; }));
+            send(I::Choose, 0, 0, 0, 4);
+            CHECK(wait([&] { return kept == Bytes{200} && (shown[0] >> 16 & 255) == 200; }));
+            send(I::KeyDown, 0, 0, 0, 0x20);
+            send(I::KeyUp, 0, 0, 0, 0x20);
+            CHECK(wait([&] { return (shown[0] >> 16 & 255) == 50; }));
+            send(I::KeyDown, 0, 0, 0, 0x0d);
+            send(I::KeyUp, 0, 0, 0, 0x0d);
+            CHECK(wait([&] { return (shown[0] >> 16 & 255) == 60; })); // full screen: heard of its new size, but not half way
         }
         over = true;
         player.join();

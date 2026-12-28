@@ -9,6 +9,7 @@
 #include <commctrl.h>
 
 #include <algorithm>
+#include <atomic>
 #include <map>
 #include <memory>
 #include <set>
@@ -28,7 +29,8 @@ using lv::bridge::Writer;
 constexpr int kAway = -20000; // such that points there fit into 16 bits
 constexpr UINT kEvery = 40;   // milliseconds between looks at what changed
 constexpr UINT kOften = 15;   // the same for a panel, which moves
-constexpr UINT WM_LATER = WM_APP + 20, WM_DROPDOWN = WM_APP + 21;
+constexpr int kNone = -2; // no answer yet; -1 is that nothing was chosen
+constexpr UINT WM_LATER = WM_APP + 20, WM_DROPDOWN = WM_APP + 21, WM_SETTINGS = WM_APP + 22;
 
 std::wstring kindOf(HWND w) { // also of a class that is made from another one
     wchar_t name[64] = {};
@@ -48,8 +50,8 @@ class Mirror : public Handler {
     HWND list_ = nullptr;  // whose choices the player shows
     const Talking talking_;
     bool panel_ = false, wanted_ = true; // wanted_: the player has drawn the last picture
-    bool asked_ = false;  // the player shows a menu
-    std::optional<int> answer_;
+    std::atomic<DWORD> asking_{0}; // the thread whose menu the player shows. Some panels have one of their own
+    std::atomic<int> answer_{kNone};
     POINT mouse_ = {}; // in the page
     std::set<HWND> known_; // windows that it has opened
     bool running_ = false; // the timer
@@ -309,7 +311,9 @@ class Mirror : public Handler {
         MSG m = {to, UINT(i.held & PageInput::Alt ? (down ? WM_SYSKEYDOWN : WM_SYSKEYUP) : (down ? WM_KEYDOWN : WM_KEYUP)), WPARAM(i.code),
                  LPARAM(1 | scan << 16 | (more ? 1u << 24 : 0) | (down ? 0 : 3u << 30)), GetTickCount(), {}};
         if (i.code == VK_SCROLL) return scrollLock(to, m, down);
-        if (IsDialogMessageW(window, &m)) return; // Tab, arrows between choices, and the like
+        // Tab, arrows between choices, and the like. It gives a window everything else at once, which nothing comes of if that is
+        // another thread's, as with some panels
+        if (GetWindowThreadProcessId(to, nullptr) == GetCurrentThreadId() && IsDialogMessageW(window, &m)) return;
         PostMessageW(to, m.message, m.wParam, m.lParam);
     }
 
@@ -359,8 +363,18 @@ public:
         look();
     }
 
+    void answer(int which) {
+        const DWORD thread = asking_;
+        if (!thread) return;
+        answer_ = which;
+        PostThreadMessageW(thread, WM_NULL, 0, 0); // it waits for messages
+    }
+    // On the thread of the owner, which may not be ours
     std::optional<int> menu(HMENU what, UINT flags, POINT at, HWND owner) {
-        if (asked_ || !IsWindow(owner) || (owner != window && !IsChild(window, owner)) || !IsWindowVisible(window)) return {};
+        if (!IsWindow(owner) || (owner != window && !IsChild(window, owner)) || !IsWindowVisible(window)) return {};
+        DWORD nobody = 0;
+        if (!asking_.compare_exchange_strong(nobody, GetCurrentThreadId())) return {};
+        answer_ = kNone;
         const bool quiet = flags & TPM_NONOTIFY;
         std::vector<std::pair<HMENU, int>> which; // by number
         if (!quiet) { SendMessageW(owner, WM_ENTERMENULOOP, TRUE, 0); SendMessageW(owner, WM_INITMENU, WPARAM(what), 0); }
@@ -395,18 +409,16 @@ public:
         if (captured) ReleaseCapture();
         Writer w;
         put(w, m);
-        answer_.reset();
-        asked_ = true;
         sendEvent(Msg::Menu, w.data);
-        while (!answer_ && IsWindow(owner)) {
+        while (answer_ == kNone && IsWindow(owner)) {
             MSG msg;
             const BOOL got = GetMessageW(&msg, nullptr, 0, 0);
             if (got <= 0) { if (!got) PostQuitMessage(int(msg.wParam)); break; }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        asked_ = false;
-        const int n = answer_.value_or(-1);
+        const int n = answer_;
+        asking_ = 0;
         int id = 0;
         if (n >= 0 && size_t(n) < which.size() && IsMenu(which[size_t(n)].first)) {
             const auto [from, i] = which[size_t(n)];
@@ -420,7 +432,7 @@ public:
             }
         }
         if (!quiet && IsWindow(owner)) { SendMessageW(owner, WM_UNINITMENUPOPUP, WPARAM(what), 0); SendMessageW(owner, WM_EXITMENULOOP, TRUE, 0); }
-        if (panel_) SetTimer(window, 2, 200, nullptr); // it may have changed settings
+        if (panel_) PostMessageW(window, WM_SETTINGS, 0, 0); // it may have changed settings
         return flags & TPM_RETURNCMD ? id : 1;
     }
     void input(const PageInput& i) {
@@ -442,11 +454,11 @@ public:
         case PageInput::Hide:
             KillTimer(window, 1);
             running_ = false;
-            if (asked_) answer_ = -1;
+            answer(-1);
             seePanel(false);
             return;
         case PageInput::Choose:
-            if (asked_) { answer_ = i.code; PostMessageW(window, WM_NULL, 0, 0); return; }
+            if (asking_) return answer(std::max(i.code, -1));
             [[fallthrough]];
         case PageInput::KeyDown:
         case PageInput::KeyUp:
@@ -501,6 +513,7 @@ public:
         if (m == WM_TIMER && w == 2) { SetTimer(window, 2, 2000, nullptr); keepPanel(); return 0; }
         if (m == WM_LATER) { act(*std::unique_ptr<PageInput>(reinterpret_cast<PageInput*>(l))); return 0; }
         if (m == WM_DROPDOWN) { if (IsWindow(HWND(l))) dropDown(HWND(l)); return 0; }
+        if (m == WM_SETTINGS) { SetTimer(window, 2, 200, nullptr); return 0; }
         if (m == WM_CLOSE) return 0;
         return Handler::on(m, w, l);
     }

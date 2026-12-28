@@ -62,4 +62,4 @@ target_link_libraries(luvar-worker PRIVATE component_common player_text uxtheme 
 target_link_options(luvar-worker PRIVATE /MANIFEST:EMBED) # names the newer controls, see main.cpp
 
 add_library(foo_dsp_fixture SHARED fixture/fixture.cpp fixture/visuals.cpp)
-target_link_libraries(foo_dsp_fixture PRIVATE component_common d2d1 d3d11 d3d9 opengl32)
+target_link_libraries(foo_dsp_fixture PRIVATE component_common d2d1 d3d11 d3d9 ddraw opengl32)

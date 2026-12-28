@@ -1,11 +1,12 @@
 // Functions of Microsoft's C++ runtime that Wine only has as stubs, which end the process when a component
 // calls them. The component gets ours instead, and nobody has to install that runtime. Likewise menus, which would
-// open where nobody sees them, pictures of OpenGL and Vulkan, and a library of Windows that Wine only pretends to have.
+// open where nobody sees them, pictures of DirectDraw, OpenGL and Vulkan, and a library of Windows that Wine only pretends to have.
 #include "host.h"
 
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <string>
 
 namespace {
 
@@ -41,15 +42,42 @@ bool isMissing(const wchar_t* path) {
     SetLastError(ERROR_MOD_NOT_FOUND);
     return true;
 }
-HMODULE WINAPI loadLibrary(const wchar_t* path) { return isMissing(path) ? nullptr : LoadLibraryW(path); }
-HMODULE WINAPI loadLibraryEx(const wchar_t* path, HANDLE file, DWORD flags) { return isMissing(path) ? nullptr : LoadLibraryExW(path, file, flags); }
+// Some components have plug-ins, such as those of Winamp, which need the same as they do
+HMODULE filled(HMODULE m) {
+    const DWORD error = GetLastError();
+    wchar_t path[MAX_PATH] = {}, windows[MAX_PATH] = {};
+    const UINT n = GetWindowsDirectoryW(windows, MAX_PATH);
+    // The lowest bits are set if it was not loaded to be run
+    if (m && !(ULONG_PTR(m) & 3) && n && n < MAX_PATH && GetModuleFileNameW(m, path, MAX_PATH) && _wcsnicmp(path, windows, n)) {
+        fillRuntime(m);
+        awaitDrawing();
+    }
+    SetLastError(error);
+    return m;
+}
+HMODULE WINAPI loadLibrary(const wchar_t* path) { return isMissing(path) ? nullptr : filled(LoadLibraryW(path)); }
+HMODULE WINAPI loadLibraryEx(const wchar_t* path, HANDLE file, DWORD flags) { return isMissing(path) ? nullptr : filled(LoadLibraryExW(path, file, flags)); }
+std::wstring longer(const char* s) {
+    std::wstring out(size_t(MultiByteToWideChar(CP_ACP, 0, s, -1, nullptr, 0)), L'\0'); // with the 0 at its end
+    MultiByteToWideChar(CP_ACP, 0, s, -1, out.data(), int(out.size()));
+    return out;
+}
+HMODULE WINAPI loadLibraryOld(const char* path) { return path ? loadLibrary(longer(path).c_str()) : LoadLibraryA(path); }
+HMODULE WINAPI loadLibraryExOld(const char* path, HANDLE file, DWORD flags) { return path ? loadLibraryEx(longer(path).c_str(), file, flags) : LoadLibraryExA(path, file, flags); }
 
 struct Ours { const char *library, *name; void* function; };
 const Ours kOurs[] = {
     {"kernel32.dll", "GetProcAddress", reinterpret_cast<void*>(&findFunction)},
     {"kernel32.dll", "LoadLibraryW", reinterpret_cast<void*>(&loadLibrary)},
     {"kernel32.dll", "LoadLibraryExW", reinterpret_cast<void*>(&loadLibraryEx)},
+    {"kernel32.dll", "LoadLibraryA", reinterpret_cast<void*>(&loadLibraryOld)},
+    {"kernel32.dll", "LoadLibraryExA", reinterpret_cast<void*>(&loadLibraryExOld)},
     {"gdi32.dll", "SwapBuffers", reinterpret_cast<void*>(&swapBuffers)},
+    {"gdi32.dll", "BitBlt", reinterpret_cast<void*>(&copyBits)},
+    {"gdi32.dll", "StretchBlt", reinterpret_cast<void*>(&stretchBits)},
+    {"gdi32.dll", "StretchDIBits", reinterpret_cast<void*>(&stretchPixels)},
+    {"ddraw.dll", "DirectDrawCreate", reinterpret_cast<void*>(&directDraw)},
+    {"ddraw.dll", "DirectDrawCreateEx", reinterpret_cast<void*>(&directDraw7)},
     {"opengl32.dll", "wglSwapBuffers", reinterpret_cast<void*>(&swapBuffers)},
     {"user32.dll", "MonitorFromWindow", reinterpret_cast<void*>(&monitorOfWindow)},
     {"user32.dll", "MonitorFromPoint", reinterpret_cast<void*>(&monitorAt)},

@@ -142,6 +142,11 @@ void watchDrawing(HWND window);          // in it, from now on. Again and again,
 void awaitDrawing();                     // once a component is loaded: notices when Direct3D is first used. Main thread only
 void addDrawing(HWND window, HDC to);    // the latest ones, where they belong
 BOOL WINAPI swapBuffers(HDC dc);         // for the component in place of that of Windows
+HRESULT WINAPI directDraw(GUID* which, void** out, IUnknown* outer); // likewise, and so are these
+HRESULT WINAPI directDraw7(GUID* which, void** out, REFIID kind, IUnknown* outer);
+BOOL WINAPI copyBits(HDC to, int x, int y, int w, int h, HDC from, int fromX, int fromY, DWORD how);
+BOOL WINAPI stretchBits(HDC to, int x, int y, int w, int h, HDC from, int fromX, int fromY, int fromW, int fromH, DWORD how);
+int WINAPI stretchPixels(HDC to, int x, int y, int w, int h, int fromX, int fromY, int fromW, int fromH, const void* pixels, const BITMAPINFO* about, UINT use, DWORD how);
 FARPROC WINAPI findFunction(HMODULE module, LPCSTR name); // likewise, for GetProcAddress. capture_vulkan.cpp
 bool isWatched(HWND window);
 void slowDrawing(HWND window, DWORD least);   // waits until so many milliseconds have passed since its last picture

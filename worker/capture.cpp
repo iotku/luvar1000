@@ -1,16 +1,20 @@
-// What components draw with Direct2D, Direct3D and OpenGL goes past the window that others see, so a page that the
+// What components draw with Direct2D, Direct3D, DirectDraw and OpenGL goes past the window that others see, so a page that the
 // player shows would stay empty there. It is copied here just before each picture is presented.
 #include "host.h"
 
 #include <d3d11.h>
 #include <d3d9.h>
+#include <ddraw.h>
 #include <dxgi1_2.h>
 #include <GL/gl.h>
+
+#include <commctrl.h>
 
 #include <atomic>
 #include <cmath>
 #include <map>
 #include <mutex>
+#include <utility>
 
 namespace {
 
@@ -286,6 +290,136 @@ void copy(HDC dc) {
 } // namespace
 
 BOOL WINAPI swapBuffers(HDC dc) { copy(dc); return SwapBuffers(dc); }
+
+// DirectDraw. A window that it is told of gets a surface of its own from Wine, and from then on all that is drawn in the window
+// goes there, even with the usual functions of Windows, which is how AVS shows its pictures. So those are done once more, for us
+namespace {
+struct Second { // of such a window
+    HDC dc = nullptr;
+    HBITMAP bitmap = nullptr;
+    uint32_t* pixels = nullptr;
+    SIZE size = {};
+};
+std::mutex g_secondsMutex;
+std::map<HWND, Second> g_seconds;
+std::atomic<bool> g_anySeconds{false};
+
+void drop(Second& s) {
+    if (s.dc) DeleteDC(s.dc);
+    if (s.bitmap) DeleteObject(s.bitmap);
+    s = {};
+}
+void addSecond(HWND w) {
+    if (!w) return;
+    std::lock_guard<std::mutex> lock(g_secondsMutex);
+    for (auto i = g_seconds.begin(); i != g_seconds.end();) {
+        if (IsWindow(i->first)) { ++i; continue; }
+        drop(i->second);
+        i = g_seconds.erase(i);
+    }
+    g_seconds[w];
+    g_anySeconds = true;
+}
+template <class Draw> void again(HDC dc, int x, int y, int width, int height, Draw draw) {
+    if (!g_anySeconds) return;
+    const HWND w = WindowFromDC(dc);
+    if (!isWatched(w)) return;
+    std::lock_guard<std::mutex> lock(g_secondsMutex);
+    const auto found = g_seconds.find(w);
+    if (found == g_seconds.end()) return;
+    Second& s = found->second;
+    RECT r;
+    GetClientRect(w, &r);
+    if (r.right <= 0 || r.bottom <= 0) return;
+    if (!s.bitmap || s.size.cx != r.right || s.size.cy != r.bottom) {
+        drop(s);
+        BITMAPINFO info = {};
+        info.bmiHeader = {sizeof(BITMAPINFOHEADER), r.right, -r.bottom, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+        void* pixels = nullptr;
+        s.dc = CreateCompatibleDC(nullptr);
+        s.bitmap = CreateDIBSection(s.dc, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+        if (!s.bitmap) return drop(s);
+        SelectObject(s.dc, s.bitmap);
+        s.pixels = static_cast<uint32_t*>(pixels);
+        s.size = {r.right, r.bottom};
+    }
+    POINT p[] = {{x, y}, {x + width, y + height}};
+    LPtoDP(dc, p, 2);
+    SetStretchBltMode(s.dc, GetStretchBltMode(dc));
+    draw(s.dc, int(p[0].x), int(p[0].y), int(p[1].x - p[0].x), int(p[1].y - p[0].y));
+    GdiFlush();
+    keepDrawing(w, s.size.cx, s.size.cy, std::vector<uint32_t>(s.pixels, s.pixels + size_t(s.size.cx) * s.size.cy));
+}
+
+// Who goes full screen may ask for its window to be left alone. Wine makes it as large as the screen all the same, so AVS hears of
+// a new size half way, waits to be told of the last one, and shows nothing more. It hears of it afterwards instead
+thread_local HWND t_alone = nullptr; // was asked for, by the thread of the window
+thread_local bool t_changing = false, t_held = false;
+thread_local WPARAM t_heldHow = 0;
+thread_local LPARAM t_heldSize = 0;
+LRESULT CALLBACK hold(HWND w, UINT m, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR) {
+    if (m == WM_SIZE && t_changing && w == t_alone) { t_held = true; t_heldHow = wp; t_heldSize = lp; return 0; }
+    if (m == WM_NCDESTROY) { RemoveWindowSubclass(w, &hold, id); if (w == t_alone) t_alone = nullptr; }
+    return DefSubclassProc(w, m, wp, lp);
+}
+template <class Change> HRESULT quietly(Change change) {
+    if (!t_alone || t_changing) return change();
+    t_changing = true;
+    const HRESULT r = change();
+    t_changing = false;
+    if (std::exchange(t_held, false)) PostMessageW(t_alone, WM_SIZE, t_heldHow, t_heldSize);
+    return r;
+}
+template <class Change> HRESULT cooperateWith(HWND w, DWORD how, Change change) {
+    if (how & DDSCL_FULLSCREEN) {
+        const bool alone = w && (how & DDSCL_NOWINDOWCHANGES) && GetWindowThreadProcessId(w, nullptr) == GetCurrentThreadId();
+        t_alone = alone && SetWindowSubclass(w, &hold, 1, 0) ? w : nullptr;
+    }
+    const HRESULT r = quietly(change);
+    if (SUCCEEDED(r)) addSecond(w);
+    return r;
+}
+
+// Slots 20 and 21 in all versions of it
+using Cooperate = HRESULT(STDMETHODCALLTYPE*)(void*, HWND, DWORD);
+using SetMode = HRESULT(STDMETHODCALLTYPE*)(void*, DWORD, DWORD, DWORD);
+using SetMode7 = HRESULT(STDMETHODCALLTYPE*)(void*, DWORD, DWORD, DWORD, DWORD, DWORD);
+Cooperate g_cooperate, g_cooperate7;
+SetMode g_setMode;
+SetMode7 g_setMode7;
+HRESULT STDMETHODCALLTYPE cooperate(void* d, HWND w, DWORD how) { return cooperateWith(w, how, [&] { return g_cooperate(d, w, how); }); }
+HRESULT STDMETHODCALLTYPE cooperate7(void* d, HWND w, DWORD how) { return cooperateWith(w, how, [&] { return g_cooperate7(d, w, how); }); }
+HRESULT STDMETHODCALLTYPE setMode(void* d, DWORD w, DWORD h, DWORD bits) { return quietly([&] { return g_setMode(d, w, h, bits); }); }
+HRESULT STDMETHODCALLTYPE setMode7(void* d, DWORD w, DWORD h, DWORD bits, DWORD rate, DWORD how) { return quietly([&] { return g_setMode7(d, w, h, bits, rate, how); }); }
+template <class F> F ofDirectDraw(const char* name) { return reinterpret_cast<F>(GetProcAddress(GetModuleHandleW(L"ddraw.dll"), name)); }
+} // namespace
+
+// The component is linked with that library, so it is there
+HRESULT WINAPI directDraw(GUID* which, void** out, IUnknown* outer) {
+    const HRESULT r = ofDirectDraw<decltype(&directDraw)>("DirectDrawCreate")(which, out, outer);
+    if (SUCCEEDED(r)) { replace(*out, 20, &cooperate, g_cooperate); replace(*out, 21, &setMode, g_setMode); }
+    return r;
+}
+HRESULT WINAPI directDraw7(GUID* which, void** out, REFIID kind, IUnknown* outer) {
+    const HRESULT r = ofDirectDraw<decltype(&directDraw7)>("DirectDrawCreateEx")(which, out, kind, outer);
+    if (SUCCEEDED(r)) { replace(*out, 20, &cooperate7, g_cooperate7); replace(*out, 21, &setMode7, g_setMode7); }
+    return r;
+}
+BOOL WINAPI copyBits(HDC to, int x, int y, int w, int h, HDC from, int fromX, int fromY, DWORD how) {
+    const BOOL done = BitBlt(to, x, y, w, h, from, fromX, fromY, how);
+    if (done) again(to, x, y, w, h, [&](HDC dc, int ax, int ay, int aw, int ah) { BitBlt(dc, ax, ay, aw, ah, from, fromX, fromY, how); });
+    return done;
+}
+BOOL WINAPI stretchBits(HDC to, int x, int y, int w, int h, HDC from, int fromX, int fromY, int fromW, int fromH, DWORD how) {
+    const BOOL done = StretchBlt(to, x, y, w, h, from, fromX, fromY, fromW, fromH, how);
+    if (done) again(to, x, y, w, h, [&](HDC dc, int ax, int ay, int aw, int ah) { StretchBlt(dc, ax, ay, aw, ah, from, fromX, fromY, fromW, fromH, how); });
+    return done;
+}
+int WINAPI stretchPixels(HDC to, int x, int y, int w, int h, int fromX, int fromY, int fromW, int fromH, const void* pixels, const BITMAPINFO* about, UINT use, DWORD how) {
+    const int done = StretchDIBits(to, x, y, w, h, fromX, fromY, fromW, fromH, pixels, about, use, how);
+    if (done) again(to, x, y, w, h, [&](HDC dc, int ax, int ay, int aw, int ah) { StretchDIBits(dc, ax, ay, aw, ah, fromX, fromY, fromW, fromH, pixels, about, use, how); });
+    return done;
+}
 
 // To see what is presented, we need an object of each kind, and making it loads the driver of the graphics card: over 100 MB
 // with some. Many components are only linked with Direct3D and hardly ever use it. All ways to it, Direct2D included, begin with
