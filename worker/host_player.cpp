@@ -383,15 +383,16 @@ metadb_handle_ptr trackAt(const char* path, uint32_t subsong) {
 }
 void learn(const metadb_handle_ptr& track, const file_info& info) { metadb_io_v2::get()->create_hint_list()->add_hint(track, info, filestats_invalid, true); }
 void relearn(const std::vector<std::pair<metadb_handle_ptr, file_info_impl>>& tracks, bool alsoNew) {
-    metadb_handle_list changed;
+    std::set<metadb_handle_ptr> sorted; // by address, as listeners expect it. The SDK's own sorting brings in parts that clash with pfc's
     for (auto& [track, info] : tracks) {
         file_info_impl before;
         const bool known = track->get_info(before);
         learn(track, info);
-        if (known ? !file_info::g_is_meta_equal(before, info) || before.get_replaygain() != info.get_replaygain() : alsoNew) changed.add_item(track);
+        if (known ? !file_info::g_is_meta_equal(before, info) || before.get_replaygain() != info.get_replaygain() : alsoNew) sorted.insert(track);
     }
-    if (!changed.get_count()) return;
-    changed.sort_by_pointer_remove_duplicates();
+    if (sorted.empty()) return;
+    metadb_handle_list changed;
+    for (auto& t : sorted) changed.add_item(t);
     const auto tell = [&](auto& c) {
         try { c.on_changed_sorted(changed, false); } catch (std::exception const& e) { fprintf(stderr, "listener for tags: %s\n", e.what()); }
     };
