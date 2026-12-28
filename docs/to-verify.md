@@ -570,3 +570,6 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [x] The same with `--codec av1`, which should say `av1_nvenc`, `av1_vaapi` or `av1_qsv` (2026-12-28, `av1_vaapi`)
 - [ ] *Convert > Video of a visualisation...* in the menu of a track: makes the video, the player stays usable meanwhile, and playback
       has no gaps. *Cancel* leaves no file behind
+- [ ] The same with MilkDrop, Geiss and Matrix: the video moves evenly, fits the music, and has the settings they have in the player.
+      How many times faster than playing is it, at 1920x1080?
+- [ ] Shpeck with a plugin: the video shows it

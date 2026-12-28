@@ -35,7 +35,8 @@ struct Due {
 std::mutex g_mutex; // for what follows
 std::condition_variable g_changed;
 std::map<std::pair<uintptr_t, uintptr_t>, Due> g_dues; // by what they belong to
-std::map<DWORD, int> g_waiting; // threads that wait for the clock
+std::map<DWORD, std::vector<HANDLE>> g_waiting; // threads that do nothing, and what for
+std::map<PTP_TIMER, int> g_calls; // timers of the thread pool, and how often they are still to be handled
 struct Wanted { uint32_t number; lv::bridge::SoundData sound; };
 std::deque<Wanted> g_wanted;    // pictures
 uint32_t g_step = 0;            // the one that is drawn, from 1 on
@@ -69,49 +70,62 @@ bool fireNext(Ticks until) {
 
 // Waiting
 
+void wake(HANDLE by) { // locked
+    for (auto i = g_waiting.begin(); i != g_waiting.end();) i = std::find(i->second.begin(), i->second.end(), by) != i->second.end() ? g_waiting.erase(i) : std::next(i);
+}
+struct Idle { // this thread, from here on, until it ends
+    Idle(const HANDLE* all, DWORD count) { std::lock_guard<std::mutex> lock(g_mutex); g_waiting[GetCurrentThreadId()].assign(all, all + count); }
+    ~Idle() { std::lock_guard<std::mutex> lock(g_mutex); g_waiting.erase(GetCurrentThreadId()); }
+};
 struct Alarm { // for the thread that waits
     const HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     ~Alarm() { CloseHandle(event); }
 };
-class Wait { // from here on, until it ends
+class Wait { // for that long at most
     static HANDLE alarm() { static thread_local Alarm a; return a.event; }
 public:
     const HANDLE late = alarm();
     explicit Wait(DWORD ms) {
         ResetEvent(late);
-        { std::lock_guard<std::mutex> lock(g_mutex); ++g_waiting[GetCurrentThreadId()]; }
-        addDue(uintptr_t(late), 0, now() + ms * kMilli, 0, [e = late] { SetEvent(e); return true; });
+        addDue(uintptr_t(late), 0, now() + ms * kMilli, 0, [e = late] { wake(e); SetEvent(e); return true; });
     }
-    ~Wait() {
-        removeDue(uintptr_t(late), 0);
-        std::lock_guard<std::mutex> lock(g_mutex);
-        if (!--g_waiting[GetCurrentThreadId()]) g_waiting.erase(GetCurrentThreadId());
-    }
+    ~Wait() { removeDue(uintptr_t(late), 0); }
 };
 bool timed(DWORD ms) { return ms && ms != INFINITE; }
 
 DWORD WINAPI sleepEx(DWORD ms, BOOL alertable) {
     if (!timed(ms)) return SleepEx(ms, alertable);
     const Wait w(ms);
+    const Idle idle(&w.late, 1);
     return WaitForSingleObjectEx(w.late, INFINITE, alertable) == WAIT_IO_COMPLETION ? WAIT_IO_COMPLETION : 0;
 }
 void WINAPI sleep(DWORD ms) { sleepEx(ms, FALSE); }
 DWORD WINAPI waitForManyEx(DWORD count, const HANDLE* all, BOOL every, DWORD ms, BOOL alertable) {
-    if (!timed(ms) || every || count >= MAXIMUM_WAIT_OBJECTS) return WaitForMultipleObjectsEx(count, all, every, ms, alertable);
+    if (!ms || count > MAXIMUM_WAIT_OBJECTS) return WaitForMultipleObjectsEx(count, all, every, ms, alertable);
+    if (!timed(ms) || every || count == MAXIMUM_WAIT_OBJECTS) {
+        const Idle idle(all, count);
+        return WaitForMultipleObjectsEx(count, all, every, ms, alertable);
+    }
     const Wait w(ms);
     std::vector<HANDLE> more(all, all + count);
     more.push_back(w.late);
+    const Idle idle(more.data(), count + 1);
     const DWORD r = WaitForMultipleObjectsEx(count + 1, more.data(), FALSE, INFINITE, alertable);
     return r == WAIT_OBJECT_0 + count ? WAIT_TIMEOUT : r;
 }
 DWORD WINAPI waitForMany(DWORD count, const HANDLE* all, BOOL every, DWORD ms) { return waitForManyEx(count, all, every, ms, FALSE); }
-DWORD WINAPI waitForOneEx(HANDLE h, DWORD ms, BOOL alertable) { return timed(ms) ? waitForManyEx(1, &h, FALSE, ms, alertable) : WaitForSingleObjectEx(h, ms, alertable); }
+DWORD WINAPI waitForOneEx(HANDLE h, DWORD ms, BOOL alertable) { return ms ? waitForManyEx(1, &h, FALSE, ms, alertable) : WaitForSingleObjectEx(h, ms, alertable); }
 DWORD WINAPI waitForOne(HANDLE h, DWORD ms) { return waitForOneEx(h, ms, FALSE); }
 DWORD WINAPI waitForMessagesEx(DWORD count, const HANDLE* all, DWORD ms, DWORD which, DWORD how) {
-    if (!timed(ms) || (how & MWMO_WAITALL) || count >= MAXIMUM_WAIT_OBJECTS - 1) return MsgWaitForMultipleObjectsEx(count, all, ms, which, how);
+    if (!ms || count >= MAXIMUM_WAIT_OBJECTS) return MsgWaitForMultipleObjectsEx(count, all, ms, which, how);
+    if (!timed(ms) || (how & MWMO_WAITALL) || count == MAXIMUM_WAIT_OBJECTS - 1) {
+        const Idle idle(all, count);
+        return MsgWaitForMultipleObjectsEx(count, all, ms, which, how);
+    }
     const Wait w(ms);
     std::vector<HANDLE> more(all, all + count);
     more.push_back(w.late);
+    const Idle idle(more.data(), count + 1);
     const DWORD r = MsgWaitForMultipleObjectsEx(count + 1, more.data(), INFINITE, which, how);
     return r == WAIT_OBJECT_0 + count ? WAIT_TIMEOUT : r == WAIT_OBJECT_0 + count + 1 ? WAIT_OBJECT_0 + count : r;
 }
@@ -183,6 +197,7 @@ BOOL WINAPI setWaitableTimerEx(HANDLE h, const LARGE_INTEGER* due, LONG each, PT
     addDue(uintptr_t(h), 1, dueOf(*due), each * kMilli, [h] {
         LARGE_INTEGER at;
         at.QuadPart = 0;
+        wake(h);
         return SetWaitableTimer(h, &at, 0, nullptr, nullptr, FALSE) != 0;
     });
     return TRUE;
@@ -190,15 +205,29 @@ BOOL WINAPI setWaitableTimerEx(HANDLE h, const LARGE_INTEGER* due, LONG each, PT
 BOOL WINAPI setWaitableTimer(HANDLE h, const LARGE_INTEGER* due, LONG each, PTIMERAPCROUTINE f, void* with, BOOL) { return setWaitableTimerEx(h, due, each, f, with, nullptr, 0); }
 BOOL WINAPI cancelWaitableTimer(HANDLE h) { removeDue(uintptr_t(h), 1); return CancelWaitableTimer(h); }
 
+struct PoolCall { PTP_TIMER_CALLBACK function; void* with; };
+void CALLBACK poolCall(PTP_CALLBACK_INSTANCE instance, void* p, PTP_TIMER t) {
+    const PoolCall& c = *static_cast<PoolCall*>(p);
+    { std::lock_guard<std::mutex> lock(g_mutex); g_waiting.erase(GetCurrentThreadId()); }
+    c.function(instance, c.with, t);
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_waiting[GetCurrentThreadId()]; // it is the pool's again
+        if (const auto i = g_calls.find(t); i != g_calls.end() && i->second) --i->second;
+    }
+    g_changed.notify_all();
+}
+PTP_TIMER WINAPI newPoolTimer(PTP_TIMER_CALLBACK f, void* with, PTP_CALLBACK_ENVIRON where) { return CreateThreadpoolTimer(&poolCall, new PoolCall{f, with}, where); } // kept, as a call may still come
+void stopPoolTimer(PTP_TIMER t) { removeDue(uintptr_t(t), 2); std::lock_guard<std::mutex> lock(g_mutex); g_calls.erase(t); }
 void WINAPI setPoolTimer(PTP_TIMER t, FILETIME* due, DWORD each, DWORD late) {
-    if (!due) { removeDue(uintptr_t(t), 2); return SetThreadpoolTimer(t, nullptr, 0, late); }
+    if (!due) { stopPoolTimer(t); return SetThreadpoolTimer(t, nullptr, 0, late); }
     LARGE_INTEGER at;
     at.LowPart = due->dwLowDateTime;
     at.HighPart = LONG(due->dwHighDateTime);
-    addDue(uintptr_t(t), 2, dueOf(at), each * kMilli, [t] { FILETIME soon = {}; SetThreadpoolTimer(t, &soon, 0, 0); return true; });
+    addDue(uintptr_t(t), 2, dueOf(at), each * kMilli, [t] { FILETIME soon = {}; ++g_calls[t]; SetThreadpoolTimer(t, &soon, 0, 0); return true; });
 }
-void WINAPI awaitPoolTimer(PTP_TIMER t, BOOL cancel) { if (cancel) removeDue(uintptr_t(t), 2); WaitForThreadpoolTimerCallbacks(t, cancel); }
-void WINAPI closePoolTimer(PTP_TIMER t) { removeDue(uintptr_t(t), 2); CloseThreadpoolTimer(t); }
+void WINAPI awaitPoolTimer(PTP_TIMER t, BOOL cancel) { if (cancel) stopPoolTimer(t); WaitForThreadpoolTimerCallbacks(t, cancel); }
+void WINAPI closePoolTimer(PTP_TIMER t) { stopPoolTimer(t); CloseThreadpoolTimer(t); }
 
 // Pictures
 
@@ -273,17 +302,20 @@ void film(uint32_t rate) {
         number = next;
         const DWORD windows = GetWindowThreadProcessId(g_window, nullptr);
         const double patience = std::clamp(slowest * 8, 0.25, 5.0);
+        auto busy = began; // when whoever draws last did something
         while (g_any ? !g_picture : true) {
             g_changed.wait_for(lock, std::chrono::milliseconds(1));
             if (g_any && g_picture) break;
-            if (fireNext(g_limit)) { o.active = true; continue; }
+            const bool idle = g_waiting.count(g_drawer) && std::none_of(g_calls.begin(), g_calls.end(), [](auto& c) { return c.second > 0; });
+            if (!idle) busy = Real::now();
+            if ((idle || g_drawer == windows || !g_any || !o.active) && fireNext(g_limit)) { o.active = true; busy = Real::now(); continue; }
             const double gone = since(began);
             if (gone > patience) break;
             if (!g_any || g_drawer == windows) {
                 if (o.asked && g_looked != g_asked) continue; // it still draws, or does something else
                 if (o.asked == (o.active ? 2 : 1) && gone > (o.active && g_any ? 0.004 : 0)) break;
                 if (o.asked < 2) { ++o.asked; look(); }
-            } else if (g_waiting.count(g_drawer) || (!o.active && gone > 0.005)) break; // it will not be before the clock goes on
+            } else if (idle ? since(busy) > 0.003 : !o.active && gone > 0.005) break; // it will not be before the clock goes on
         }
         if (g_any && g_picture) slowest = std::max(since(began), slowest * 0.95);
         done = std::exchange(g_picture, {});
@@ -354,7 +386,7 @@ void* filmFunction(const char* name) {
         {"MsgWaitForMultipleObjects", reinterpret_cast<void*>(&waitForMessages)}, {"MsgWaitForMultipleObjectsEx", reinterpret_cast<void*>(&waitForMessagesEx)},
         {"DwmFlush", reinterpret_cast<void*>(&waitForScreen)}, {"SetTimer", reinterpret_cast<void*>(&setTimer)}, {"KillTimer", reinterpret_cast<void*>(&killTimer)},
         {"SetWaitableTimer", reinterpret_cast<void*>(&setWaitableTimer)}, {"SetWaitableTimerEx", reinterpret_cast<void*>(&setWaitableTimerEx)}, {"CancelWaitableTimer", reinterpret_cast<void*>(&cancelWaitableTimer)},
-        {"SetThreadpoolTimer", reinterpret_cast<void*>(&setPoolTimer)}, {"WaitForThreadpoolTimerCallbacks", reinterpret_cast<void*>(&awaitPoolTimer)}, {"CloseThreadpoolTimer", reinterpret_cast<void*>(&closePoolTimer)},
+        {"CreateThreadpoolTimer", reinterpret_cast<void*>(&newPoolTimer)}, {"SetThreadpoolTimer", reinterpret_cast<void*>(&setPoolTimer)}, {"WaitForThreadpoolTimerCallbacks", reinterpret_cast<void*>(&awaitPoolTimer)}, {"CloseThreadpoolTimer", reinterpret_cast<void*>(&closePoolTimer)},
     };
     for (auto& f : all) if (!strcmp(f.name, name)) return f.function;
     return nullptr;
