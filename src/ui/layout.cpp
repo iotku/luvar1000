@@ -10,6 +10,7 @@
 #include "panels.h"
 #include "playlist_view.h"
 #include "script/panel.h"
+#include "toolbar_header.h"
 #include "visualisation.h"
 #include "waveform.h"
 
@@ -46,6 +47,7 @@ constexpr Type kTypes[] = {
     {"vertical", "Splitter (top/bottom)", Type::Container},
     {"tabs", "Tabs", Type::Container},
     {"playlist_tabs", "Playlist tabs", Type::Single},
+    {"toolbar", "Toolbar (above another element)", Type::Single},
     {"playlist", "Playlist view", Type::Panel},
     {"playlist_manager", "Playlist manager", Type::Panel},
     {"album_list", "Album list", Type::Panel},
@@ -188,7 +190,7 @@ const std::vector<Preset>& presets() {
 }
 
 bool sameLayout(QJsonObject a, QJsonObject b) {
-    for (auto* key : {"sizes", "current"}) { a.remove(key); b.remove(key); }
+    for (auto* key : {"sizes", "current", "state"}) { a.remove(key); b.remove(key); }
     const QJsonArray in = a["children"].toArray(), other = b["children"].toArray();
     a.remove("children");
     b.remove("children");
@@ -327,6 +329,10 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
         l->setSpacing(0);
         l->addWidget(new PlaylistTabs(c_));
         l->addWidget(child(0), 1);
+    } else if (type == "toolbar") {
+        auto* h = new ToolbarHeader(c_, child(0), node);
+        connect(h, &ToolbarHeader::lockWanted, this, &LayoutView::toolbarLockWanted);
+        w = h;
     } else if (type == "playlist") w = new TrackView(c_, true);
     else if (type == "playlist_manager") w = new PlaylistManager(c_);
     else if (type == "album_list" || type == "facets" || type == "search") {
@@ -371,6 +377,7 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
     return w;
 }
 
+void LayoutView::lockToolbars(bool on) { for (auto* h : findChildren<ToolbarHeader*>()) h->lock(on); }
 void LayoutView::lockHandles(QSplitter* s, const QJsonArray& locked) const { // those beside a part that keeps its size, unless the layout is being edited
     for (int i = 1; i < s->count(); ++i) s->handle(i)->setEnabled(editing_ || (!locked.at(i - 1).toBool() && !locked.at(i).toBool()));
 }
@@ -388,6 +395,7 @@ QJsonObject LayoutView::capture(const QJsonObject& node, const Path& path) const
             out["sizes"] = a;
         }
     } else if (auto* t = qobject_cast<QTabWidget*>(w)) out["current"] = t->currentIndex();
+    else if (auto* h = qobject_cast<ToolbarHeader*>(w)) h->save(out);
     else if (auto* a = qobject_cast<ArtworkPanel*>(w)) {
         if (const QString kind = a->kind(); kind.isEmpty()) out.remove("shows"); else out["shows"] = kind;
     } else if (auto* v = qobject_cast<Visualisation*>(w)) {
@@ -570,6 +578,12 @@ void LayoutView::fillMenu(QMenu* menu, const Path& at) {
     };
     types("Replace UI element", [this, at](const QString& id) { replace(at, id); }, [this, at](const QJsonObject& node) { paste(at, node); });
     if (type && type->kind == Type::Container) types("Add UI element", [this, at](const QString& id) { add(at, id); }, [this, at](const QJsonObject& node) { add(at, node); });
+    if (auto* h = qobject_cast<ToolbarHeader*>(widgets_.at(at))) {
+        QMenu* m = h->createPopupMenu();
+        m->setTitle("Toolbars");
+        m->setParent(menu, m->windowFlags()); // and goes with it
+        menu->addMenu(m);
+    }
     menu->addAction("Cut", this, [this, at] { copied_ = element(at); remove(at); });
     menu->addAction("Copy", this, [this, at] { copied_ = element(at); });
     menu->addAction("Paste", this, [this, at] { paste(at, copied_); })->setEnabled(!copied_.isEmpty());

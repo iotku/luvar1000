@@ -61,15 +61,15 @@ namespace lv::ui {
 
 // Search
 
-SearchDialog::SearchDialog(Controller* controller, bool playlist, QWidget* parent) : QDialog(parent) {
+SearchDialog::SearchDialog(Controller* controller, bool playlist, QWidget* parent) : QDialog(parent), view_(new SearchView(controller, playlist)) {
     setAttribute(Qt::WA_DeleteOnClose);
     setObjectName("search");
     setWindowTitle(playlist ? "Search playlist" : "Search library");
     resize(760, 480);
-    auto* view = new SearchView(controller, playlist);
-    (new QVBoxLayout(this))->addWidget(view);
-    view->setFocus();
+    (new QVBoxLayout(this))->addWidget(view_);
+    view_->setFocus();
 }
+void SearchDialog::search(const QString& query) { view_->setQuery(query); }
 
 SearchView::SearchView(Controller* controller, bool playlist, QWidget* parent)
     : QWidget(parent), c_(controller), playlist_(playlist), query_(new QLineEdit), note_(new QLabel), results_(new TrackView(controller, false)) {
@@ -119,6 +119,7 @@ SearchView::SearchView(Controller* controller, bool playlist, QWidget* parent)
         connect(c_, signal, wait, [this, wait] { if (!query_->text().isEmpty() && !wait->isActive()) wait->start(); });
 }
 
+void SearchView::setQuery(const QString& query) { query_->setText(query); }
 void SearchView::search() {
     std::vector<core::Item> items;
     rows_.clear();

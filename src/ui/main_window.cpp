@@ -58,52 +58,8 @@ namespace lv::ui {
 
 namespace {
 const QStringList kFirstBars{"Menu", "Playback buttons", "Playback order", "Spectrum", "Volume", "Seekbar"};
-constexpr const char* kOrders[] = {"Default", "Repeat (playlist)", "Repeat (track)", "Random", "Shuffle (tracks)", "Shuffle (albums)", "Shuffle (folders)"};
 constexpr char kTitle[] = "[%artist% - ]['['%album%" LV_DISC "[ #%tracknumber%]']' ]%title%[ // %track artist%]";
 constexpr char kStatus[] = "$if(%ispaused%,Paused | ,)%codec% | %bitrate% kbps | %samplerate% Hz | %channels% | %playback_time%[ / %length%]";
-
-// Jumps to where it is clicked, instead of moving a page at a time. A thin line, or a wedge for loudness.
-class Slider : public QSlider {
-public:
-    Slider(bool wedge, int width, int least) : QSlider(Qt::Horizontal), wedge_(wedge), width_(width), least_(least) {}
-    QSize sizeHint() const override { return {width_, QSlider::sizeHint().height()}; }
-    QSize minimumSizeHint() const override { return {least_, QSlider::minimumSizeHint().height()}; }
-
-protected:
-    void paintEvent(QPaintEvent*) override {
-        QStyleOptionSlider o;
-        initStyleOption(&o);
-        const QRectF groove = style()->subControlRect(QStyle::CC_Slider, &o, QStyle::SC_SliderGroove, this);
-        const QRectF handle = style()->subControlRect(QStyle::CC_Slider, &o, QStyle::SC_SliderHandle, this);
-        const double left = groove.left() + handle.width() / 2, right = groove.right() - handle.width() / 2, middle = height() / 2.0, x = handle.center().x();
-        QPainter p(this);
-        QColor line = palette().color(QPalette::WindowText);
-        line.setAlpha(90);
-        p.setPen(Qt::NoPen);
-        p.setBrush(line);
-        if (wedge_) {
-            p.setRenderHint(QPainter::Antialiasing);
-            p.drawPolygon(QPolygonF({{left, middle + 6}, {right, middle - 7}, {right, middle + 6}}));
-            p.setRenderHint(QPainter::Antialiasing, false);
-        } else p.drawRect(QRectF(left, middle - 1, right - left, 2));
-        if (isEnabled()) p.fillRect(QRectF(std::round(x) - 4, std::round(middle) - 8, 8, 16), palette().color(QPalette::Highlight));
-    }
-    void mousePressEvent(QMouseEvent* e) override {
-        if (e->button() == Qt::LeftButton && isEnabled()) {
-            QStyleOptionSlider o;
-            initStyleOption(&o);
-            const QRect groove = style()->subControlRect(QStyle::CC_Slider, &o, QStyle::SC_SliderGroove, this);
-            const QRect handle = style()->subControlRect(QStyle::CC_Slider, &o, QStyle::SC_SliderHandle, this);
-            if (!handle.contains(e->pos()))
-                setSliderPosition(QStyle::sliderValueFromPosition(minimum(), maximum(), int(e->position().x()) - groove.x() - handle.width() / 2, groove.width() - handle.width()));
-        }
-        QSlider::mousePressEvent(e); // on the handle now, so it can be dragged on
-    }
-
-private:
-    const bool wedge_;
-    const int width_, least_;
-};
 
 // Never folds its buttons away; the others give way instead.
 class FirmToolBar : public QToolBar {
@@ -168,7 +124,7 @@ MainWindow::~MainWindow() { qDeleteAll(findChildren<ProgressDialog*>()); }
 
 MainWindow::MainWindow(Controller* controller)
     : c_(controller), layout_(new LayoutView(controller)), hidden_(new TrackView(controller, true, this)),
-      menus_(new QMenuBar), seek_(new Slider(false, 200, 60)), volume_(new Slider(true, 110, 50)), order_(new QComboBox), status_(new QLabel), sums_(new QLabel), decoder_(new QToolButton), output_(new QToolButton) {
+      menus_(new QMenuBar), status_(new QLabel), sums_(new QLabel), decoder_(new QToolButton), output_(new QToolButton) {
     setWindowTitle(APP_NAME " " APP_VERSION);
     setWindowIcon(QIcon(":/icon.png"));
     resize(1100, 680);
@@ -186,6 +142,7 @@ MainWindow::MainWindow(Controller* controller)
     rows->setSpacing(0);
     rows->addWidget(makeEditingBar());
     rows->addWidget(layout_, 1);
+    connect(layout_, &LayoutView::toolbarLockWanted, this, &MainWindow::lockToolbar);
     setCentralWidget(middle);
     statusBar()->addWidget(status_, 1);
     statusBar()->addPermanentWidget(sums_);
@@ -486,8 +443,8 @@ void MainWindow::makeMenus() {
     playback->addSeparator();
     QMenu* order = playback->addMenu("&Order");
     auto* group = new QActionGroup(this);
-    for (int i = 0; i < int(std::size(kOrders)); ++i) {
-        QAction* a = add(order, kOrders[i], "", [this, i] { c_->setOrder(i); });
+    for (int i = 0; i < int(orderNames().size()); ++i) {
+        QAction* a = add(order, qPrintable(orderNames()[i]), "", [this, i] { c_->setOrder(i); });
         a->setCheckable(true);
         group->addAction(a);
         orders_.push_back(a);
@@ -559,41 +516,17 @@ void MainWindow::makeMenus() {
 
 void MainWindow::makeToolbar() {
     // Menus and buttons share a row. When it gets narrow the last ones shrink first, then the menus; the buttons never do
-    auto *menus = new QToolBar("Menu"), *spectrum = new QToolBar("Visualisation: Spectrum"), *editing = new QToolBar("Layout editing mode");
+    auto *menus = new QToolBar("Menu"), *editing = new QToolBar("Layout editing mode");
     menus_->setNativeMenuBar(false);
     menus_->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
     menus->addWidget(menus_);
-    auto* small = new Spectrum(c_);
-    small->beSmall();
-    spectrum->addWidget(small);
-    spectrum->setObjectName("Spectrum"); // as it is saved
     editing->addAction(editLayout_);
     buttonBar_ = new FirmToolBar("Playback buttons");
-    QToolBar *orders = new QToolBar("Playback order"), *seek = new QToolBar("Seekbar"), *volume = new QToolBar("Volume");
-    for (auto* name : kOrders) order_->addItem(name);
-    order_->setObjectName("order");
-    order_->setFocusPolicy(Qt::ClickFocus);
-    order_->setMinimumWidth(50);
-    orders->addWidget(order_);
-    connect(order_, &QComboBox::activated, this, [this](int i) { c_->setOrder(i); playlist()->setFocus(); });
-
-    seek_->setObjectName("seek");
-    seek_->setFocusPolicy(Qt::NoFocus);
-    seek->addWidget(seek_);
-    connect(seek_, &QSlider::sliderMoved, this, [this](int v) { QToolTip::showText(QCursor::pos(), qt(core::formatTime(v / 1000.0)), seek_); });
-    connect(seek_, &QSlider::sliderReleased, this, [this] { c_->seek(seek_->value() / 1000.0); });
-
-    volume_->setObjectName("volume");
-    volume_->setFocusPolicy(Qt::NoFocus);
-    volume_->setRange(0, 1000);
-    volume_->setMaximumWidth(110);
-    volume->addWidget(volume_);
-    connect(volume_, &QSlider::valueChanged, this, [this](int v) {
-        c_->setVolume(toDecibels(v));
-        if (volume_->isSliderDown()) QToolTip::showText(QCursor::pos(), volume_->toolTip(), volume_);
-    });
-    bars_ = {menus, buttonBar_, orders, spectrum, volume, seek, editing};
-    for (auto* bar : moreToolbars(c_)) {
+    bars_ = {menus, buttonBar_, editing};
+    for (auto& kind : barKinds()) {
+        auto* bar = new QToolBar(kind.title);
+        bar->setObjectName(kind.name); // as it is saved
+        bar->addWidget(kind.make(c_));
         bars_.push_back(bar);
         for (auto* s : bar->findChildren<QComboBox*>()) connect(s, &QComboBox::activated, this, [this] { playlist()->setFocus(); });
     }
@@ -644,17 +577,7 @@ void MainWindow::arrangeToolbar(const QStringList& shown) {
     }
     for (auto* bar : bars_) if (!there.count(bar)) { addToolBar(Qt::TopToolBarArea, bar); bar->hide(); } // where the menu shows them
 }
-void MainWindow::fillButtons() {
-    buttonBar_->clear();
-    const auto all = commands(this);
-    for (auto& name : buttons::load(c_->settings())) {
-        if (name.isEmpty()) { buttonBar_->addSeparator(); continue; }
-        const auto i = std::find_if(all.begin(), all.end(), [&](auto& c) { return c.name == name; });
-        if (i == all.end()) continue; // of another version
-        i->action->setIconVisibleInMenu(false);
-        buttonBar_->addAction(i->action);
-    }
-}
+void MainWindow::fillButtons() { buttons::fill(buttonBar_, this, buttons::load(c_->settings())); }
 void MainWindow::customizeButtons() {
     QStringList names;
     for (auto& i : commands(this)) names << i.name;
@@ -667,20 +590,15 @@ void MainWindow::customizeButtons() {
 void MainWindow::lockToolbar(bool on) {
     c_->settings().setValue("window/toolbar_locked", on);
     for (auto* bar : bars_) bar->setMovable(!on);
+    layout_->lockToolbars(on);
 }
 
 void MainWindow::showOptions() {
     const int order = int(c_->lists().order);
-    order_->setCurrentIndex(order);
     orders_[size_t(order)]->setChecked(true);
     stopAfter_->setChecked(c_->stopAfter());
     followCursor_->setChecked(c_->settings().value("playback_follows_cursor", false).toBool());
     follow_->setChecked(c_->settings().value("cursor_follows_playback", true).toBool());
-    const QSignalBlocker quiet(volume_);
-    if (!volume_->isSliderDown()) volume_->setValue(fromDecibels(c_->volume()));
-    volume_->setEnabled(!c_->bitPerfect());
-    volume_->setToolTip(c_->bitPerfect() ? "The volume control is off because \"Attempt bit-perfect output (exclusive mode)\" is on.\nIt can be turned off under Preferences > Playback > Output"
-                        : c_->volume() <= -100 ? "Volume: mute" : QString("Volume: %1 dB").arg(c_->volume(), 0, 'f', 2));
 }
 
 void MainWindow::showTitle() {
@@ -699,10 +617,6 @@ void MainWindow::say(const QString& text) {
 void MainWindow::showPosition() {
     const auto& s = c_->status();
     const bool playing = c_->state() != Controller::State::Stopped && c_->track();
-    const double length = playing ? c_->track()->length : 0;
-    seek_->setEnabled(playing && length > 0);
-    seek_->setMaximum(std::max(1, int(length * 1000)));
-    if (!seek_->isSliderDown()) seek_->setValue(int(s.position * 1000));
     if (!saying_.isActive()) status_->setText(playing ? (s.buffering ? "Buffering | " : "") + qt(statusFormat_(*c_->track(), c_->extra())) : "Playback stopped.");
     const auto show = [](QToolButton* b, const QString& text, const QString& tip) {
         b->setText(QString(text).replace('&', "&&"));

@@ -1,0 +1,133 @@
+#include "toolbar_header.h"
+#include "shortcuts.h"
+#include "toolbar_parts.h"
+
+#include <QAction>
+#include <QComboBox>
+#include <QJsonArray>
+#include <QMenu>
+#include <QToolBar>
+
+#include <set>
+
+namespace lv::ui {
+
+namespace {
+const QStringList kFirst{"Playlist switcher"};
+constexpr char kButtons[] = "Playback buttons";
+
+class LateBar : public QToolBar { // its content is made when it is first shown, as most never are
+    std::function<QWidget*()> make_;
+
+public:
+    LateBar(const QString& title, std::function<QWidget*()> make) : QToolBar(title), make_(std::move(make)) {}
+    void setVisible(bool on) override {
+        if (const auto make = on ? std::exchange(make_, nullptr) : nullptr) addWidget(make());
+        QToolBar::setVisible(on);
+    }
+};
+QString nameOf(const QToolBar* bar) { return bar->property("bar").toString(); }
+} // namespace
+
+ToolbarHeader::ToolbarHeader(Controller* controller, QWidget* content, const QJsonObject& node) : c_(controller), buttonBar_(new QToolBar(kButtons)) {
+    setWindowFlags(Qt::Widget);
+    for (auto b : node["buttons"].toArray()) buttons_ << b.toString();
+    buttonBar_->setProperty("bar", kButtons);
+    bars_.push_back(buttonBar_);
+    for (auto& kind : barKinds()) {
+        auto* bar = new LateBar(kind.title, [this, make = kind.make] {
+            auto* w = make(c_);
+            if (qobject_cast<QComboBox*>(w)) w->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); // as wide as what is below
+            return w;
+        });
+        bar->setProperty("bar", kind.name);
+        bars_.push_back(bar);
+    }
+    for (auto* bar : bars_) {
+        bar->setObjectName("Header: " + nameOf(bar)); // the main one has a bar of each name, too
+        bar->setIconSize({18, 18});
+        bar->setFloatable(false);
+    }
+    setCentralWidget(content);
+    QStringList wanted;
+    for (auto b : node["bars"].toArray()) wanted << b.toString();
+    arrange(node.contains("bars") ? wanted : kFirst);
+    if (const QString state = node["state"].toString(); !state.isEmpty()) restoreState(QByteArray::fromBase64(state.toLatin1()));
+    lock(c_->settings().value("window/toolbar_locked", false).toBool());
+}
+
+void ToolbarHeader::arrange(const QStringList& wanted) {
+    for (auto* bar : bars_) { removeToolBarBreak(bar); removeToolBar(bar); }
+    std::set<QToolBar*> there;
+    for (QString name : wanted) {
+        const bool row = name.startsWith('|');
+        if (row) name.remove(0, 1);
+        const auto bar = std::find_if(bars_.begin(), bars_.end(), [&](auto* b) { return nameOf(b) == name; });
+        if (bar == bars_.end() || !there.insert(*bar).second) continue;
+        if (row && there.size() > 1) addToolBarBreak(Qt::TopToolBarArea);
+        addToolBar(Qt::TopToolBarArea, *bar);
+        (*bar)->show();
+    }
+    for (auto* bar : bars_) if (!there.count(bar)) { addToolBar(Qt::TopToolBarArea, bar); bar->hide(); } // where the menu shows them
+}
+
+QStringList ToolbarHeader::shown() const {
+    std::vector<QToolBar*> all;
+    for (auto* b : bars_) if (!b->isHidden()) all.push_back(b);
+    std::stable_sort(all.begin(), all.end(), [](auto* a, auto* b) { return std::pair(a->y(), a->x()) < std::pair(b->y(), b->x()); });
+    QStringList out;
+    for (size_t i = 0; i < all.size(); ++i) out << (i && all[i]->y() > all[i - 1]->y() ? "|" : "") + nameOf(all[i]);
+    return out;
+}
+void ToolbarHeader::save(QJsonObject& node) const {
+    QStringList was;
+    for (auto b : node["bars"].toArray()) was << b.toString();
+    if (!node.contains("bars")) was = kFirst;
+    if (isVisible()) was = shown(); // else nothing has a place yet
+    node["bars"] = QJsonArray::fromStringList(was);
+    if (isVisible()) node["state"] = QString(saveState().toBase64());
+    if (buttons_.isEmpty()) node.remove("buttons"); else node["buttons"] = QJsonArray::fromStringList(buttons_);
+}
+void ToolbarHeader::lock(bool on) {
+    for (auto* bar : bars_) bar->setMovable(!on);
+}
+
+void ToolbarHeader::showEvent(QShowEvent* e) {
+    QMainWindow::showEvent(e);
+    if (buttonBar_->actions().isEmpty()) fillButtons(); // the commands are those of the window around it
+}
+void ToolbarHeader::fillButtons() { buttons::fill(buttonBar_, window(), buttons_.isEmpty() ? buttons::standard() : buttons_); }
+
+QMenu* ToolbarHeader::createPopupMenu() {
+    auto* m = new QMenu(this);
+    auto* lock = m->addAction("Lock the toolbar");
+    lock->setCheckable(true);
+    lock->setChecked(c_->settings().value("window/toolbar_locked", false).toBool());
+    connect(lock, &QAction::toggled, this, &ToolbarHeader::lockWanted);
+    m->addSeparator();
+    auto parts = bars_;
+    std::sort(parts.begin(), parts.end(), [](auto* a, auto* b) { return a->windowTitle() < b->windowTitle(); });
+    for (auto* bar : parts) m->addAction(bar->toggleViewAction());
+    m->addSeparator();
+    m->addAction("Reset toolbar", this, [this] {
+        arrange(kFirst);
+        buttons_.clear();
+        fillButtons();
+    });
+    m->addSeparator();
+    m->addAction("Customize buttons...", this, [this] {
+        QStringList names;
+        for (auto& i : commands(window())) names << i.name;
+        names.removeDuplicates();
+        auto* d = new ButtonsDialog(names, buttons_.isEmpty() ? buttons::standard() : buttons_, this);
+        d->setAttribute(Qt::WA_DeleteOnClose);
+        connect(d, &QDialog::accepted, this, [this, d] {
+            buttons_ = d->names() == buttons::standard() ? QStringList() : d->names();
+            fillButtons();
+        });
+        d->open();
+    });
+    return m;
+}
+
+} // namespace lv::ui

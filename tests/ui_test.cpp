@@ -20,6 +20,7 @@
 #include "ui/menus.h"
 #include "ui/mpris.h"
 #include "ui/tag_question.h"
+#include "ui/toolbar_header.h"
 #include "ui/toolbar_parts.h"
 #include "ui/tray.h"
 #include "ui/panels.h"
@@ -1044,7 +1045,7 @@ static void toolbar() {
     const auto entry = [&](int at, auto act) {
         const std::unique_ptr<QMenu> m(w.createPopupMenu());
         const auto all = m->actions();
-        CHECK(all.size() == 21 && all.first()->text() == "Lock the toolbar" && all[1]->isSeparator() && all[2]->text() == "Menu" && all[18]->text() == "Reset toolbar" && all.last()->text() == "Customize buttons...");
+        CHECK(all.size() == 22 && all.first()->text() == "Lock the toolbar" && all[1]->isSeparator() && all[2]->text() == "Menu" && all[19]->text() == "Reset toolbar" && all.last()->text() == "Customize buttons...");
         act(at < 0 ? all[all.size() + at] : all[at]);
     };
     const auto before = [&] { std::vector<int> x; QApplication::processEvents(); for (auto* b : w.findChildren<QToolBar*>()) x.push_back(b->isVisible() ? b->x() : -1); return x; };
@@ -1103,6 +1104,94 @@ static void typing() {
     }
 }
 
+static void toolbarHeader() {
+    auto c = open();
+    const QString file = wav("steps.wav", 20);
+    MainWindow w(c.get());
+    w.resize(1100, 600);
+    w.show();
+    LayoutView* l = w.layout();
+    l->setLayout({{"type", "horizontal"}, {"children", QJsonArray{QJsonObject{{"type", "album_list"}}, QJsonObject{{"type", "playlist"}}}}, {"sizes", QJsonArray{300, 800}}});
+    l->replace({1}, "toolbar"); // which goes above what was there
+    const auto header = [&] { return l->findChild<ToolbarHeader*>(); };
+    const auto shown = [&] { QApplication::processEvents(); return l->element({1})["bars"].toVariant().toStringList(); };
+    CHECK(shown() == QStringList({"Playlist switcher"}) && l->element({1, 0})["type"] == "playlist" && header()->findChild<TrackView*>() == w.playlist());
+    // The switcher is as wide as the playlist below it, and does what the one at the top does
+    auto* box = header()->findChild<QComboBox*>();
+    CHECK(header()->findChildren<QComboBox*>().size() == 1); // the others are only made once they are wanted
+    CHECK(box->isVisible() && box->width() > w.playlist()->width() - 40 && box->mapTo(l, QPoint(0, box->height())).y() <= w.playlist()->mapTo(l, QPoint()).y());
+    const auto first = c->active(), second = c->lists().create("Second");
+    c->edited();
+    CHECK(box->count() == 2 && box->currentIndex() == 0);
+    box->setCurrentIndex(1);
+    emit box->activated(1);
+    CHECK(c->active() == second);
+    c->setActive(first);
+    CHECK(box->currentIndex() == 0);
+    if (const QString to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) w.grab().save(to + "/toolbar_header.png");
+
+    // Its own menu, with which parts it has
+    const auto toggle = [&](const QString& name) {
+        const std::unique_ptr<QMenu> m(header()->createPopupMenu());
+        for (auto* a : m->actions()) if (a->text() == name) { a->trigger(); QApplication::processEvents(); return; }
+        CHECK(!"there");
+    };
+    for (auto* name : {"Search", "Volume", "Seekbar", "Playback order", "Playback buttons"}) toggle(name);
+    CHECK(shown().size() == 6 && header()->findChild<QToolBar*>("Header: Playback buttons")->actions().size() == 6);
+    c->setOrder(3);
+    c->setVolume(-6);
+    for (auto* o : w.findChildren<QComboBox*>("order")) CHECK(o->currentIndex() == 3);
+    CHECK(w.findChildren<QSlider*>("volume").size() == 2);
+    for (auto* v : w.findChildren<QSlider*>("volume")) CHECK(v->value() == fromDecibels(-6));
+    header()->findChild<QSlider*>("volume")->setValue(1000);
+    for (auto* v : w.findChildren<QSlider*>("volume")) CHECK(v->value() == 1000);
+    CHECK(c->volume() == 0);
+    // Locked with all others
+    auto* main = w.findChild<QToolBar*>("Volume");
+    CHECK(main->isMovable() && header()->findChild<QToolBar*>("Header: Volume")->isMovable());
+    toggle("Lock the toolbar");
+    CHECK(!main->isMovable() && !header()->findChild<QToolBar*>("Header: Volume")->isMovable());
+    toggle("Lock the toolbar");
+    CHECK(main->isMovable() && header()->findChild<QToolBar*>("Header: Volume")->isMovable());
+
+    // Searching opens the window for that, once
+    auto* search = header()->findChild<QLineEdit*>("toolbar_search");
+    for (auto* text : {"bach", "mozart"}) {
+        search->setText(text);
+        emit search->returnPressed();
+        CHECK(w.findChildren<SearchDialog*>().size() == 1 && w.findChild<SearchDialog*>()->findChild<QLineEdit*>()->text() == text);
+    }
+    delete w.findChild<SearchDialog*>();
+
+    // All of it is part of the layout: written, read again, and undone
+    toggle("Seekbar");
+    const QStringList now = shown();
+    const QJsonObject all = readLayout(writeLayout(l->layout()));
+    CHECK(!now.contains("Seekbar") && now.size() == 5);
+    const int x = header()->findChild<QToolBar*>("Header: Volume")->x();
+    l->setLayout(presets()[0].layout);
+    CHECK(!header());
+    CHECK(l->undo() && until([&] { return shown() == now && header()->findChild<QToolBar*>("Header: Volume")->x() == x; }));
+    l->setLayout(presets()[0].layout);
+    l->setLayout(all);
+    CHECK(shown() == now && sameLayout(l->layout(), all));
+    toggle("Reset toolbar");
+    CHECK(shown() == QStringList({"Playlist switcher"}));
+    // As an import writes it, with rows and buttons, and with what is not known
+    l->setLayout({{"type", "toolbar"}, {"bars", QJsonArray{"Playback buttons", "Nothing", "|Playlist switcher"}}, {"buttons", QJsonArray{"Playback / Stop", "", "File / Preferences"}}, {"children", QJsonArray{QJsonObject{{"type", "playlist"}}}}});
+    QApplication::processEvents();
+    auto *buttons = header()->findChild<QToolBar*>("Header: Playback buttons"), *lists = header()->findChild<QToolBar*>("Header: Playlist switcher");
+    CHECK(buttons->actions().size() == 3 && buttons->actions()[0]->text().remove('&') == "Stop" && lists->y() > buttons->y());
+    CHECK(l->layout()["bars"].toVariant().toStringList() == QStringList({"Playback buttons", "|Playlist switcher"}) && l->layout()["buttons"].toArray().size() == 3);
+    // While the layout is edited, its menu has the same
+    QMenu m;
+    l->fillMenu(&m, {});
+    QMenu* bars = nullptr;
+    for (auto* a : m.actions()) if (a->text() == "Toolbars") bars = a->menu();
+    CHECK(bars && bars->actions().size() > 12);
+    l->remove({0});
+    CHECK(header() && !w.playlist()->isVisible());
+}
 static void moreToolbars() {
     auto c = open();
     const auto& eq = components::builtIn().dsps[0];
@@ -1257,7 +1346,7 @@ static void moreToolbars() {
     again.adoptInterface();
     CHECK(again.findChild<QToolBar*>("DSP switcher")->isVisible() && again.findChild<QToolBar*>("Playback buttons")->actions().size() == 7);
     const std::unique_ptr<QMenu> m(again.createPopupMenu());
-    m->actions()[18]->trigger();
+    m->actions()[19]->trigger();
     CHECK(!again.findChild<QToolBar*>("DSP switcher")->isVisible() && again.findChild<QToolBar*>("Playback buttons")->actions().size() == 6);
 }
 
@@ -6796,6 +6885,7 @@ int main(int argc, char** argv) {
     else if (t == "typing") typing();
     else if (t == "toolbar") toolbar();
     else if (t == "more_toolbars") moreToolbars();
+    else if (t == "toolbar_header") toolbarHeader();
     else if (t == "counts") counts();
     else if (t == "same_album_list") sameAlbumList();
     else if (t == "facets") facets();

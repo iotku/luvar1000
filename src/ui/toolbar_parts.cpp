@@ -1,5 +1,7 @@
 #include "toolbar_parts.h"
 #include "dialogs.h"
+#include "main_window.h"
+#include "shortcuts.h"
 #include "visualisation.h"
 
 #include <QApplication>
@@ -10,11 +12,16 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMouseEvent>
+#include <QPainter>
 #include <QPointer>
 #include <QPushButton>
+#include <QSlider>
+#include <QStyleOptionSlider>
 #include <QThreadPool>
 #include <QTimer>
 #include <QToolBar>
+#include <QToolTip>
 #include <QVBoxLayout>
 
 namespace lv::ui {
@@ -71,11 +78,113 @@ void Switcher::showEvent(QShowEvent* e) {
 }
 
 namespace {
-QToolBar* bar(const char* name, const QString& title, QWidget* content) {
-    auto* b = new QToolBar(title);
-    b->setObjectName(name);
-    b->addWidget(content);
+// Jumps to where it is clicked, instead of moving a page at a time. A thin line, or a wedge for loudness.
+class Slider : public QSlider {
+public:
+    Slider(bool wedge, int width, int least) : QSlider(Qt::Horizontal), wedge_(wedge), width_(width), least_(least) {}
+    QSize sizeHint() const override { return {width_, QSlider::sizeHint().height()}; }
+    QSize minimumSizeHint() const override { return {least_, QSlider::minimumSizeHint().height()}; }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QStyleOptionSlider o;
+        initStyleOption(&o);
+        const QRectF groove = style()->subControlRect(QStyle::CC_Slider, &o, QStyle::SC_SliderGroove, this);
+        const QRectF handle = style()->subControlRect(QStyle::CC_Slider, &o, QStyle::SC_SliderHandle, this);
+        const double left = groove.left() + handle.width() / 2, right = groove.right() - handle.width() / 2, middle = height() / 2.0, x = handle.center().x();
+        QPainter p(this);
+        QColor line = palette().color(QPalette::WindowText);
+        line.setAlpha(90);
+        p.setPen(Qt::NoPen);
+        p.setBrush(line);
+        if (wedge_) {
+            p.setRenderHint(QPainter::Antialiasing);
+            p.drawPolygon(QPolygonF({{left, middle + 6}, {right, middle - 7}, {right, middle + 6}}));
+            p.setRenderHint(QPainter::Antialiasing, false);
+        } else p.drawRect(QRectF(left, middle - 1, right - left, 2));
+        if (isEnabled()) p.fillRect(QRectF(std::round(x) - 4, std::round(middle) - 8, 8, 16), palette().color(QPalette::Highlight));
+    }
+    void mousePressEvent(QMouseEvent* e) override {
+        if (e->button() == Qt::LeftButton && isEnabled()) {
+            QStyleOptionSlider o;
+            initStyleOption(&o);
+            const QRect groove = style()->subControlRect(QStyle::CC_Slider, &o, QStyle::SC_SliderGroove, this);
+            const QRect handle = style()->subControlRect(QStyle::CC_Slider, &o, QStyle::SC_SliderHandle, this);
+            if (!handle.contains(e->pos()))
+                setSliderPosition(QStyle::sliderValueFromPosition(minimum(), maximum(), int(e->position().x()) - groove.x() - handle.width() / 2, groove.width() - handle.width()));
+        }
+        QSlider::mousePressEvent(e); // on the handle now, so it can be dragged on
+    }
+
+private:
+    const bool wedge_;
+    const int width_, least_;
+};
+
+QComboBox* orders(Controller* c) {
+    auto* b = new QComboBox;
+    b->addItems(orderNames());
+    b->setObjectName("order");
+    b->setFocusPolicy(Qt::ClickFocus);
+    b->setMinimumWidth(50);
+    QObject::connect(b, &QComboBox::activated, c, [c](int i) { c->setOrder(i); });
+    const auto show = [c, b] { b->setCurrentIndex(int(c->lists().order)); };
+    QObject::connect(c, &Controller::optionsChanged, b, show);
+    show();
     return b;
+}
+Slider* seeking(Controller* c) {
+    auto* s = new Slider(false, 200, 60);
+    s->setObjectName("seek");
+    s->setFocusPolicy(Qt::NoFocus);
+    QObject::connect(s, &QSlider::sliderMoved, s, [s](int v) { QToolTip::showText(QCursor::pos(), qt(core::formatTime(v / 1000.0)), s); });
+    QObject::connect(s, &QSlider::sliderReleased, c, [c, s] { c->seek(s->value() / 1000.0); });
+    const auto show = [c, s] {
+        const double length = c->state() != Controller::State::Stopped && c->track() ? c->track()->length : 0;
+        s->setEnabled(length > 0);
+        s->setMaximum(std::max(1, int(length * 1000)));
+        if (!s->isSliderDown()) s->setValue(int(c->status().position * 1000));
+    };
+    for (auto signal : {&Controller::trackChanged, &Controller::stateChanged, &Controller::positionChanged}) QObject::connect(c, signal, s, show);
+    show();
+    return s;
+}
+Slider* volume(Controller* c) {
+    auto* s = new Slider(true, 110, 50);
+    s->setObjectName("volume");
+    s->setFocusPolicy(Qt::NoFocus);
+    s->setRange(0, 1000);
+    s->setMaximumWidth(110);
+    QObject::connect(s, &QSlider::valueChanged, c, [c, s](int v) {
+        c->setVolume(toDecibels(v));
+        if (s->isSliderDown()) QToolTip::showText(QCursor::pos(), s->toolTip(), s);
+    });
+    const auto show = [c, s] {
+        const QSignalBlocker quiet(s);
+        if (!s->isSliderDown()) s->setValue(fromDecibels(c->volume()));
+        s->setEnabled(!c->bitPerfect());
+        s->setToolTip(c->bitPerfect() ? "The volume control is off because \"Attempt bit-perfect output (exclusive mode)\" is on.\nIt can be turned off under Preferences > Playback > Output"
+                      : c->volume() <= -100 ? "Volume: mute" : QString("Volume: %1 dB").arg(c->volume(), 0, 'f', 2));
+    };
+    QObject::connect(c, &Controller::optionsChanged, s, show);
+    show();
+    return s;
+}
+QLineEdit* search(Controller* c) { // Enter shows what the library has
+    auto* e = new QLineEdit;
+    e->setObjectName("toolbar_search");
+    e->setPlaceholderText("Search library");
+    e->setClearButtonEnabled(true);
+    e->setMinimumWidth(80);
+    QObject::connect(e, &QLineEdit::returnPressed, e, [c, e, open = QPointer<SearchDialog>()]() mutable {
+        if (e->text().trimmed().isEmpty()) return;
+        if (!open) open = new SearchDialog(c, false, e->window());
+        open->search(e->text());
+        open->show();
+        open->raise();
+        open->activateWindow();
+    });
+    return e;
 }
 Switcher* dsps(Controller* c) {
     static const QVariant kManager = -1;
@@ -195,15 +304,17 @@ Switcher* streams(Controller* c) {
 }
 } // namespace
 
-std::vector<QToolBar*> moreToolbars(Controller* c) {
-    std::vector<QToolBar*> out{bar("DSP switcher", "DSP switcher", dsps(c)), bar("Output switcher", "Output switcher", outputs(c)), bar("Playlist switcher", "Playlist switcher", playlists(c)),
-                               bar("ReplayGain mode", "ReplayGain mode", gains(c)), bar("Stream selector", "Stream selector", streams(c))};
-    for (auto& [id, name] : {std::pair{"oscilloscope", "Oscilloscope"}, {"peak_meter", "Peak meter"}, {"vu_meter", "VU meter"}}) {
-        auto* v = Visualisation::make(id, c);
-        v->beSmall();
-        out.push_back(bar(name, QString("Visualisation: ") + name, v));
-    }
-    return out;
+const std::vector<BarKind>& barKinds() {
+    static const auto small = [](const char* id) { return [id](Controller* c) -> QWidget* { auto* v = Visualisation::make(id, c); v->beSmall(); return v; }; };
+    static const std::vector<BarKind> all{{"Playback order", "Playback order", orders}, {"Spectrum", "Visualisation: Spectrum", small("spectrum")}, {"Volume", "Volume", volume}, {"Seekbar", "Seekbar", seeking},
+        {"DSP switcher", "DSP switcher", dsps}, {"Output switcher", "Output switcher", outputs}, {"Playlist switcher", "Playlist switcher", playlists}, {"ReplayGain mode", "ReplayGain mode", gains},
+        {"Stream selector", "Stream selector", streams}, {"Search", "Search", search}, {"Oscilloscope", "Visualisation: Oscilloscope", small("oscilloscope")},
+        {"Peak meter", "Visualisation: Peak meter", small("peak_meter")}, {"VU meter", "Visualisation: VU meter", small("vu_meter")}};
+    return all;
+}
+const QStringList& orderNames() {
+    static const QStringList all{"Default", "Repeat (playlist)", "Repeat (track)", "Random", "Shuffle (tracks)", "Shuffle (albums)", "Shuffle (folders)"};
+    return all;
 }
 
 namespace buttons {
@@ -218,6 +329,17 @@ QStringList load(const QSettings& s) {
 void store(QSettings& s, const QStringList& names) {
     if (names.isEmpty() || names == standard()) s.remove("window/buttons");
     else s.setValue("window/buttons", names);
+}
+void fill(QToolBar* bar, QWidget* window, const QStringList& names) {
+    bar->clear();
+    const auto all = commands(window);
+    for (auto& name : names) {
+        if (name.isEmpty()) { bar->addSeparator(); continue; }
+        const auto i = std::find_if(all.begin(), all.end(), [&](auto& c) { return c.name == name; });
+        if (i == all.end()) continue; // of another version
+        i->action->setIconVisibleInMenu(false);
+        bar->addAction(i->action);
+    }
 }
 } // namespace buttons
 

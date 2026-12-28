@@ -56,7 +56,6 @@ constexpr size_t kLargest = 1 << 20; // settings of a panel that are kept
 class Planner {
     const fth::File& f_;
     const Here& here_;
-    std::vector<const fth::Toolbar*> inside_; // toolbars within the layout
     QStringList added_; // panels of components
     columns::Plan& out_;
     int panels_ = 0;
@@ -107,6 +106,25 @@ class Planner {
         if (e.ungrouped) out_.groups = "";
         else lost("How the playlist is grouped: the present groups stay");
     }
+    QStringList read(const std::vector<fth::Toolbar>& toolbars, QStringList& buttons) {
+        QStringList names;
+        for (auto& t : toolbars) {
+            const char* ours = nullptr;
+            for (auto& [guid, name] : {std::pair{fth::bars::kMenu, "Menu"}, {fth::bars::kButtons, "Playback buttons"}, {fth::bars::kOrder, "Playback order"}, {fth::bars::kSpectrum, "Spectrum"}, {fth::bars::kSeekbar, "Seekbar"}, {fth::bars::kVolume, "Volume"}, {fth::bars::kSearch, "Search"}})
+                if (t.guid == guid) ours = name;
+            if (!ours) lost("A toolbar that is not known here: " + qt(t.guid.text()));
+            else if (!names.contains(ours)) names << ours;
+            if (t.others) lost("Which buttons the toolbar has");
+            if (!t.buttons.empty() && !buttons.isEmpty()) buttons << ""; // a separator
+            for (auto& b : t.buttons) {
+                const auto k = std::find_if(std::begin(kButtons), std::end(kButtons), [&](auto& i) { return i.first == b; });
+                if (k == std::end(kButtons)) lost("A button that is not known here");
+                else buttons << k->second;
+            }
+        }
+        while (!buttons.isEmpty() && buttons.last().isEmpty()) buttons.removeLast();
+        return names;
+    }
     QJsonObject element(const fth::Element& e, QSize room, int depth) {
         const QString name = named(f_.nameOf(e.guid), "An element");
         if (!e.settingsRead) lost(name + ": its settings could not be read");
@@ -133,9 +151,15 @@ class Planner {
         if (e.guid == elements::kPlaylistTabs)
             return {{"type", "playlist_tabs"}, {"children", QJsonArray{e.children.empty() ? QJsonObject{{"type", "empty"}} : element(e.children[0], room, depth + 1)}}};
         if (e.guid == elements::kHeader && !e.children.empty()) {
-            for (auto& t : e.toolbars) inside_.push_back(&t);
-            if (!e.toolbars.empty()) lost("Toolbars within the layout: they go to the top of the window");
-            return element(e.children[0], room, depth + 1);
+            const QJsonObject below = element(e.children[0], room, depth + 1);
+            QStringList buttons;
+            QStringList bars = read(e.toolbars, buttons);
+            if (bars.removeAll("Menu")) lost("Menus within the layout: they are at the top of the window");
+            if (bars.isEmpty()) return below;
+            out_.taken << "Toolbars within the layout: " + bars.join(", ");
+            QJsonObject out{{"type", "toolbar"}, {"bars", QJsonArray::fromStringList(bars)}, {"children", QJsonArray{below}}};
+            if (bars.contains("Playback buttons") && !buttons.isEmpty()) out["buttons"] = QJsonArray::fromStringList(buttons);
+            return out;
         }
         const char* type = nullptr;
         for (auto& [guid, ours] : kSame) if (guid == e.guid) type = ours;
@@ -180,27 +204,7 @@ public:
         if (options_) lost("Options of single panels: they are as they are here at first");
     }
     void toolbars() {
-        QStringList names;
-        std::vector<const fth::Toolbar*> all;
-        for (auto& t : f_.toolbars) all.push_back(&t);
-        all.insert(all.end(), inside_.begin(), inside_.end());
-        for (const auto* bar : all) {
-            const auto& t = *bar;
-            if (t.guid == fth::bars::kSearch) { lost("The search box among the toolbars. Edit > Search and the Library search panel are here"); continue; }
-            const char* ours = nullptr;
-            for (auto& [guid, name] : {std::pair{fth::bars::kMenu, "Menu"}, {fth::bars::kButtons, "Playback buttons"}, {fth::bars::kOrder, "Playback order"}, {fth::bars::kSpectrum, "Spectrum"}, {fth::bars::kSeekbar, "Seekbar"}, {fth::bars::kVolume, "Volume"}})
-                if (t.guid == guid) ours = name;
-            if (!ours) lost("A toolbar that is not known here");
-            else if (!names.contains(ours)) names << ours;
-            if (t.others) lost("Which buttons the toolbar has");
-            if (!t.buttons.empty() && !out_.buttons.isEmpty()) out_.buttons << ""; // a separator
-            for (auto& b : t.buttons) {
-                const auto k = std::find_if(std::begin(kButtons), std::end(kButtons), [&](auto& i) { return i.first == b; });
-                if (k == std::end(kButtons)) lost("A button that is not known here");
-                else out_.buttons << k->second;
-            }
-        }
-        while (!out_.buttons.isEmpty() && out_.buttons.last().isEmpty()) out_.buttons.removeLast();
+        QStringList names = read(f_.toolbars, out_.buttons);
         if (names.isEmpty()) return;
         out_.taken << "Toolbars: " + names.join(", ");
         lost("Widths and rows of toolbars");

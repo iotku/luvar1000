@@ -33,8 +33,7 @@ Someone moves their layout file from foobar2000 to this player and gets **effect
 
 Gap 5, from what the import reports as lost today: side captions, panels that hide by themselves, filter panels in several places,
 columns that are hidden or only for some playlists, centred text, patterns for sorting, pinned columns, scripts for colours,
-colours and fonts of single panels, and the widths and buttons of toolbars. For the default interface, toolbars cannot be
-[parts of the layout](parity/default-ui.md).
+colours and fonts of single panels, and the widths and buttons of toolbars.
 
 ## What nine real files showed
 

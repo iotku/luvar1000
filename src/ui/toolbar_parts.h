@@ -38,12 +38,15 @@ private:
     bool prepared_ = false;
 };
 
-std::vector<QToolBar*> moreToolbars(Controller* controller); // named, and connected to it
+struct BarKind { const char *name, *title; std::function<QWidget*(Controller*)> make; }; // name: as it is saved; make: what is in it, connected to the controller
+const std::vector<BarKind>& barKinds(); // all but the menus and the buttons
+const QStringList& orderNames();
 
 namespace buttons { // of the toolbar, by the names of commands(). An empty one is a separator
 const QStringList& standard();
 QStringList load(const QSettings& settings);
 void store(QSettings& settings, const QStringList& names); // the standard ones, or none, leave nothing there
+void fill(QToolBar* bar, QWidget* window, const QStringList& names); // with those commands of the window that there are
 }
 
 class ButtonsDialog : public QDialog {

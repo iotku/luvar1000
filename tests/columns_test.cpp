@@ -548,12 +548,14 @@ static void themes() {
     CHECK(l["type"] == "horizontal" && l["sizes"].toArray() == QJsonArray({250, 650, 100}));
     const auto parts = l["children"].toArray();
     const QJsonObject side = parts[0].toObject(), middle = parts[1].toObject(), last = parts[2].toObject();
-    CHECK(side["type"] == "vertical" && side["sizes"].toArray() == QJsonArray({160, 480, 160}) && side["children"].toArray()[0].toObject()["type"] == "artwork" && side["children"].toArray()[2].toObject()["children"].toArray()[0].toObject()["type"] == "spectrum");
+    const QJsonObject bars = side["children"].toArray()[2].toObject(); // with toolbars above it
+    CHECK(bars["bars"].toArray() == QJsonArray({"Playback buttons", "Search", "Playback order"}) && bars["buttons"].toArray() == QJsonArray({"View / Always on top"}));
+    CHECK(side["type"] == "vertical" && side["sizes"].toArray() == QJsonArray({160, 480, 160}) && side["children"].toArray()[0].toObject()["type"] == "artwork" && bars["type"] == "toolbar" && bars["children"].toArray()[0].toObject()["children"].toArray()[0].toObject()["type"] == "spectrum");
     const QJsonObject tabs = side["children"].toArray()[1].toObject();
     CHECK(tabs["type"] == "tabs" && tabs["current"] == 1 && tabs["titles"].toArray() == QJsonArray({"Library", "Mine", ""}) && tabs["children"].toArray()[2].toObject()["type"] == "playlist_manager");
     CHECK(tabs["children"].toArray()[1].toObject() == QJsonObject({{"type", "empty"}, {"wanted", "Lyrics of a stranger"}, {"id", "11111111222233334444555555555555"}, {"settings", "CQ=="}}));
     CHECK(tabs["children"].toArray()[0].toObject() == QJsonObject({{"type", "album_list"}, {"view", "by genre"}}) && side["children"].toArray()[0].toObject()["shows"] == "disc");
-    CHECK(side["children"].toArray()[2].toObject()["children"].toArray()[0].toObject()["options"] == QJsonObject({{"bars", 40}}));
+    CHECK(bars["children"].toArray()[0].toObject()["children"].toArray()[0].toObject()["options"] == QJsonObject({{"bars", 40}}));
     CHECK(middle["type"] == "playlist_tabs" && middle["children"].toArray()[0].toObject()["type"] == "playlist" && !middle.contains("locked") && last == QJsonObject({{"type", "properties"}}) && l["locked_parts"].toArray() == QJsonArray({false, false, true}) && !side.contains("locked_parts"));
     CHECK(p.columns && p.columns->size() == 4 && (*p.columns)[1].format == defaultColumns()[0].format && (*p.columns)[1].width == 30 && (*p.columns)[3].width == 55 && (*p.columns)[3].right);
     CHECK((*p.columns)[0].format == "%list_index%" && (*p.columns)[0].width == 44 && (*p.columns)[0].right);
@@ -561,8 +563,8 @@ static void themes() {
     CHECK(p.look && p.look->theme == "dark" && (p.look->colours == QMap<QString, QString>({{"text", "#c0d0e0"}, {"selection", "#00dd00"}})) && p.look->fonts["general"] == "kept");
     QFont f;
     CHECK(f.fromString(p.look->fonts["playlist"]) && f.family() == "DejaVu Serif" && f.pointSize() == 12 && f.bold() && f.italic());
-    CHECK(p.statusBar == "%codec%!" && p.groups == "" && p.bars == QStringList({"Seekbar", "Menu", "Playback buttons", "Playback order"}) && p.buttons == QStringList({"View / Always on top"}) && !p.windowTitle);
-    CHECK(has(p.taken, "Layout: 6 panels") && has(p.missing, "Lyrics of a stranger") && has(p.missing, "not known here") && has(p.missing, "highlights") && has(p.missing, "A button that") && has(p.missing, "A toolbar that") && has(p.missing, "Toolbars within") && has(p.missing, "search box") && has(p.taken, "Album list: by genre") && !has(p.missing, "grouped"));
+    CHECK(p.statusBar == "%codec%!" && p.groups == "" && p.bars == QStringList({"Seekbar", "Menu", "Playback buttons"}) && p.buttons.isEmpty() && !p.windowTitle);
+    CHECK(has(p.taken, "Layout: 6 panels") && has(p.missing, "Lyrics of a stranger") && has(p.missing, "not known here") && has(p.missing, "highlights") && has(p.missing, "A button that") && has(p.missing, "A toolbar that") && has(p.taken, "Toolbars within the layout: Playback buttons, Search, Playback order") && has(p.taken, "Album list: by genre") && !has(p.missing, "grouped"));
     const auto ready = plan(fth::read(good), Here{{}, {1000, 800}, {}, {"11111111222233334444555555555555"}}); // its component is there
     CHECK(has(ready.taken, "Panels of components, with their settings: Lyrics of a stranger") && has(ready.taken, "7 panels") && !has(ready.missing, "stranger") && has(ready.missing, "the view by genre"));
     // Toolbars that cannot be read take nothing with them
@@ -635,8 +637,8 @@ static void themeImport(const QStringList& files) {
     {
         const auto all = commands(&w);
         for (auto& name : buttonsKnown()) if (std::none_of(all.begin(), all.end(), [&](auto& c) { return c.name == name; })) { std::printf("no command %s\n", qPrintable(name)); CHECK(false); }
-        const auto shown = w.findChild<QToolBar*>("Playback buttons")->actions();
-        CHECK(shown.size() == 1 && shown[0]->text().contains("on &top") && w.findChild<QToolBar*>("Playback order")->isVisible());
+        const auto shown = w.findChild<QToolBar*>("Header: Playback buttons")->actions();
+        CHECK(shown.size() == 1 && shown[0]->text().contains("on &top") && w.findChild<QToolBar*>("Playback buttons")->actions().size() == 6 && !w.findChild<QToolBar*>("Playback order")->isVisible());
         CHECK(w.layout()->findChild<ArtworkPanel*>()->kind() == "disc" && w.layout()->findChild<AlbumList*>()->findChild<QComboBox*>()->currentText() == "by genre" && !s.value("layout").toByteArray().contains("by genre"));
     }
     CHECK(w.findChild<QToolBar*>("Seekbar")->isVisible() && !w.findChild<QToolBar*>("Volume")->isVisible() && w.findChild<QToolBar*>("Seekbar")->x() < w.findChild<QToolBar*>("Playback buttons")->x());

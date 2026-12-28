@@ -29,5 +29,5 @@ State: *done*, *partly*, or *missing* with the reason.
 | Selection properties and Properties: more sections | done | Metadata, Location, General, ReplayGain, Playback Statistics |
 | Playlist manager: columns of one's choice | done | Tracks, duration and size, off at first, and patterns of one's own |
 | Toolbars: switchers, meters, layout editing, choice of buttons | done | Commands other than playback have no icon. Reading the new ones from `.fth` needs a file that has them |
-| Toolbars as parts of the layout | missing | A large change for little: toolbars are moved and hidden at the top |
+| Toolbars as parts of the layout | done | Above any panel, with the same parts as the main one but for the menus |
 | Scratchbox | done | One text for all of them |

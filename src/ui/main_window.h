@@ -7,11 +7,9 @@
 #include <functional>
 #include <QPointer>
 
-class QComboBox;
 class QLabel;
 class QMenuBar;
 class QMessageBox;
-class QSlider;
 class QToolBar;
 class QToolButton;
 
@@ -102,8 +100,6 @@ private:
     bool quitting_ = false;
     QPointer<QMessageBox> failure_; // of the output
     QMenuBar* menus_;
-    QSlider *seek_, *volume_;
-    QComboBox* order_;
     QLabel *status_, *sums_; // sums_: how much is selected
     QTimer saying_; // while a message is in its place
     QToolButton *decoder_, *output_; // in the status bar

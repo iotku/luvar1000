@@ -27,6 +27,7 @@ class SearchView : public QWidget {
 
 public:
     SearchView(Controller* controller, bool playlist, QWidget* parent = nullptr); // playlist: searches the active one, otherwise the library
+    void setQuery(const QString& query);
 
 private:
     void search();
@@ -42,6 +43,10 @@ class SearchDialog : public QDialog {
 
 public:
     SearchDialog(Controller* controller, bool playlist, QWidget* parent);
+    void search(const QString& query);
+
+private:
+    SearchView* view_;
 };
 
 // Whole layouts and colours to choose from, seen at once in the window behind.

@@ -34,6 +34,7 @@ public:
     void setLayout(const QJsonObject& root); // anything unusable in it becomes an empty or labelled place
     bool editing() const { return editing_; }
     void setEditing(bool on);
+    void lockToolbars(bool on);
 
     // Edits. All can be undone.
     void replace(const Path& at, const QString& type); // a container takes in what was there
@@ -55,6 +56,7 @@ public:
 signals:
     void rebuilt(); // all panels are new
     void editingChanged(bool on);
+    void toolbarLockWanted(bool on); // by the menu of a toolbar in it
 
 protected:
     bool eventFilter(QObject* object, QEvent* event) override;
