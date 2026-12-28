@@ -2,6 +2,7 @@
 // files are read in others.
 #pragma once
 #include "file_history.h"
+#include "hearing.h"
 #include "secrets.h"
 #include "audio/file_formats.h"
 #include "audio/player.h"
@@ -42,7 +43,7 @@ audio::Player::Fades fades(const QSettings& settings); // zeros if it is turned 
 
 class SoundFeed;
 
-class Controller : public QObject {
+class Controller : public Hearing {
     Q_OBJECT
 
 public:
@@ -172,8 +173,8 @@ public:
     core::TrackRef track() const { return heard_ ? heard_ : track_; } // being played, or null; a radio station has the tags of its song
     bool isPlaying(uint64_t list, uint64_t item) const { const auto p = lists_.playingItem(); return playing_ && p.list == list && p.item == item; }
     audio::Player::Stretch soundAfter(double time) const { return player_ ? player_->soundAfter(time) : audio::Player::Stretch{}; } // see Player
-    audio::Player::Sound sound(size_t frames) const { return player_ ? player_->sound(frames) : audio::Player::Sound{}; } // each channel
-    std::vector<float> heard(size_t frames, uint32_t& rate) const { rate = 0; return player_ ? player_->heard(frames, rate) : std::vector<float>(frames); }
+    bool isPlaying() const override { return state() == State::Playing; }
+    audio::Player::Sound sound(size_t frames) const override { return player_ ? player_->sound(frames) : audio::Player::Sound{}; } // each channel
     core::TrackRef viewed() const; // what artwork and properties show: the selection or the playing track, as set
     // Whether output through that device, forced to be bit-perfect or not, meets what that needs. met: not set if it only shows while something plays
     struct Need { QString what; std::optional<bool> met; QString why; };

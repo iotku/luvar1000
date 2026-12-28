@@ -65,7 +65,7 @@ std::vector<double> spectrum(const std::vector<float>& samples, uint32_t rate, i
     return out;
 }
 
-Spectrum::Spectrum(Controller* controller, QWidget* parent) : Visualisation("spectrum", controller, parent) { setMinimumSize(60, 40); }
+Spectrum::Spectrum(Hearing* from, QWidget* parent) : Visualisation("spectrum", from, parent) { setMinimumSize(60, 40); }
 
 QRectF Spectrum::area() const {
     if (little_) return QRectF(rect()).adjusted(1, 1, -1, -1);
@@ -92,12 +92,12 @@ bool Spectrum::step() {
     if (levels_.size() != count) { levels_.assign(count, lowest); peaks_ = levels_; }
     uint32_t rate = 0;
     std::vector<double> now(count, -200);
-    if (playing()) { const auto samples = c_->heard(kSpectrumFrames, rate); now = spectrum(samples, rate, int(count)); }
+    if (playing()) { const auto samples = from_->heard(kSpectrumFrames, rate); now = spectrum(samples, rate, int(count)); }
     bool still = !playing();
     for (size_t i = 0; i < count; ++i) {
         const double level = std::clamp(now[i], lowest, 0.0);
-        levels_[i] = std::max(level, levels_[i] - 2.5); // rises at once, falls gently
-        peaks_[i] = std::max(levels_[i], peaks_[i] - 0.4);
+        levels_[i] = std::max(level, levels_[i] - 2.5 * steps()); // rises at once, falls gently
+        peaks_[i] = std::max(levels_[i], peaks_[i] - 0.4 * steps());
         still &= peaks_[i] <= lowest;
     }
     return !still;
@@ -124,9 +124,17 @@ void Spectrum::paintEvent(QPaintEvent*) {
     }
     const int count = int(levels_.size());
     if (!count) return;
-    QLinearGradient colours(a.topLeft(), a.bottomLeft());
-    colours.setColorAt(0, palette().color(QPalette::Highlight));
-    colours.setColorAt(1, QColor(190, 190, 190));
+    QLinearGradient gradient(a.topLeft(), a.bottomLeft());
+    gradient.setColorAt(0, palette().color(QPalette::Highlight));
+    gradient.setColorAt(1, QColor(190, 190, 190));
+    QBrush colours(gradient);
+    if (from_->apart()) { // many times faster as a picture, which matters if it is large
+        if (colours_.height() != height()) {
+            colours_ = QImage(256, height(), QImage::Format_RGB32);
+            QPainter(&colours_).fillRect(colours_.rect(), gradient);
+        }
+        colours = QBrush(colours_);
+    }
     const QString end = hertz(kHighest);
     const double last = a.right() - p.fontMetrics().horizontalAdvance(end);
     const bool peaks = !little_ && option("peaks");
@@ -150,7 +158,7 @@ void Spectrum::paintEvent(QPaintEvent*) {
 
 // Spectrogram
 
-Spectrogram::Spectrogram(Controller* controller, QWidget* parent) : Visualisation("spectrogram", controller, parent) { setMinimumSize(60, 40); }
+Spectrogram::Spectrogram(Hearing* from, QWidget* parent) : Visualisation("spectrogram", from, parent) { setMinimumSize(60, 40); }
 
 QRect Spectrogram::area() const { return rect().adjusted(0, 0, -int(std::ceil(QFontMetricsF(small()).horizontalAdvance("500") + 7 * unit())), 0); }
 
@@ -189,14 +197,14 @@ bool Spectrogram::step() {
     fit();
     if (!playing()) { clock_.invalidate(); return false; }
     // By the clock, so that it moves as fast however often it is drawn
-    const double passed = clock_.isValid() ? std::min(0.25, double(clock_.nsecsElapsed()) / 1e9) : 0;
+    const double passed = from_->apart() ? from_->apart() : clock_.isValid() ? std::min(0.25, double(clock_.nsecsElapsed()) / 1e9) : 0;
     clock_.start();
     due_ += passed * option("speed") * unit() * devicePixelRatioF();
     const int columns = std::min(int(due_), ring_.width()), rows = ring_.height();
     due_ -= int(due_);
     if (!columns) return true;
     uint32_t rate = 0;
-    const auto samples = c_->heard(kSpectrumFrames, rate);
+    const auto samples = from_->heard(kSpectrumFrames, rate);
     const auto now = spectrum(samples, rate, rows);
     if (last_.size() != now.size()) last_ = now;
     for (int y = 0; y < rows; ++y) {

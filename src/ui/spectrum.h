@@ -16,7 +16,7 @@ class Spectrum : public Visualisation {
     Q_OBJECT
 
 public:
-    explicit Spectrum(Controller* controller, QWidget* parent = nullptr);
+    explicit Spectrum(Hearing* from, QWidget* parent = nullptr);
     std::vector<Choice> choices() const override {
         if (little_) return {};
         return {{"bars", "Bars", 0, {{"Automatic", 0}, {"10", 10}, {"20", 20}, {"40", 40}, {"80", 80}}}, {"range", "Range", 60, {{"60 dB", 60}, {"80 dB", 80}, {"100 dB", 100}}},
@@ -34,6 +34,7 @@ private:
     int bars() const;
     double floor() const { return little_ ? -60 : -option("range"); }
     std::vector<double> levels_, peaks_;
+    QImage colours_; // of the bars, from top to bottom
 };
 
 // Notes from bottom to top, the brighter the louder, moving to the left. It stands still while nothing plays.
@@ -45,7 +46,7 @@ public:
     static constexpr int kSpeed = 50;     // pixels a second, more on a full screen
 
     std::vector<Choice> choices() const override { return {{"speed", "Speed", kSpeed, {{"Slow", 20}, {"Normal", kSpeed}, {"Fast", 100}}}}; }
-    explicit Spectrogram(Controller* controller, QWidget* parent = nullptr);
+    explicit Spectrogram(Hearing* from, QWidget* parent = nullptr);
     QRect area() const;     // of the picture
     QImage picture() const; // the newest at its right, in pixels of the screen
 

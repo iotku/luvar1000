@@ -82,7 +82,7 @@ if(AUDIO)
   add_executable(luvar-play tools/luvar_play.cpp)
   target_link_libraries(luvar-play PRIVATE audio)
   # What needs both the library and the audio engine.
-  add_library(convert STATIC src/convert/encoder.cpp src/convert/program.cpp src/convert/converter.cpp src/convert/batch.cpp src/convert/gain_scan.cpp src/library/read_tracks.cpp)
+  add_library(convert STATIC src/convert/encoder.cpp src/convert/program.cpp src/convert/converter.cpp src/convert/batch.cpp src/convert/gain_scan.cpp src/convert/video_file.cpp src/library/read_tracks.cpp)
   target_link_libraries(convert PUBLIC library audio PRIVATE PkgConfig::FFMPEG)
   add_executable(luvar-library tools/luvar_library.cpp)
   target_link_libraries(luvar-library PRIVATE convert)
@@ -97,7 +97,7 @@ if(AUDIO)
   if(UI)
     find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets DBus Network)
     add_library(ui STATIC src/ui/controller.cpp src/ui/component_windows.cpp src/ui/component_view.cpp src/ui/component_visual.cpp src/ui/playlist_view.cpp src/ui/playlist_columns.cpp src/ui/dialogs.cpp src/ui/properties.cpp src/ui/album_list.cpp src/ui/facets.cpp src/ui/library_actions.cpp
-                          src/ui/panels.cpp src/ui/covers.cpp src/ui/web.cpp src/ui/spectrum.cpp src/ui/visualisation.cpp src/ui/waveform.cpp src/ui/on_top.cpp src/ui/remote.cpp src/ui/radio_window.cpp src/ui/fuzzy_box.cpp src/ui/equalizer_window.cpp src/ui/resampler_window.cpp src/ui/dsp_windows.cpp src/ui/native_dsp_window.cpp src/ui/component_pages.cpp src/ui/tag_question.cpp
+                          src/ui/panels.cpp src/ui/covers.cpp src/ui/web.cpp src/ui/spectrum.cpp src/ui/visualisation.cpp src/ui/hearing.h src/ui/render.cpp src/ui/waveform.cpp src/ui/on_top.cpp src/ui/remote.cpp src/ui/radio_window.cpp src/ui/fuzzy_box.cpp src/ui/equalizer_window.cpp src/ui/resampler_window.cpp src/ui/dsp_windows.cpp src/ui/native_dsp_window.cpp src/ui/component_pages.cpp src/ui/tag_question.cpp
                           src/ui/file_dialogs.cpp src/ui/file_history.cpp src/ui/file_pictures.cpp src/ui/gain_page.cpp src/ui/context_menu.cpp src/ui/menus.cpp src/ui/shortcuts.cpp src/ui/layout.cpp src/ui/main_window.cpp src/ui/toolbar_header.cpp src/ui/toolbar_parts.cpp
                           src/ui/places.cpp src/ui/mpris.cpp src/ui/tray.cpp src/ui/global_keys.cpp src/ui/look.cpp src/ui/theme.cpp src/ui/notifications.cpp src/ui/awake.cpp src/ui/advanced.cpp src/ui/preference_pages.cpp src/ui/file_types.cpp src/ui/secrets.cpp
                           src/ui/columns/fcl.cpp src/ui/columns/frame.cpp src/ui/columns/import.cpp src/ui/columns/interface.cpp src/ui/columns/item_details.cpp
@@ -112,6 +112,11 @@ if(AUDIO)
     set_target_properties(player-ui PROPERTIES OUTPUT_NAME "${APP_NAME}")
     target_link_libraries(player-ui PRIVATE ui)
     target_compile_definitions(player-ui PRIVATE APP_ID="${APP_ID}" APP_VERSION="${PROJECT_VERSION}")
+
+    add_executable(luvar-render tools/luvar_render.cpp)
+    target_link_libraries(luvar-render PRIVATE ui)
+    # The conversion of pixels is worth it
+    set_source_files_properties(src/convert/video_file.cpp PROPERTIES COMPILE_OPTIONS "-O3")
 
     include(GNUInstallDirs)
     install(TARGETS player-ui)
@@ -176,6 +181,10 @@ if(AUDIO AND UI AND NOT SANITIZE_THREAD)
       "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")
   endforeach()
   set_tests_properties(ui.mpris ui.awake ui.containing_folder ui.tray ui.global_keys ui.notifications ui.secrets PROPERTIES SKIP_RETURN_CODE 77) # without dbus-daemon
+  if(FFMPEG_PROGRAM AND Python3_FOUND)
+    add_test(NAME render COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/render_test.py $<TARGET_FILE:luvar-render>)
+    set_tests_properties(render PROPERTIES TIMEOUT 120 ENVIRONMENT "LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")
+  endif()
   find_program(XVFB_RUN xvfb-run)
   if(XVFB_RUN) # the icon itself, which Qt does not show without a display
     add_test(NAME ui.tray_shown COMMAND ${XVFB_RUN} -a $<TARGET_FILE:ui-test> tray_shown -)

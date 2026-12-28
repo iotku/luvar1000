@@ -20,19 +20,19 @@ const std::vector<Visualisation::Kind>& Visualisation::kinds() {
     static const std::vector<Kind> all{{"spectrum", "Spectrum"}, {"spectrogram", "Spectrogram"}, {"oscilloscope", "Oscilloscope"}, {"vu_meter", "VU meter"}, {"peak_meter", "Peak meter"}};
     return all;
 }
-Visualisation* Visualisation::make(const QString& id, Controller* controller, QWidget* parent) {
-    if (id == "spectrum") return new Spectrum(controller, parent);
-    if (id == "spectrogram") return new Spectrogram(controller, parent);
-    if (id == "oscilloscope") return new Oscilloscope(controller, parent);
-    if (id == "vu_meter" || id == "peak_meter") return new VuMeter(controller, id == "peak_meter", parent);
+Visualisation* Visualisation::make(const QString& id, Hearing* from, QWidget* parent) {
+    if (id == "spectrum") return new Spectrum(from, parent);
+    if (id == "spectrogram") return new Spectrogram(from, parent);
+    if (id == "oscilloscope") return new Oscilloscope(from, parent);
+    if (id == "vu_meter" || id == "peak_meter") return new VuMeter(from, id == "peak_meter", parent);
     return nullptr;
 }
 
-Visualisation::Visualisation(const char* id, Controller* controller, QWidget* parent) : QWidget(parent), c_(controller) {
+Visualisation::Visualisation(const char* id, Hearing* from, QWidget* parent) : QWidget(parent), from_(from) {
     setObjectName(id);
     timer_.setInterval(33);
     connect(&timer_, &QTimer::timeout, this, [this] { if (!step()) timer_.stop(); update(); });
-    connect(c_, &Controller::stateChanged, this, &Visualisation::restart);
+    connect(from_, &Hearing::playingChanged, this, &Visualisation::restart);
 }
 void Visualisation::showEvent(QShowEvent*) { restart(); }
 void Visualisation::hideEvent(QHideEvent*) { timer_.stop(); }
@@ -44,8 +44,14 @@ void Visualisation::beSmall() {
     setMaximumSize(92, 22);
 }
 
+void Visualisation::next(QImage& onto) {
+    if (size() != onto.size()) resize(onto.size());
+    step();
+    render(&onto, {}, {}, {});
+}
+
 Visualisation* Visualisation::showFullScreen() {
-    Visualisation* v = make(objectName(), c_, window()); // on top of that window, and closed with it
+    Visualisation* v = make(objectName(), from_, window()); // on top of that window, and closed with it
     v->full_ = true;
     v->setOptions(options_);
     connect(v, &Visualisation::optionsChanged, this, [this, v] { setOptions(v->options()); emit optionsChanged(); });
@@ -131,7 +137,7 @@ void Visualisation::pace(double ms) {
     timer_.setTimerType(next < 20 ? Qt::PreciseTimer : Qt::CoarseTimer);
     timer_.setInterval(next);
 }
-double Visualisation::unit() const { return full_ ? std::max(1.0, height() / 500.0) : 1; }
+double Visualisation::unit() const { return full_ || from_->apart() ? std::max(1.0, height() / 500.0) : 1; }
 QFont Visualisation::small() const {
     QFont f = font();
     f.setPointSizeF(std::max(6.0, QFontInfo(f).pointSizeF() * 0.7) * unit());
@@ -222,14 +228,14 @@ void drawWave(QImage& onto, int top, int height, const std::vector<float>& value
     }
 }
 
-Oscilloscope::Oscilloscope(Controller* controller, QWidget* parent) : Visualisation("oscilloscope", controller, parent) { setMinimumSize(60, 40); }
+Oscilloscope::Oscilloscope(Hearing* from, QWidget* parent) : Visualisation("oscilloscope", from, parent) { setMinimumSize(60, 40); }
 
 bool Oscilloscope::step() {
     lines_.clear();
     if (!playing()) return false;
-    const uint32_t rate = c_->sound(0).rate;
+    const uint32_t rate = from_->sound(0).rate;
     const size_t count = rate * uint32_t(little_ ? 10 : option("ms")) / 1000;
-    const auto sound = c_->sound(count * 2);
+    const auto sound = from_->sound(count * 2);
     if (!sound.channels || sound.rate != rate) return true;
     const size_t from = steadyStart(sound, count);
     if (little_) { // too low for more than one: all channels together
@@ -300,12 +306,12 @@ QStringList channelNames(uint32_t channels, uint32_t mask) {
     return out;
 }
 
-VuMeter::VuMeter(Controller* controller, bool peaks, QWidget* parent) : Visualisation(peaks ? "peak_meter" : "vu_meter", controller, parent), peaks_(peaks) { setMinimumSize(60, 40); }
+VuMeter::VuMeter(Hearing* from, bool peaks, QWidget* parent) : Visualisation(peaks ? "peak_meter" : "vu_meter", from, parent), peaks_(peaks) { setMinimumSize(60, 40); }
 
 bool VuMeter::step() {
     std::vector<Level> now;
     if (playing()) {
-        const auto sound = c_->sound(c_->sound(0).rate * (peaks_ ? 5 : 30) / 100); // 300 ms, as VU meters have it; for peaks, a little more than between two pictures
+        const auto sound = from_->sound(from_->sound(0).rate * (peaks_ ? 5 : 30) / 100); // 300 ms, as VU meters have it; for peaks, a little more than between two pictures
         mask_ = sound.mask;
         now = measure(sound);
         if (peaks_) for (auto& l : now) l.loud = l.peak;
@@ -315,10 +321,10 @@ bool VuMeter::step() {
     for (size_t c = 0; c < levels_.size(); ++c) {
         Level& l = levels_[c];
         const Level to = c < now.size() ? now[c] : Level{};
-        l.loud = std::max(to.loud, l.loud - 1.5);
+        l.loud = std::max(to.loud, l.loud - 1.5 * steps());
         if (to.peak >= l.peak) { l.peak = to.peak; held_[c] = peaks_ ? 30 : 0; } // a second
-        else if (held_[c] > 0) --held_[c];
-        else l.peak = std::max(to.peak, l.peak - 0.4);
+        else if (held_[c] > 0) held_[c] -= steps();
+        else l.peak = std::max(to.peak, l.peak - 0.4 * steps());
         if (std::max(l.loud, l.peak) <= kFloor) l = {};
         else moving = true;
     }

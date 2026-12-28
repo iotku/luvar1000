@@ -1,0 +1,15 @@
+# Videos of visualisations
+
+An experiment: `luvar-render` turns a file into a video of one of the player's own visualisations, faster than it plays.
+
+```
+build/luvar-render -v spectrogram song.flac song.mp4
+```
+
+- `-v`: `spectrum`, `spectrogram`, `oscilloscope`, `vu_meter` or `peak_meter`. `--option bars=80` sets what their right-click
+  menus have. `--size`, `--fps`, `--light`; 1920x1080 with 60 pictures a second is the default.
+- `.mp4` has the music as AAC, `.mkv` as FLAC.
+- The graphics card's encoder is used if FFmpeg has it and it works: NVENC, VA-API, then Quick Sync. Otherwise the computer
+  encodes with x264. It says what was used, and why others were not. `--encoder` chooses one.
+- Each picture is drawn for its own moment of the music, so a slow computer takes longer but loses none.
+- Components' visualisations, such as MilkDrop, cannot be used yet.

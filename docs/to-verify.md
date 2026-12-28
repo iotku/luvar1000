@@ -562,3 +562,8 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [ ] Under Wayland: menus of scripts open at the mouse, and tooltips follow it
 - [ ] Scripts and themes by others, made for Spider Monkey Panel: which run, and what the console says about the rest
 - [ ] With "Let it use the network" on, a script that fetches something gets it
+
+## Videos of visualisations
+
+- [ ] `build/luvar-render song.flac song.mp4`: says that it used the graphics card's encoder (`h264_nvenc`, `h264_vaapi` or `h264_qsv`), how
+      many times faster than playing it was, and the video looks and sounds right, with both in step

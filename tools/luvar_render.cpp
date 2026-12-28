@@ -1,0 +1,74 @@
+// Makes videos of visualisations from the command line.
+#include "ui/look.h"
+#include "ui/render.h"
+#include "ui/visualisation.h"
+
+#include <QApplication>
+#include <QFileInfo>
+
+#include <cstdio>
+
+using namespace lv;
+
+namespace {
+
+[[noreturn]] void usage(int code) {
+    std::fputs("usage: luvar-render [options] FILE VIDEO\n"
+               "VIDEO ends in .mp4 (music as AAC) or .mkv (music as FLAC).\n"
+               "  -v, --visualisation NAME  spectrum (default), spectrogram, oscilloscope, vu_meter or peak_meter\n"
+               "      --option KEY=N        as its right-click menu has them: bars, range and peaks; speed; ms\n"
+               "      --size WxH            default: 1920x1080\n"
+               "      --fps N               default: 60\n"
+               "      --encoder NAME        h264_nvenc, h264_vaapi, h264_qsv, libx264 or software; default: the first that works\n"
+               "      --light               dark on light\n"
+               "      --overwrite           replace the video if it is there\n", code ? stderr : stdout);
+    std::exit(code);
+}
+
+int run(const QStringList& arguments) {
+    ui::RenderSettings settings;
+    QStringList files;
+    bool light = false, replace = false;
+    for (int i = 1; i < arguments.size(); ++i) {
+        const QString a = arguments[i];
+        const auto value = [&] { if (++i >= arguments.size()) usage(2); return arguments[i]; };
+        const auto pair = [&](QChar by) { const QStringList p = value().split(by); if (p.size() != 2) usage(2); return p; };
+        if (a == "-h" || a == "--help") usage(0);
+        else if (a == "-v" || a == "--visualisation") settings.kind = value();
+        else if (a == "--option") { const auto p = pair('='); settings.options[p[0]] = p[1].toInt(); }
+        else if (a == "--size") { const auto p = pair('x'); settings.video.width = p[0].toInt(); settings.video.height = p[1].toInt(); }
+        else if (a == "--fps") settings.video.rate = value().toInt();
+        else if (a == "--encoder") settings.video.encoder = value().toStdString();
+        else if (a == "--light") light = true;
+        else if (a == "--overwrite") replace = true;
+        else if (a.size() > 1 && a.startsWith('-')) usage(2);
+        else files.append(a);
+    }
+    if (files.size() != 2) usage(2);
+    if (!replace && QFileInfo::exists(files[1])) throw audio::Error(files[1].toStdString() + " exists");
+    if (QFileInfo(files[0]) == QFileInfo(files[1])) throw audio::Error("that is the file itself");
+    ui::Look look;
+    look.theme = light ? "light" : "dark";
+    ui::applyLook(look);
+
+    const auto source = audio::openNative({files[0].toStdString()});
+    const double length = source->info().length;
+    const auto done = ui::renderVideo(*source, files[1].toStdString(), settings, [&](double at) {
+        std::fprintf(stderr, "\r%.0f of %.0f s", at, length);
+        return true;
+    });
+    std::fputs("\r", stderr);
+    for (auto& r : done.refused) std::printf("not used: %s\n", r.c_str());
+    std::printf("%zu pictures with %s in %.1f s: %.1f times as fast as it plays. Drawing took %.2f ms each, encoding %.2f\n",
+                done.pictures, done.encoder.c_str(), done.took, done.music / done.took, done.drawing * 1000 / double(done.pictures), done.encoding * 1000 / double(done.pictures));
+    return 0;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    qputenv("QT_QPA_PLATFORM", "offscreen"); // no windows are shown, so no display is needed
+    QApplication app(argc, argv);
+    try { return run(app.arguments()); }
+    catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); return 1; }
+}

@@ -92,6 +92,7 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
         refreshLists();
         edited();
     });
+    connect(this, &Controller::stateChanged, this, &Hearing::playingChanged);
     for (auto changed : {&Controller::listsChanged, &Controller::activeChanged, &Controller::trackChanged, &Controller::songChanged, &Controller::stateChanged}) connect(this, changed, &tell_, qOverload<>(&QTimer::start));
     connect(this, &Controller::positionChanged, this, &Controller::followPlayback);
     stopAfter_ = settings_->value("stop_after_current", false).toBool();

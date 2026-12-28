@@ -1,8 +1,10 @@
 // Moving pictures of what is being heard. A double-click shows any of them on the whole screen.
 #pragma once
-#include "controller.h"
+#include "hearing.h"
 
 #include <QImage>
+#include <QPointF>
+#include <QTimer>
 #include <QJsonObject>
 #include <QWidget>
 
@@ -18,10 +20,11 @@ class Visualisation : public QWidget {
 public:
     struct Kind { const char *id, *name; }; // id: as in layouts
     static const std::vector<Kind>& kinds();
-    static Visualisation* make(const QString& id, Controller* controller, QWidget* parent = nullptr); // null if there is none
+    static Visualisation* make(const QString& id, Hearing* from, QWidget* parent = nullptr); // null if there is none
 
     Visualisation* showFullScreen(); // a second one like this, until a double-click or Escape
     bool isFull() const { return full_; }
+    void next(QImage& onto); // for a video: goes on by from->apart() and draws that
     void beSmall(); // for the toolbar: without options and a scale
     QSize sizeHint() const override { return little_ ? QSize(92, 22) : QWidget::sizeHint(); }
     // What a right-click offers. Those that are as usual are not in options()
@@ -38,19 +41,20 @@ signals:
 protected:
     int option(const char* key) const;
     void contextMenuEvent(QContextMenuEvent* e) override;
-    Visualisation(const char* id, Controller* controller, QWidget* parent);
+    Visualisation(const char* id, Hearing* from, QWidget* parent);
     virtual bool step() = 0;   // to the next picture; false once nothing moves any more
     QFont small() const;       // for scales: grows with a full screen
     void pace(double ms);      // how long drawing took: 60 pictures a second if that is little, otherwise 30
-    double unit() const;       // a pixel, or more on a full screen
+    double unit() const;       // a pixel, or more on a full screen and in a video
+    double steps() const { return from_->apart() ? from_->apart() * 30 : 1; } // how far bars and lines fall for one picture, of 30 a second
     QColor accent() const { return accentColour(palette()); }
-    bool playing() const { return c_->state() == Controller::State::Playing; }
+    bool playing() const { return from_->isPlaying(); }
     bool event(QEvent* e) override;
     void showEvent(QShowEvent* e) override;
     void hideEvent(QHideEvent* e) override;
     void mouseDoubleClickEvent(QMouseEvent* e) override;
     void keyPressEvent(QKeyEvent* e) override;
-    Controller* c_;
+    Hearing* from_;
     bool little_ = false;
 
 private:
@@ -71,7 +75,7 @@ public:
         if (little_) return {};
         return {{"ms", "Duration", 25, {{"10 ms", 10}, {"25 ms", 25}, {"50 ms", 50}, {"100 ms", 100}}}};
     }
-    explicit Oscilloscope(Controller* controller, QWidget* parent = nullptr);
+    explicit Oscilloscope(Hearing* from, QWidget* parent = nullptr);
 
 protected:
     bool step() override;
@@ -96,7 +100,7 @@ public:
     struct Level { double loud = kSilent, peak = kSilent; }; // decibels; a full-scale sine is 0 in both
     static constexpr double kSilent = -200, kFloor = -60;
 
-    explicit VuMeter(Controller* controller, bool peaks = false, QWidget* parent = nullptr); // peaks: of samples, not of loudness
+    explicit VuMeter(Hearing* from, bool peaks = false, QWidget* parent = nullptr); // peaks: of samples, not of loudness
     const std::vector<Level>& levels() const { return levels_; }
 
 protected:
@@ -106,7 +110,7 @@ protected:
 private:
     const bool peaks_;
     std::vector<Level> levels_;
-    std::vector<int> held_; // for how many more pictures each line stays, among peaks
+    std::vector<double> held_; // for how many more steps each line stays, among peaks
     uint32_t mask_ = 0;
 };
 std::vector<VuMeter::Level> measure(const audio::Player::Sound& sound);
