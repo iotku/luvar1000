@@ -522,7 +522,8 @@ void MainWindow::makeToolbar() {
     menus_->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
     menus->addWidget(menus_);
     editing->addAction(editLayout_);
-    buttonBar_ = new FirmToolBar("Playback buttons");
+    buttonBar_ = new FirmToolBar("Buttons");
+    buttonBar_->setObjectName("Playback buttons"); // as it is saved, from when it had no others
     bars_ = {menus, buttonBar_, editing};
     for (auto& kind : barKinds()) {
         auto* bar = new QToolBar(kind.title);

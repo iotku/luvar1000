@@ -15,7 +15,7 @@ namespace lv::ui {
 
 namespace {
 const QStringList kFirst{"Playlist switcher"};
-constexpr char kButtons[] = "Playback buttons";
+constexpr char kButtons[] = "Playback buttons"; // as it is saved, from when it had no others
 
 class LateBar : public QToolBar { // its content is made when it is first shown, as most never are
     std::function<QWidget*()> make_;
@@ -30,7 +30,7 @@ public:
 QString nameOf(const QToolBar* bar) { return bar->property("bar").toString(); }
 } // namespace
 
-ToolbarHeader::ToolbarHeader(Controller* controller, QWidget* content, const QJsonObject& node) : c_(controller), buttonBar_(new QToolBar(kButtons)), empty_(new QToolBar) {
+ToolbarHeader::ToolbarHeader(Controller* controller, QWidget* content, const QJsonObject& node) : c_(controller), buttonBar_(new QToolBar("Buttons")), empty_(new QToolBar) {
     setWindowFlags(Qt::Widget);
     for (auto b : node["buttons"].toArray()) buttons_ << b.toString();
     buttonBar_->setProperty("bar", kButtons);

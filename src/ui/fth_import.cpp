@@ -156,7 +156,7 @@ class Planner {
             QStringList bars = read(e.toolbars, buttons);
             if (bars.removeAll("Menu")) lost("Menus within the layout: they are at the top of the window");
             if (bars.isEmpty()) return below;
-            out_.taken << "Toolbars within the layout: " + bars.join(", ");
+            out_.taken << "Toolbars within the layout: " + bars.join(", ").replace("Playback buttons", "Buttons");
             QJsonObject out{{"type", "toolbar"}, {"bars", QJsonArray::fromStringList(bars)}, {"children", QJsonArray{below}}};
             if (bars.contains("Playback buttons") && !buttons.isEmpty()) out["buttons"] = QJsonArray::fromStringList(buttons);
             return out;
@@ -206,7 +206,7 @@ public:
     void toolbars() {
         QStringList names = read(f_.toolbars, out_.buttons);
         if (names.isEmpty()) return;
-        out_.taken << "Toolbars: " + names.join(", ");
+        out_.taken << "Toolbars: " + names.join(", ").replace("Playback buttons", "Buttons");
         lost("Widths and rows of toolbars");
         if (!names.contains("Menu")) names.prepend("Menu"); // there has to be one
         out_.bars = names;

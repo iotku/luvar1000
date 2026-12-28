@@ -564,7 +564,7 @@ static void themes() {
     QFont f;
     CHECK(f.fromString(p.look->fonts["playlist"]) && f.family() == "DejaVu Serif" && f.pointSize() == 12 && f.bold() && f.italic());
     CHECK(p.statusBar == "%codec%!" && p.groups == "" && p.bars == QStringList({"Seekbar", "Menu", "Playback buttons"}) && p.buttons.isEmpty() && !p.windowTitle);
-    CHECK(has(p.taken, "Layout: 6 panels") && has(p.missing, "Lyrics of a stranger") && has(p.missing, "not known here") && has(p.missing, "highlights") && has(p.missing, "A button that") && has(p.missing, "A toolbar that") && has(p.taken, "Toolbars within the layout: Playback buttons, Search, Playback order") && has(p.taken, "Album list: by genre") && !has(p.missing, "grouped"));
+    CHECK(has(p.taken, "Layout: 6 panels") && has(p.missing, "Lyrics of a stranger") && has(p.missing, "not known here") && has(p.missing, "highlights") && has(p.missing, "A button that") && has(p.missing, "A toolbar that") && has(p.taken, "Toolbars within the layout: Buttons, Search, Playback order") && has(p.taken, "Album list: by genre") && !has(p.missing, "grouped"));
     const auto ready = plan(fth::read(good), Here{{}, {1000, 800}, {}, {"11111111222233334444555555555555"}}); // its component is there
     CHECK(has(ready.taken, "Panels of components, with their settings: Lyrics of a stranger") && has(ready.taken, "7 panels") && !has(ready.missing, "stranger") && has(ready.missing, "the view by genre"));
     // Toolbars that cannot be read take nothing with them
