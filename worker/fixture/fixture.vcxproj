@@ -34,7 +34,7 @@
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
-      <AdditionalDependencies>$(ProjectDir)..\sdk\foobar2000\shared\shared-$(Platform).lib;d2d1.lib;d3d11.lib;d3d9.lib;ddraw.lib;opengl32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>$(ProjectDir)..\sdk\foobar2000\shared\shared-$(Platform).lib;d2d1.lib;d3d11.lib;d3dcompiler.lib;d3d9.lib;ddraw.lib;opengl32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup><ClCompile Include="fixture.cpp" /><ClCompile Include="visuals.cpp" /></ItemGroup>

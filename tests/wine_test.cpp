@@ -327,7 +327,7 @@ static void visualising(const WorkerOptions& opt, const std::string& dll) {
             return !shown.empty() && [&](auto... at) { return ((std::abs(int(at >> 8 & 255) - green) < 3 && std::abs(int(at & 255) - blue) < 4) && ...); }(shown[0], shown[width - 1], shown[shown.size() / 2], shown[shown.size() - 1]);
         };
         const int green = 40 + kind % 6 * 40;
-        const bool drawn = wait([&] { return is(green, 128); });
+        const bool drawn = wait([&] { return is(green, 128); }, kind == 6 ? 45s : 15s); // that one compiles a shader first that would never be done
         uint32_t before, after;
         { std::lock_guard lock(mutex); before = pictures; }
         std::this_thread::sleep_for(1s);

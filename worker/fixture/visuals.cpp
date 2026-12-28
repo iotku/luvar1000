@@ -15,6 +15,7 @@
 #include <commctrl.h>
 #include <d2d1.h>
 #include <d3d11.h>
+#include <d3dcompiler.h>
 #include <d3d9.h>
 #include <ddraw.h>
 #include <GL/gl.h>
@@ -59,6 +60,30 @@ struct Direct2D : Painter {
         target->BeginDraw();
         target->Clear(D2D1::ColorF(r, g, b));
         check(target->EndDraw());
+    }
+};
+// The second loop is one that Wine's compiler would never be done with. It is to come back all the same, with whatever result
+void compileSome() {
+    const auto compile = [](const char* body, ID3DBlob** code) {
+        const std::string all = std::string("Texture2D t : register(t0); SamplerState s : register(s0); float4 main(float4 at : SV_Position, float2 uv : TEXCOORD0) : SV_Target { float3 sum = 0; ") + body + " return float4(sum, 1); }";
+        Ref<ID3DBlob> errors;
+        return D3DCompile(all.data(), all.size(), nullptr, nullptr, nullptr, "main", "ps_4_0", 0, 0, code, errors.put());
+    };
+    Ref<ID3DBlob> easy, hard, wrong;
+    check(compile("sum = t.Sample(s, uv).xyz;", easy.put()));
+    if (!easy.p || easy->GetBufferSize() < 4 || memcmp(easy->GetBufferPointer(), "DXBC", 4)) check(E_FAIL);
+    if (SUCCEEDED(compile("sum = nothing;", wrong.put()))) check(E_FAIL);
+    const ULONGLONG before = GetTickCount64();
+    compile("for (int i = 0; i < 24; ++i) { float3 c = t.Sample(s, uv + i * 0.01).xyz; if (c.x > 0.5) sum += c; else sum -= c * 0.1; sum = lerp(sum, c, 0.1); }", hard.put());
+    if (GetTickCount64() - before > 30000) check(E_FAIL);
+    check(compile("sum = t.Sample(s, uv * 2).xyz;", easy.put())); // and the next is compiled again
+}
+
+struct Compiling : Gdi {
+    bool done = false;
+    void fill(HWND w, float r, float g, float b) override {
+        if (!done) { done = true; compileSome(); }
+        Gdi::fill(w, r, g, b);
     }
 };
 struct Direct3D11 : Painter {
@@ -339,7 +364,8 @@ public:
         }();
         (void)once;
         if (config->get_data_size() == 1) choice_ = *static_cast<const uint8_t*>(config->get_data());
-        if (kind == 0 || kind == 6) painter_ = std::make_unique<Gdi>();
+        if (kind == 0) painter_ = std::make_unique<Gdi>();
+        if (kind == 6) painter_ = std::make_unique<Compiling>();
         if (kind == 1) painter_ = std::make_unique<Direct2D>();
         if (kind == 2) painter_ = std::make_unique<Direct3D11>();
         if (kind == 3) painter_ = std::make_unique<Direct3D9>();

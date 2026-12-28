@@ -43,6 +43,10 @@ void answered(lv::bridge::SourceAnswer answer);       // of the player. Any thre
 void fillRuntime(HMODULE component); // once it is loaded, and before anything in it is called
 void* replaceImport(HMODULE module, const char* from, const char* function, void* ours); // what it called until now, or null if it does not call that
 
+// shaders.cpp
+bool compilesShaders(); // whether this process was started for only that
+int compileShaders();   // its main()
+
 // fonts.cpp
 bool chooseFonts(); // for Japanese, Chinese and Korean. True if something is new, which only processes started afterwards know
 

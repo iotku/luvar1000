@@ -372,6 +372,9 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
   - [ ] Its windows open on the monitor of the player
 - [x] After `tools/build-worker.sh`: MilkDrop 2 no longer stops now and then with `worker crashed: 0xC0000417`. When a preset with a very
       long path comes, the console says "a component made a mistake, such as with a very long path, and goes on", and it draws on (2026-12-27)
+- [ ] After `tools/build-worker.sh`: MilkDrop 2 no longer freezes for good while going through many presets, in a panel and in the window of
+      *View > Visualisations*. It may stand still for some seconds at a preset that Wine cannot compile; the console then says "a shader of a
+      component takes too long to compile, and is left out"
 - [ ] After `tools/build-worker.sh`: MilkDrop 2 in a panel: Scroll Lock keeps the preset, and lets it go again. Also in our full screen (F11)
       and in its own, which are not tried yet
 - [ ] After `tools/build-worker.sh`: Shpeck can be installed and is no longer "Cannot be used". So far tried in a VM with a test plugin:

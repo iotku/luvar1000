@@ -179,6 +179,10 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 - Needs version 0.1.0 of the player or later. Before, it could not be loaded.
 - Presets whose path has 260 characters or more no longer end it, from version 0.1.5 on. That happened now and then, when
   *Scan for presets recursively* is on and its turn came to such a preset. Tried in a VM: it draws on, and the console names the mistake.
+- From version 0.1.7 on, a preset whose shaders Wine cannot compile no longer freezes it. For some loops Wine's compiler would take
+  practically for ever, and all of MilkDrop waited for it. A second MilkDrop that came to such a preset stood still, too. Now each shader
+  gets 3 seconds of computing time. After that it is left out, the console says so, and MilkDrop goes on without it. Tried in a VM with
+  made-up presets.
 - It brings no presets. Until there are some it shows a plain wave and its list of presets, whose first line says in which
   folder it looks.
 - It gets the cover of the playing track. Not tried: presets that show it, its settings and its own full screen.

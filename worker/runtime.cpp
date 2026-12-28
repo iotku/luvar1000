@@ -3,6 +3,8 @@
 // open where nobody sees them, pictures of DirectDraw, OpenGL and Vulkan, and a library of Windows that Wine only pretends to have.
 #include "host.h"
 
+#include <d3dcommon.h>
+
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -65,6 +67,12 @@ std::wstring longer(const char* s) {
 HMODULE WINAPI loadLibraryOld(const char* path) { return path ? loadLibrary(longer(path).c_str()) : LoadLibraryA(path); }
 HMODULE WINAPI loadLibraryExOld(const char* path, HANDLE file, DWORD flags) { return path ? loadLibraryEx(longer(path).c_str(), file, flags) : LoadLibraryExA(path, file, flags); }
 
+} // namespace
+// shaders.cpp
+HRESULT WINAPI compileShader(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob**, ID3DBlob**);
+HRESULT WINAPI compileShaderOld(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob**, ID3DBlob**);
+namespace {
+
 struct Ours { const char *library, *name; void* function; };
 const Ours kOurs[] = {
     {"kernel32.dll", "GetProcAddress", reinterpret_cast<void*>(&findFunction)},
@@ -76,6 +84,8 @@ const Ours kOurs[] = {
     {"gdi32.dll", "BitBlt", reinterpret_cast<void*>(&copyBits)},
     {"gdi32.dll", "StretchBlt", reinterpret_cast<void*>(&stretchBits)},
     {"gdi32.dll", "StretchDIBits", reinterpret_cast<void*>(&stretchPixels)},
+    {"d3dcompiler_47.dll", "D3DCompile", reinterpret_cast<void*>(&compileShader)},
+    {"d3dcompiler_43.dll", "D3DCompile", reinterpret_cast<void*>(&compileShaderOld)},
     {"ddraw.dll", "DirectDrawCreate", reinterpret_cast<void*>(&directDraw)},
     {"ddraw.dll", "DirectDrawCreateEx", reinterpret_cast<void*>(&directDraw7)},
     {"opengl32.dll", "wglSwapBuffers", reinterpret_cast<void*>(&swapBuffers)},

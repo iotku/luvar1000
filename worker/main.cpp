@@ -1421,6 +1421,7 @@ std::optional<int> startAnew() {
 }
 
 int main() {
+    if (compilesShaders()) return compileShaders();
     if (chooseFonts()) if (const auto code = startAnew()) return *code;
     // Keep the protocol pipe private, so a component that prints cannot corrupt it.
     g_in = GetStdHandle(STD_INPUT_HANDLE);
