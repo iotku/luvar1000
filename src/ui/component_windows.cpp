@@ -529,6 +529,7 @@ void Controller::obey(uint64_t from, const QString& component, const bridge::Pla
     case Kind::Tag: return changeTags(from, component, c, *given);
     case Kind::Seek: if (std::isfinite(c.seconds)) seek(c.seconds); return;
     case Kind::Preferences: emit preferencesWanted(qt(c.name)); return;
+    case Kind::Help: emit helpWanted(); return;
     case Kind::Entries: return; // above
     }
 }

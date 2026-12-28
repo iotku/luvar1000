@@ -18,7 +18,7 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 18;
+constexpr uint32_t kVersion = 19;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
@@ -257,7 +257,8 @@ enum class TagResult : uint32_t { Written = 0, Refused, Failed };
 struct PlayerCommand {
     enum Kind : uint32_t { Create = 1, Remove, Rename, Insert, Erase, Activate, Focus, Play, Resume, Stop, Pause, Next, Previous, Random, Seek, Tag,
                           Preferences, // the page called name: its place in the tree, each part on a line of its own
-                          Entries }; // asks for all entries, now and whenever they change. Not counted in PlayerState::commands
+                          Entries, // asks for all entries, now and whenever they change. Not counted in PlayerState::commands
+                          Help }; // on title formatting
     uint32_t kind = 0, list = 0;
     uint32_t index = kEnd;         // of the playlist (Create) or entry. Tag: a number for the answer, TagsAnswered
     std::string name;              // Create, Rename

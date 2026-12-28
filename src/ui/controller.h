@@ -257,6 +257,7 @@ signals:
     void proxyChanged(); // its password is known, or where that is kept
     void styleChanged(); // how playlists look, or what the viewers follow
     void tagsAsked(const QString& component); // tagRequests() has more or less of it
+    void helpWanted(); // on title formatting
     void preferencesWanted(const QString& page); // one of ours by its name, a component's by all from the top, on a line each
     void stateChanged();
     void positionChanged();

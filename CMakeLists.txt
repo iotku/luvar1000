@@ -104,6 +104,7 @@ if(AUDIO)
     include(src/ui/script/script.cmake)
     set_target_properties(ui PROPERTIES AUTOMOC ON)
     qt_add_resources(ui pictures PREFIX / BASE packaging FILES packaging/icon.png) # made from icon.svg
+    qt_add_resources(ui help PREFIX / BASE docs FILES docs/titleformat.md)
     target_link_libraries(ui PUBLIC convert components Qt6::Widgets Qt6::DBus PRIVATE Qt6::Network PkgConfig::DBUS)
     target_compile_definitions(ui PRIVATE APP_VERSION="${PROJECT_VERSION}")
     add_executable(player-ui src/ui/main.cpp)
@@ -168,7 +169,7 @@ if(AUDIO AND UI AND NOT SANITIZE_THREAD)
     set_tests_properties(ui.default_${t} PROPERTIES TIMEOUT 60 ENVIRONMENT
       "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")
   endforeach()
-  foreach(t menus arrows radio stations equalizer network ask_servers unread foreign_playlist playlists opening filtering playback output_failure resuming awake folders typing toolbar more_toolbars toolbar_header attached own_buttons counts same_album_list facets more_panels waveform library layout panels groups gaps visualisation components component_visuals component_commands inserted background effect_panels dsp_switches quiet_decoder files undo_files context_menu statistics preferences decoding device_options gain places look advanced tagging shortcuts global_keys on_top mpris tray notifications secrets)
+  foreach(t menus arrows radio stations equalizer network ask_servers unread foreign_playlist playlists opening filtering playback output_failure resuming awake folders typing toolbar more_toolbars toolbar_header attached own_buttons format_help counts same_album_list facets more_panels waveform library layout panels groups gaps visualisation components component_visuals component_commands inserted background effect_panels dsp_switches quiet_decoder files undo_files context_menu statistics preferences decoding device_options gain places look advanced tagging shortcuts global_keys on_top mpris tray notifications secrets)
     add_test(NAME ui.${t} COMMAND ui-test ${t} ${CMAKE_SOURCE_DIR}/docs/parity/menus.yaml $<TARGET_FILE:fake-worker>)
     set_tests_properties(ui.${t} PROPERTIES TIMEOUT 60 ENVIRONMENT
       "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")

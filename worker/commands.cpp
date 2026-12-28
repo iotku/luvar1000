@@ -8,7 +8,10 @@
 #include <SDK/contextmenu_manager.h>
 #include <SDK/file_info_filter.h>
 #include <SDK/hasher_md5.h>
+#include <SDK/menu.h>
+#include <SDK/menu_helpers.h>
 #include <SDK/message_loop.h>
+#include <SDK/playback_control.h>
 
 #include <algorithm>
 #include <map>
@@ -66,6 +69,63 @@ public:
     }
 };
 service_factory_single_t<Groups> g_groups;
+
+// Commands of the player's own menus that components run, by their ids. They are not listed as services, or they would be offered as the component's
+struct PlayersCommand { GUID id; const char* name; void (*run)(); };
+const PlayersCommand* playersCommands(t_uint32& count) {
+    using Known = standard_commands;
+    static const PlayersCommand all[] = {
+        {Known::guid_main_titleformat_help, "Title formatting help", [] { PlayerCommand c; c.kind = PlayerCommand::Help; tellPlayer(c); }},
+        {Known::guid_main_preferences, "Preferences", [] { PlayerCommand c; c.kind = PlayerCommand::Preferences; tellPlayer(c); }},
+        {Known::guid_main_play, "Play", [] { playback_control::get()->start(); }},
+        {Known::guid_main_pause, "Pause", [] { playback_control::get()->toggle_pause(); }},
+        {Known::guid_main_play_or_pause, "Play or pause", [] { playback_control::get()->play_or_pause(); }},
+        {Known::guid_main_stop, "Stop", [] { playback_control::get()->stop(); }},
+        {Known::guid_main_next, "Next", [] { playback_control::get()->next(); }},
+        {Known::guid_main_previous, "Previous", [] { playback_control::get()->previous(); }},
+        {Known::guid_main_random, "Random", [] { playback_control::get()->start(playback_control::track_command_rand); }}};
+    count = t_uint32(std::size(all));
+    return all;
+}
+class PlayersCommands : public mainmenu_commands {
+    static const PlayersCommand& at(t_uint32 i) {
+        t_uint32 count;
+        const auto* all = playersCommands(count);
+        if (i >= count) throw pfc::exception_invalid_params();
+        return all[i];
+    }
+
+public:
+    t_uint32 get_command_count() override { t_uint32 count; playersCommands(count); return count; }
+    GUID get_command(t_uint32 i) override { return at(i).id; }
+    void get_name(t_uint32 i, pfc::string_base& out) override { out = at(i).name; }
+    bool get_description(t_uint32, pfc::string_base&) override { return false; }
+    GUID get_parent() override { return pfc::guid_null; }
+    void execute(t_uint32 i, ctx_t) override { at(i).run(); }
+};
+class Resolver : public menu_item_resolver { // without it, running any command by its id would end the worker
+public:
+    bool resolve_context_command(const GUID& id, contextmenu_item::ptr& out, t_uint32& index) override {
+        for (auto item : contextmenu_item::enumerate())
+            for (unsigned i = 0; i < item->get_num_items(); ++i) if (item->get_item_guid(i) == id) { out = item; index = i; return true; }
+        return unknown(id);
+    }
+    bool resolve_main_command(const GUID& id, mainmenu_commands::ptr& out, t_uint32& index) override {
+        const auto in = [&](const mainmenu_commands::ptr& c) {
+            for (t_uint32 i = 0; i < c->get_command_count(); ++i) if (c->get_command(i) == id) { out = c; index = i; return true; }
+            return false;
+        };
+        for (auto c : mainmenu_commands::enumerate()) if (in(c)) return true;
+        return in(fb2k::service_new<PlayersCommands>()) || unknown(id);
+    }
+
+private:
+    static bool unknown(const GUID& id) {
+        fprintf(stderr, "a component asked for a menu command that is not here: %s\n", pfc::print_guid(id).c_str());
+        return false;
+    }
+};
+service_factory_single_t<Resolver> g_resolver;
 
 struct Filter { message_filter* filter; UINT lowest, highest; };
 std::vector<Filter> g_filters;

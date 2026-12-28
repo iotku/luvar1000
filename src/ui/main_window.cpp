@@ -177,6 +177,7 @@ MainWindow::MainWindow(Controller* controller)
     connect(c_, &Controller::positionChanged, this, &MainWindow::showPosition);
     connect(c_, &Controller::optionsChanged, this, &MainWindow::showOptions);
     connect(c_, &Controller::preferencesWanted, this, &MainWindow::showPreferences);
+    connect(c_, &Controller::helpWanted, this, [this] { showFormatHelp(preferences_ ? static_cast<QWidget*>(preferences_) : this); });
     connect(c_, &Controller::outputFailed, this, &MainWindow::showOutputFailure);
     connect(c_, &Controller::tagsAsked, this, &MainWindow::askAboutTags);
     for (auto& name : c_->componentsAsking()) askAboutTags(name);

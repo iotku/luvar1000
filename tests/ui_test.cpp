@@ -47,6 +47,7 @@
 
 #include <QInputDialog>
 #include <QTest>
+#include <QTextBrowser>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -1229,6 +1230,22 @@ static void toolbarHeader() {
     CHECK(bars && bars->actions().size() > 12);
     l->remove({0});
     CHECK(header() && !w.playlist()->isVisible());
+}
+static void formatHelp() { // as a component asks for it
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    for (int i = 0; i < 2; ++i) emit c->helpWanted();
+    const auto all = w.findChildren<QDialog*>("format_help");
+    CHECK(all.size() == 1 && all[0]->isVisible());
+    auto* view = all[0]->findChild<QTextBrowser*>();
+    const QString text = view->toPlainText();
+    CHECK(text.startsWith("Title formatting") && text.contains("%play_count%") && text.contains("$blend(") && !text.contains("Not yet compared"));
+    if (const QString to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) all[0]->grab().save(to + "/format_help.png");
+    all[0]->close();
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    emit c->helpWanted();
+    CHECK(w.findChildren<QDialog*>("format_help").size() == 1);
 }
 static void attached() { // toolbars and playlist tabs come and go, and the panel below stays
     auto c = open();
@@ -7051,6 +7068,7 @@ int main(int argc, char** argv) {
     else if (t == "more_toolbars") moreToolbars();
     else if (t == "toolbar_header") toolbarHeader();
     else if (t == "attached") attached();
+    else if (t == "format_help") formatHelp();
     else if (t == "own_buttons") ownButtons();
     else if (t == "counts") counts();
     else if (t == "same_album_list") sameAlbumList();

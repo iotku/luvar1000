@@ -22,6 +22,8 @@ class LayoutView;
 class TrackView;
 
 // Searches the library, or the active playlist.
+void showFormatHelp(QWidget* window); // on title formatting, beside that window; one is enough
+
 class SearchView : public QWidget {
     Q_OBJECT
 

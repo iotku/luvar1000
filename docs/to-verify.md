@@ -244,6 +244,7 @@ bypasses the desktop volume.
 
 ## Panels of components
 
+- [ ] OpenLyrics: Preferences > Tools > OpenLyrics > Searching > *Syntax help* opens a window on title formatting. Needs the worker built again
 - [ ] foo_openlyrics: layout editing > *Replace UI element* or *Add UI element* > *OpenLyrics Panel* (at the end), and *View > OpenLyrics Panel* for a window. Needs the new worker
 - [ ] There: lyrics follow the music, also for tracks of a server; editing and saving them; colours in a dark theme
 - [x] There, with the new worker: a song without lyrics gets some from the web instead of "Feature not implemented" (2026-12-27)

@@ -16,6 +16,10 @@
 
 #include <QThreadPool>
 #include <QPointer>
+#include <QUrl>
+#include <QFile>
+#include <QDesktopServices>
+#include <QTextBrowser>
 #include <QAbstractItemView>
 #include <QApplication>
 #include <QCheckBox>
@@ -58,6 +62,28 @@
 #include <set>
 
 namespace lv::ui {
+
+void showFormatHelp(QWidget* window) {
+    static QPointer<QDialog> open;
+    if (!open) {
+        open = new QDialog(window);
+        open->setAttribute(Qt::WA_DeleteOnClose);
+        open->setObjectName("format_help");
+        open->setWindowTitle("Title formatting");
+        open->resize(760, 620);
+        QFile file(":/titleformat.md");
+        QString text;
+        if (file.open(QIODevice::ReadOnly)) text = QString::fromUtf8(file.readAll());
+        auto* view = new QTextBrowser;
+        view->setOpenLinks(false); // those within the documentation lead nowhere here
+        QObject::connect(view, &QTextBrowser::anchorClicked, view, [](const QUrl& to) { QDesktopServices::openUrl(QUrl("https://github.com/iotku/luvar1000/blob/main/docs/").resolved(to)); });
+        view->setMarkdown(text.left(text.indexOf("\n## Not yet compared")));
+        (new QVBoxLayout(open))->addWidget(view);
+    }
+    open->show();
+    open->raise();
+    open->activateWindow();
+}
 
 // Search
 

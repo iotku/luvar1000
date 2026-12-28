@@ -1,4 +1,4 @@
-# Bridge protocol, version 18
+# Bridge protocol, version 19
 
 Framed messages over the worker's stdin (requests) and stdout (replies, events).
 stderr is free-form diagnostics. The single source of truth for constants is
@@ -12,7 +12,7 @@ version 7 pages inside the player's own window, version 8 its colours,
 version 9 covers, version 10 names and versions, version 11 visualisations, menus and switching DSPs off,
 version 12 the player's screen, version 13 commands on tracks, version 14 covers for components, version 15 menus that components make for tracks,
 version 16 requests to servers, version 17 entries of playlists only on request,
-version 18 what became of changed tags.
+version 18 what became of changed tags, version 19 help on title formatting.
 
 ## Frame
 
@@ -142,7 +142,7 @@ Playlists go by keys. The player chooses those below 2³¹, the worker the other
 component creates. The state counts the commands carried out so far. The worker ignores a state that
 does not know of all it sent, so the player has to repeat, after a command, what it told since the one
 before. The command Preferences, for a page of a component's settings, has the page's place in the tree as its
-name, one part on each line. A playlist's entries are only given if it changed, and only those that are addresses: files
+name, one part on each line; without a name it is any page. Help shows the player's help on title formatting. A playlist's entries are only given if it changed, and only those that are addresses: files
 count, but components do not see them.
 
 Most components never look into playlists, and a long one takes much memory in the worker. So the player

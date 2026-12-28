@@ -17,6 +17,7 @@
 #include <SDK/input_impl.h>
 #include <SDK/completion_notify.h>
 #include <SDK/contextmenu.h>
+#include <SDK/menu_helpers.h>
 #include <SDK/coreversion.h>
 #include <SDK/file_info_filter.h>
 #include <SDK/http_client.h>
@@ -558,6 +559,8 @@ class Library : public ui_element_instance {
         void run(threaded_process_status& status, abort_callback&) override { status.set_item("something"); status.set_progress(1, 2); Sleep(50); ran = 1; }
         void on_done(ctx_t, bool aborted) override {
             auto lists = playlist_manager::get();
+            // Commands of menus by their ids: the player's own, one of ours, and one that nobody has
+            if (!standard_commands::main_titleformat_help() || !menu_helpers::test_command_context(id(111)) || standard_commands::run_main(id(250)) || menu_helpers::test_command_context(id(250))) return;
             ui_control::get()->show_preferences(id(115));
             if (ran && !aborted) lists->playlist_rename(lists->get_active_playlist(), "Worked", SIZE_MAX);
             PostMessageW(GetAncestor(current()->window_, GA_ROOT), WM_CLOSE, 0, 0);
