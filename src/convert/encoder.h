@@ -15,6 +15,7 @@ struct Encoding {
     // For the format "custom", see program.h. There, bits are the most that the program takes, and 0 also lets floating point through
     std::string command, extension;
     bool plain = false; // WAV with nothing but the format and the sound, which other programs may insist on; up to 4 GB
+    bool official = false; // by the program of the format's own authors instead of FFmpeg, where officialProgram() has one
 };
 
 struct FormatInfo { const char *name, *extension; bool lossless; std::vector<uint32_t> rates; }; // no rates: any
@@ -23,7 +24,10 @@ const FormatInfo& formatInfo(const std::string& name); // throws audio::Error
 inline constexpr char kCustom[] = "custom"; // not in formats()
 std::string extension(const Encoding& encoding); // with the dot. Throws audio::Error, also if a command cannot work
 
-class Encoder { // not for "custom"
+const char* officialProgram(const std::string& format); // null if there is none
+Encoding byProgram(const Encoding& encoding);           // the same as "custom", if it is official. Throws audio::Error if there is no program for it
+
+class Encoder { // not for "custom", nor for official ones
 public:
     Encoder(const std::string& path, const Encoding& encoding, const audio::Format& in); // replaces the file
     ~Encoder();

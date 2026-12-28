@@ -114,8 +114,9 @@ std::vector<std::string> convert(const std::vector<core::Track>& tracks, const s
 
     fs::create_directories(fs::path(out).parent_path(), error);
     if (error) throw Error("cannot create " + fs::path(out).parent_path().string() + ": " + error.message());
-    const bool custom = settings.encoding.format == kCustom;
-    if (custom) extension(settings.encoding); // or it is of no use
+    const Encoding chosen = byProgram(settings.encoding);
+    const bool custom = chosen.format == kCustom;
+    if (custom) extension(chosen); // or it is of no use
     const std::string temporary = library::makeTemporary(out, "converting");
     // Programs get a finished WAV file, as they want to know the length at the start
     struct Wav { std::string path; ~Wav() { if (!path.empty()) unlink(path.c_str()); } } wav;
@@ -126,7 +127,7 @@ std::vector<std::string> convert(const std::vector<core::Track>& tracks, const s
         std::unique_ptr<audio::Resampler> resampler;
         audio::Format input; // of the encoder or the resampler before it
         uint32_t rate = 0;   // of the encoder
-        Encoding encoding = settings.encoding;
+        Encoding encoding = chosen;
         const uint32_t most = encoding.bits;
         if (custom) { encoding.format = "wav"; encoding.bits = 0; encoding.plain = true; }
         if (!encoding.bits) encoding.bits = bits ? (bits <= 16 ? 16 : bits <= 24 ? 24 : 32) : 0;
@@ -204,7 +205,7 @@ std::vector<std::string> convert(const std::vector<core::Track>& tracks, const s
         if (custom) {
             if (fs::file_size(wav.path) > 0xffffffffu) throw Error("more than 4 GB of sound, which is too long for a program as the encoder");
             unlink(temporary.c_str()); // some ask before they replace a file
-            runProgram(settings.encoding.command, wav.path, temporary, cancel);
+            runProgram(chosen.command, wav.path, temporary, cancel);
         }
 
         std::vector<std::string> warnings;

@@ -5882,6 +5882,44 @@ static void files() {
         d.show(o);
         CHECK(profile->isHidden() && bitrate->isHidden() && d.current() == o);
     }
+    { // The official programs, with the same settings
+        auto *encoder = d.findChild<QComboBox*>("encoder"), *format = d.findChild<QComboBox*>("format"), *profile = d.findChild<QComboBox*>("profile");
+        CHECK(!encoder->isHidden() && encoder->currentIndex() == 0 && encoder->itemText(1).startsWith("flac (") && o["official"] == false); // FFmpeg at first
+        format->setCurrentIndex(format->findData("aac"));
+        CHECK(encoder->isHidden() && !d.current().contains("official"));
+        format->setCurrentIndex(format->findData("mp3"));
+        CHECK(!encoder->isHidden() && encoder->itemText(1).startsWith("lame ("));
+        encoder->setCurrentIndex(1);
+        CHECK(!profile->isHidden());
+        profile->setCurrentIndex(profile->findData(2));
+        QJsonObject one = d.current();
+        CHECK(one["official"] == true && one["quality"] == 2);
+        // A stand-in, which writes down how it was called
+        const QByteArray before = qgetenv("PATH");
+        CHECK(QDir().mkpath(qt(path("programs"))));
+        QFile lame(qt(path("programs/lame")));
+        CHECK(encoder->itemText(1).contains("not installed") == QStandardPaths::findExecutable("lame").isEmpty());
+        CHECK(lame.open(QIODevice::WriteOnly) && lame.write("#!/bin/sh\necho \"$1 $2 $3\" > \"$0.called\"\ncp \"$4\" \"$5\"\n") > 0);
+        lame.close();
+        CHECK(lame.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        bridge::setEnvironment("PATH", QByteArray::fromStdString(path("programs")) + ":" + before);
+        one["pattern"] = "official/%filename%";
+        CHECK(finish(convertTracks(c.get(), {tracks()[0]}, one, &w)).isEmpty() && QFile::exists(qt(path("converted/official/one.mp3"))));
+        QFile called(qt(path("programs/lame.called")));
+        CHECK(called.open(QIODevice::ReadOnly) && called.readAll() == "--quiet -V 2\n");
+        d.show(o);
+        CHECK(encoder->currentIndex() == 0);
+        d.show(one);
+        CHECK(d.current() == one && encoder->currentIndex() == 1 && encoder->itemText(1) == "lame (official program)");
+        bridge::setEnvironment("PATH", before);
+        c->settings().setValue("converter/last", QJsonDocument(one).toJson());
+        QMenu menu;
+        addConvertActions(&menu, c.get(), tracks(), &w);
+        CHECK(menu.actions()[0]->text() == "Quick convert (MP3 V2, lame)");
+        c->settings().remove("converter/last");
+        d.show(o);
+        CHECK(d.current() == o);
+    }
     { // Beside the originals, which stay whatever is chosen
         auto* beside = d.findChild<QCheckBox*>("beside");
         auto* folder = d.findChild<QLineEdit*>("folder");

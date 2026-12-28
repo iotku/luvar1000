@@ -30,6 +30,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QStandardPaths>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -58,12 +59,12 @@ convert::Encoding encodingOf(const QJsonObject& o) { // may throw
     if (e.format == convert::kCustom || convert::formatInfo(e.format).lossless) e.bits = uint32_t(std::max(0, o["bits"].toInt()));
     else e.bitrate = o["bitrate"].toInt();
     if (e.format == "mp3") e.quality = std::clamp(o["quality"].toInt(), 0, 9); // counts where there is no bitrate
+    e.official = o["official"].toBool() && convert::officialProgram(e.format);
     if (e.format == "flac") e.quality = std::clamp(o["level"].toInt(convert::kFlacLevel), 0, convert::kMostFlacLevel);
     return e;
 }
 QString encodingName(const convert::Encoding& e) {
-    if (e.format == "mp3") return mp3Name(e);
-    if (e.format != convert::kCustom) return formatName(e.format);
+    if (e.format != convert::kCustom) return (e.format == "mp3" ? mp3Name(e) : formatName(e.format)) + (e.official ? QString(", ") + convert::officialProgram(e.format) : QString());
     try { if (const auto parts = convert::splitCommand(e.command); !parts.empty() && !parts[0].empty()) return QFileInfo(qt(parts[0])).fileName(); }
     catch (const std::exception&) {}
     return "Command line";
@@ -219,7 +220,7 @@ void PresetList::remove() {
 // Converter
 
 ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget* parent)
-    : QDialog(parent), c_(controller), tracks_(std::move(tracks)), format_(new QComboBox), bits_(new QComboBox), profile_(new QComboBox), replayGain_(new QComboBox),
+    : QDialog(parent), c_(controller), tracks_(std::move(tracks)), format_(new QComboBox), encoder_(new QComboBox), bits_(new QComboBox), profile_(new QComboBox), replayGain_(new QComboBox),
       bitrate_(new QSpinBox), level_(new QSpinBox), beside_(new QCheckBox("Same folder as the original files")), command_(new QLineEdit), extension_(new QLineEdit), folder_(new QLineEdit), pattern_(new QLineEdit), joinedPattern_(new QLineEdit), join_(new QComboBox), portable_(new QCheckBox("Only characters that Windows allows")),
       dsps_(new QCheckBox("Apply the active DSPs")), overwrite_(new QCheckBox("Replace existing files")), example_(new QLabel), bitsLabel_(new QLabel("Bits per sample")), bitrateLabel_(new QLabel("Bitrate")) {
     setAttribute(Qt::WA_DeleteOnClose);
@@ -230,6 +231,9 @@ ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget*
     format_->insertSeparator(format_->count());
     format_->addItem("Command line", convert::kCustom);
     format_->setObjectName("format");
+    encoder_->setObjectName("encoder");
+    encoder_->addItems({"FFmpeg (built in)", ""});
+    encoder_->setToolTip("The program of the format's own authors makes the same sound data as it does anywhere else, with its own name in the file.\nIt has to be installed. The settings here are the same for both");
     command_->setObjectName("command");
     command_->setPlaceholderText("program and options, %d for the new file");
     command_->setToolTip("%d is the name of the new file, and %s that of a WAV file to read.\nWithout %s, the program gets the WAV file as its standard input.");
@@ -276,6 +280,7 @@ ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget*
 
     auto* form = new QFormLayout;
     form->addRow("Output format", format_);
+    form->addRow("Encoder", encoder_);
     form->addRow("Command", commandRow);
     form->addRow("File extension", extension_);
     form->addRow(bitsLabel_, bits_);
@@ -319,6 +324,9 @@ ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget*
         form->setRowVisible(commandRow, custom);
         form->setRowVisible(extension_, custom);
         form->setRowVisible(level_, format == "flac");
+        const char* program = convert::officialProgram(format);
+        form->setRowVisible(encoder_, program);
+        if (program) encoder_->setItemText(1, QString("%1 (%2)").arg(program, QStandardPaths::findExecutable(program).isEmpty() ? "official program, not installed" : "official program"));
         bitsLabel_->setText(custom ? "Most bits per sample" : "Bits per sample");
         for (auto* w : std::initializer_list<QWidget*>{bits_, bitsLabel_}) w->setVisible(lossless);
         showBitrate();
@@ -351,6 +359,7 @@ QJsonObject ConverterDialog::current() const {
     QJsonObject o{{"format", format_->currentData().toString()}, {"bits", bits_->currentData().toInt()}, {"bitrate", bitrate_->value()}, {"level", level_->value()},
             {"folder", folder_->text().trimmed()}, {"beside", beside_->isChecked()}, {"pattern", pattern_->text().trimmed()}, {"join", join_->currentIndex()}, {"joined_pattern", joinedPattern_->text().trimmed()}, {"portable", portable_->isChecked()},
             {"replaygain", replayGain_->currentIndex()}, {"dsps", dsps_->isChecked()}, {"overwrite", overwrite_->isChecked()}};
+    if (convert::officialProgram(std8(o["format"].toString()))) o["official"] = encoder_->currentIndex() == 1;
     if (o["format"] == "mp3") {
         const int chosen = profile_->currentData().toInt();
         if (chosen != kOtherBitrate) o["bitrate"] = std::max(0, chosen - kMp3Bitrate(0));
@@ -362,6 +371,7 @@ QJsonObject ConverterDialog::current() const {
 void ConverterDialog::show(const QJsonObject& o) {
     format_->setCurrentIndex(std::max(0, format_->findData(o["format"].toString())));
     if (o.contains("command")) { command_->setText(o["command"].toString()); extension_->setText(o["extension"].toString()); } // others leave it for later
+    encoder_->setCurrentIndex(o["official"].toBool());
     bits_->setCurrentIndex(std::max(0, bits_->findData(o["bits"].toInt())));
     const int bitrate = std::max(0, o["bitrate"].toInt());
     const bool mp3 = o["format"] == "mp3";

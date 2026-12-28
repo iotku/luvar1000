@@ -3,7 +3,7 @@
 
 usage: convert_test.py path/to/luvar-convert path/to/luvar-library
 """
-import array, math, os, pathlib, subprocess, sys, tempfile, time
+import array, math, os, pathlib, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
 CONVERT, LIBRARY = map(os.path.abspath, sys.argv[1:3])
@@ -194,6 +194,38 @@ open(target, "wb").write(b"unknown" * 999 if what == "strange" else data)
     check("program: stopping stops it and what it started", p.returncode == 1 and time.time() - begin < 5 and not left, (p.returncode, left))
     check("program: nothing left behind", not [x for x in out.rglob(".*")] and not list(out.glob("failed*")), list(out.rglob("*")))
 
+def official_test(d):
+    out = d / "official"
+    out.mkdir()
+    ffmpeg("-f", "lavfi", "-i", "anoisesrc=d=3:c=pink:r=44100:seed=1", "-ac", "2", "-bitexact", out / "plain.wav") # no tags, so nothing is added
+    for form, ext, ours, own in (("mp3", "mp3", [], "lame --quiet -V 0"), ("mp3", "mp3", ["--quality", "2"], "lame --quiet -V 2"), ("mp3", "mp3", ["--bitrate", "320"], "lame --quiet -b 320"),
+                                 ("flac", "flac", [], "flac -s -8"), ("flac", "flac", ["--quality", "0"], "flac -s -0"), ("wavpack", "wv", [], "wavpack -q"),
+                                 ("opus", "opus", [], "opusenc --quiet --bitrate 160"), ("vorbis", "ogg", [], "oggenc -Q -q 6")):
+        program = own.split()[0]
+        if not shutil.which(program):
+            print(f"no {program} here, which is left out")
+            continue
+        name = " ".join([program, *ours])
+        for source in ("plain", "cd"):
+            wav, want = out / f"{source}.wav", out / f"own.{ext}"
+            if source == "cd": ffmpeg("-i", d / "cd.flac", "-map", "0:a", "-map_metadata", "-1", "-bitexact", wav)
+            want.unlink(missing_ok=True)
+            run(*own.split(), *(["-o", want, wav] if program in ("flac", "oggenc") else [wav, "-o", want] if program == "wavpack" else [wav, want]))
+            run(CONVERT, "--official", "-f", form, *ours, "--overwrite", "-o", out / "made", wav if source == "plain" else d / "cd.flac")
+            made = out / "made" / f"{source}.{ext}"
+            a, b = made.read_bytes(), want.read_bytes()
+            if program in ("opusenc", "oggenc"): same = pcm(made) == pcm(want) # each file of theirs has a random number
+            elif source == "plain": same = a == b
+            elif form == "mp3": same = b in a # tags go around it
+            else: same = pcm(made) == pcm(want)
+            check(f"official: {name} makes what it makes itself of {source}", same, f"{len(a)} for {len(b)}")
+            check(f"official: {name} leaves no trace of FFmpeg", b"Lav" not in a)
+            if source == "cd": check(f"official: {name} has the tags", tags(made)["title"] == ["Título"] and tags(made)["artist"] == ["A/B", "Two"], tags(made))
+    r = run(CONVERT, "--official", "-f", "aac", "-o", out, d / "cd.flac", ok=False)
+    check("official: not for all formats", r.returncode == 1 and "no official program for aac" in r.stderr, r)
+    r = subprocess.run([CONVERT, "--official", "-f", "mp3", "-o", str(out / "none"), str(d / "cd.flac")], capture_output=True, text=True, env={**os.environ, "PATH": "/nowhere"})
+    check("official: a missing one is told", r.returncode == 1 and "there is no program lame" in r.stderr, r)
+
 def cue_test(d):
     folder = d / "disc"
     folder.mkdir()
@@ -349,7 +381,7 @@ with tempfile.TemporaryDirectory() as t:
     make(d)
     with ThreadPoolExecutor(4) as pool:
         jobs = [pool.submit(lossless_test, d, f) for f in LOSSLESS] + [pool.submit(lossy_test, d, f) for f in LOSSY]
-        jobs += [pool.submit(f, d) for f in (options_test, program_test, cue_test, block_test, join_test, move_test, gain_test)]
+        jobs += [pool.submit(f, d) for f in (options_test, program_test, official_test, cue_test, block_test, join_test, move_test, gain_test)]
         for j in jobs:
             try:
                 j.result()

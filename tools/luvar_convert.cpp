@@ -27,6 +27,8 @@ std::atomic<bool> g_stop{false};
                  "      --encoder COMMAND instead of a format: a program and its options, with %%d for the new file, and %%s for a WAV\n"
                  "                        file to read if it does not read that from its standard input. Needs --extension\n"
                  "      --extension NAME  of the files that --encoder makes\n"
+                 "      --official        by the program of the format's own authors instead of FFmpeg, with the same settings:\n"
+                 "                        lame, flac, wavpack, opusenc or oggenc, which has to be installed\n"
                  "  -o, --output FOLDER   default: beside each file\n"
                  "  -p, --pattern FORMAT  title formatting for the names; / makes folders\n"
                  "      --join WHICH      all: one file from everything; name: one from the tracks that get the same name.\n"
@@ -65,6 +67,7 @@ int main(int argc, char** argv) try {
         if (a == "-h" || a == "--help") usage(0);
         else if (a == "-f" || a == "--format") settings.encoding.format = value();
         else if (a == "--encoder") { settings.encoding.format = convert::kCustom; settings.encoding.command = value(); }
+        else if (a == "--official") settings.encoding.official = true;
         else if (a == "--extension") settings.encoding.extension = value();
         else if (a == "-o" || a == "--output") folder = value();
         else if (a == "-p" || a == "--pattern") pattern = value();
@@ -94,6 +97,7 @@ int main(int argc, char** argv) try {
     }
     if (files.empty()) usage(2);
     convert::extension(settings.encoding); // throws if there is no such format
+    if (settings.encoding.format != convert::kCustom) convert::byProgram(settings.encoding); // or no program for it
     if ((!decoders.empty() || !dsps.empty()) && worker.empty()) throw audio::Error("--decoder and --dsp need --worker");
     bridge::WorkerOptions options;
     for (size_t at = 0; at < worker.size();) {

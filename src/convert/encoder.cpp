@@ -9,6 +9,7 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstring>
 
@@ -62,6 +63,31 @@ std::string extension(const Encoding& e) {
     if (name.empty()) throw Error("the files of a custom encoder need an extension");
     if (name.find_first_of("/\\ ") != name.npos) throw Error("not a file extension: " + e.extension);
     return "." + name;
+}
+
+const char* officialProgram(const std::string& format) {
+    static const std::vector<std::pair<std::string, const char*>> all = {{"mp3", "lame"}, {"flac", "flac"}, {"wavpack", "wavpack"}, {"opus", "opusenc"}, {"vorbis", "oggenc"}};
+    for (auto& [name, program] : all) if (name == format) return program;
+    return nullptr;
+}
+Encoding byProgram(const Encoding& e) {
+    if (!e.official) return e;
+    const Details& d = find(e.format);
+    const std::string name = d.info.name;
+    if (!officialProgram(name)) throw Error("there is no official program for " + name);
+    const auto number = [](double v) { char text[32]; return std::string(text, std::to_chars(text, text + sizeof text, v).ptr); }; // whatever the language
+    const std::string quality = number(e.quality >= 0 ? e.quality : d.quality), bitrate = std::to_string(e.bitrate ? e.bitrate : d.bitrate);
+    Encoding out;
+    out.format = kCustom;
+    out.extension = d.info.extension;
+    out.bits = !d.info.lossless ? 24 : name == "wavpack" ? e.bits : e.bits ? std::min(e.bits, 24u) : 24; // floating point is not for all of them
+    // As one would call them. They read the file themselves, as some do less with what comes through a pipe
+    if (name == "mp3") out.command = "lame --quiet " + (e.bitrate ? "--cbr -b " + bitrate : "-V " + quality) + " %s %d";
+    else if (name == "flac") out.command = "flac -s -" + quality + " -o %d %s";
+    else if (name == "wavpack") out.command = "wavpack -q %s -o %d";
+    else if (name == "opus") out.command = "opusenc --quiet --bitrate " + bitrate + " %s %d";
+    else out.command = "oggenc -Q " + (e.bitrate ? "-b " + bitrate : "-q " + quality) + " -o %d %s";
+    return out;
 }
 
 struct Encoder::State {

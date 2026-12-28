@@ -30,6 +30,19 @@
 
 Encoding is done by FFmpeg, so no separate encoder programs are needed. They can be used all the same:
 
+## The official encoders
+
+*Encoder* in the converter window, or `--official`, has the program of the format's own authors do it, with the same settings
+and profiles: `lame`, `flac`, `wavpack`, `opusenc` or `oggenc`. FFmpeg stays the default.
+
+- The sound data is bit for bit what the program makes of the same WAV file elsewhere, and the file names it as its encoder, not
+  FFmpeg. Without tags and pictures, a file of `lame`, `flac` or `wavpack` is identical as a whole. The other two put a
+  random number into each file.
+- What decides that is also the version of the program. `flac` and the lossy ones get at most 24 bits, and less stays as it is.
+- They change the sample rate themselves where the format needs it, such as `lame` with 96 kHz.
+- The program has to be installed, which *Encoder* tells. The Flatpak has `lame`, `flac` and `wavpack`, but not the others.
+- For other options than these, see below.
+
 ## Other programs as the encoder
 
 *Output format > Command line* in the converter window takes any program that makes a file from a WAV file, such as
@@ -47,7 +60,7 @@ luvar-convert --encoder 'mpcenc --silent --overwrite --standard - %d' --extensio
 - The WAV file is complete before the program starts, and lies beside the new file until it is done. It can have up to 4 GB.
 - Tags and pictures are written afterwards by the player, if it knows the format. If not, a warning says so.
 - If the program fails, or makes no file, the message has the last lines of what it said.
-- The Flatpak can only run what is inside its sandbox, which has none of these programs.
+- The Flatpak can only run what is inside its sandbox. Of these programs, that has `flac`, `lame` and `wavpack`.
 
 Tried in automated testing: `flac`, `lame`, `mpcenc`, `oggenc`, `opusenc` and `wavpack`.
 
