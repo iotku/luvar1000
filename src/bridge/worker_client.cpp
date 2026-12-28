@@ -260,6 +260,12 @@ void WorkerClient::readLoop() {
                     get(r, p);
                     pages_.picture(std::move(p));
                 }
+                if (Msg(h.type) == Msg::FilmDrawn && pages_.film) {
+                    Reader r(payload);
+                    FilmPicture p;
+                    get(r, p);
+                    pages_.film(std::move(p));
+                }
                 if (Msg(h.type) == Msg::Choices && pages_.choices) {
                     Reader r(payload);
                     PageChoices c;
@@ -563,6 +569,18 @@ std::pair<uint32_t, uint32_t> WorkerClient::showPanel(const std::string& compone
     Reader r(b);
     const uint32_t least = r.u32();
     return {least, r.u32()};
+}
+void WorkerClient::film(uint32_t rate) {
+    Writer w;
+    w.u32(rate);
+    call(Msg::Film, w.data, Msg::Ok, opt_.callTimeout);
+}
+void WorkerClient::filmStep(uint32_t number, const SoundData& sound) {
+    if (!alive()) return;
+    Writer w;
+    w.u32(number);
+    put(w, sound);
+    if (const std::string problem = write(Msg::FilmStep, 0, w.data); !problem.empty()) fail(problem);
 }
 void WorkerClient::sound(const SoundData& sound) {
     if (!alive()) return;

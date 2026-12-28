@@ -877,6 +877,13 @@ void handleOnMain(const Request& q) {
         send(Msg::Ok, q.id);
         return;
     }
+    case Msg::Film: {
+        const uint32_t rate = r.u32();
+        r.end();
+        beginFilm(rate);
+        send(Msg::Ok, q.id);
+        return;
+    }
     case Msg::ShowPanel: {
         const auto& c = component(r.str());
         const std::string id = r.str();
@@ -1272,6 +1279,15 @@ void readerThread() {
                 r.end();
                 useSound(std::move(data));
             });
+        } else if (q->type == Msg::FilmStep) {
+            guarded(*q, [](const Request& q) {
+                Reader r(q.payload);
+                const uint32_t number = r.u32();
+                SoundData data;
+                get(r, data);
+                r.end();
+                filmStep(number, std::move(data));
+            });
         } else if (q->type == Msg::SetPlayer && takeEntries(q->payload)) {
         } else if (q->type == Msg::Answer) {
             guarded(*q, [](const Request& q) {
@@ -1290,7 +1306,7 @@ void readerThread() {
     }
     // The player is gone or asked us to stop. Components that were told of the start hear of the end, if
     // they are quick. Their teardown is a common source of crashes, so skip that.
-    if (g_started) {
+    if (g_started && !filming()) {
         const HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         if (PostMessageW(g_window, WM_END, 0, LPARAM(done))) WaitForSingleObject(done, 1500);
     }

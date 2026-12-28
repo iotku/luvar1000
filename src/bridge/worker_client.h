@@ -78,6 +78,7 @@ struct PageCallbacks { // in a thread of the client
     std::function<void(PageMenu)> menu;
     std::function<void(Bytes)> changed;      // the settings of a panel, to be kept for the next time
     std::function<void(bool)> typing;        // whether what has the focus in a panel takes text
+    std::function<void(FilmPicture)> film;   // after filmStep()
 };
 
 // Sets an environment variable, or removes it (null). Workers are started in any thread and copy the environment, so nothing else may change it meanwhile
@@ -141,6 +142,9 @@ public:
     void openVisual(const std::string& component, const std::string& id); // its own window; blocks until the user closes it
     std::pair<uint32_t, uint32_t> showPanel(const std::string& component, const std::string& id, const Bytes& settings, uint32_t width, uint32_t height); // the least size it needs. No settings: the usual ones
     void sound(const SoundData& sound); // does not wait for the worker
+    // For a video: film() before showPanel(), and then each filmStep() gets one picture, in this order. Several may be asked for ahead
+    void film(uint32_t rate);
+    void filmStep(uint32_t number, const SoundData& sound); // does not wait
     // What components do with tracks
     std::vector<TrackCommand> listCommands(const std::string& component);
     std::vector<MenuEntry> listEntries(const std::string& component, const std::string& id, const std::vector<TrackData>& tracks); // of a command that is a group, for these tracks. The text has no letters to press

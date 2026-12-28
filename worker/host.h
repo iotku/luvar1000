@@ -155,6 +155,8 @@ BOOL WINAPI stretchBits(HDC to, int x, int y, int w, int h, HDC from, int fromX,
 int WINAPI stretchPixels(HDC to, int x, int y, int w, int h, int fromX, int fromY, int fromW, int fromH, const void* pixels, const BITMAPINFO* about, UINT use, DWORD how);
 FARPROC WINAPI findFunction(HMODULE module, LPCSTR name); // likewise, for GetProcAddress. capture_vulkan.cpp
 bool isWatched(HWND window);
+std::vector<uint8_t> wholeDrawing(HWND window, SIZE size); // all of it, as the player gets it
+bool isWatched(HWND window);
 void slowDrawing(HWND window, DWORD least);   // waits until so many milliseconds have passed since its last picture
 void keepDrawing(HWND window, int width, int height, std::vector<uint32_t>&& pixels); // the new one, as 0xRRGGBB
 uint32_t rgbOf(uint32_t r, uint32_t g, uint32_t b);
@@ -196,3 +198,14 @@ void soundOver(); // nothing plays any more
 
 // Whether messages of components are shown rather than logged. Only while the user works in a window of theirs.
 struct Talking { Talking(); ~Talking(); };
+
+// Panels whose pictures go into a video. film.cpp
+constexpr UINT WM_FILM = WM_APP + 23; // to the window that holds the panel: finish drawing, then filmLooked()
+bool filming();
+void beginFilm(uint32_t rate);            // before the component is loaded. rate: pictures a second
+void filmWindow(HWND window, SIZE size);  // once the panel is there
+void filmStep(uint32_t number, lv::bridge::SoundData&& sound); // the next picture is wanted, with that number and what is heard then. Any thread
+void filmDrawn(HWND window);              // keepDrawing() has a new picture. Returns when the next one is wanted, so nothing may be locked
+void filmLooked(uint32_t which, std::vector<uint8_t>&& pixels); // which: the wParam of that message. pixels: empty unless filmNeedsLook()
+bool filmNeedsLook();                     // no picture went through keepDrawing() so far
+void* filmFunction(const char* name);     // ours, in place of a function of Windows that has to do with time; null if there is none, or no film

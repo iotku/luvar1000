@@ -127,6 +127,26 @@ void* replaceImport(HMODULE module, const char* from, const char* function, void
     return nullptr;
 }
 
+// By name only, as newer programs find them in libraries that stand for others
+static void replaceTime(HMODULE module) {
+    const auto base = reinterpret_cast<uint8_t*>(module);
+    const auto* headers = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
+    const auto& imports = headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!imports.VirtualAddress) return;
+    for (auto* i = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + imports.VirtualAddress); i->Name; ++i) {
+        if (!i->OriginalFirstThunk) continue;
+        const auto* wanted = reinterpret_cast<const IMAGE_THUNK_DATA*>(base + i->OriginalFirstThunk);
+        auto* used = reinterpret_cast<IMAGE_THUNK_DATA*>(base + i->FirstThunk);
+        for (; wanted->u1.AddressOfData; ++wanted, ++used) {
+            void* const ours = IMAGE_SNAP_BY_ORDINAL(wanted->u1.Ordinal) ? nullptr : filmFunction(reinterpret_cast<const IMAGE_IMPORT_BY_NAME*>(base + wanted->u1.AddressOfData)->Name);
+            DWORD before = 0;
+            if (!ours || !VirtualProtect(&used->u1.Function, sizeof used->u1.Function, PAGE_READWRITE, &before)) continue;
+            used->u1.Function = reinterpret_cast<ULONG_PTR>(ours);
+            VirtualProtect(&used->u1.Function, sizeof used->u1.Function, before, &before);
+        }
+    }
+}
 void fillRuntime(HMODULE component) {
     for (auto& ours : kOurs) replaceImport(component, ours.library, ours.name, ours.function);
+    if (filming()) replaceTime(component);
 }

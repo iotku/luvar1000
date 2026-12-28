@@ -270,6 +270,63 @@ static void mirroring(const WorkerOptions& opt, const std::string& dll) {
     std::filesystem::remove("/tmp/luvar-mirror.lvt");
 }
 
+// The same for a video: one picture for each step of its clock, whatever time that takes, with the sound of just then
+static void filming(const WorkerOptions& opt, const std::string& dll) {
+    const auto all = [&] { WorkerClient w(opt); return w.listVisuals(dll); }();
+    int kind = -1;
+    for (const char* name : {"Fixture GDI", "Fixture Direct2D", "Fixture Direct3D 11", "Fixture Direct3D 9", "Fixture OpenGL", "Fixture Vulkan", "Fixture facts", "Fixture DirectDraw"}) {
+        if (++kind == 6 || (kind && std::getenv("LUVAR_ONLY_GDI"))) continue;
+        constexpr uint32_t kRate = 60, kPictures = 240, kStage = 60, kAhead = 4;
+        constexpr int kSize = 320 * 200;
+        struct Seen { uint32_t number; bool fresh; int red, green, blue; };
+        std::mutex mutex;
+        std::condition_variable changed;
+        std::vector<Seen> seen;
+        PageCallbacks calls;
+        calls.film = [&](FilmPicture p) {
+            Seen s{p.number, !p.pixels.empty(), 0, 0, 0};
+            if (s.fresh) {
+                CHECK(p.width == 320 && p.height == 200);
+                const auto at = [&](size_t i) { uint32_t v; std::memcpy(&v, &p.pixels[i * 4], 4); return v & 0xFFFFFF; };
+                CHECK(at(0) == at(kSize - 1) && at(0) == at(kSize / 2));
+                s.red = int(at(0) >> 16); s.green = int(at(0) >> 8 & 255); s.blue = int(at(0) & 255);
+            }
+            std::lock_guard lock(mutex);
+            seen.push_back(s);
+            changed.notify_all();
+        };
+        WorkerClient w(opt, {}, {}, calls);
+        w.film(kRate);
+        const auto id = std::find_if(all.begin(), all.end(), [&](auto& v) { return v.name == name; });
+        CHECK(id != all.end());
+        w.showPanel(dll, id->id, {}, 320, 200);
+        const auto loud = [](uint32_t picture) { return picture / kStage % 2 ? 0.75 : 0.25; };
+        std::chrono::steady_clock::time_point begun;
+        double sent = 0;
+        for (uint32_t n = 0; n < kPictures; ++n) {
+            SoundData s{double(n) / kRate, true, sent, {}};
+            for (; sent < s.now + 0.2; sent += 1.0 / kRate) s.chunks.push_back({48000, 2, 3, std::vector<double>(48000 / kRate * 2, loud(uint32_t(std::lround(sent * kRate))))});
+            w.filmStep(n + 1, s);
+            std::unique_lock lock(mutex);
+            CHECK(changed.wait_for(lock, 60s, [&] { return seen.size() + kAhead > n; }));
+            if (n == kAhead) begun = std::chrono::steady_clock::now();
+        }
+        { std::unique_lock lock(mutex); CHECK(changed.wait_for(lock, 30s, [&] { return seen.size() == kPictures; })); }
+        const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count();
+        const int green = 40 + kind % 6 * 40;
+        int fresh = 0, turns = 0, wrong = 0;
+        for (uint32_t n = 0; n < kPictures; ++n) {
+            CHECK(seen[n].number == n + 1);
+            if (!seen[n].fresh) seen[n] = {n + 1, false, n ? seen[n - 1].red : 0, n ? seen[n - 1].green : 0, n ? seen[n - 1].blue : 0};
+            else ++fresh;
+            if (n && seen[n].red != seen[n - 1].red) ++turns;
+            if (n >= kStage && n % kStage > 8 && (std::abs(seen[n].green - green) > 2 || std::abs(seen[n].blue - loud(n) * 255) > 4)) ++wrong;
+        }
+        std::fprintf(stderr, "film of %s: %d of %u pictures are new, %d differ from the last, %d are wrong, %.1f times as fast as it plays\n", name, fresh, kPictures, turns, wrong, (kPictures - kAhead) / double(kRate) / took);
+        CHECK(!wrong && turns >= int(kPictures) * 95 / 100);
+    }
+}
+
 // Visualisations, drawn in several ways, inside a window of the player
 static void visualising(const WorkerOptions& opt, const std::string& dll) {
     setScreen({49152, 32768}); // the right one of two, if there are
@@ -792,6 +849,8 @@ int main(int argc, char** argv) {
     };
     pass("component lists its DSPs");
 
+    filming(opt, dll);
+    pass("visualisations draw one picture for each step of a film, however they are drawn");
     visualising(opt, dll);
     pass("visualisations are mirrored however they are drawn, with sound, menus and settings");
     switching(opt, dll, stage(0), stage(2));

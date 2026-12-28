@@ -40,6 +40,7 @@ bool isWatched(HWND w) {
 }
 // Nobody sees more than this many, and what nobody sees does not wait for the screen
 void slowDrawing(HWND w, DWORD least) {
+    if (filming()) return;
     ULONGLONG last = 0;
     { std::lock_guard<std::mutex> lock(g_mutex); if (const auto i = g_pictures.find(w); i != g_pictures.end()) last = i->second.at; }
     if (const ULONGLONG gone = GetTickCount64() - last; gone < least) Sleep(DWORD(least - gone));
@@ -122,26 +123,34 @@ void copy(IDXGISwapChain* chain) {
     if (known) keepDrawing(about.OutputWindow, int(d.Width), int(d.Height), std::move(out));
 }
 
+void filmed(IDXGISwapChain* chain) {
+    DXGI_SWAP_CHAIN_DESC about = {};
+    if (SUCCEEDED(chain->GetDesc(&about))) filmDrawn(about.OutputWindow);
+}
 using Present = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
 using Present1 = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
 Present g_present;
 Present1 g_present1;
 HRESULT STDMETHODCALLTYPE present(IDXGISwapChain* c, UINT sync, UINT flags) {
-    if (!(flags & DXGI_PRESENT_TEST)) copy(c);
-    return g_present(c, sync, flags);
+    if (flags & DXGI_PRESENT_TEST) return g_present(c, sync, flags);
+    copy(c);
+    if (!filming()) return g_present(c, sync, flags);
+    const HRESULT r = g_present(c, 0, flags);
+    filmed(c);
+    return r;
 }
 HRESULT STDMETHODCALLTYPE present1(IDXGISwapChain1* c, UINT sync, UINT flags, const DXGI_PRESENT_PARAMETERS* p) {
-    if (!(flags & DXGI_PRESENT_TEST)) copy(c);
-    return g_present1(c, sync, flags, p);
+    if (flags & DXGI_PRESENT_TEST) return g_present1(c, sync, flags, p);
+    copy(c);
+    if (!filming()) return g_present1(c, sync, flags, p);
+    const HRESULT r = g_present1(c, 0, flags, p);
+    filmed(c);
+    return r;
 }
 
 // Direct3D 9
 
-void copy(IDirect3DDevice9* device, IDirect3DSwapChain9* chain, HWND window) {
-    D3DPRESENT_PARAMETERS about = {};
-    if (FAILED(chain->GetPresentParameters(&about))) return;
-    if (!window) window = about.hDeviceWindow;
-    if (!isWatched(window)) return;
+void copyNow(IDirect3DDevice9* device, IDirect3DSwapChain9* chain, HWND window) {
     slowDrawing(window, 8);
     Ref<IDirect3DSurface9> back, one, here;
     D3DSURFACE_DESC d;
@@ -159,27 +168,38 @@ void copy(IDirect3DDevice9* device, IDirect3DSwapChain9* chain, HWND window) {
     here->UnlockRect();
     keepDrawing(window, int(d.Width), int(d.Height), std::move(out));
 }
+// For a film, that is all: to present it would wait for the screen
+bool copy(IDirect3DDevice9* device, IDirect3DSwapChain9* chain, HWND window) {
+    D3DPRESENT_PARAMETERS about = {};
+    if (FAILED(chain->GetPresentParameters(&about))) return false;
+    if (!window) window = about.hDeviceWindow;
+    if (!isWatched(window)) return false;
+    copyNow(device, chain, window);
+    if (!filming()) return false;
+    filmDrawn(window);
+    return true;
+}
 using Present9 = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*);
 using Present9Ex = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9Ex*, const RECT*, const RECT*, HWND, const RGNDATA*, DWORD);
 using PresentChain = HRESULT(STDMETHODCALLTYPE*)(IDirect3DSwapChain9*, const RECT*, const RECT*, HWND, const RGNDATA*, DWORD);
 Present9 g_present9;
 Present9Ex g_present9Ex;
 PresentChain g_presentChain;
-void copy(IDirect3DDevice9* d, HWND w) {
+bool copy(IDirect3DDevice9* d, HWND w) {
     Ref<IDirect3DSwapChain9> chain;
-    if (SUCCEEDED(d->GetSwapChain(0, &chain.p))) copy(d, chain.p, w);
+    return SUCCEEDED(d->GetSwapChain(0, &chain.p)) && copy(d, chain.p, w);
 }
 HRESULT STDMETHODCALLTYPE present9(IDirect3DDevice9* d, const RECT* from, const RECT* to, HWND w, const RGNDATA* dirty) {
-    copy(d, w);
+    if (copy(d, w)) return D3D_OK;
     return g_present9(d, from, to, w, dirty);
 }
 HRESULT STDMETHODCALLTYPE present9Ex(IDirect3DDevice9Ex* d, const RECT* from, const RECT* to, HWND w, const RGNDATA* dirty, DWORD flags) {
-    copy(d, w);
+    if (copy(d, w)) return D3D_OK;
     return g_present9Ex(d, from, to, w, dirty, flags);
 }
 HRESULT STDMETHODCALLTYPE presentChain(IDirect3DSwapChain9* c, const RECT* from, const RECT* to, HWND w, const RGNDATA* dirty, DWORD flags) {
     Ref<IDirect3DDevice9> device;
-    if (SUCCEEDED(c->GetDevice(&device.p))) copy(device.p, c, w);
+    if (SUCCEEDED(c->GetDevice(&device.p)) && copy(device.p, c, w)) return D3D_OK;
     return g_presentChain(c, from, to, w, dirty, flags);
 }
 
@@ -289,7 +309,13 @@ void copy(HDC dc) {
 
 } // namespace
 
-BOOL WINAPI swapBuffers(HDC dc) { copy(dc); return SwapBuffers(dc); }
+BOOL WINAPI swapBuffers(HDC dc) {
+    copy(dc);
+    const HWND w = filming() ? WindowFromDC(dc) : nullptr;
+    if (!isWatched(w)) return SwapBuffers(dc);
+    filmDrawn(w); // the screen has no part in it
+    return TRUE;
+}
 
 // DirectDraw. A window that it is told of gets a surface of its own from Wine, and from then on all that is drawn in the window
 // goes there, even with the usual functions of Windows, which is how AVS shows its pictures. So those are done once more, for us
@@ -320,17 +346,15 @@ void addSecond(HWND w) {
     g_seconds[w];
     g_anySeconds = true;
 }
-template <class Draw> void again(HDC dc, int x, int y, int width, int height, Draw draw) {
-    if (!g_anySeconds) return;
-    const HWND w = WindowFromDC(dc);
-    if (!isWatched(w)) return;
+template <class Draw> bool drawAgain(HWND w, HDC dc, int x, int y, int width, int height, Draw draw) { // whether that was most of the window
     std::lock_guard<std::mutex> lock(g_secondsMutex);
+    if (filming()) g_seconds[w]; // to notice when they draw
     const auto found = g_seconds.find(w);
-    if (found == g_seconds.end()) return;
+    if (found == g_seconds.end()) return false;
     Second& s = found->second;
     RECT r;
     GetClientRect(w, &r);
-    if (r.right <= 0 || r.bottom <= 0) return;
+    if (r.right <= 0 || r.bottom <= 0) return false;
     if (!s.bitmap || s.size.cx != r.right || s.size.cy != r.bottom) {
         drop(s);
         BITMAPINFO info = {};
@@ -338,7 +362,7 @@ template <class Draw> void again(HDC dc, int x, int y, int width, int height, Dr
         void* pixels = nullptr;
         s.dc = CreateCompatibleDC(nullptr);
         s.bitmap = CreateDIBSection(s.dc, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
-        if (!s.bitmap) return drop(s);
+        if (!s.bitmap) { drop(s); return false; }
         SelectObject(s.dc, s.bitmap);
         s.pixels = static_cast<uint32_t*>(pixels);
         s.size = {r.right, r.bottom};
@@ -349,6 +373,14 @@ template <class Draw> void again(HDC dc, int x, int y, int width, int height, Dr
     draw(s.dc, int(p[0].x), int(p[0].y), int(p[1].x - p[0].x), int(p[1].y - p[0].y));
     GdiFlush();
     keepDrawing(w, s.size.cx, s.size.cy, std::vector<uint32_t>(s.pixels, s.pixels + size_t(s.size.cx) * s.size.cy));
+    RECT done = {std::min(p[0].x, p[1].x), std::min(p[0].y, p[1].y), std::max(p[0].x, p[1].x), std::max(p[0].y, p[1].y)};
+    IntersectRect(&done, &done, &r);
+    return 2.0 * (done.right - done.left) * (done.bottom - done.top) > double(r.right) * r.bottom;
+}
+template <class Draw> void again(HDC dc, int x, int y, int width, int height, Draw draw) {
+    if (!g_anySeconds && !filming()) return;
+    const HWND w = WindowFromDC(dc);
+    if (isWatched(w) && drawAgain(w, dc, x, y, width, height, draw)) filmDrawn(w);
 }
 
 // Who goes full screen may ask for its window to be left alone. Wine makes it as large as the screen all the same, so AVS hears of
@@ -466,6 +498,7 @@ void addDrawing(HWND window, HDC to) {
         const Picture& p = i->second;
         if (!IsWindow(w)) { i = g_pictures.erase(i); continue; }
         ++i;
+        if (p.pixels.empty()) continue;
         if (!IsWindowVisible(w) || (w != window && !IsChild(window, w))) continue;
         RECT inside, seen;
         GetClientRect(w, &inside);
@@ -485,4 +518,37 @@ void addDrawing(HWND window, HDC to) {
         StretchDIBits(to, inside.left, inside.top, inside.right - inside.left, inside.bottom - inside.top, 0, 0, p.width, p.height, p.pixels.data(), &info, DIB_RGB_COLORS, SRCCOPY);
         RestoreDC(to, saved);
     }
+}
+
+std::vector<uint8_t> wholeDrawing(HWND window, SIZE size) {
+    std::vector<uint8_t> out;
+    {
+        // Nearly always one picture that fills all
+        std::lock_guard<std::mutex> lock(g_mutex);
+        RECT r;
+        if (g_pictures.size() == 1 && IsWindow(g_pictures.begin()->first)) {
+            const auto& [w, p] = *g_pictures.begin();
+            GetClientRect(w, &r);
+            MapWindowPoints(w, window, reinterpret_cast<POINT*>(&r), 2);
+            if (!r.left && !r.top && r.right == size.cx && r.bottom == size.cy && p.width == size.cx && p.height == size.cy && !p.pixels.empty()) {
+                out.resize(p.pixels.size() * 4);
+                memcpy(out.data(), p.pixels.data(), out.size());
+                return out;
+            }
+        }
+    }
+    BITMAPINFO info = {};
+    info.bmiHeader = {sizeof(BITMAPINFOHEADER), size.cx, -size.cy, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+    void* pixels = nullptr;
+    const HDC dc = CreateCompatibleDC(nullptr);
+    if (const HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &pixels, nullptr, 0)) {
+        const HGDIOBJ old = SelectObject(dc, bitmap);
+        addDrawing(window, dc);
+        GdiFlush();
+        out.assign(static_cast<const uint8_t*>(pixels), static_cast<const uint8_t*>(pixels) + size_t(size.cx) * size.cy * 4);
+        SelectObject(dc, old);
+        DeleteObject(bitmap);
+    }
+    DeleteDC(dc);
+    return out;
 }

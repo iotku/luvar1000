@@ -78,19 +78,15 @@ class Mirror : public Handler {
         t.u32(typing);
         sendEvent(Msg::Typing, t.data);
     }
-    void look() {
-        seeFocus();
-        const bool fresh = sent_.cx != size_.cx || sent_.cy != size_.cy;
-        if (panel_ && !wanted_ && !fresh && !before_.empty()) return;
-        looked_ = GetTickCount();
-        if (fresh) {
+    bool fetch() { // what the windows show now
+        if (sent_.cx != size_.cx || sent_.cy != size_.cy) {
             BITMAPINFO info = {};
             info.bmiHeader = {sizeof(BITMAPINFOHEADER), size_.cx, -size_.cy, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
             const HDC screen = GetDC(nullptr);
             if (!picture_) picture_ = CreateCompatibleDC(screen);
             const HBITMAP bitmap = CreateDIBSection(picture_, &info, DIB_RGB_COLORS, &pixels_, nullptr, 0);
             ReleaseDC(nullptr, screen);
-            if (!bitmap) return;
+            if (!bitmap) return false;
             SelectObject(picture_, bitmap);
             if (bitmap_) DeleteObject(bitmap_);
             bitmap_ = bitmap;
@@ -102,6 +98,24 @@ class Mirror : public Handler {
         ReleaseDC(window, from);
         addDrawing(window, picture_);
         GdiFlush();
+        return true;
+    }
+    void film(uint32_t which) {
+        RedrawWindow(window, nullptr, nullptr, RDW_UPDATENOW | RDW_ALLCHILDREN);
+        std::vector<uint8_t> pixels;
+        if (filmNeedsLook()) {
+            fetch();
+            const auto* now = static_cast<const uint8_t*>(pixels_);
+            if (now) pixels.assign(now, now + size_t(size_.cx) * size_t(size_.cy) * 4);
+        }
+        filmLooked(which, std::move(pixels));
+    }
+    void look() {
+        seeFocus();
+        const bool fresh = sent_.cx != size_.cx || sent_.cy != size_.cy;
+        if (panel_ && !wanted_ && !fresh && !before_.empty()) return;
+        looked_ = GetTickCount();
+        if (!fetch()) return;
         const auto* now = static_cast<const uint32_t*>(pixels_);
         const size_t width = size_t(size_.cx), height = size_t(size_.cy);
         size_t top = 0, bottom = height, left = 0, right = width;
@@ -457,6 +471,7 @@ public:
         RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
         SetTimer(window, 1, kOften, nullptr);
         running_ = true;
+        if (filming()) return filmWindow(window, size_);
         SetTimer(window, 2, 2000, nullptr);
         look();
     }
@@ -607,6 +622,8 @@ public:
     void reset() { if (tabs_.count(shown_)) tabs_[shown_].reset(); }
 
     LRESULT on(UINT m, WPARAM w, LPARAM l) override {
+        if (m == WM_FILM) { film(uint32_t(w)); return 0; }
+        if (m == WM_TIMER && w == 1 && filming()) { watchDrawing(window); return 0; }
         if (m == WM_TIMER && w == 1) { watchDrawing(window); fetchList(); fetchWindows(); look(); return 0; }
         if (m == WM_TIMER && w == 2) { SetTimer(window, 2, 2000, nullptr); keepPanel(); return 0; }
         if (m == WM_LATER) { act(*std::unique_ptr<PageInput>(reinterpret_cast<PageInput*>(l))); return 0; }

@@ -216,7 +216,9 @@ Result WINAPI present(Object queue, const PresentInfo* wanted) {
         }
     }
     const auto theirs = device ? ofDevice<Result(WINAPI*)(Object, const PresentInfo*)>(device, "vkQueuePresentKHR") : ofInstance<Result(WINAPI*)(Object, const PresentInfo*)>(g_instance, "vkQueuePresentKHR");
-    return theirs(queue, &info);
+    const Result r = theirs(queue, &info);
+    if (slow) filmDrawn(slow);
+    return r;
 }
 
 Function WINAPI ofInstanceOurs(Object instance, const char* name);
@@ -249,6 +251,7 @@ Function WINAPI ofDeviceOurs(Object device, const char* name) { return ours(name
 
 FARPROC WINAPI findFunction(HMODULE module, LPCSTR name) {
     const FARPROC theirs = GetProcAddress(module, name);
+    if (theirs && !IS_INTRESOURCE(name)) if (void* const ours = filmFunction(name)) return reinterpret_cast<FARPROC>(ours);
     if (!theirs || IS_INTRESOURCE(name) || strncmp(name, "vk", 2) || module != GetModuleHandleW(L"vulkan-1.dll")) return theirs;
     if (!g_ofInstance) g_ofInstance = reinterpret_cast<GetFunction>(GetProcAddress(module, "vkGetInstanceProcAddr"));
     if (!g_ofDevice) g_ofDevice = reinterpret_cast<GetFunction>(GetProcAddress(module, "vkGetDeviceProcAddr"));
