@@ -1314,17 +1314,16 @@ void Controller::configureDsp(size_t index) {
     const size_t n = size_t(at - inChain_.begin());
     ++configuring_;
     adjust();
-    windowPool_.start([this, chain = chain_, index, n]() mutable {
+    windowPool_.start([this, chain = chain_, version = chainVersion_, index, n]() mutable {
         std::optional<bridge::Bytes> preset;
         QString problem;
         bool raised = false;
         try { chain->raiseWindow(n); raised = true; } catch (const std::exception&) {} // it may be open, but hidden behind others
         if (!raised) try { preset = chain->configure(n); }
         catch (const std::exception& e) { problem = qt(e.what()); }
-        const auto* which = chain.get();
         chain.reset();
-        QMetaObject::invokeMethod(this, [this, which, index, raised, preset, problem] {
-            if (chain_.get() != which) return;
+        QMetaObject::invokeMethod(this, [this, version, index, raised, preset, problem] {
+            if (version != chainVersion_) return; // the list may be another by now, though its chain is not ready yet
             --configuring_;
             adjust();
             if (raised) return;

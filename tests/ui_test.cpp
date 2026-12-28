@@ -5384,6 +5384,14 @@ static void dspSwitches() {
         CHECK(until([&] { return level(*c) == 257 && c->dsps()[1].preset == bridge::Bytes(20, 42); }) && c->dsps()[1].off);
         c->configureDsp(1); // though it is off
         CHECK(until([&] { return !c->dsps()[1].off && level(*c) == 128.5; }) && row(1)->checkState(0) == Qt::Checked && starts() == before);
+        // The list changes just as the window closes: what it says is of no use to the one that is in that place now
+        c->setDsps({ours, fake});
+        CHECK(until([&] { return level(*c) == 128.5 && c->console().filter("The DSPs are ready").size() == starts(); }));
+        c->configureDsp(1);
+        std::this_thread::sleep_for(std::chrono::seconds(3)); // the answer waits meanwhile
+        c->setDsps({fake, ours});
+        CHECK(until([&] { return level(*c) == 128.5 && c->console().filter("The DSPs are ready").size() == starts(); }));
+        CHECK(c->dsps()[1].guid == swap.guid && c->dsps()[1].preset == swap.defaultPreset && c->dsps()[0].preset == d.defaultPreset);
         // The only one: then nothing goes through the worker, until it is switched on again
         c->setDsps({fake});
         CHECK(until([&] { return level(*c) == 128.5 && c->console().filter("The DSPs are ready").size() == starts(); }));

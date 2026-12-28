@@ -5,6 +5,7 @@ An early version. It works, but expect rough edges, and keep backups of files yo
 - **MilkDrop 2** no longer freezes for good at some presets. Wine's shader compiler would practically never finish with them. Now such a shader is left out after 3 seconds of computing, and MilkDrop goes on. The console says so. A short pause remains.
 - **Changed tags** show at once for the playing track, in the title bar, the tray and everywhere else. Before, only the playlists had them. Components hear of changed tags, too.
 - **TagBox**: the lists beside its fields open there and in full, not in the middle of the screen.
+- **DSP settings**: if the list of DSPs changes just as the window of one closes, its settings no longer go to another one, and the player no longer crashes.
 - **Imported Columns UI layouts**: columns are wide enough for their names. This applies to layouts that you import from now on.
 
 What is known of these components and others is in the [list of tested components](https://github.com/iotku/luvar1000/blob/main/docs/components.md).
