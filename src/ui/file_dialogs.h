@@ -88,7 +88,7 @@ public:
 private:
     Controller* c_;
     const Tracks tracks_;
-    QComboBox *format_, *bits_, *replayGain_;
+    QComboBox *format_, *bits_, *profile_, *replayGain_;
     QSpinBox *bitrate_, *level_;
     QCheckBox* beside_;
     QLineEdit *command_, *extension_, *folder_, *pattern_, *joinedPattern_; // the last two in turns

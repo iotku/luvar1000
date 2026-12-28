@@ -46,16 +46,23 @@ QString formatName(const std::string& f) {
     const auto i = names.find(f);
     return i == names.end() ? qt(f) : i->second;
 }
+// MP3 has a list to choose from: LAME's levels of variable bitrate, with about what each gives, and the usual constant ones
+constexpr int kMp3Levels[] = {245, 225, 190, 175, 165, 130, 115}, kMp3Bitrates[] = {320, 256, 224, 192, 160, 128, 96}, kOtherBitrate = -1;
+constexpr int kMp3Bitrate(int kbits) { return 1000 + kbits; } // its number in the list, where a level is its own
+QString mp3Name(const convert::Encoding& e) { return e.bitrate > 0 ? QString("MP3 %1 CBR").arg(e.bitrate) : QString("MP3 V%1").arg(int(std::max(0.0, e.quality))); }
+
 convert::Encoding encodingOf(const QJsonObject& o) { // may throw
     convert::Encoding e;
     e.format = std8(o["format"].toString("flac"));
     if (e.format == convert::kCustom) { e.command = std8(o["command"].toString()); e.extension = std8(o["extension"].toString()); }
     if (e.format == convert::kCustom || convert::formatInfo(e.format).lossless) e.bits = uint32_t(std::max(0, o["bits"].toInt()));
     else e.bitrate = o["bitrate"].toInt();
+    if (e.format == "mp3") e.quality = std::clamp(o["quality"].toInt(), 0, 9); // counts where there is no bitrate
     if (e.format == "flac") e.quality = std::clamp(o["level"].toInt(convert::kFlacLevel), 0, convert::kMostFlacLevel);
     return e;
 }
 QString encodingName(const convert::Encoding& e) {
+    if (e.format == "mp3") return mp3Name(e);
     if (e.format != convert::kCustom) return formatName(e.format);
     try { if (const auto parts = convert::splitCommand(e.command); !parts.empty() && !parts[0].empty()) return QFileInfo(qt(parts[0])).fileName(); }
     catch (const std::exception&) {}
@@ -212,7 +219,7 @@ void PresetList::remove() {
 // Converter
 
 ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget* parent)
-    : QDialog(parent), c_(controller), tracks_(std::move(tracks)), format_(new QComboBox), bits_(new QComboBox), replayGain_(new QComboBox),
+    : QDialog(parent), c_(controller), tracks_(std::move(tracks)), format_(new QComboBox), bits_(new QComboBox), profile_(new QComboBox), replayGain_(new QComboBox),
       bitrate_(new QSpinBox), level_(new QSpinBox), beside_(new QCheckBox("Same folder as the original files")), command_(new QLineEdit), extension_(new QLineEdit), folder_(new QLineEdit), pattern_(new QLineEdit), joinedPattern_(new QLineEdit), join_(new QComboBox), portable_(new QCheckBox("Only characters that Windows allows")),
       dsps_(new QCheckBox("Apply the active DSPs")), overwrite_(new QCheckBox("Replace existing files")), example_(new QLabel), bitsLabel_(new QLabel("Bits per sample")), bitrateLabel_(new QLabel("Bitrate")) {
     setAttribute(Qt::WA_DeleteOnClose);
@@ -242,6 +249,14 @@ ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget*
     bitrate_->setRange(0, 512);
     bitrate_->setSpecialValueText("Best choice of the format");
     bitrate_->setSuffix(" kbit/s");
+    bitrate_->setObjectName("bitrate");
+    profile_->setObjectName("profile");
+    for (int i = 0; i < int(std::size(kMp3Levels)); ++i) profile_->addItem(QString("V%1 (VBR, about %2 kbit/s)").arg(i).arg(kMp3Levels[i]), i);
+    profile_->insertSeparator(profile_->count());
+    for (const int b : kMp3Bitrates) profile_->addItem(QString("%1 kbit/s CBR").arg(b), kMp3Bitrate(b));
+    profile_->insertSeparator(profile_->count());
+    profile_->addItem("Other bitrate", kOtherBitrate);
+    profile_->setToolTip("VBR spends more on what is hard to encode, and gives the better sound for its size. V0 is the best.\nCBR is the same all the time");
     level_->setObjectName("level");
     level_->setRange(0, convert::kMostFlacLevel);
     level_->setToolTip("0 is the fastest, 8 gives the smallest files. The sound is the same with all");
@@ -264,6 +279,7 @@ ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget*
     form->addRow("Command", commandRow);
     form->addRow("File extension", extension_);
     form->addRow(bitsLabel_, bits_);
+    form->addRow("Profile", profile_);
     form->addRow(bitrateLabel_, bitrate_);
     form->addRow("Compression level", level_);
     auto* destination = folderRow(folder_, this);
@@ -288,7 +304,16 @@ ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget*
     all->addLayout(columns, 1);
     all->addWidget(buttons);
 
-    connect(format_, &QComboBox::currentIndexChanged, this, [this, form, commandRow] {
+    const auto showBitrate = [this, form] {
+        const bool mp3 = format_->currentData() == "mp3", other = profile_->currentData() == kOtherBitrate;
+        if (mp3 && other && !bitrate_->value()) bitrate_->setValue(192);
+        bitrate_->setRange(mp3 && other ? 8 : 0, mp3 ? 320 : 512);
+        form->setRowVisible(profile_, mp3);
+        const bool shown = mp3 ? other : format_->currentData() != convert::kCustom && !convert::formatInfo(std8(format_->currentData().toString())).lossless;
+        for (auto* w : std::initializer_list<QWidget*>{bitrate_, bitrateLabel_}) w->setVisible(shown);
+    };
+    connect(profile_, &QComboBox::currentIndexChanged, this, showBitrate);
+    connect(format_, &QComboBox::currentIndexChanged, this, [this, form, commandRow, showBitrate] {
         const std::string format = std8(format_->currentData().toString());
         const bool custom = format == convert::kCustom, lossless = custom || convert::formatInfo(format).lossless;
         form->setRowVisible(commandRow, custom);
@@ -296,7 +321,7 @@ ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget*
         form->setRowVisible(level_, format == "flac");
         bitsLabel_->setText(custom ? "Most bits per sample" : "Bits per sample");
         for (auto* w : std::initializer_list<QWidget*>{bits_, bitsLabel_}) w->setVisible(lossless);
-        for (auto* w : std::initializer_list<QWidget*>{bitrate_, bitrateLabel_}) w->setVisible(!lossless);
+        showBitrate();
         showExample();
     });
     connect(portable_, &QCheckBox::toggled, this, &ConverterDialog::showExample);
@@ -326,6 +351,11 @@ QJsonObject ConverterDialog::current() const {
     QJsonObject o{{"format", format_->currentData().toString()}, {"bits", bits_->currentData().toInt()}, {"bitrate", bitrate_->value()}, {"level", level_->value()},
             {"folder", folder_->text().trimmed()}, {"beside", beside_->isChecked()}, {"pattern", pattern_->text().trimmed()}, {"join", join_->currentIndex()}, {"joined_pattern", joinedPattern_->text().trimmed()}, {"portable", portable_->isChecked()},
             {"replaygain", replayGain_->currentIndex()}, {"dsps", dsps_->isChecked()}, {"overwrite", overwrite_->isChecked()}};
+    if (o["format"] == "mp3") {
+        const int chosen = profile_->currentData().toInt();
+        if (chosen != kOtherBitrate) o["bitrate"] = std::max(0, chosen - kMp3Bitrate(0));
+        o["quality"] = chosen >= 0 && chosen < kMp3Bitrate(0) ? chosen : 0;
+    }
     if (o["format"] == convert::kCustom) { o["command"] = command_->text().trimmed(); o["extension"] = extension_->text().trimmed(); }
     return o;
 }
@@ -333,7 +363,11 @@ void ConverterDialog::show(const QJsonObject& o) {
     format_->setCurrentIndex(std::max(0, format_->findData(o["format"].toString())));
     if (o.contains("command")) { command_->setText(o["command"].toString()); extension_->setText(o["extension"].toString()); } // others leave it for later
     bits_->setCurrentIndex(std::max(0, bits_->findData(o["bits"].toInt())));
-    bitrate_->setValue(o["bitrate"].toInt());
+    const int bitrate = std::max(0, o["bitrate"].toInt());
+    const bool mp3 = o["format"] == "mp3";
+    const int entry = !mp3 ? 0 : profile_->findData(bitrate ? kMp3Bitrate(bitrate) : o["quality"].toInt());
+    profile_->setCurrentIndex(entry >= 0 ? entry : bitrate ? profile_->findData(kOtherBitrate) : 0);
+    bitrate_->setValue(mp3 && entry >= 0 ? 0 : bitrate);
     level_->setValue(o["level"].toInt(convert::kFlacLevel)); // older presets have none
     folder_->setText(o["folder"].toString());
     beside_->setChecked(o["beside"].toBool());

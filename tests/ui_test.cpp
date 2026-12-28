@@ -132,13 +132,14 @@ template <class F> static bool until(F done, int milliseconds = 10000) {
     return false;
 }
 
-static QString wav(const std::string& name, double seconds) {
-    const uint32_t rate = 8000, bytes = uint32_t(seconds * rate) * 2;
+static QString wav(const std::string& name, double seconds, uint32_t rate = 8000, bool noise = false) {
+    const uint32_t bytes = uint32_t(seconds * rate) * 2;
     QByteArray b;
     const auto number = [&](uint32_t v, int n) { for (int i = 0; i < n; ++i) b.append(char(v >> (8 * i))); };
     b.append("RIFF"); number(36 + bytes, 4); b.append("WAVEfmt "); number(16, 4); number(1, 2); number(1, 2);
     number(rate, 4); number(rate * 2, 4); number(2, 2); number(16, 2); b.append("data"); number(bytes, 4);
-    b.append(QByteArray(bytes, 1));
+    if (noise) for (uint32_t i = 0, x = 1; i < bytes; i += 2) number((x = x * 1664525 + 1013904223) >> 18, 2);
+    else b.append(QByteArray(bytes, 1));
     QFile f(qt(path(name)));
     CHECK(f.open(QIODevice::WriteOnly) && f.write(b) == b.size());
     return f.fileName();
@@ -5840,6 +5841,46 @@ static void files() {
         d.show(o);
         CHECK(!level->isHidden() && d.current() == o);
         c->settings().remove("converter/presets");
+    }
+    { // MP3's profiles
+        auto *profile = d.findChild<QComboBox*>("profile"), *format = d.findChild<QComboBox*>("format");
+        auto* bitrate = d.findChild<QSpinBox*>("bitrate");
+        const auto choose = [&](const QString& name) { const int i = profile->findText(name, Qt::MatchStartsWith); CHECK(i >= 0); profile->setCurrentIndex(i); return d.current(); };
+        CHECK(profile->isHidden());
+        format->setCurrentIndex(format->findData("mp3"));
+        CHECK(!profile->isHidden() && bitrate->isHidden() && profile->currentText().startsWith("V0 ") && d.current()["quality"] == 0 && d.current()["bitrate"] == 0);
+        std::map<QString, qint64> size;
+        const std::vector<core::TrackRef> noise{std::make_shared<core::Track>(library::readTracks(std8(wav("noise.wav", 3, 44100, true)))[0])}; // lower rates cannot have the highest bitrates
+        for (const QString name : {"V0", "V2", "V6", "320", "128"}) {
+            QJsonObject one = choose(name);
+            CHECK(one["bitrate"].toInt() == (name[0] == 'V' ? 0 : name.toInt()) && one["quality"].toInt() == (name[0] == 'V' ? name.mid(1).toInt() : 0));
+            one["pattern"] = name + "/%filename%";
+            CHECK(finish(convertTracks(c.get(), noise, one, &w)).isEmpty());
+            const QString made = qt(path("converted/")) + name + "/noise.mp3";
+            size[name] = QFileInfo(made).size();
+            if (name[0] != 'V') CHECK(std::abs(std::stoi(std::string(*library::readTracks(std8(made))[0].information("bitrate"))) - name.toInt()) <= name.toInt() / 20);
+            choose("V4");
+            d.show(one);
+            CHECK(d.current() == one && bitrate->isHidden());
+            QMenu menu;
+            c->settings().setValue("converter/last", QJsonDocument(one).toJson());
+            addConvertActions(&menu, c.get(), tracks(), &w);
+            CHECK(menu.actions()[0]->text() == "Quick convert (MP3 " + name + (name[0] == 'V' ? ")" : " CBR)"));
+        }
+        CHECK(size["V6"] < size["V2"] && size["V2"] <= size["V0"] && size["V0"] < size["320"] && size["128"] < size["320"]);
+        CHECK(choose("Other")["bitrate"] == 192 && !bitrate->isHidden());
+        QJsonObject old = d.current(); // from before there were profiles
+        old.remove("quality");
+        for (const auto& [kbits, name] : std::vector<std::pair<int, QString>>{{0, "V0"}, {192, "192"}, {200, "Other"}}) {
+            old["bitrate"] = kbits;
+            d.show(old);
+            CHECK(profile->currentText().startsWith(name) && d.current()["bitrate"] == kbits && bitrate->isHidden() == (kbits != 200));
+        }
+        format->setCurrentIndex(format->findData("opus"));
+        CHECK(profile->isHidden() && !bitrate->isHidden() && !d.current().contains("quality"));
+        c->settings().remove("converter/last");
+        d.show(o);
+        CHECK(profile->isHidden() && bitrate->isHidden() && d.current() == o);
     }
     { // Beside the originals, which stay whatever is chosen
         auto* beside = d.findChild<QCheckBox*>("beside");

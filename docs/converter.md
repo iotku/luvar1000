@@ -15,6 +15,9 @@
 - Whole samples stay bit-identical. Dither is added only where precision is lost.
 - FLAC's compression level, 0 (fastest) to 8 (smallest), is a setting in the converter window and part of its presets, and
   `--quality` for `luvar-convert`. The sound is the same with all of them.
+- *Profile* in the converter window has MP3's usual choices: V0 (the best, about 245 kbit/s) to V6 with variable bitrate, 320
+  to 96 kbit/s with a constant one, and any *Other bitrate*. It is part of the presets, and *Quick convert* names it. For
+  `luvar-convert` that is `--quality 0` to `9`, or `--bitrate`. Below 32 kHz, MP3 itself allows no more than 160 kbit/s.
 - *Same folder as the original files* in the converter window puts each new file right beside its original, without the folders of
   the name pattern. Presets keep that, too. An original is never replaced, not even with *Replace existing files*.
 - The sample rate changes only if asked for or if the format needs it.
