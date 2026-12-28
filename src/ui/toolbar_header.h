@@ -26,11 +26,13 @@ protected:
 
 private:
     void arrange(const QStringList& bars);
+    void showEmpty();
     void fillButtons();
     QStringList shown() const;
     Controller* c_;
     std::vector<QToolBar*> bars_;
     QToolBar* buttonBar_;
+    QToolBar* empty_; // there while no other is, so that something can be clicked
     QStringList buttons_; // none: the standard ones
 };
 

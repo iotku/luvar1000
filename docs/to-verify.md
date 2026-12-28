@@ -441,6 +441,8 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [ ] Layout editing mode, right-click the playlist > Toolbar above: a playlist switcher as wide as the playlist is above it, and works.
       Its right-click menu adds other parts, they can be dragged (on Wayland, too), and all is still there after a restart
 - [ ] Taking a toolbar or playlist tabs away again, by the same entry or by a right-click on them: the playlist stays
+- [ ] Hiding the last part of a toolbar above a panel: a strip stays, and a right-click on it adds parts again
+- [ ] *Customize buttons* on the main toolbar and on two others, then a restart: each keeps its own
 - [ ] The search box, from the right-click menu of either toolbar
 
 ## A layout from Columns UI

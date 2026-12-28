@@ -5,6 +5,7 @@
 #include <QAction>
 #include <QComboBox>
 #include <QJsonArray>
+#include <QLabel>
 #include <QMenu>
 #include <QToolBar>
 
@@ -29,7 +30,7 @@ public:
 QString nameOf(const QToolBar* bar) { return bar->property("bar").toString(); }
 } // namespace
 
-ToolbarHeader::ToolbarHeader(Controller* controller, QWidget* content, const QJsonObject& node) : c_(controller), buttonBar_(new QToolBar(kButtons)) {
+ToolbarHeader::ToolbarHeader(Controller* controller, QWidget* content, const QJsonObject& node) : c_(controller), buttonBar_(new QToolBar(kButtons)), empty_(new QToolBar) {
     setWindowFlags(Qt::Widget);
     for (auto b : node["buttons"].toArray()) buttons_ << b.toString();
     buttonBar_->setProperty("bar", kButtons);
@@ -48,11 +49,19 @@ ToolbarHeader::ToolbarHeader(Controller* controller, QWidget* content, const QJs
         bar->setIconSize({18, 18});
         bar->setFloatable(false);
     }
+    empty_->setObjectName("Header: empty");
+    empty_->setMovable(false);
+    auto* hint = new QLabel("Empty toolbar: right-click to add to it, or to remove it");
+    hint->setEnabled(false);
+    hint->setMinimumWidth(1); // it is cut off where there is less room
+    empty_->addWidget(hint);
+    for (auto* bar : bars_) for (auto signal : {&QAction::toggled, &QAction::triggered}) connect(bar->toggleViewAction(), signal, this, &ToolbarHeader::showEmpty); // by the menu, it is hidden between the two
     setCentralWidget(content);
     QStringList wanted;
     for (auto b : node["bars"].toArray()) wanted << b.toString();
     arrange(node.contains("bars") ? wanted : kFirst);
     if (const QString state = node["state"].toString(); !state.isEmpty()) restoreState(QByteArray::fromBase64(state.toLatin1()));
+    showEmpty();
     lock(c_->settings().value("window/toolbar_locked", false).toBool());
 }
 
@@ -69,7 +78,10 @@ void ToolbarHeader::arrange(const QStringList& wanted) {
         (*bar)->show();
     }
     for (auto* bar : bars_) if (!there.count(bar)) { addToolBar(Qt::TopToolBarArea, bar); bar->hide(); } // where the menu shows them
+    addToolBar(Qt::TopToolBarArea, empty_);
+    showEmpty();
 }
+void ToolbarHeader::showEmpty() { empty_->setVisible(std::all_of(bars_.begin(), bars_.end(), [](auto* b) { return b->isHidden(); })); }
 
 QStringList ToolbarHeader::shown() const {
     std::vector<QToolBar*> all;

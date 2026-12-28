@@ -1129,7 +1129,7 @@ void NeedsView::show(const std::vector<Controller::Need>& needs) {
         const auto& n = needs[i];
         const QString text = QString::fromUtf8(!n.met ? "?  " : *n.met ? "✓  " : "✗  ") + n.what;
         if (text != l->text()) l->setText(text);
-        l->setToolTip(n.why);
+        l->setToolTip(n.met.value_or(false) ? "" : n.why); // which says what is wrong
         if (const QPalette& p = !n.met ? faint : *n.met ? usual : red; p != l->palette()) l->setPalette(p);
     }
 }

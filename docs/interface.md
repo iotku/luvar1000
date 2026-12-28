@@ -221,7 +221,7 @@ splitters and tabs do. *Done* in the bar or Escape ends it.
 | Splitter, left/right or top/bottom | Holds any number of others. Replacing a panel with one keeps the panel as its first part. *Lock width* or *Lock height*, for a part of it, keeps that size when the window changes, and its edge from being dragged. |
 | Tabs | Holds any number of others, one shown at a time. |
 | Playlist tabs | One tab per playlist, above one other element. |
-| Toolbar | A toolbar above one other element, such as a playlist switcher over the playlist, as wide as that. A right-click chooses its parts, which are those of the main toolbar but for the menus; they can be dragged, and are locked together with the main one. Its buttons are its own. |
+| Toolbar | A toolbar above one other element, such as a playlist switcher over the playlist, as wide as that. A right-click chooses its parts, which are those of the main toolbar but for the menus; they can be dragged, and are locked together with the main one. Its buttons are its own. Without any part it stays as an empty strip. |
 | Playlist view, playlist manager, album list, Facets | |
 | Library search | The same as *Library > Search*. It keeps what was found, also in another layout, and follows changes of the library. |
 | Artwork | Embedded pictures, else front, cover, folder or album (.jpg, .png, .gif, .bmp) next to the file; *Preferences > Advanced* changes names and order. For tracks of a music server, what its component provides. A right-click chooses the front, the back, the disc or the artist instead; each panel remembers its own. |

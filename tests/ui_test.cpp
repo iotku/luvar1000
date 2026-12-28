@@ -1177,6 +1177,16 @@ static void toolbarHeader() {
     CHECK(shown() == now && sameLayout(l->layout(), all));
     toggle("Reset toolbar");
     CHECK(shown() == QStringList({"Playlist switcher"}));
+    // Without any part it stays, to be clicked, also when it is read again
+    toggle("Playlist switcher");
+    for (int i = 0; i < 2; ++i) {
+        auto* empty = header()->findChild<QToolBar*>("Header: empty");
+        CHECK(shown().isEmpty() && empty->isVisible() && empty->height() > 10 && header()->childAt(empty->geometry().center()));
+        if (i == 0) l->setLayout(readLayout(writeLayout(l->layout())));
+    }
+    if (const QString to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) w.grab().save(to + "/toolbar_empty.png");
+    toggle("Volume");
+    CHECK(shown() == QStringList({"Volume"}) && !header()->findChild<QToolBar*>("Header: empty")->isVisible());
     // As an import writes it, with rows and buttons, and with what is not known
     l->setLayout({{"type", "toolbar"}, {"bars", QJsonArray{"Playback buttons", "Nothing", "|Playlist switcher"}}, {"buttons", QJsonArray{"Playback / Stop", "", "File / Preferences"}}, {"children", QJsonArray{QJsonObject{{"type", "playlist"}}}}});
     QApplication::processEvents();
@@ -1244,6 +1254,72 @@ static void attached() { // toolbars and playlist tabs come and go, and the pane
     CHECK(now() == "toolbar(album_list)");
     press({}, "Toolbar above");
     CHECK(now() == "album_list");
+}
+static void ownButtons() { // each toolbar has its own, chosen by a right-click on it
+    auto c = open();
+    QStringList saved[3];
+    QJsonObject layout;
+    const auto names = [](QToolBar* b) { QStringList out; for (auto* a : b->actions()) out << a->property("command").toString(); return out; };
+    {
+        MainWindow w(c.get());
+        w.resize(1300, 600);
+        w.show();
+        const QJsonObject one{{"type", "toolbar"}, {"bars", QJsonArray{"Playback buttons"}}, {"children", QJsonArray{QJsonObject{{"type", "playlist"}}}}};
+        w.layout()->setLayout({{"type", "horizontal"}, {"children", QJsonArray{one, one}}, {"sizes", QJsonArray{600, 600}}});
+        QApplication::processEvents();
+        std::vector<QToolBar*> bars{w.findChild<QToolBar*>("Playback buttons")};
+        for (auto* b : w.findChildren<QToolBar*>("Header: Playback buttons")) bars.push_back(b);
+        CHECK(bars.size() == 3);
+        if (bars[1]->mapTo(&w, QPoint()).x() > bars[2]->mapTo(&w, QPoint()).x()) std::swap(bars[1], bars[2]);
+        const char* wanted[] = {"File / Preferences", "View / Always on top", "Edit / Undo"};
+        const auto customize = [&](size_t i, const std::function<void(ButtonsDialog&)>& how) {
+            QWidget* on = bars[i]->widgetForAction(bars[i]->actions().value(0));
+            if (!on) on = bars[i];
+            QContextMenuEvent right(QContextMenuEvent::Mouse, on->rect().center(), on->mapToGlobal(on->rect().center()));
+            QApplication::sendEvent(on, &right);
+            QMenu* m = nullptr;
+            CHECK(until([&] { m = qobject_cast<QMenu*>(QApplication::activePopupWidget()); return m; }));
+            QAction* entry = nullptr;
+            for (auto* a : m->actions()) if (a->text() == "Customize buttons...") entry = a;
+            CHECK(entry);
+            entry->trigger();
+            m->close();
+            ButtonsDialog* d = nullptr;
+            CHECK(until([&] { for (auto* x : w.findChildren<ButtonsDialog*>()) if (x->isVisible()) d = x; return d; }));
+            CHECK(d->names() == names(bars[i]));
+            how(*d);
+            d->accept();
+            QApplication::processEvents();
+            QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        };
+        for (size_t i = 0; i < 3; ++i) customize(i, [&](ButtonsDialog& d) {
+            auto* all = d.findChild<QListWidget*>("commands");
+            all->setCurrentItem(all->findItems(wanted[i], Qt::MatchExactly).value(0));
+            CHECK(all->currentItem());
+            d.findChild<QPushButton*>("add")->click();
+        });
+        // The same from the menu for the layout, while that is edited
+        for (int i : {0, 1}) {
+            QMenu m;
+            w.layout()->fillMenu(&m, {i});
+            for (auto* a : m.actions()) if (a->text() == "Toolbars") for (auto* b : a->menu()->actions()) if (b->text() == "Customize buttons...") b->trigger();
+            ButtonsDialog* d = nullptr;
+            for (auto* x : w.findChildren<ButtonsDialog*>()) if (x->isVisible()) d = x;
+            CHECK(d && d->names() == names(bars[size_t(i) + 1]) && d->names().last() == wanted[i + 1]);
+            d->reject();
+            QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        }
+        for (size_t i = 0; i < 3; ++i) { saved[i] = names(bars[i]); std::printf("%s\n", qPrintable(saved[i].join(", "))); CHECK(saved[i].size() == 7 && saved[i].last() == wanted[i]); }
+        w.close();
+    }
+    MainWindow again(c.get()); // and still after a restart
+    again.show();
+    QApplication::processEvents();
+    std::vector<QToolBar*> bars{again.findChild<QToolBar*>("Playback buttons")};
+    for (auto* b : again.findChildren<QToolBar*>("Header: Playback buttons")) bars.push_back(b);
+    CHECK(bars.size() == 3);
+    if (bars[1]->mapTo(&again, QPoint()).x() > bars[2]->mapTo(&again, QPoint()).x()) std::swap(bars[1], bars[2]);
+    for (size_t i = 0; i < 3; ++i) CHECK(names(bars[i]) == saved[i]);
 }
 static void moreToolbars() {
     auto c = open();
@@ -2226,7 +2302,7 @@ static void playback() {
                 until([] { return false; }, 100);
                 const auto fits = [&](QLabel* l) { return l->isVisible() && l->height() >= (l->wordWrap() ? l->heightForWidth(l->width()) : l->sizeHint().height()) && (l->wordWrap() || l->width() >= l->sizeHint().width()) && p.rect().contains(QRect(l->mapTo(&p, QPoint()), l->size())); };
                 int shown = 0;
-                for (auto* l : needs->findChildren<QLabel*>()) { ++shown; CHECK(fits(l)); }
+                for (auto* l : needs->findChildren<QLabel*>()) { ++shown; CHECK(fits(l) && l->toolTip().isEmpty() == l->text().startsWith("✓")); }
                 CHECK(shown == 13 && fits(state));
                 if (const QString shot = qEnvironmentVariable("LV_SHOT"); !shot.isEmpty()) p.grab().save(shot);
             }
@@ -6940,6 +7016,7 @@ int main(int argc, char** argv) {
     else if (t == "more_toolbars") moreToolbars();
     else if (t == "toolbar_header") toolbarHeader();
     else if (t == "attached") attached();
+    else if (t == "own_buttons") ownButtons();
     else if (t == "counts") counts();
     else if (t == "same_album_list") sameAlbumList();
     else if (t == "facets") facets();
