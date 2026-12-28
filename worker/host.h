@@ -62,6 +62,8 @@ public:
 // host_player.cpp
 metadb_handle_ptr trackAt(const char* path, uint32_t subsong); // path: as components or as Windows write it
 void learn(const metadb_handle_ptr& track, const file_info& info); // what get_info() says from then on
+// The same for tracks that components may show already: those that are interested hear of tags that differ. Main thread only
+void relearn(const std::vector<std::pair<metadb_handle_ptr, file_info_impl>>& tracks, bool alsoNew = false); // alsoNew: of those whose tags were not known, too
 void describe(lv::bridge::TrackData& out, const file_info& info);
 void fill(file_info& out, const lv::bridge::TrackData& track); // the other way round. host_playlists.cpp
 

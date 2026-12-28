@@ -2188,6 +2188,16 @@ static void playback() {
     CHECK(until([&] { return title() == "c"; }));
     CHECK(heard == (QStringList{"a", "b", "c"}) && c->messages().isEmpty());
     CHECK(w.playlist()->currentIndex().row() == 2); // the cursor followed
+    // Its tags are changed while it plays, which is no new track
+    {
+        w.playlist()->setCurrentIndex(w.playlist()->model()->index(0, 0));
+        c->writeTags({*c->track()}, {{"title", {"Other"}}});
+        CHECK(until([&] { return title() == "Other"; }) && w.windowTitle().startsWith("Other  [") && heard.size() == 3);
+        CHECK(c->track() == c->lists().find(c->active())->items[2].track && w.playlist()->currentIndex().row() == 0 && c->state() == State::Playing);
+        c->writeTags({*c->track()}, {{"title", {"c"}}});
+        CHECK(until([&] { return title() == "c"; }));
+        w.playlist()->setCurrentIndex(w.playlist()->model()->index(2, 0));
+    }
 
     c->seek(20);
     CHECK(until([&] { return c->status().position > 20.1; }) && c->status().position < 25 && w.findChild<QSlider*>("seek")->value() > 20000);

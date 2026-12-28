@@ -343,15 +343,17 @@ void Playlists::fill(const std::unordered_map<const Track*, std::vector<TrackRef
     queue_ = std::move(queue);
 }
 
-void Playlists::update(const std::vector<Track>& tracks) {
+void Playlists::update(const std::vector<Track>& tracks, const std::vector<TrackRef*>& others) {
     std::unordered_map<std::string, TrackRef> fresh;
     for (auto& t : tracks) fresh.emplace(identity(t), std::make_shared<const Track>(t));
-    eachTrack([&](TrackRef& track) {
+    const auto renew = [&](TrackRef& track) {
         const auto found = fresh.find(identity(*track));
         if (found == fresh.end()) return false;
         track = found->second;
         return true;
-    });
+    };
+    eachTrack(renew);
+    for (TrackRef* t : others) if (*t) renew(*t);
 }
 
 // Playback

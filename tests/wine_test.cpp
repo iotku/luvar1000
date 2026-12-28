@@ -457,7 +457,11 @@ static void selecting(const WorkerOptions& opt, const std::string& dll) {
     s.chooses = true;
     s.chosen = {{1, track("Z:\\music\\a.flac", "Uno")}};
     w.setPlayer(s);
-    hears("list 1 Uno\nselected Uno\n");
+    hears("tags Uno\nlist 1 Uno\nselected Uno\n");
+    ++s.number;
+    s.chosen = {{1, track("Z:\\music\\a.flac", "Eins")}};
+    w.setPlayer(s); // the same track with other tags
+    hears("tags Eins\n");
     ++s.number;
     s.chosen.clear();
     s.on = true;

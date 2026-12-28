@@ -480,7 +480,7 @@ void report(double expected) {
     const metadb_handle_ptr track = trackAt(g_now.track.path.c_str(), g_now.track.subsong);
     const bool otherTags = g_told.tags != g_now.track.tags;
     file_info_impl info;
-    if (g_now.track.known && (fresh || otherTags)) { fill(info, g_now.track); learn(track, info); }
+    if (g_now.track.known && (fresh || otherTags)) { fill(info, g_now.track); relearn({{track, info}}); }
     const bool wasPaused = g_told.paused;
     g_told = {true, g_now.paused, g_now.reported, g_now.started, g_now.track.tags};
     if (fresh) coverChanged();
@@ -540,15 +540,17 @@ void tellSelection(bool playedOnly) {
 bool choose(std::vector<std::pair<uint32_t, TrackData>> now, size_t before) {
     const bool switched = before != g_active;
     if (List* l = at(g_active)) for (auto& [i, t] : now) if (i < l->items.size()) l->items[i] = trackAt(t.path.c_str(), t.subsong);
-    const auto same = [](auto& a, auto& b) { return a.first == b.first && a.second.path == b.second.path && a.second.subsong == b.second.subsong && a.second.tags == b.second.tags && a.second.length == b.second.length; };
-    if (!switched && now.size() == g_chosen.size() && std::equal(now.begin(), now.end(), g_chosen.begin(), same)) return false; // who types in a panel is not to lose it
+    const auto same = [](auto& a, auto& b) { return a.first == b.first && a.second.path == b.second.path && a.second.subsong == b.second.subsong; };
+    const bool stays = !switched && now.size() == g_chosen.size() && std::equal(now.begin(), now.end(), g_chosen.begin(), same);
     g_chosen = std::move(now);
+    std::vector<std::pair<metadb_handle_ptr, file_info_impl>> known;
     for (auto& [i, t] : g_chosen) {
         if (!t.known) continue;
-        file_info_impl info;
-        fill(info, t);
-        learn(trackAt(t.path.c_str(), t.subsong), info);
+        known.emplace_back(trackAt(t.path.c_str(), t.subsong), file_info_impl());
+        fill(known.back().second, t);
     }
+    relearn(known, stays);
+    if (stays) return false; // who types in a panel is not to lose it
     const size_t active = g_active;
     if (switched) {
         g_ofPlaylists.tell(playlist_callback::flag_on_playlist_activate, [&](playlist_callback& c) { c.on_playlist_activate(before, active); });

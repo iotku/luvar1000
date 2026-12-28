@@ -11,6 +11,7 @@
 #include <SDK/coreversion.h>
 #include <SDK/hasher_md5.h>
 #include <SDK/metadb.h>
+#include <SDK/metadb_callbacks.h>
 #include <SDK/completion_notify.h>
 #include <SDK/file_info_filter.h>
 #include <SDK/metadb_index.h>
@@ -149,6 +150,8 @@ public:
     void add_hint_forced_reader(const char* path, service_ptr_t<input_info_reader> const& reader, abort_callback& abort) override { add_hint_reader(path, reader, abort); }
 };
 
+std::vector<metadb_io_callback_dynamic*> g_ofTags; // who wants to know of tags that change
+
 class DatabaseAccess : public metadb_io_v3 {
     using Tracks = metadb_handle_list_cref;
     using Notify = completion_notify_ptr;
@@ -198,8 +201,8 @@ public:
     void rewrite_info_async(Tracks, fb2k::hwnd_t, t_uint32, Notify n) override { fail(n); }
     void remove_info_async(Tracks t, fb2k::hwnd_t, t_uint32, Notify n) override { change(t, n, [](const metadb_handle_ptr&, file_info& info) { info.meta_remove_all(); info.reset_replaygain(); return true; }); }
     metadb_hint_list::ptr create_hint_list() override { return new service_impl_t<Hints>(); }
-    void register_callback(metadb_io_callback_dynamic*) override {} // nothing changes but by hints
-    void unregister_callback(metadb_io_callback_dynamic*) override {}
+    void register_callback(metadb_io_callback_dynamic* c) override { if (std::find(g_ofTags.begin(), g_ofTags.end(), c) == g_ofTags.end()) g_ofTags.push_back(c); }
+    void unregister_callback(metadb_io_callback_dynamic* c) override { g_ofTags.erase(std::remove(g_ofTags.begin(), g_ofTags.end(), c), g_ofTags.end()); }
 };
 
 // The version whose services components may expect
@@ -379,6 +382,23 @@ metadb_handle_ptr trackAt(const char* path, uint32_t subsong) {
     return metadb::get()->handle_create(full, subsong);
 }
 void learn(const metadb_handle_ptr& track, const file_info& info) { metadb_io_v2::get()->create_hint_list()->add_hint(track, info, filestats_invalid, true); }
+void relearn(const std::vector<std::pair<metadb_handle_ptr, file_info_impl>>& tracks, bool alsoNew) {
+    metadb_handle_list changed;
+    for (auto& [track, info] : tracks) {
+        file_info_impl before;
+        const bool known = track->get_info(before);
+        learn(track, info);
+        if (known ? !file_info::g_is_meta_equal(before, info) || before.get_replaygain() != info.get_replaygain() : alsoNew) changed.add_item(track);
+    }
+    if (!changed.get_count()) return;
+    changed.sort_by_pointer_remove_duplicates();
+    const auto tell = [&](auto& c) {
+        try { c.on_changed_sorted(changed, false); } catch (std::exception const& e) { fprintf(stderr, "listener for tags: %s\n", e.what()); }
+    };
+    for (auto c : metadb_io_callback::enumerate()) tell(*c);
+    const auto all = g_ofTags; // they may come and go meanwhile
+    for (auto* c : all) if (std::find(g_ofTags.begin(), g_ofTags.end(), c) != g_ofTags.end()) tell(*c);
+}
 
 void describe(lv::bridge::TrackData& t, const file_info& info) {
     const auto gain = info.get_replaygain();

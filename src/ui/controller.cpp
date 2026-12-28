@@ -530,11 +530,16 @@ void Controller::loadLibrary() {
     });
 }
 
-void Controller::refreshLists() {
+std::vector<TrackRef*> Controller::ownTracks() {
     std::vector<TrackRef*> ours{&track_, &choice_.track};
     if (pending_) ours.push_back(&pending_->track);
     for (auto& t : selection_) ours.push_back(&t);
-    lists_.refresh(library_.tracks(), int64_t(time(nullptr)), ours);
+    return ours;
+}
+void Controller::refreshLists() {
+    const TrackRef before = track_;
+    lists_.refresh(library_.tracks(), int64_t(time(nullptr)), ownTracks());
+    if (before && !(before->tags == track_->tags)) { hear(); emit tagsChanged(); } // by another program
     giveBackMemory();
 }
 
@@ -683,7 +688,9 @@ void Controller::tagsWritten(const std::vector<Track>& fresh) {
     if (fresh.empty()) return;
     std::set<std::string> files;
     for (auto& t : fresh) files.insert(t.path);
-    lists_.update(fresh);
+    lists_.update(fresh, ownTracks());
+    hear();
+    emit tagsChanged();
     edited();
     rescan({false, {}, {files.begin(), files.end()}});
 }

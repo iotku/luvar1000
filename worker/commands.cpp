@@ -295,7 +295,7 @@ void changeTags(metadb_handle_list_cref tracks, const std::function<bool(size_t,
     static uint32_t last = 0;
     c.index = ++last;
     g_tagsAsked[c.index] = [changed = std::move(changed), rest, done = std::move(done)](uint32_t result) {
-        if (result == metadb_io::update_info_success) for (auto& [track, info] : changed) learn(track, info);
+        if (result == metadb_io::update_info_success) relearn(changed);
         done(result == metadb_io::update_info_success ? rest : result == metadb_io::update_info_aborted ? metadb_io::update_info_aborted : metadb_io::update_info_errors);
     };
     tellPlayer(c);

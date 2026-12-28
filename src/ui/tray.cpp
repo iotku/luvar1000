@@ -36,7 +36,7 @@ Tray::Tray(Controller* controller, MainWindow* window) : QObject(window), c_(con
         if (why == QSystemTrayIcon::Trigger) window_->showOrHide();
         if (why == QSystemTrayIcon::MiddleClick) c_->playOrPause();
     });
-    for (auto changed : {&Controller::trackChanged, &Controller::songChanged, &Controller::stateChanged}) connect(c_, changed, this, &Tray::showTrack);
+    for (auto changed : {&Controller::trackChanged, &Controller::songChanged, &Controller::tagsChanged, &Controller::stateChanged}) connect(c_, changed, this, &Tray::showTrack);
     connect(c_, &Controller::styleChanged, this, &Tray::showIcon);
     window_->installEventFilter(this);
     showTrack();

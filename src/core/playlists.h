@@ -56,7 +56,7 @@ public:
     // others: tracks kept elsewhere. No entry holds on to the library as it was, which would keep all of it in memory.
     void refresh(const std::shared_ptr<const std::vector<Track>>& library, int64_t now, const std::vector<TrackRef*>& others = {});
 
-    void update(const std::vector<Track>& tracks); // the same tracks, read again
+    void update(const std::vector<Track>& tracks, const std::vector<TrackRef*>& others = {}); // the same tracks, read again
     // Entries that were added before their files were read become what is in those: one track or several, or
     // none, which removes them. By the track they were added with; also in what undo brings back.
     void fill(const std::unordered_map<const Track*, std::vector<TrackRef>>& read);

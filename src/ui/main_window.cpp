@@ -173,6 +173,7 @@ MainWindow::MainWindow(Controller* controller)
 
     connect(c_, &Controller::trackChanged, this, &MainWindow::showTitle);
     connect(c_, &Controller::songChanged, this, &MainWindow::showTitle);
+    connect(c_, &Controller::tagsChanged, this, &MainWindow::showTitle);
     connect(c_, &Controller::stateChanged, this, &MainWindow::showPosition);
     connect(c_, &Controller::positionChanged, this, &MainWindow::showPosition);
     connect(c_, &Controller::optionsChanged, this, &MainWindow::showOptions);

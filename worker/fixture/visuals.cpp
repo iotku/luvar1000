@@ -395,7 +395,7 @@ service_factory_single_t<Element<6>> g6;
 service_factory_single_t<Element<7>> g7;
 
 // A panel for what is selected, with a field that is one of Windows, and one of its own. It tells in its settings what it hears
-class Fields : public ui_element_instance, private playlist_callback_single_impl_base, private ui_selection_callback_impl_base {
+class Fields : public ui_element_instance, private playlist_callback_single_impl_base, private ui_selection_callback_impl_base, private metadb_io_callback_dynamic_impl_base {
     HWND window_ = nullptr, field_ = nullptr, own_ = nullptr;
     pfc::string8 heard_;
 
@@ -415,6 +415,7 @@ class Fields : public ui_element_instance, private playlist_callback_single_impl
         tell(pfc::format("list ", lists->activeplaylist_get_selection_count(SIZE_MAX), " ", titles(tracks)));
     }
     void on_playlist_switch() override { tell("switch"); }
+    void on_changed_sorted(metadb_handle_list_cref tracks, bool) override { tell(pfc::format("tags ", titles(tracks))); }
     void on_selection_changed(metadb_handle_list_cref tracks) override {
         const GUID type = ui_selection_manager::get()->get_selection_type();
         tell(pfc::format(type == contextmenu_item::caller_now_playing ? "played " : "selected ", titles(tracks)));

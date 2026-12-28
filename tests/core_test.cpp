@@ -316,6 +316,14 @@ static void playlists() {
         CHECK(watched.expired() && name(kept) == "c" && !none && q.queue()[0].track->has("genre"));
         CHECK(q.undo(l) && titles(q, l) == "abc" && q.find(l)->items[1].track.get() == &(*now)[1] && q.find(l)->items[2].track == kept);
         CHECK(q.restore() == gone && q.find(gone)->items[0].track->has("genre"));
+
+        // Tags that were changed: also in what is kept elsewhere, which then is the same track
+        Track again = *q.find(l)->items[0].track;
+        again.tags.emplace_back("mood", "m");
+        TrackRef playing = q.find(l)->items[0].track;
+        const TrackRef other = kept;
+        q.update({again}, {&playing, &kept, &none});
+        CHECK(playing->has("mood") && playing == q.find(l)->items[0].track && kept == other && !none);
     }
 }
 

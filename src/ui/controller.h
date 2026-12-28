@@ -66,6 +66,7 @@ public:
     // Library
     library::Library& library() { return library_; }
     struct Scope { bool all = true; std::vector<std::string> folders, files; }; // all, or only these
+    std::vector<core::TrackRef*> ownTracks(); // that are kept beside the playlists
     void refreshLists();   // from the library
     void giveBackMemory(); // that is free, to the system
     void rescan() { rescan(Scope{}); }
@@ -251,6 +252,7 @@ signals:
     void scanProgress(qulonglong done, qulonglong total); // total 0: still looking for files, done so far; 0, 0: finished
     void trackChanged();
     void songChanged(); // what track() says, though it is the same radio station
+    void tagsChanged(); // of tracks here, maybe of the one that plays, which goes on. Before listsChanged()
     void selectionChanged();
     void componentsChanged();
     void componentSettingsChanged(const QString& path); // of its .dll. Workers that run have the old ones
