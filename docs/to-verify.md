@@ -117,7 +117,7 @@ bypasses the desktop volume.
 - [ ] Right-click on tracks: the order is that of the original. Cut, copy and paste work between playlists (also Ctrl+X, C, V),
       and pasting files copied in the file manager adds them. Preferences > Display > Context Menu chooses what is there
 - [x] Notification area > Now Playing: the arrow no longer covers the end of a long title (2026-12-27)
-- [ ] There, *Stop* and *Play* have marks for what goes on, and the space before the arrow is smaller but still enough
+- [ ] There, *Stop*, *Pause* and *Play* are separate, with a mark at what goes on, and the space before the arrow is smaller but still enough
 - [ ] Playback statistics: a track listened to for a minute has a count in Properties. Rating one in its menu shows in a `[%rating_stars%]` column at once,
       and an autoplaylist `%rating% GREATER 3` gets it. Both are still there after a restart
 - [ ] Converter: *Compression level* shows for FLAC only, starts at 8, and comes back with a saved preset

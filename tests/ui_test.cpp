@@ -3311,21 +3311,28 @@ static int trayIcon(bool shown) { // shown: on a platform where Qt can show it, 
         CHECK(w->tray()->icon()->toolTip() == APP_NAME);
         QStringList names;
         for (auto* a : w->tray()->menu()->actions()) names.append(a->isSeparator() ? "-" : a->text());
-        CHECK(names.mid(1) == QStringList({"-", "", "-", "Stop", "Play", "Previous", "Next", "Random", "-", "Preferences", "-", "Exit"}));
-        auto* play = w->tray()->menu()->actions().at(5); // marked, as Stop is, by what goes on now
-        const auto marks = [&] { return play->text() + (play->isChecked() ? "+" : "-") + " Stop" + (item("Stop")->isChecked() ? "+" : "-"); };
-        CHECK(marks() == "Play- Stop+");
+        CHECK(names.mid(1) == QStringList({"-", "", "-", "Stop", "Pause", "Play", "Previous", "Next", "Random", "-", "Preferences", "-", "Exit"}));
+        auto *play = item("Play"), *pause = item("Pause");
+        const auto marks = [&] { QString all; for (auto* a : {item("Stop"), pause, play}) if (a->isChecked()) all += a->text(); return all; }; // what goes on now
+        CHECK(marks() == "Stop");
         item("Stop")->trigger();
-        CHECK(marks() == "Play- Stop+"); // still
+        CHECK(marks() == "Stop"); // still
+        pause->trigger();
+        CHECK(marks() == "Stop" && c->state() == State::Stopped);
         auto* now = w->tray()->menu()->actions().at(2);
         CHECK(now->menu() && !now->isVisible() && !w->tray()->menu()->actions().at(3)->isVisible() && now->menu()->isEmpty());
         play->trigger();
         CHECK(c->state() == State::Playing && until([&] { return w->tray()->icon()->toolTip() == "a"; }));
-        CHECK(marks() == "Play+ Stop-");
+        CHECK(marks() == "Play");
+        play->trigger(); // from the start, as in the menu Playback
+        CHECK(until([&] { return c->state() == State::Playing && marks() == "Play"; }));
+        pause->trigger();
+        CHECK(until([&] { return c->state() == State::Paused && marks() == "Pause"; }));
+        pause->trigger();
+        CHECK(until([&] { return c->state() == State::Playing && marks() == "Play"; }));
+        pause->trigger();
         play->trigger();
-        CHECK(until([&] { return c->state() == State::Paused && marks() == "Pause+ Stop-"; }));
-        play->trigger();
-        CHECK(until([&] { return c->state() == State::Playing && marks() == "Play+ Stop-"; }));
+        CHECK(until([&] { return c->state() == State::Playing && marks() == "Play"; }));
         item("Next")->trigger();
         CHECK(until([&] { return w->tray()->icon()->toolTip() == "b"; }));
         { // What can be done with it
@@ -3352,8 +3359,8 @@ static int trayIcon(bool shown) { // shown: on a platform where Qt can show it, 
             CHECK(d && d->isVisible());
             d->close();
         }
-        play->trigger();
-        CHECK(item("Pause") && c->state() == State::Paused && w->tray()->icon()->toolTip() == "b (paused)");
+        pause->trigger();
+        CHECK(c->state() == State::Paused && w->tray()->icon()->toolTip() == "b (paused)");
         play->trigger();
         CHECK(c->state() == State::Playing);
         item("Stop")->trigger();

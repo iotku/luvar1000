@@ -36,7 +36,7 @@ private:
     core::TrackRef filledFor_;
     QVariantList presets_; // that are in it
     QSystemTrayIcon icon_;
-    QAction *window_action_, *stop_, *play_, *line_; // line_: below now_
+    QAction *window_action_, *stop_, *pause_, *play_, *line_; // line_: below now_
 };
 
 } // namespace lv::ui

@@ -19,8 +19,9 @@ Tray::Tray(Controller* controller, MainWindow* window) : QObject(window), c_(con
     line_ = menu_.addSeparator();
     // A click turns their marks over, so they are set again
     stop_ = menu_.addAction("Stop", c_, [this] { c_->stop(); showTrack(); });
-    play_ = menu_.addAction("Play", c_, [this] { c_->playOrPause(); showTrack(); });
-    for (auto* a : {stop_, play_}) a->setCheckable(true);
+    pause_ = menu_.addAction("Pause", c_, [this] { if (c_->state() != Controller::State::Stopped) c_->playOrPause(); showTrack(); });
+    play_ = menu_.addAction("Play", c_, [this] { c_->play(); showTrack(); });
+    for (auto* a : {stop_, pause_, play_}) a->setCheckable(true);
     menu_.addAction("Previous", c_, [this] { c_->previous(); });
     menu_.addAction("Next", c_, [this] { c_->next(); });
     menu_.addAction("Random", c_, [this] { c_->playRandom(); });
@@ -60,8 +61,8 @@ void Tray::showTrack() {
     if (c_->track()) text = qt(name(*c_->track(), c_->extra())) + (c_->state() == Controller::State::Paused ? " (paused)" : "");
     if (icon_.toolTip() != text) icon_.setToolTip(text);
     // The marks say what goes on now
-    play_->setText(c_->state() == Controller::State::Paused ? "Pause" : "Play");
-    play_->setChecked(c_->state() != Controller::State::Stopped);
+    play_->setChecked(c_->state() == Controller::State::Playing);
+    pause_->setChecked(c_->state() == Controller::State::Paused);
     stop_->setChecked(c_->state() == Controller::State::Stopped);
     const bool any = c_->track() && c_->state() != Controller::State::Stopped;
     if (any) { // short, as the longest line makes the whole menu as wide
