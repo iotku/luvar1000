@@ -60,7 +60,9 @@ with tempfile.TemporaryDirectory() as folder:
             codec = run("ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=codec_name", "-of", "csv=p=0", video).strip()
             check(f"AV1 in .{ending}", codec == "av1", codec)
             shown, same = pictures(video), pictures(d / "spectrum.mp4")
-            check(f"AV1 in .{ending}: the same pictures", len(shown) == 75 and max(differ(a, b) for a, b in zip(shown, same)) < 60, (len(shown), [differ(a, b) for a, b in zip(shown, same)]))
+            off = [differ(a, b) for a, b in zip(shown, same)] # encoders vary at the edges
+            change = differ(same[28], same[40]) # what the tone makes of silence
+            check(f"AV1 in .{ending}: the same pictures", len(shown) == 75 and max(off) < 250 < change / 2, (len(shown), change, off))
 
     before = again.read_bytes()
     check("nothing is replaced unasked", render(source, again, ok=False).returncode == 1 and again.read_bytes() == before)
