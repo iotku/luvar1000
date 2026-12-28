@@ -12,7 +12,8 @@
 
 namespace {
 
-constexpr ULONGLONG kLimit = 3000, kPatience = 15000; // ms: of work, and in all
+constexpr LONGLONG kLimit = 3000, kPatience = 15000;  // ms: of work, and in all
+constexpr UINT kTooLong = 2;                         // what the process then ends with
 constexpr uint32_t kMost = 64u << 20;                 // bytes of one part of a message
 const wchar_t kArgument[] = L"--shaders";
 
@@ -40,10 +41,10 @@ template <class F> F function(const wchar_t* library, const char* name) {
     return m ? reinterpret_cast<F>(GetProcAddress(m, name)) : nullptr;
 }
 
-ULONGLONG worked() { // ms, of all threads of this process
+LONGLONG worked() { // ms, of all threads of this process
     FILETIME start, end, kernel, user;
     if (!GetProcessTimes(GetCurrentProcess(), &start, &end, &kernel, &user)) return 0;
-    const auto ms = [](const FILETIME& t) { return ((ULONGLONG(t.dwHighDateTime) << 32) | t.dwLowDateTime) / 10000; };
+    const auto ms = [](const FILETIME& t) { return LONGLONG(((ULONGLONG(t.dwHighDateTime) << 32) | t.dwLowDateTime) / 10000); };
     return ms(kernel) + ms(user);
 }
 
@@ -105,8 +106,12 @@ public:
             return true;
         }
         // It has ended itself, or crashed: the next shader gets a new one
+        DWORD end = 0;
+        WaitForSingleObject(process_, 1000);
+        GetExitCodeProcess(process_, &end);
         close();
-        fprintf(stderr, "worker: a shader of a component takes too long to compile, and is left out\n");
+        if (end == kTooLong) fprintf(stderr, "worker: a shader of a component takes too long to compile, and is left out\n");
+        else fprintf(stderr, "worker: a shader of a component ends the compiler (0x%08lX), and is left out\n", end);
         tooLong_.insert(text);
         code.clear();
         errors.clear();
@@ -164,22 +169,23 @@ int compileShaders() {
     const auto theirs = function<pD3DCompile>(L"d3dcompiler_47.dll", "D3DCompile");
     if (!theirs) return 1;
     std::mutex mutex;
-    ULONGLONG began = 0, before = 0; // of the shader at work; 0: there is none
+    bool busy = false;
+    LONGLONG began = 0, before = 0; // of the shader at work
     std::thread([&] {
         for (;; Sleep(100)) {
             std::lock_guard lock(mutex);
             // The compiler cannot be stopped in any other way
-            if (began && (worked() - before > kLimit || GetTickCount64() - began > kPatience)) TerminateProcess(GetCurrentProcess(), 1);
+            if (busy && (worked() - before > kLimit || LONGLONG(GetTickCount64()) - began > kPatience)) TerminateProcess(GetCurrentProcess(), kTooLong);
         }
     }).detach();
     Question q;
     std::string source, name, entry, target;
     while (take(in, &q, sizeof q) && take(in, source, q.source) && take(in, name, q.name) && take(in, entry, q.entry) && take(in, target, q.target)) {
-        { std::lock_guard lock(mutex); before = worked(); began = GetTickCount64() | 1; }
+        { std::lock_guard lock(mutex); before = worked(); began = LONGLONG(GetTickCount64()); busy = true; }
         ID3DBlob *code = nullptr, *errors = nullptr;
         const HRESULT result = theirs(source.data(), source.size(), name.empty() ? nullptr : name.c_str(), nullptr, nullptr, entry.empty() ? nullptr : entry.c_str(), target.c_str(),
                                       q.flags, q.effectFlags, &code, &errors);
-        { std::lock_guard lock(mutex); began = 0; }
+        { std::lock_guard lock(mutex); busy = false; }
         const Answer a = {result, code ? uint32_t(code->GetBufferSize()) : 0, errors ? uint32_t(errors->GetBufferSize()) : 0};
         const bool ok = put(out, &a, sizeof a) && (!code || put(out, code->GetBufferPointer(), a.code)) && (!errors || put(out, errors->GetBufferPointer(), a.errors));
         if (code) code->Release();

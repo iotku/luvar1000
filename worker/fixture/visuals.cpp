@@ -73,7 +73,9 @@ void compileSome() {
     check(compile("sum = t.Sample(s, uv).xyz;", easy.put()));
     if (!easy.p || easy->GetBufferSize() < 4 || memcmp(easy->GetBufferPointer(), "DXBC", 4)) check(E_FAIL);
     if (SUCCEEDED(compile("sum = nothing;", wrong.put()))) check(E_FAIL);
-    const ULONGLONG before = GetTickCount64();
+    ULONGLONG before = GetTickCount64();
+    while (GetTickCount64() - before < 1500) check(compile("sum = t.Sample(s, uv).xyz;", easy.put())); // none of many is taken for one that lasts too long
+    before = GetTickCount64();
     compile("for (int i = 0; i < 24; ++i) { float3 c = t.Sample(s, uv + i * 0.01).xyz; if (c.x > 0.5) sum += c; else sum -= c * 0.1; sum = lerp(sum, c, 0.1); }", hard.put());
     if (GetTickCount64() - before > 30000) check(E_FAIL);
     check(compile("sum = t.Sample(s, uv * 2).xyz;", easy.put())); // and the next is compiled again
