@@ -2,7 +2,13 @@
 // blue the loudness of what is heard (255 is full scale), red changes with each picture.
 #include <cmath>
 #include <SDK/foobar2000.h>
+#include <SDK/contextmenu_manager.h>
+#include <SDK/genrand.h>
+#include <SDK/library_manager.h>
 #include <SDK/menu.h>
+#include <SDK/playlist.h>
+#include <SDK/ui.h>
+#include <SDK/ui_element_typable_window_manager.h>
 #include <SDK/ui_element.h>
 #include <SDK/vis.h>
 #include <windows.h>
@@ -315,9 +321,71 @@ service_factory_single_t<Element<4>> g4;
 service_factory_single_t<Element<5>> g5;
 service_factory_single_t<Element<6>> g6;
 
+// A panel for what is selected, with a field that is one of Windows, and one of its own. It tells in its settings what it hears
+class Fields : public ui_element_instance, private playlist_callback_single_impl_base, private ui_selection_callback_impl_base {
+    HWND window_ = nullptr, field_ = nullptr, own_ = nullptr;
+    pfc::string8 heard_;
+
+    static pfc::string8 titles(metadb_handle_list_cref tracks) {
+        pfc::string8 out;
+        for (size_t i = 0; i < tracks.get_count(); ++i) {
+            file_info_impl info;
+            out << (i ? "," : "") << (tracks[i]->get_info(info) && info.meta_get("title", 0) ? info.meta_get("title", 0) : "?");
+        }
+        return out;
+    }
+    void tell(const char* what) { heard_ << what << "\n"; fprintf(stderr, "fixture hears: %s\n", what); }
+    void on_items_selection_change(const bit_array&, const bit_array&) override {
+        metadb_handle_list tracks;
+        const auto lists = playlist_manager::get();
+        lists->activeplaylist_get_selected_items(tracks);
+        tell(pfc::format("list ", lists->activeplaylist_get_selection_count(SIZE_MAX), " ", titles(tracks)));
+    }
+    void on_playlist_switch() override { tell("switch"); }
+    void on_selection_changed(metadb_handle_list_cref tracks) override {
+        const GUID type = ui_selection_manager::get()->get_selection_type();
+        tell(pfc::format(type == contextmenu_item::caller_now_playing ? "played " : "selected ", titles(tracks)));
+    }
+
+public:
+    explicit Fields(HWND parent) : playlist_callback_single_impl_base(flag_on_items_selection_change | flag_on_playlist_switch) {
+        window_ = CreateWindowExW(WS_EX_CONTROLPARENT, WC_STATICW, L"", WS_CHILD, 0, 0, 100, 100, parent, nullptr, core_api::get_my_instance(), nullptr);
+        field_ = CreateWindowExW(0, WC_EDITW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0, 0, 100, 20, window_, nullptr, core_api::get_my_instance(), nullptr);
+        own_ = CreateWindowExW(0, WC_BUTTONW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0, 20, 100, 20, window_, nullptr, core_api::get_my_instance(), nullptr);
+        CreateWindowExW(0, WC_BUTTONW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0, 40, 100, 20, window_, nullptr, core_api::get_my_instance(), nullptr);
+        ui_element_typable_window_manager::get()->add(own_);
+        // Others that a component may ask for as it starts
+        const auto random = genrand_service::g_create();
+        random->seed(1);
+        pfc::com_ptr_t<IUnknown> values;
+        if (library_meta_autocomplete::get()->get_value_list("artist", values) || library_meta_autocomplete_v2::get()->get_value_list_async("artist", values)) tell("wrong");
+        if (random->genrand(1) != 0 || random->genrand(5) >= 5 || keyboard_shortcut_manager_v2::get()->process_keydown_simple('A')) tell("wrong");
+    }
+    ~Fields() { ui_element_typable_window_manager::get()->remove(own_); }
+    fb2k::hwnd_t get_wnd() override { return window_; }
+    void set_configuration(ui_element_config::ptr) override {}
+    ui_element_config::ptr get_configuration() override { return ui_element_config::g_create(get_guid(), heard_.get_ptr(), heard_.length()); }
+    GUID get_guid() override { return id(20); }
+    GUID get_subclass() override { return ui_element_subclass_utility; }
+};
+class FieldsElement : public ui_element {
+public:
+    GUID get_guid() override { return id(20); }
+    GUID get_subclass() override { return ui_element_subclass_utility; }
+    void get_name(pfc::string_base& out) override { out = "Fixture fields"; }
+    ui_element_instance_ptr instantiate(fb2k::hwnd_t parent, ui_element_config::ptr, ui_element_instance_callback_ptr) override { return new service_impl_t<Fields>(HWND(parent)); }
+    ui_element_config::ptr get_default_configuration() override { return ui_element_config::g_create_empty(get_guid()); }
+    ui_element_children_enumerator_ptr enumerate_children(ui_element_config::ptr) override { return nullptr; }
+};
+service_factory_single_t<FieldsElement> g_fields;
+
+bool g_begun = false; // the commands are only known from then on, as with Shpeck
+class Begin : public initquit { void on_init() override { g_begun = true; } };
+initquit_factory_t<Begin> g_begin;
+
 class Command : public mainmenu_commands { // a window that the component opens, and what an "enabled" box in one does
 public:
-    t_uint32 get_command_count() override { return 2; }
+    t_uint32 get_command_count() override { return g_begun ? 2 : 0; }
     GUID get_command(t_uint32 n) override { return id(uint8_t(50 + n)); }
     void get_name(t_uint32 n, pfc::string_base& out) override { out = n ? "Fixture switch" : "Fixture window"; }
     bool get_description(t_uint32, pfc::string_base&) override { return false; }

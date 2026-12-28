@@ -275,6 +275,7 @@ void WorkerClient::readLoop() {
                     pages_.menu(std::move(m));
                 }
                 if (Msg(h.type) == Msg::PanelChanged && pages_.changed) pages_.changed(Reader(payload).blob());
+                if (Msg(h.type) == Msg::Typing && pages_.typing) pages_.typing(Reader(payload).u32() != 0);
                 if (Msg(h.type) == Msg::StageSwitched && onSwitched_) {
                     Reader r(payload);
                     const uint32_t stage = r.u32();

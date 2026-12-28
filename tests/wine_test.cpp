@@ -276,7 +276,7 @@ static void visualising(const WorkerOptions& opt, const std::string& dll) {
     using I = PageInput;
     const auto all = [&] { WorkerClient w(opt); return w.listVisuals(dll); }();
     const auto named = [&](const std::string& name) { const auto i = std::find_if(all.begin(), all.end(), [&](auto& v) { return v.name == name; }); CHECK(i != all.end()); return *i; };
-    CHECK(all.size() == 9 && named("Fixture GDI").panel && named("Fixture GDI").visual && !named("Fixture window").panel && named("Fixture facts").panel && !named("Fixture facts").visual);
+    CHECK(all.size() == 10 && named("Fixture GDI").panel && named("Fixture GDI").visual && !named("Fixture window").panel && named("Fixture facts").panel && !named("Fixture facts").visual);
     int kind = -1;
     std::vector<std::string> failed;
     const char* const finished = "/tmp/luvar-finished.txt";
@@ -393,6 +393,77 @@ static void visualising(const WorkerOptions& opt, const std::string& dll) {
     for (int i = 0; i < 50; ++i) try { w.raiseWindow(); break; } catch (const WorkerError&) { std::this_thread::sleep_for(100ms); }
     w.closeWindow();
     window.join();
+}
+
+// A panel that shows what is selected, and has fields to type in. We are the player.
+static void selecting(const WorkerOptions& opt, const std::string& dll) {
+    using I = PageInput;
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::string heard;
+    std::vector<bool> typing;
+    int asked = 0;
+    PageCallbacks calls;
+    calls.picture = [](PagePicture) {};
+    calls.changed = [&](Bytes b) { std::lock_guard lock(mutex); heard.assign(b.begin(), b.end()); changed.notify_all(); };
+    calls.typing = [&](bool on) { std::lock_guard lock(mutex); typing.push_back(on); changed.notify_all(); };
+    WorkerClient w(opt, {}, [&](PlayerCommand c) { std::lock_guard lock(mutex); if (c.kind == PlayerCommand::Selection) ++asked; changed.notify_all(); }, calls);
+    const auto wait = [&](auto done) { std::unique_lock lock(mutex); return changed.wait_for(lock, 15s, done); };
+    const auto send = [&](uint32_t what, int x = 0, int y = 0, uint32_t held = 0, int code = 0) { I i; i.kind = what; i.x = x; i.y = y; i.held = held; i.code = code; w.pageInput(i); };
+    std::string id, expected;
+    for (auto& v : w.listVisuals(dll)) if (v.name == "Fixture fields") id = v.id;
+    w.showPanel(dll, id, {}, 200, 200);
+    CHECK(wait([&] { return asked == 1; }));
+    // It says in its settings what it heard, and these are looked at every two seconds
+    const auto hears = [&](const std::string& more) {
+        expected += more;
+        if (wait([&] { return heard.size() >= expected.size(); }) && heard == expected) return;
+        std::cerr << "heard:\n" << heard << "expected:\n" << expected;
+        CHECK(heard == expected);
+    };
+    const auto track = [](const char* path, const char* title) { TrackData t; t.path = path; t.known = true; t.length = 5; t.tags = {{"title", title}}; return t; };
+    PlayerState s;
+    s.number = 1;
+    s.active = 1;
+    s.lists = {{1, "First", 4, true, false, {}}, {2, "Second", 1, true, false, {}}};
+    s.chooses = true;
+    s.chosen = {{1, track("Z:\\music\\a.flac", "One")}, {3, track("Z:\\music\\b.flac", "Two")}};
+    w.setPlayer(s);
+    hears("switch\nlist 2 One,Two\nselected One,Two\n");
+    for (auto& l : s.lists) l.changed = false;
+    ++s.number;
+    w.setPlayer(s); // the same once more
+    ++s.number;
+    s.chooses = false;
+    s.chosen.clear();
+    s.position = 3;
+    w.setPlayer(s); // and something else
+    ++s.number;
+    s.chooses = true;
+    s.chosen = {{1, track("Z:\\music\\a.flac", "Uno")}};
+    w.setPlayer(s);
+    hears("list 1 Uno\nselected Uno\n");
+    ++s.number;
+    s.chosen.clear();
+    s.on = true;
+    s.started = 1;
+    s.track = track("Z:\\music\\c.flac", "Three");
+    w.setPlayer(s);
+    hears("list 0 \nplayed Three\n");
+    ++s.number;
+    s.active = 2;
+    s.chooses = false;
+    w.setPlayer(s);
+    hears("switch\nlist 0 \nplayed Three\n");
+
+    typing.clear();
+    const auto click = [&](int y) { send(I::Press, 50, y, I::Left, I::Left); send(I::Release, 50, y, 0, I::Left); };
+    click(10); // the field of Windows, the component's own, and a button
+    CHECK(wait([&] { return typing.size() == 1 && typing[0]; }));
+    click(50);
+    CHECK(wait([&] { return typing.size() == 2 && !typing[1]; }));
+    click(30);
+    CHECK(wait([&] { return typing.size() == 3 && typing[2]; }));
 }
 
 // DSPs that are off, whether by the player or by a box in a component's window
@@ -522,6 +593,7 @@ static void viewing(const WorkerOptions& opt, const std::string& dll) {
     WorkerClient w(opt, {}, [&](PlayerCommand c) {
         std::lock_guard lock(mutex);
         if (c.kind == Kind::Entries) { ++asked; return player->setPlayer(full); }
+        if (c.kind == Kind::Selection) return;
         commands.push_back(std::move(c));
         changed.notify_all();
     });
@@ -691,6 +763,8 @@ int main(int argc, char** argv) {
     pass("visualisations are mirrored however they are drawn, with sound, menus and settings");
     switching(opt, dll, stage(0), stage(2));
     pass("DSPs are switched off and on, also by components");
+    selecting(opt, dll);
+    pass("a panel hears what is selected, and tells where text goes");
     if (std::getenv("LUVAR_ONLY_VISUALS")) return 0;
     onTracks(opt, dll);
     pass("commands on tracks get their sound, and their tags are changed");

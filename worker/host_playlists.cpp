@@ -7,6 +7,7 @@
 #include <SDK/play_callback.h>
 #include <SDK/playback_control.h>
 #include <SDK/playlist.h>
+#include <SDK/ui.h>
 
 #include <windows.h>
 
@@ -98,6 +99,37 @@ void needEntries(size_t list) {
     }
     g_waiting = false;
 }
+
+// What is selected in the active playlist, by index, and who wants to know. The player tells once one does.
+std::vector<std::pair<uint32_t, TrackData>> g_chosen;
+void wantSelection() {
+    static bool asked = false;
+    if (std::exchange(asked, true)) return;
+    PlayerCommand c;
+    c.kind = PlayerCommand::Selection;
+    sendCommand(c); // which is not counted
+}
+bool isChosen(size_t index) {
+    const auto at = std::lower_bound(g_chosen.begin(), g_chosen.end(), index, [](auto& e, size_t i) { return e.first < i; });
+    return at != g_chosen.end() && at->first == index;
+}
+template <class T> struct Registered {
+    std::vector<std::pair<T*, unsigned>> all;
+    void add(T* c, unsigned flags) { remove(c); all.emplace_back(c, flags); }
+    void remove(T* c) { all.erase(std::remove_if(all.begin(), all.end(), [&](auto& e) { return e.first == c; }), all.end()); }
+    template <class F> void tell(unsigned flags, F f) {
+        const auto now = all; // they may come and go meanwhile
+        for (auto& [c, wanted] : now) {
+            const T* const each = c;
+            if (!(wanted & flags) || std::none_of(all.begin(), all.end(), [&](auto& e) { return e.first == each; })) continue;
+            try { f(*c); } catch (std::exception const& e) { fprintf(stderr, "playlist listener: %s\n", e.what()); }
+        }
+    }
+};
+Registered<playlist_callback> g_ofPlaylists;
+Registered<playlist_callback_single> g_ofActive;
+Registered<ui_selection_callback> g_ofSelection; // flags: 1, and 2 for those that want no played track instead of none
+
 template <class T> T* find(std::vector<std::pair<GUID, T>>& all, const GUID& id) {
     for (auto& [key, value] : all) if (key == id) return &value;
     return nullptr;
@@ -136,6 +168,7 @@ public:
     void set_active_playlist(t_size i) override {
         if (!at(i) || i == g_active) return;
         g_active = i;
+        g_chosen.clear();
         tell(PlayerCommand::Activate, at(i)->key);
     }
     t_size get_playing_playlist() override { return g_start != SIZE_MAX ? g_start : g_now.on ? indexOf(g_now.playing) : SIZE_MAX; }
@@ -146,6 +179,7 @@ public:
         const size_t before = g_lists.size();
         keep(g_lists, mask);
         g_active = indexOf(active);
+        if (g_active == SIZE_MAX) g_chosen.clear();
         g_start = SIZE_MAX;
         return g_lists.size() != before;
     }
@@ -167,8 +201,10 @@ public:
     void playlist_enum_items(t_size i, enum_items_callback& callback, const bit_array& mask) override {
         if (!at(i)) return;
         needEntries(i);
+        wantSelection();
         const auto items = at(i)->items;
-        for (size_t n = 0; n < items.size(); ++n) if (mask[n] && items[n].is_valid() && !callback.on_item(n, items[n], false)) return;
+        const bool active = i == g_active;
+        for (size_t n = 0; n < items.size(); ++n) if (mask[n] && items[n].is_valid() && !callback.on_item(n, items[n], active && isChosen(n))) return;
     }
     t_size playlist_get_focus_item(t_size i) override { return at(i) && at(i)->focus < at(i)->items.size() ? at(i)->focus : SIZE_MAX; }
     bool playlist_get_name(t_size i, pfc::string_base& out) override { if (at(i)) out = at(i)->name.c_str(); return at(i) != nullptr; }
@@ -182,6 +218,7 @@ public:
         for (size_t n = 0; n < at(i)->items.size(); ++n) if (mask[n]) c.entries.push_back(uint32_t(n));
         if (c.entries.empty()) return false;
         keep(at(i)->items, mask);
+        if (i == g_active) g_chosen.clear(); // the player will tell
         at(i)->focus = SIZE_MAX;
         tell(c);
         return true;
@@ -214,6 +251,7 @@ public:
             fresh.push_back(track);
         }
         items.insert(items.begin() + ptrdiff_t(base), fresh.begin(), fresh.end());
+        if (i == g_active) g_chosen.clear();
         if (!fresh.empty()) tell(c);
         return base;
     }
@@ -264,12 +302,13 @@ public:
     t_size queue_get_count() override { return 0; }
     void queue_get_contents(pfc::list_base_t<t_playback_queue_item>& out) override { out.remove_all(); }
     t_size queue_find_index(const t_playback_queue_item&) override { return SIZE_MAX; }
-    void register_callback(playlist_callback*, unsigned) override {} // TODO: nothing is reported to components yet
-    void register_callback(playlist_callback_single*, unsigned) override {}
-    void unregister_callback(playlist_callback*) override {}
-    void unregister_callback(playlist_callback_single*) override {}
-    void modify_callback(playlist_callback*, unsigned) override {}
-    void modify_callback(playlist_callback_single*, unsigned) override {}
+    // TODO: of all that they may listen for, only what is selected and which playlist is active is reported
+    void register_callback(playlist_callback* c, unsigned flags) override { wantSelection(); g_ofPlaylists.add(c, flags); }
+    void register_callback(playlist_callback_single* c, unsigned flags) override { wantSelection(); g_ofActive.add(c, flags); }
+    void unregister_callback(playlist_callback* c) override { g_ofPlaylists.remove(c); }
+    void unregister_callback(playlist_callback_single* c) override { g_ofActive.remove(c); }
+    void modify_callback(playlist_callback* c, unsigned flags) override { g_ofPlaylists.add(c, flags); }
+    void modify_callback(playlist_callback_single* c, unsigned flags) override { g_ofActive.add(c, flags); }
     bool playlist_execute_default_action(t_size i, t_size n) override {
         if (!at(i) || n >= at(i)->items.size()) return false;
         play(i, n);
@@ -459,6 +498,73 @@ void report(double expected) {
     if (otherTags && g_now.track.known) tellEach(Callback::flag_on_playback_dynamic_info_track, [&](Callback& c) { c.on_playback_dynamic_info_track(info); });
 }
 
+// The same for panels that show whatever is selected. Without that it is the track that plays
+class Selection : public ui_selection_manager_v2 {
+    class Holder : public ui_selection_holder { // of a component that selects something itself, which the player does not take up
+        void set_selection(metadb_handle_list_cref) override {}
+        void set_playlist_selection_tracking() override {}
+        void set_playlist_tracking() override {}
+        void set_selection_ex(metadb_handle_list_cref, const GUID&) override {}
+    };
+
+public:
+    void get_selection(metadb_handle_list_ref out) override { get_selection(out, 0); }
+    void get_selection(metadb_handle_list_ref out, t_uint32 flags) override {
+        wantSelection();
+        out.remove_all();
+        for (auto& [i, t] : g_chosen) out.add_item(trackAt(t.path.c_str(), t.subsong));
+        metadb_handle_ptr track;
+        if (g_chosen.empty() && !(flags & flag_no_now_playing) && playback_control::get()->get_now_playing(track)) out.add_item(track);
+    }
+    GUID get_selection_type() override { return get_selection_type(0); }
+    GUID get_selection_type(t_uint32 flags) override {
+        return !g_chosen.empty() ? contextmenu_item::caller_active_playlist_selection : g_now.on && !(flags & flag_no_now_playing) ? contextmenu_item::caller_now_playing : contextmenu_item::caller_undefined;
+    }
+    void register_callback(ui_selection_callback* c) override { register_callback(c, 0); }
+    void register_callback(ui_selection_callback* c, t_uint32 flags) override { wantSelection(); g_ofSelection.add(c, flags & flag_no_now_playing ? 2 : 1); }
+    void unregister_callback(ui_selection_callback* c) override { g_ofSelection.remove(c); }
+    ui_selection_holder::ptr acquire() override { return fb2k::service_new<Holder>(); }
+};
+service_factory_single_t<Selection> g_selection;
+
+void tellSelection(bool playedOnly) {
+    for (const unsigned flags : {1u, 2u}) {
+        if (playedOnly && flags == 2) continue;
+        metadb_handle_list tracks;
+        ui_selection_manager_v2::get()->get_selection(tracks, flags == 2 ? ui_selection_manager_v2::flag_no_now_playing : 0);
+        g_ofSelection.tell(flags, [&](ui_selection_callback& c) { c.on_selection_changed(tracks); });
+    }
+}
+
+// before: the playlist that was active. Returns whether it is anything new
+bool choose(std::vector<std::pair<uint32_t, TrackData>> now, size_t before) {
+    const bool switched = before != g_active;
+    if (List* l = at(g_active)) for (auto& [i, t] : now) if (i < l->items.size()) l->items[i] = trackAt(t.path.c_str(), t.subsong);
+    const auto same = [](auto& a, auto& b) { return a.first == b.first && a.second.path == b.second.path && a.second.subsong == b.second.subsong && a.second.tags == b.second.tags && a.second.length == b.second.length; };
+    if (!switched && now.size() == g_chosen.size() && std::equal(now.begin(), now.end(), g_chosen.begin(), same)) return false; // who types in a panel is not to lose it
+    g_chosen = std::move(now);
+    for (auto& [i, t] : g_chosen) {
+        if (!t.known) continue;
+        file_info_impl info;
+        fill(info, t);
+        learn(trackAt(t.path.c_str(), t.subsong), info);
+    }
+    const size_t active = g_active;
+    if (switched) {
+        g_ofPlaylists.tell(playlist_callback::flag_on_playlist_activate, [&](playlist_callback& c) { c.on_playlist_activate(before, active); });
+        g_ofActive.tell(playlist_callback_single::flag_on_playlist_switch, [](playlist_callback_single& c) { c.on_playlist_switch(); });
+    }
+    if (const List* l = at(active)) {
+        pfc::bit_array_bittable state(l->items.size());
+        for (auto& [i, t] : g_chosen) if (i < l->items.size()) state.set(i, true);
+        const pfc::bit_array_true all;
+        g_ofPlaylists.tell(playlist_callback::flag_on_items_selection_change, [&](playlist_callback& c) { c.on_items_selection_change(active, all, state); });
+        g_ofActive.tell(playlist_callback_single::flag_on_items_selection_change, [&](playlist_callback_single& c) { c.on_items_selection_change(all, state); });
+    }
+    tellSelection(false);
+    return true;
+}
+
 service_factory_single_t<PlaylistManager> g_playlistManager;
 service_factory_single_t<Playback> g_playback;
 service_factory_single_t<PlaybackCallbacks> g_playbackCallbacks;
@@ -469,6 +575,7 @@ void usePlayer(PlayerState state) {
     if (state.number && state.number < g_number) return; // it waited here while a newer one was used
     if (state.commands != g_sent) return; // it does not know yet what was changed here, and will write again
     const double expected = playback_control::get()->playback_get_position();
+    const uint32_t wasActive = at(g_active) ? at(g_active)->key : 0, wasStarted = g_now.on ? g_now.started : 0;
     std::vector<List> fresh;
     for (auto& l : state.lists) {
         const size_t before = indexOf(l.key);
@@ -487,11 +594,15 @@ void usePlayer(PlayerState state) {
     g_active = indexOf(state.active);
     g_start = SIZE_MAX;
     state.lists.clear();
+    const bool chooses = std::exchange(state.chooses, false), switched = wasActive != state.active;
+    auto chosen = std::exchange(state.chosen, {});
     g_now = std::move(state);
     g_nowTime = GetTickCount64();
     static const UINT_PTR timer = SetTimer(nullptr, 0, 1000, everySecond);
     (void)timer;
     report(expected);
+    const bool told = (chooses || switched) && choose(std::move(chosen), switched ? indexOf(wasActive) : g_active);
+    if (!told && g_chosen.empty() && wasStarted != (g_now.on ? g_now.started : 0)) tellSelection(true);
 }
 
 bool takeEntries(lv::bridge::Bytes& state) {

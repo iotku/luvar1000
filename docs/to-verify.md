@@ -370,6 +370,15 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
       long path comes, the console says "a component made a mistake, such as with a very long path, and goes on", and it draws on (2026-12-27)
 - [ ] After `tools/build-worker.sh`: MilkDrop 2 in a panel: Scroll Lock keeps the preset, and lets it go again. Also in our full screen (F11)
       and in its own, which are not tried yet
+- [ ] After `tools/build-worker.sh`: Shpeck can be installed and is no longer "Cannot be used". So far tried in a VM with a test plugin:
+  - [ ] Its preferences open, and take the folder of a Winamp installation (one with `Plugins/vis_*.dll`)
+  - [ ] After a restart, the plugins are in *View > Visualisations*, and in the panel under right-click > *Autostart Plugin*
+  - [ ] A real plugin draws in the panel, in time with the music. The buttons above it work
+- [ ] After `tools/build-worker.sh`: TagBox. So far tried in a VM with one file (try it on copies):
+  - [ ] Its panel shows the tags of what is selected in the playlist, also after another playlist is chosen, and with several tracks
+  - [ ] Typing there, also Delete, Ctrl+A and letters that are shortcuts, does nothing to the playlist
+  - [ ] *Apply Changes*: the player asks, then the tags are in the file, and the playlist shows them
+  - [ ] Its settings (the gear) open
 - [ ] After `tools/build-worker.sh`: a component with a visualisation. So far tried with test components, and Geiss as a panel:
   - [ ] It is in View > Visualisations, and moves smoothly and in time with the music
   - [ ] As a panel (View > Layout > Enable layout editing mode, right-click > Replace UI element): it fills its place, also after moving a

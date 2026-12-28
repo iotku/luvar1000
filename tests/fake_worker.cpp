@@ -292,6 +292,7 @@ int main(int argc, char** argv) {
                 }
                 if (i.kind == PageInput::Drawn) drawn = true;
                 if (panel && i.kind == PageInput::KeyDown) noteInput("key" + std::to_string(i.code));
+                if (panel && i.kind == PageInput::KeyDown && (i.code == 'T' || i.code == 'U')) { w.u32(i.code == 'T'); send(Msg::Typing, 0, w.data); break; } // as if a field had the focus, or no longer
                 if (panel && i.kind == PageInput::Size) {
                     noteInput("size" + std::to_string(i.x) + "x" + std::to_string(i.y));
                     pageWidth = uint32_t(std::max(i.x, 1)); pageHeight = uint32_t(std::max(i.y, 1));
@@ -387,6 +388,10 @@ int main(int argc, char** argv) {
                 if (id != "0123456789abcdef0123456789abcdef") { sendError(h.id, "the component has no such visualisation"); break; }
                 noteInput("panel" + (settings.empty() ? "" : std::to_string(settings[0])));
                 panel = true;
+                PlayerCommand c;
+                c.kind = PlayerCommand::Selection;
+                command(c);
+                --commands; // this one does not count
                 w.u32(50); w.u32(30);
                 send(Msg::PageShown, h.id, w.data);
                 picture(0, pageWidth, pageHeight, 0, 0, pageWidth, pageHeight, 0x00FF00);
@@ -420,6 +425,11 @@ int main(int argc, char** argv) {
                 get(r, s);
                 r.end();
                 if (listening) heard(s);
+                if (s.chooses) {
+                    std::string what = "selected:";
+                    for (auto& [i, t] : s.chosen) what += std::to_string(i) + t.path.substr(t.path.find_last_of("\\/") + 1) + (t.known ? "," : "?,");
+                    noteInput(what);
+                }
                 if (!viewerId || !told(s) || std::exchange(renamed, key) == key) break;
                 PlayerCommand c;
                 c.kind = PlayerCommand::Rename; c.list = key; c.name = "Told";

@@ -1,4 +1,4 @@
-# Bridge protocol, version 19
+# Bridge protocol, version 20
 
 Framed messages over the worker's stdin (requests) and stdout (replies, events).
 stderr is free-form diagnostics. The single source of truth for constants is
@@ -12,7 +12,7 @@ version 7 pages inside the player's own window, version 8 its colours,
 version 9 covers, version 10 names and versions, version 11 visualisations, menus and switching DSPs off,
 version 12 the player's screen, version 13 commands on tracks, version 14 covers for components, version 15 menus that components make for tracks,
 version 16 requests to servers, version 17 entries of playlists only on request,
-version 18 what became of changed tags, version 19 help on title formatting.
+version 18 what became of changed tags, version 19 help on title formatting, version 20 what is selected and whether a panel takes text.
 
 ## Frame
 
@@ -109,6 +109,7 @@ frames than asked for.
 | Question | u32 number, u32 kind, u32 source, string path, u32 subsong, f64 seconds, string method, string headers, blob body (`SourceQuestion`): a component wants the sound of a track that only the player can decode, or its cover, or the answer of a server. The player replies with Answer, except to Close |
 | StageSwitched | u32 stage, u32 off: a component switched one of its DSPs of the chain off or on |
 | Copied | string text that the page put on the clipboard |
+| Typing | u32 1 if what has the focus in the panel takes text now, 0 if no longer. Keys for text are no shortcuts of the player then |
 
 ## Commands on tracks
 
@@ -150,6 +151,10 @@ only says that a playlist has such entries (`more`) until a component wants to s
 sends the command Entries, which is not counted, and waits up to 10 seconds. The player answers with a state that has all
 of them (`entries`), and includes them from then on. States are numbered, so that one from before the
 answer is not used after it.
+
+The same goes for what is selected in the active playlist: once a component wants to know, the worker sends the command
+Selection, which is not counted either, and from then on a state says so whenever that changed (`chooses`, `chosen`), with the
+tracks and their tags. If more than 5000 are selected, it says that none are, as some of them would pass for all.
 
 Playback time goes on in the worker by itself.
 

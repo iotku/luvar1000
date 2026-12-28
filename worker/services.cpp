@@ -5,15 +5,21 @@
 #include <SDK/album_art_helpers.h>
 #include <SDK/app_close_blocker.h>
 #include <SDK/config_object.h>
+#include <SDK/contextmenu_manager.h>
+#include <SDK/genrand.h>
+#include <SDK/library_manager.h>
 #include <SDK/modeless_dialog.h>
 #include <SDK/playback_control.h>
 #include <SDK/ui.h>
+#include <SDK/ui_element_typable_window_manager.h>
 
 #include <algorithm>
 #include <atomic>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <random>
+#include <set>
 #include <thread>
 #include <utility>
 
@@ -169,6 +175,52 @@ public:
     }
 };
 service_factory_single_t<Tasks> g_tasks;
+
+// Fields of panels that take what is typed, so that it is no shortcut of the player
+class TypedInto : public ui_element_typable_window_manager {
+    std::mutex mutex_;
+    std::set<HWND> all_;
+
+public:
+    void add(HWND w) override { std::lock_guard<std::mutex> lock(mutex_); all_.insert(w); }
+    void remove(HWND w) override { std::lock_guard<std::mutex> lock(mutex_); all_.erase(w); }
+    bool is_registered(HWND w) override { std::lock_guard<std::mutex> lock(mutex_); return all_.count(w) != 0; }
+};
+service_factory_single_t<TypedInto> g_typedInto;
+} // namespace
+bool isTypedInto(HWND w) { return ui_element_typable_window_manager::get()->is_registered(w); }
+namespace {
+
+// Suggests values of tags from the library, which is the player's and not known here
+class Suggestions : public library_meta_autocomplete {
+public:
+    bool get_value_list(const char*, pfc::com_ptr_t<IUnknown>&) override { return false; }
+};
+class LaterSuggestions : public library_meta_autocomplete_v2 {
+public:
+    bool get_value_list_async(const char*, pfc::com_ptr_t<IUnknown>&) override { return false; }
+};
+service_factory_single_t<Suggestions> g_suggestions;
+service_factory_single_t<LaterSuggestions> g_laterSuggestions;
+
+// The player goes through its shortcuts before a component sees a key, so there is none left to be found
+class Shortcuts : public keyboard_shortcut_manager_v2 {
+public:
+    bool process_keydown(shortcut_type, metadb_handle_list_cref, unsigned) override { return false; }
+    bool process_keydown_ex(shortcut_type, metadb_handle_list_cref, unsigned, const GUID&) override { return false; }
+    bool get_key_description_for_action(const GUID&, const GUID&, pfc::string_base&, shortcut_type, bool) override { return false; }
+    bool process_keydown_simple(t_uint32) override { return false; }
+};
+service_factory_single_t<Shortcuts> g_shortcuts;
+
+class Random : public genrand_service {
+    std::mt19937 engine_{std::random_device{}()};
+
+public:
+    void seed(unsigned value) override { engine_.seed(value ? value : std::random_device{}()); }
+    unsigned genrand(unsigned range) override { return range ? std::uniform_int_distribution<unsigned>(0, range - 1)(engine_) : 0; }
+};
+service_factory_t<Random> g_random; // everyone has one of their own
 
 service_factory_single_t<PlayingCover> g_playingCover;
 service_factory_single_t<Covers> g_covers;

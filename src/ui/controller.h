@@ -183,6 +183,7 @@ public:
     // The tracks selected last, in whichever panel
     const std::vector<core::TrackRef>& selection() const { return selection_; }
     void setSelection(std::vector<core::TrackRef> tracks) { if (tracks.empty() && selection_.empty()) return; selection_ = std::move(tracks); emit selectionChanged(); }
+    void setChosen(uint64_t list, std::vector<uint32_t> entries); // the same for components, which ask what is selected in the active playlist
     void setCursor(size_t index); // where Play starts in the active playlist, and with "Playback follows cursor" what plays next
     core::TitleFormat::Extra extra(uint64_t list = 0, size_t index = SIZE_MAX); // fields such as %playback_time%
     bool bitPerfect() const { return settings_->value("bit_perfect", false).toBool(); } // is forced: no DSPs, ReplayGain, fades or volume
@@ -326,7 +327,14 @@ private:
         std::map<uint64_t, uint32_t> keys; // of playlists, by id
         std::map<uint64_t, uint64_t> told; // their revisions
         std::set<uint64_t> unsure;         // told, but perhaps ignored
+        bool selection = false;            // a component there wants to know what is selected
+        uint64_t chosen = 0;               // the number of what it was told
     };
+    struct Chosen {
+        uint64_t list = 0, revision = 0, number = 0;
+        std::vector<uint32_t> entries;
+    };
+    Chosen chosen_;
     // A component that wants to know what is played has a worker as long as we run, from the first track on.
     // It also shows the component's library and plays with it, see Decoders, so that there is only one that
     // talks to a server and knows what is there. A mere decoder is only started for the files that it plays.

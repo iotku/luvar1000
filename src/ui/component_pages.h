@@ -59,6 +59,7 @@ public:
     void draw(const bridge::PagePicture& picture);
     void choose(const bridge::PageChoices& choices); // shows them as a menu
     void choose(const bridge::PageMenu& menu);
+    void setTyping(bool on) { typing_ = on; } // the panel takes text now, so that keys for it are no shortcuts
     const QImage& picture() const { return picture_; }
     static double scale(QSize panel); // how much larger than its picture a panel of this size is, as pictures have a limit
 
@@ -91,6 +92,7 @@ private:
     double scale() const { return panel_ ? scale(size()) : 1; }
     const bool panel_;
     bool fresh_ = false; // the picture was not painted yet
+    bool typing_ = false;
     void sendText(const QString& text);
     QImage picture_;
     std::optional<bridge::PageInput> move_; // not sent yet, as there are more than are of use

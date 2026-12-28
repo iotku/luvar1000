@@ -18,7 +18,7 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 19;
+constexpr uint32_t kVersion = 20;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
@@ -32,7 +32,7 @@ enum class Msg : uint32_t {
     ListVisuals = 70, OpenVisual, ShowPanel, Sound,
     ListCommands = 80, RunCommand, Answer, ListEntries, TagsAnswered,
     Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed, ViewerList, FolderList, PageShown, Artwork, VersionList, VisualList, CommandList, EntryList,
-    PresetChanged = 200, Command, Picture, Choices, Copied, Menu, PanelChanged, StageSwitched, Question,
+    PresetChanged = 200, Command, Picture, Choices, Copied, Menu, PanelChanged, StageSwitched, Question, Typing,
 };
 
 enum ProcessFlags : uint32_t { kEndOfTrack = 1, kFlush = 2 };
@@ -249,6 +249,8 @@ struct PlayerState {
     uint32_t started = 0; // counts the tracks, so that one that is repeated is a new one
     bool reported = false; // another worker heard of this one already
     TrackData track; // a file has its Windows path here
+    bool chooses = false; // what follows is told; otherwise it is as before
+    std::vector<std::pair<uint32_t, TrackData>> chosen; // the entries of the active playlist that are selected
 };
 
 // What became of a PlayerCommand::Tag. The values are those of the SDK
@@ -258,7 +260,8 @@ struct PlayerCommand {
     enum Kind : uint32_t { Create = 1, Remove, Rename, Insert, Erase, Activate, Focus, Play, Resume, Stop, Pause, Next, Previous, Random, Seek, Tag,
                           Preferences, // the page called name: its place in the tree, each part on a line of its own
                           Entries, // asks for all entries, now and whenever they change. Not counted in PlayerState::commands
-                          Help }; // on title formatting
+                          Help, // on title formatting
+                          Selection }; // asks for what is selected, now and whenever that changes. Not counted either
     uint32_t kind = 0, list = 0;
     uint32_t index = kEnd;         // of the playlist (Create) or entry. Tag: a number for the answer, TagsAnswered
     std::string name;              // Create, Rename
@@ -309,6 +312,9 @@ inline void put(Writer& w, const PlayerState& s) {
     }
     w.u32(s.playing); w.u32(s.index); w.u32(s.on); w.u32(s.paused); w.u32(s.canSeek); w.f64(s.position); w.u32(s.started); w.u32(s.reported);
     put(w, s.track);
+    w.u32(s.chooses);
+    w.u32(uint32_t(s.chosen.size()));
+    for (auto& [i, t] : s.chosen) { w.u32(i); put(w, t); }
 }
 inline void get(Reader& r, PlayerState& s) {
     s.entries = r.u32() != 0; s.number = r.u32(); s.commands = r.u32(); s.active = r.u32();
@@ -320,6 +326,9 @@ inline void get(Reader& r, PlayerState& s) {
     }
     s.playing = r.u32(); s.index = r.u32(); s.on = r.u32() != 0; s.paused = r.u32() != 0; s.canSeek = r.u32() != 0; s.position = r.f64(); s.started = r.u32(); s.reported = r.u32() != 0;
     get(r, s.track);
+    s.chooses = r.u32() != 0;
+    s.chosen.resize(r.count(16));
+    for (auto& [i, t] : s.chosen) { i = r.u32(); get(r, t); }
 }
 inline void put(Writer& w, const PlayerCommand& c) {
     w.u32(c.kind); w.u32(c.list); w.u32(c.index); w.str(c.name);

@@ -28,7 +28,9 @@ Components are not part of this project and are not distributed with it. Get the
 | [Geiss](#geiss) (`foo_vis_geiss`) | 0.0.6 | Visualisation | Works | 64-bit |
 | [Matrix](#matrix) (`foo_vis_matrix`) | 0.0.7 | Visualisation | Works | 64-bit |
 | [MilkDrop 2](#milkdrop-2) (`foo_vis_milk2`) | 0.10.5 | Visualisation | - | 64-bit |
+| [Shpeck](#shpeck) (`foo_vis_shpeck`) | 0.3.7 | Visualisation: runs those of Winamp | - | 32-bit, with a test plugin only |
 | [OpenLyrics](#openlyrics) (`foo_openlyrics`) | 1.14 | Panel: lyrics | - | 64-bit |
+| [TagBox](#tagbox) (`foo_tagbox`) | 0.222 | Panel: tags | - | 64-bit, 32-bit |
 | [BPM Analyser](#bpm-analyser) (`foo_bpm`) | 0.2.4.10 | Commands for tracks | - | 64-bit |
 | [Navidrome](#navidrome) (`foo_navidrome`) | 1.50.0 | Music server | Works very well | In part, without a real server |
 
@@ -128,6 +130,17 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 - Among the sources that it asks at first are two online services. It sends them what they need to find a song, such as its artist and title;
   which sources it asks is in its settings.
 
+### TagBox
+
+- Automated testing: its panel shows the tags of what is selected in the playlist. A title typed there and *Apply Changes* gave
+  the player just that change for that file. The player asks before it writes, as with every component.
+- Needs a version after 0.1.5 of the player, and its worker. Before, the panel ended its worker.
+- While one of its fields has the focus, Delete, Ctrl+A and other keys for text are for the field, not for the player.
+- It follows the active playlist, not the selection in the library or in filters. If more than 5000 tracks are selected, it shows none.
+- Its fields suggest no values from the library while you type.
+- With a very long playlist of tracks from a server its worker takes more memory, as it goes through the whole playlist.
+- Not tried: several tracks at once, its settings, its menu command, ratings, and tracks on a server.
+
 ## Visualisations
 
 ### Geiss
@@ -167,6 +180,15 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 - It gets the cover of the playing track. Not tried: presets that show it, its settings and its own full screen.
 - Scroll Lock keeps the preset in a panel, and lets it go again, from version 0.1.1 of the player on. Tried in a VM with four small
   presets. Its menu has *Lock Preset*, too; after that, the key may need a second press. Without presets it always says that it is locked.
+
+### Shpeck
+
+- It runs visualisations made for Winamp and brings none. Its preferences, under *Display > Visualisations > Shpeck*, name a Winamp
+  folder: whatever is there as `Plugins\vis_*.dll` can be used. Restart the player after changing that.
+- Automated testing: with a small test plugin, the panel draws and the plugin gets the sound. Right-click it > *Autostart Plugin*
+  chooses which one runs. Without any plugin the panel is black and says "[ SHPECK ]".
+- Needs a version after 0.1.5 of the player, and its worker. Before, it said "worker closed its pipe".
+- Not tried: real plugins of Winamp, the buttons above the picture, its full screen, and plugins in windows of their own.
 
 ## Commands for tracks
 

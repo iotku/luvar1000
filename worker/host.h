@@ -120,6 +120,7 @@ struct Viewers {
     void show(const std::string& name, const std::string& title) const; // until it is closed, unless the component opens it
 };
 
+bool isTypedInto(HWND window); // a component said that keys there are text. services.cpp
 int workInBackground(); // of components, that is not done yet
 
 // What components offer in the menu of tracks. commands.cpp, main thread only

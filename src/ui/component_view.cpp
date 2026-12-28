@@ -155,8 +155,19 @@ void PageView::key(QKeyEvent* e, bool down) {
     if (!i.code) return e->ignore();
     emit input(i);
 }
+static bool isForText(const QKeyEvent& e) {
+    const auto held = e.modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+    const int key = e.key();
+    const bool moves = (key >= Qt::Key_Home && key <= Qt::Key_PageDown) || key == Qt::Key_Backspace || key == Qt::Key_Delete || key == Qt::Key_Insert;
+    if (!held) return moves || key == Qt::Key_Return || key == Qt::Key_Enter || (!e.text().isEmpty() && e.text()[0].isPrint());
+    if (held == (Qt::ControlModifier | Qt::AltModifier)) return !e.text().isEmpty() && e.text()[0].isPrint(); // AltGr
+    return held == Qt::ControlModifier && (moves || key == Qt::Key_A || key == Qt::Key_C || key == Qt::Key_V || key == Qt::Key_X || key == Qt::Key_Y || key == Qt::Key_Z);
+}
 bool PageView::event(QEvent* e) {
-    if (!panel_ && e->type() == QEvent::ShortcutOverride && static_cast<QKeyEvent*>(e)->key() != Qt::Key_Escape) { e->accept(); return true; } // keys are for the page. Panels leave shortcuts to the player
+    if (e->type() == QEvent::ShortcutOverride) { // keys are for the page. Panels leave shortcuts to the player, unless they are for text
+        const auto* k = static_cast<QKeyEvent*>(e);
+        if (panel_ ? typing_ && isForText(*k) : k->key() != Qt::Key_Escape) { e->accept(); return true; }
+    }
     return QWidget::event(e);
 }
 void PageView::inputMethodEvent(QInputMethodEvent* e) { sendText(e->commitString()); }

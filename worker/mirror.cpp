@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <utility>
 
 namespace {
 
@@ -53,6 +54,7 @@ class Mirror : public Handler {
     std::set<HWND> known_; // windows that it has opened
     bool running_ = false; // the timer
     DWORD looked_ = 0;
+    bool typing_ = false; // the player was told so
 
     void resize(SIZE wanted) {
         const SIZE room = tabs_[shown_].room;
@@ -62,7 +64,17 @@ class Mirror : public Handler {
         SetWindowPos(tabs_[shown_].window, HWND_TOP, 0, 0, size_.cx, size_.cy, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
 
+    void seeFocus() {
+        const HWND w = GetFocus();
+        if (!panel_ || !w || !IsChild(window, w)) return;
+        const bool typing = (SendMessageW(w, WM_GETDLGCODE, 0, 0) & DLGC_HASSETSEL) || isTypedInto(w);
+        if (typing == std::exchange(typing_, typing)) return;
+        Writer t;
+        t.u32(typing);
+        sendEvent(Msg::Typing, t.data);
+    }
     void look() {
+        seeFocus();
         const bool fresh = sent_.cx != size_.cx || sent_.cy != size_.cy;
         if (panel_ && !wanted_ && !fresh && !before_.empty()) return;
         looked_ = GetTickCount();

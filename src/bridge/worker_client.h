@@ -77,6 +77,7 @@ struct PageCallbacks { // in a thread of the client
     std::function<void(std::string)> copied; // for the clipboard
     std::function<void(PageMenu)> menu;
     std::function<void(Bytes)> changed;      // the settings of a panel, to be kept for the next time
+    std::function<void(bool)> typing;        // whether what has the focus in a panel takes text
 };
 
 // Sets an environment variable, or removes it (null). Workers are started in any thread and copy the environment, so nothing else may change it meanwhile

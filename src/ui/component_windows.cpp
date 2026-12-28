@@ -316,6 +316,7 @@ void Controller::openPages(const components::Component& component, bridge::PageC
     here.copied = [this, shared](std::string s) { QMetaObject::invokeMethod(this, [shared, s = std::move(s)] { shared->copied(s); }); };
     if (shared->menu) here.menu = [this, shared](bridge::PageMenu m) { QMetaObject::invokeMethod(this, [shared, m = std::move(m)] { shared->menu(m); }); };
     if (shared->changed) here.changed = [this, shared](bridge::Bytes b) { QMetaObject::invokeMethod(this, [shared, b = std::move(b)] { shared->changed(b); }); };
+    if (shared->typing) here.typing = [this, shared](bool on) { QMetaObject::invokeMethod(this, [shared, on] { shared->typing(on); }); };
     componentPool_.start([this, component, here = std::move(here), ready = std::move(ready)] {
         HostRef host;
         QString problem;
@@ -478,12 +479,19 @@ void Controller::obey(uint64_t from, const QString& component, const bridge::Pla
     if (c.kind == Kind::Entries) { // it waits for them
         w.entries = true;
         w.told.clear();
+        w.chosen = 0;
         return tellFollowers();
+    }
+    if (c.kind == Kind::Selection) {
+        w.selection = true;
+        w.chosen = 0;
+        return tell_.start();
     }
     // Its worker ignores what was written before we knew of this, so that has to be told again
     ++w.commands;
     for (const uint64_t id : w.unsure) w.told.erase(id);
     w.unsure.clear();
+    w.chosen = 0;
     tell_.start();
 
     const auto known = std::find_if(w.keys.begin(), w.keys.end(), [&](auto& k) { return k.second == c.list; });
@@ -530,7 +538,7 @@ void Controller::obey(uint64_t from, const QString& component, const bridge::Pla
     case Kind::Seek: if (std::isfinite(c.seconds)) seek(c.seconds); return;
     case Kind::Preferences: emit preferencesWanted(qt(c.name)); return;
     case Kind::Help: emit helpWanted(); return;
-    case Kind::Entries: return; // above
+    case Kind::Entries: case Kind::Selection: return; // above
     }
 }
 
@@ -597,6 +605,13 @@ void Controller::followPlayback() { // between other events, time goes on there 
     if (told_.canSeek != status_.info.canSeek || std::abs(told_.position + passed - status_.position) > 1) tell_.start();
 }
 
+void Controller::setChosen(uint64_t list, std::vector<uint32_t> entries) {
+    const auto* p = lists_.find(list);
+    if (!p || (chosen_.list == list && chosen_.revision == p->revision && chosen_.entries == entries)) return;
+    chosen_ = {list, p->revision, chosen_.number + 1, std::move(entries)};
+    if (std::any_of(followers_.begin(), followers_.end(), [](auto& f) { return f.second.selection; })) tell_.start();
+}
+
 void Controller::tellFollowers() {
     told_ = {status_.info.canSeek, status_.position, Clock::now()};
     std::erase_if(followers_, [](auto& f) { return f.second.known && f.second.host.expired(); });
@@ -619,6 +634,7 @@ void Controller::tellFollowers() {
             if (before == f.told.end() || before->second != p.revision) {
                 l.changed = true;
                 f.told[p.id] = p.revision;
+                if (p.id == active_) f.chosen = 0;
                 f.unsure.insert(p.id);
                 for (size_t i = 0; i < p.items.size() && (f.entries || !l.more); ++i) {
                     const core::Track& t = *p.items[i].track;
@@ -645,13 +661,22 @@ void Controller::tellFollowers() {
             s.reported = replaced || f.skip == started_;
             s.track = components::fromTrack(*track());
         }
+        std::vector<std::pair<uint32_t, core::TrackRef>> chosen;
+        // If the playlist changed after that, what is selected now is about to be known
+        if (const auto* p = lists_.find(active_); p && f.selection && f.chosen != chosen_.number && chosen_.list == active_ && chosen_.revision == p->revision) {
+            constexpr size_t kMost = 5000; // of more, none is told: some of them would pass for all
+            s.chooses = true;
+            f.chosen = chosen_.number;
+            if (chosen_.entries.size() <= kMost) for (const uint32_t i : chosen_.entries) if (i < p->items.size()) chosen.emplace_back(i, p->items[i].track);
+        }
         size_t size = 0;
         for (auto& l : s.lists) size += l.packed.size();
         const bool much = size > (1u << 20);
-        tellPool_.start([this, much, host = f.host, s = std::move(s), now = s.on ? track_ : nullptr]() mutable {
+        tellPool_.start([this, much, host = f.host, s = std::move(s), chosen = std::move(chosen), now = s.on ? track_ : nullptr]() mutable {
             const auto h = host.lock();
             if (!h) return;
             if (now) h->play(*now);
+            for (auto& [i, t] : chosen) s.chosen.emplace_back(i, components::fromTrack(*t));
             try { h->tell(s); } catch (const std::exception&) {} // it ended
             s = {};
             if (much) giveBackMemory();

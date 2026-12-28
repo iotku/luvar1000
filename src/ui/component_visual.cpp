@@ -163,6 +163,7 @@ void ComponentVisual::present() {
         calls.choices = [this, ours](const bridge::PageChoices& c) { if (ours()) view_->choose(c); };
         calls.menu = [this, ours](const bridge::PageMenu& m) { if (ours()) view_->choose(m); };
         calls.copied = [ours](const std::string& text) { if (ours()) QGuiApplication::clipboard()->setText(qt(text)); };
+        calls.typing = [this, ours](bool on) { if (ours()) view_->setTyping(on); };
         calls.changed = [this, ours](const bridge::Bytes& settings) { if (ours() && settings != settings_) { settings_ = settings; emit settingsChanged(); } };
         c_->openPages(o->component, std::move(calls), [this, c = c_, weak](Controller::HostRef host, const QString& problem) {
             const auto s = weak.lock();

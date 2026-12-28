@@ -122,6 +122,7 @@ void sendError(uint32_t id, const char* what) {
 
 // ---- Host services offered to components ----
 
+GUID g_missing = {}; // the service that was asked for last of those that are not here
 class HostApi : public foobar2000_api {
     struct Bucket { GUID guid; std::vector<service_factory_base*> factories; };
     std::vector<std::unique_ptr<Bucket>> buckets_; // buckets are never removed, so pointers stay valid
@@ -163,6 +164,7 @@ public:
         Bucket* b = find(g);
         // Shows what a component expects of the player when it does not work here.
         static const bool trace = GetEnvironmentVariableA("LUVAR_TRACE_SERVICES", nullptr, 0) != 0;
+        if (!b) g_missing = g;
         static std::set<std::string> reported;
         if (trace && !b) {
             std::string name = pfc::print_guid(g).get_ptr();
@@ -813,8 +815,10 @@ void handleOnMain(const Request& q) {
         return;
     }
     case Msg::ListVisuals: {
-        const auto all = component(r.str()).visuals.list();
+        const auto& visuals = component(r.str()).visuals;
         r.end();
+        if (!visuals.commands.empty()) announceStart(); // some, as Shpeck, only find out then which there are
+        const auto all = visuals.list();
         w.u32(uint32_t(all.size()));
         for (auto& v : all) { w.str(v.id); w.str(v.name); w.u32(!v.panel ? 0 : v.visual ? 1 : 2); }
         send(Msg::VisualList, q.id, w.data);
@@ -1304,8 +1308,13 @@ LRESULT CALLBACK windowProc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(w, m, wp, lp);
 }
 
+void tellMissing() { // the likeliest reason: many components do not expect that the player lacks something
+    const GUID g = g_missing;
+    if (g != pfc::guid_null) fprintf(stderr, "worker: what a component asked for last, and is not here: %s\n", pfc::print_guid(g).get_ptr());
+}
 void __cdecl onAbort(int) {
     fputs("worker: a component gave up\n", stderr);
+    tellMissing();
     fflush(stderr);
     TerminateProcess(GetCurrentProcess(), 71);
 }
@@ -1357,6 +1366,7 @@ void __cdecl onMisuse(const wchar_t*, const wchar_t*, const wchar_t*, unsigned, 
 LONG WINAPI onCrash(EXCEPTION_POINTERS* e) {
     fprintf(stderr, "worker crashed: 0x%08lX at %p\n", e->ExceptionRecord->ExceptionCode, e->ExceptionRecord->ExceptionAddress);
     if (e->ExceptionRecord->ExceptionCode != 0xAA67913C && e->ExceptionRecord->ExceptionCode != EXCEPTION_STACK_OVERFLOW) tellCalls(*e->ContextRecord);
+    tellMissing();
     TerminateProcess(GetCurrentProcess(), 70); // skip the Wine debugger, which would delay recovery
     return EXCEPTION_EXECUTE_HANDLER;
 }

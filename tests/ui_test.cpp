@@ -5110,6 +5110,9 @@ static void componentVisuals() {
         auto* second = all(*l)[all(*l)[0] == first];
         CHECK(notes().count("panel ") == 2);
 
+        // It asked what is selected
+        CHECK(until([&] { return notes().count("selected: ") == 2; }));
+
         // Its menu, with ours after it
         auto* m = open_menu(first);
         CHECK(m->actions().size() == 6 && m->actions()[0]->text() == "&Bars" && m->actions()[0]->isChecked() && m->actions()[1]->isSeparator() && !m->actions()[3]->isEnabled());
@@ -5271,6 +5274,47 @@ static void componentVisuals() {
         w.close(); // with all of them open
     }
     CHECK(until([&] { return workers().empty(); }));
+    { // What is selected in the playlist, and keys that are for text
+        auto c = open();
+        MainWindow w(c.get());
+        w.show();
+        c->setActive(c->lists().create("Chosen", SIZE_MAX));
+        c->addFiles({wav("sel1.wav", 1), wav("sel2.wav", 1), wav("sel3.wav", 1)}, c->active(), 0);
+        CHECK(until([&] { return count(*c) == 3; }));
+        w.layout()->setLayout({{"type", "vertical"}, {"children", QJsonArray{QJsonObject{{"type", "playlist"}}, node}}});
+        CHECK(until([&] { return all(*w.layout()).size() == 1 && shown(all(*w.layout())[0]); }));
+        auto* list = w.layout()->findChild<TrackView*>();
+        QFile::remove(qt(path("notes")));
+        const auto choose = [&](std::initializer_list<int> rows) {
+            QItemSelection s;
+            for (const int r : rows) s.select(list->model()->index(r, 0), list->model()->index(r, list->model()->columnCount() - 1));
+            list->selectionModel()->select(s, QItemSelectionModel::ClearAndSelect);
+        };
+        choose({0, 2});
+        CHECK(until([&] { return noted("selected:0sel1.wav,2sel3.wav, "); }));
+        choose({1});
+        CHECK(until([&] { return noted("selected:1sel2.wav, "); }));
+        CHECK(c->lists().erase(c->active(), {0})); // it is another entry now, and is told again
+        c->edited();
+        CHECK(until([&] { return noted("selected:0sel2.wav, "); }));
+        choose({});
+        CHECK(until([&] { return noted("selected: "); }));
+
+        PageView* view = all(*w.layout())[0]->view();
+        const auto taken = [&](int k, Qt::KeyboardModifiers held = Qt::NoModifier, const QString& text = {}) {
+            QKeyEvent e(QEvent::ShortcutOverride, k, held, text);
+            e.ignore();
+            QApplication::sendEvent(view, &e);
+            return e.isAccepted();
+        };
+        CHECK(!taken(Qt::Key_Delete) && !taken(Qt::Key_A, Qt::ControlModifier) && !taken(Qt::Key_X, {}, "x"));
+        key(view, Qt::Key_T);
+        CHECK(until([&] { return taken(Qt::Key_Delete); }));
+        CHECK(taken(Qt::Key_A, Qt::ControlModifier) && taken(Qt::Key_X, {}, "x") && taken(Qt::Key_X, Qt::ShiftModifier, "X") && taken(Qt::Key_Q, Qt::ControlModifier | Qt::AltModifier, "@"));
+        CHECK(!taken(Qt::Key_P, Qt::ControlModifier) && !taken(Qt::Key_F5) && !taken(Qt::Key_Escape) && !taken(Qt::Key_X, Qt::AltModifier, "x"));
+        key(view, Qt::Key_U);
+        CHECK(until([&] { return !taken(Qt::Key_Delete); }));
+    }
     bridge::setEnvironment("LUVAR_FAKE_PAGE", nullptr);
 }
 

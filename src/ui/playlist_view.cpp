@@ -397,7 +397,12 @@ TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent) : S
     selected_.setSingleShot(true);
     selected_.setInterval(50);
     connect(selectionModel(), &QItemSelectionModel::selectionChanged, &selected_, qOverload<>(&QTimer::start));
-    connect(&selected_, &QTimer::timeout, this, [this] { if (auto t = selectedTracks(); !t.empty() || hasFocus()) c_->setSelection(std::move(t)); });
+    connect(&selected_, &QTimer::timeout, this, [this] {
+        if (auto t = selectedTracks(); !t.empty() || hasFocus()) c_->setSelection(std::move(t));
+        if (!playlist_) return;
+        const auto items = selection();
+        c_->setChosen(model_->list(), {items.begin(), items.end()});
+    });
     if (playlist_) {
         header()->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(header(), &QWidget::customContextMenuRequested, this, &TrackView::headerMenu);
