@@ -4,6 +4,7 @@
 #include "file_dialogs.h"
 #include "dialogs.h"
 #include "playlist_columns.h"
+#include "places.h"
 
 #include <QActionGroup>
 #include <QApplication>
@@ -11,7 +12,6 @@
 #include <QContextMenuEvent>
 #include <QDataStream>
 #include <QDateTime>
-#include <QDesktopServices>
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QMenu>
@@ -800,8 +800,7 @@ void TrackView::copyToNewPlaylist() {
 }
 
 void openFolderOf(const core::Track& track) {
-    const std::string path = track.path;
-    QDesktopServices::openUrl(QUrl::fromLocalFile(qt(path.substr(0, path.rfind('/')))));
+    showInFileManager(qt(track.path));
 }
 
 // The clipboard holds tracks of its own: ours would keep the whole library as it was in memory

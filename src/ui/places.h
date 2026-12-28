@@ -28,4 +28,9 @@ bool bringBack(const QString& path, const std::function<bool()>& cancelled = {})
 // Why a path cannot last or be used, as in a Flatpak, which does not see the shares of KDE. Empty if it can.
 QString whyNotLasting(const QString& path);
 
+// Opens the file manager with this file marked, without waiting for it.
+void showInFileManager(const QString& path);
+// The same at once, in any thread; false if nobody could. sandboxed: as in a Flatpak
+bool askFileManager(const QString& path, bool sandboxed);
+
 } // namespace lv::ui

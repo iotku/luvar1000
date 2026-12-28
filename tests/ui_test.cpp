@@ -63,6 +63,7 @@
 #include <QDBusMetaType>
 #include <QDBusObjectPath>
 #include <QDBusPendingCall>
+#include <QDBusUnixFileDescriptor>
 #include <QDBusVariant>
 #include <QDBusVirtualObject>
 #include <QDialogButtonBox>
@@ -3210,6 +3211,56 @@ static int awake() {
         c->stop(); // before there was an answer
         until([] { return false; }, 300);
         CHECK(saver.on == 0 && saver.asked == 2 && portal.asked == 1);
+    }
+    daemon.kill();
+    daemon.waitForFinished();
+    return 0;
+}
+
+class FileManager : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.FileManager1")
+public:
+    QStringList shown;
+public slots:
+    void ShowItems(const QStringList& what, const QString&) { shown += what; }
+};
+class OpenPortal : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.portal.OpenURI")
+public:
+    QStringList shown;
+public slots:
+    QDBusObjectPath OpenDirectory(const QString&, const QDBusUnixFileDescriptor& file, const QVariantMap&) {
+        shown += QFile::symLinkTarget("/proc/self/fd/" + QString::number(file.fileDescriptor()));
+        return QDBusObjectPath("/request/1");
+    }
+};
+static int containing_folder() {
+    QProcess daemon;
+    const QString address = startBus(daemon);
+    if (address.isEmpty()) return 77;
+    {
+        const QString file = QFileInfo(wav("a #1.wav", 1)).canonicalFilePath(), link = qt(path("share"));
+        CHECK(QFile::link(QFileInfo(file).path(), link));
+        const QString through = link + "/a #1.wav";
+        CHECK(!askFileManager(file, false) && !askFileManager(file, true)); // nobody is there
+
+        auto desktop = QDBusConnection::connectToBus(address, "files");
+        FileManager manager;
+        OpenPortal portal;
+        CHECK(desktop.registerObject("/org/freedesktop/FileManager1", &manager, QDBusConnection::ExportAllSlots) && desktop.registerService("org.freedesktop.FileManager1"));
+        CHECK(desktop.registerObject("/org/freedesktop/portal/desktop", &portal, QDBusConnection::ExportAllSlots) && desktop.registerService("org.freedesktop.portal.Desktop"));
+        showInFileManager(through); // the file and not its folder, and where it really is
+        CHECK(until([&] { return manager.shown.size() == 1; }));
+        CHECK(manager.shown[0] == QUrl::fromLocalFile(file).toString(QUrl::FullyEncoded) && manager.shown[0].endsWith("a%20%231.wav") && portal.shown.isEmpty());
+
+        std::atomic<int> done{-1}; // it is answered in this thread
+        std::thread asking([&] { done = askFileManager(through, true); });
+        const bool answered = until([&] { return done >= 0; });
+        asking.join();
+        CHECK(answered && done == 1 && portal.shown == QStringList{file} && manager.shown.size() == 1);
+        CHECK(!askFileManager(file + ".gone", true));
     }
     daemon.kill();
     daemon.waitForFinished();
@@ -7115,6 +7166,7 @@ int main(int argc, char** argv) {
     else if (t == "gain") gain();
     else if (t == "shortcuts") shortcuts();
     else if (t == "places") places();
+    else if (t == "containing_folder") return containing_folder();
     else if (t == "visualisation") visualisation();
     else if (t == "menu_pictures") { // in the style of the desktop: ui-test menu_pictures OUT
         auto c = open();

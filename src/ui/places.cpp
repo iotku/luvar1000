@@ -3,16 +3,23 @@
 
 #include <dbus/dbus.h>
 
+#include <QCoreApplication>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusUnixFileDescriptor>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QThreadPool>
 
 #include <map>
 #include <memory>
 #include <mutex>
 #include <utility>
 
+#include <fcntl.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 
@@ -284,6 +291,36 @@ QString whyNotLasting(const QString& path) {
     if (real.startsWith(runtimeFolder() + "/kio-fuse/") && !QFileInfo::exists(real)) return "KDE's network shares were mounted anew, which a Flatpak does not see while it runs. Close " APP_NAME " and start it again: " + path;
     if (!real.startsWith(runtimeFolder() + "/kio-fuse-")) return {};
     return QString("KDE's network shares ") + (real == path ? "cannot be used" : "work only until you log out") + " in the Flatpak, with this version of kio-fuse: " + path + ". Mount the share permanently (/etc/fstab) and add it from there.";
+}
+
+bool askFileManager(const QString& path, bool sandboxed) {
+    const auto works = [](const QDBusMessage& m) {
+        const QDBusMessage reply = QDBusConnection::sessionBus().call(m, QDBus::Block, 15000);
+        return reply.type() == QDBusMessage::ReplyMessage || reply.errorName() == "org.freedesktop.DBus.Error.NoReply"; // it may only be slow
+    };
+    if (!sandboxed) {
+        const QString real = QFileInfo(path).canonicalFilePath(); // not our link to a share
+        auto m = QDBusMessage::createMethodCall("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1", "ShowItems");
+        m.setArguments({QStringList{QUrl::fromLocalFile(real.isEmpty() ? path : real).toString(QUrl::FullyEncoded)}, QString()});
+        return works(m);
+    }
+    // The portal knows where the file is outside. It has to be the file itself: one that was handed into the
+    // Flatpak is in a folder that outside stands for the file, so opening that folder would open the file
+    const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    QDBusUnixFileDescriptor file;
+    file.giveFileDescriptor(fd);
+    auto m = QDBusMessage::createMethodCall("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.OpenURI", "OpenDirectory");
+    m.setArguments({QString(), QVariant::fromValue(file), QVariantMap()});
+    return works(m);
+}
+
+void showInFileManager(const QString& path) {
+    QThreadPool::globalInstance()->start([path] { // a server may be slow
+        bringBack(path);
+        if (askFileManager(path, QFileInfo::exists("/.flatpak-info")) || path.startsWith(runtimeFolder() + "/doc/")) return;
+        QMetaObject::invokeMethod(qApp, [path] { QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).path())); });
+    });
 }
 
 } // namespace lv::ui

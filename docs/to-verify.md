@@ -293,6 +293,8 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [ ] Once KDE has a kio-fuse after 5.1.1 (`pacman -Q kio-fuse` or alike): tracks added before still play, and the Flatpak plays from
       `smb://` shares, also after a reboot. Tried with KDE's code of 2026-11-29, but not as a Flatpak. Then close
       https://github.com/iotku/luvar1000/issues/6
+- [ ] *Open containing folder* opens the file manager with the file marked: for a local file, and for one from `smb://`, in the
+      Flatpak, too (there it opened the file itself). In the Flatpak on KDE, does it come to the front?
 - [x] Files from the NAS can be added and play (2026-12-24)
 - [ ] They are listed at once now, and tags follow within seconds; also for a folder with many albums
 - [ ] With a decoder component installed, the file dialog shows its files without "All files"
