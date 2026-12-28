@@ -449,7 +449,11 @@ public:
         codec_.reset(avcodec_alloc_context3(decoder));
         check(avcodec_parameters_to_context(codec_.get(), stream_->codecpar), "cannot decode " + path_);
         codec_->pkt_timebase = stream_->time_base;
-        check(avcodec_open2(codec_.get(), decoder, nullptr), "cannot decode " + path_);
+        AVDictionary* how = nullptr;
+        av_dict_set(&how, "drc_scale", "0", 0); // AC-3 can say how to make it less dynamic, which FFmpeg would do. Others do not know this
+        const int ready = avcodec_open2(codec_.get(), decoder, &how);
+        av_dict_free(&how);
+        check(ready, "cannot decode " + path_);
 
         Format& f = info_.format;
         f.rate = uint32_t(codec_->sample_rate);

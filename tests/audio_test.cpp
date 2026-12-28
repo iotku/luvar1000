@@ -513,6 +513,66 @@ static void formats() {
     CHECK(r->opened.size() == 2 && r->opened[1].rate == 96000 && r->drains == 2);
 }
 
+// AC-3 that asks for a quarter of its level keeps it. FFmpeg's encoder never asks, so that is put into its frames
+static void dynamics() {
+    const AVCodec* encoder = avcodec_find_encoder_by_name("ac3");
+    if (!encoder) return void(std::puts("skipped, as this FFmpeg cannot write AC-3"));
+    AVCodecContext* c = avcodec_alloc_context3(encoder);
+    c->sample_rate = 48000;
+    c->sample_fmt = AV_SAMPLE_FMT_FLTP;
+    c->bit_rate = 640000; // far more than a tone needs, so frames end with room to spare
+    c->time_base = {1, 48000};
+    av_channel_layout_default(&c->ch_layout, 1);
+    CHECK(avcodec_open2(c, encoder, nullptr) == 0);
+    AVFrame* f = av_frame_alloc();
+    f->nb_samples = c->frame_size;
+    f->format = c->sample_fmt;
+    CHECK(av_channel_layout_copy(&f->ch_layout, &c->ch_layout) == 0 && av_frame_get_buffer(f, 0) == 0);
+    AVPacket* p = av_packet_alloc();
+    std::string plain, asking;
+    for (int n = 0; n < 60; ++n) {
+        CHECK(av_frame_make_writable(f) == 0);
+        for (int i = 0; i < f->nb_samples; ++i) reinterpret_cast<float*>(f->data[0])[i] = float(0.5 * std::sin(2 * M_PI * 1000 * (n * f->nb_samples + i) / 48000));
+        f->pts = int64_t(n) * f->nb_samples;
+        CHECK(avcodec_send_frame(c, f) == 0);
+        while (avcodec_receive_packet(c, p) == 0) {
+            const std::string frame(reinterpret_cast<const char*>(p->data), size_t(p->size));
+            plain += frame;
+            std::string bits;
+            for (unsigned char b : frame) for (int i = 7; i >= 0; --i) bits += char('0' + (b >> i & 1));
+            const size_t at = 67; // whether the first block has a gain: after the header of a mono frame and two flags
+            CHECK(bits[at] == '0');
+            bits.replace(at, 1, "111000000"); // it has: -12 dB
+            bits.resize(frame.size() * 8);
+            std::string other;
+            for (size_t i = 0; i < bits.size(); i += 8) other += char(std::stoi(bits.substr(i, 8), nullptr, 2));
+            uint16_t sum = 0; // so that the rest of the frame, with its sum, comes to 0
+            for (size_t i = 2; i + 2 < other.size(); ++i) {
+                sum = uint16_t(sum ^ uint16_t(uint8_t(other[i]) << 8));
+                for (int k = 0; k < 8; ++k) sum = uint16_t(sum & 0x8000 ? sum << 1 ^ 0x8005 : sum << 1);
+            }
+            other[other.size() - 2] = char(sum >> 8);
+            other[other.size() - 1] = char(sum & 255);
+            asking += other;
+            av_packet_unref(p);
+        }
+    }
+    av_packet_free(&p);
+    av_frame_free(&f);
+    avcodec_free_context(&c);
+    const auto level = [](const std::string& name, const std::string& data) {
+        std::ofstream(g_dir + "/" + name, std::ios::binary) << data;
+        const Samples s = readAll(*openNative({g_dir + "/" + name}));
+        CHECK(s.size() > 48000);
+        double sum = 0;
+        for (size_t i = 24000; i < 48000; ++i) sum += s[i] * s[i];
+        return std::sqrt(sum / 24000);
+    };
+    const double usual = level("plain.ac3", plain), asked = level("asking.ac3", asking);
+    std::printf("AC-3: %.4f, and %.4f where it asks for less\n", usual, asked);
+    CHECK(std::abs(usual - 0.5 / std::sqrt(2)) < 0.01 && std::abs(asked - usual) < 0.001);
+}
+
 static void errors() {
     const Samples a = noise(5000 * 2, 16, 1), b = noise(5000 * 2, 16, 2), high = noise(5000 * 2, 16, 3);
     auto r = std::make_shared<Record>();
@@ -1417,6 +1477,7 @@ int main(int argc, char** argv) {
     else if (t == "dsps") dsps();
     else if (t == "changing-dsps") changingDsps();
     else if (t == "formats") formats();
+    else if (t == "dynamics") dynamics();
     else if (t == "errors") errors();
     else if (t == "broken-outputs") brokenOutputs();
     else if (t == "gain") gain();

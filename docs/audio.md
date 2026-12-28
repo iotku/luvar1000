@@ -39,6 +39,7 @@ Source (FFmpeg or component) -> decoded sound -> ReplayGain, DSP chain -> proces
   (ReplayGain 2.0). Tests compare it with the signals of EBU Tech 3341 and with FFmpeg's meter. An album is
   measured as if its tracks were one. Peaks are those of the samples. *Preferences > Advanced > Tools > ReplayGain scan* also
   finds those of the wave between them ("true peak"), at four times the rate, or twice from 96 kHz on. Opus files get the fields of that format (`R128_TRACK_GAIN`), which hold no peak.
+- AC-3 and E-AC-3 files can say how loud and quiet parts are to be brought together. That is ignored, so they keep their full dynamics.
 - `.dsf` and `.dff` files are read by FFmpeg, which has the DSD as it is in the file. If it is to be kept, we pack it as DoP before FFmpeg's decoder
   would convert it. SACD images need a component. DST, the compressed kind, is always converted.
 - DSD that is kept travels through the player as DoP. The ALSA output takes it apart if a `hw:` device lists a raw DSD format at the
