@@ -2,7 +2,7 @@
 #pragma once
 #include <SDK/foobar2000.h>
 #include <SDK/advconfig.h>
-#include <SDK/component.h>
+// SDK/component.h has no include guard, so leave it out of the PCH.
 #include <SDK/contextmenu.h>
 #include <SDK/filesystem.h>
 #include <SDK/input.h>
