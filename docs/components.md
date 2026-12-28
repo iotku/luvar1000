@@ -118,6 +118,9 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 - From version 0.1.3 on: *Open external window* shows the lyrics. Before, the window stayed white. It begins with the next
   track, as OpenLyrics itself does it, and until then it has the artist and title. Its background cannot be see-through, as Wine
   lacks what that takes, so its setting for that is always on when the worker starts.
+- Up to version 0.1.4, *Search sources* in its preferences was empty, and *Apply* on any of its pages saved it like that. From then on,
+  OpenLyrics no longer searched by itself, only when asked to. With a later version (and its worker), *Reset page* there and
+  *Apply* bring the usual sources back.
 - After version 0.1.4: *Syntax help* under *Searching* in its preferences shows our own help on title formatting. Before, it ended the worker.
 - Without lyrics in the file, it found them online, showed them, and saved them to
   `~/.local/share/luvar1000/component-settings/profile/lyrics/`.

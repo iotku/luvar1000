@@ -755,6 +755,7 @@ void handleOnMain(const Request& q) {
         g_dialogs.push_back({0, openWindows()});
         struct Guard { ~Guard() { g_dialogs.pop_back(); } } guard;
         const Talking talking;
+        announceStart(); // some pages list what the component only knows from then on, and would save that there is none
         settings.show(title, g_window, page);
         w.u32(saveConfig());
         send(Msg::SettingsClosed, q.id, w.data);
@@ -765,6 +766,7 @@ void handleOnMain(const Request& q) {
         const uint32_t page = r.u32(), width = r.u32(), height = r.u32();
         r.end();
         if (page >= settings.names().size()) throw RequestError("this component has no such page");
+        announceStart(); // see OpenSettings
         const SIZE least = showMirror(settings, page, {LONG(std::min(width, kMaxPage)), LONG(std::min(height, kMaxPage))});
         w.u32(uint32_t(least.cx)); w.u32(uint32_t(least.cy));
         send(Msg::PageShown, q.id, w.data);

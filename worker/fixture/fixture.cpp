@@ -156,6 +156,9 @@ cfg_var_legacy::cfg_int_t<int> g_older(id(111), 0);
 advconfig_checkbox_factory g_advanced("Fixture: Check", id(112), advconfig_entry::guid_branch_decoding, 0, true);
 advconfig_string_factory g_text("Fixture: Text", id(114), advconfig_entry::guid_branch_decoding, 1, "some text");
 
+bool g_started = false; // the player says so before anything is seen of a component, and some only then know what to show
+void needStart() { if (!g_started) throw pfc::exception("the player has not started yet"); }
+
 struct Page : preferences_page_v3 {
     struct Instance : preferences_page_instance {
         HWND window;
@@ -173,7 +176,7 @@ struct Page : preferences_page_v3 {
     const char* get_name() override { return "Fixture page"; }
     GUID get_guid() override { return id(113); }
     GUID get_parent_guid() override { return guid_input; }
-    preferences_page_instance::ptr instantiate(fb2k::hwnd_t parent, preferences_page_callback::ptr) override { return new service_impl_t<Instance>(HWND(parent)); }
+    preferences_page_instance::ptr instantiate(fb2k::hwnd_t parent, preferences_page_callback::ptr) override { needStart(); return new service_impl_t<Instance>(HWND(parent)); }
 };
 preferences_page_factory_t<Page> g_page;
 
@@ -193,7 +196,7 @@ struct PageBelow : preferences_page_v3 {
     const char* get_name() override { return "Fixture below"; }
     GUID get_guid() override { return id(115); }
     GUID get_parent_guid() override { return id(113); }
-    preferences_page_instance::ptr instantiate(fb2k::hwnd_t parent, preferences_page_callback::ptr) override { return new service_impl_t<Instance>(HWND(parent)); }
+    preferences_page_instance::ptr instantiate(fb2k::hwnd_t parent, preferences_page_callback::ptr) override { needStart(); return new service_impl_t<Instance>(HWND(parent)); }
 };
 preferences_page_factory_t<PageBelow> g_pageBelow;
 
@@ -399,7 +402,6 @@ service_factory_single_t<Covers> g_covers;
 
 // A library that is shown in a window, and there does what a user might: plays two of its tracks in a new
 // playlist, seeks, works in the background, and closes. Each step has a reason to wait.
-bool g_started = false;
 class Init : public initquit {
     void on_init() override {
         g_started = true;
