@@ -41,7 +41,9 @@ public:
     void paste(const Path& at, const QJsonObject& element);
     void add(const Path& container, const QString& type);
     void add(const Path& container, const QJsonObject& element);
-    void remove(const Path& at);
+    void remove(const Path& at); // with all in it
+    void attach(const Path& at, const QString& type); // puts a toolbar or playlist tabs above it
+    void detach(const Path& at); // takes such a one away, and what it is above stays
     void move(const Path& at, int by);
     void lock(const Path& at, bool on); // the size of a part of a splitter
     void renameTab(const Path& at, const QString& title);
@@ -68,7 +70,7 @@ private:
     void rebuild();
     QJsonObject filled(QJsonObject node) const; // with panels where places wait for the component that now is there
     void lockHandles(QSplitter* splitter, const QJsonArray& locked) const;
-    void outline(QWidget* element);
+    void outline(const Path& at);
 
     Controller* c_;
     QJsonObject root_;

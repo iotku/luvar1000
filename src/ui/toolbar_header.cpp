@@ -115,6 +115,7 @@ QMenu* ToolbarHeader::createPopupMenu() {
         fillButtons();
     });
     m->addSeparator();
+    m->addAction("Remove this toolbar", this, &ToolbarHeader::removeWanted);
     m->addAction("Customize buttons...", this, [this] {
         QStringList names;
         for (auto& i : commands(window())) names << i.name;

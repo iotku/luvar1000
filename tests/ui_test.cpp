@@ -1192,6 +1192,59 @@ static void toolbarHeader() {
     l->remove({0});
     CHECK(header() && !w.playlist()->isVisible());
 }
+static void attached() { // toolbars and playlist tabs come and go, and the panel below stays
+    auto c = open();
+    MainWindow w(c.get());
+    w.resize(1000, 600);
+    w.show();
+    LayoutView* l = w.layout();
+    const std::function<QString(const QJsonObject&)> shape = [&](const QJsonObject& o) {
+        QStringList in;
+        for (auto x : o["children"].toArray()) in << shape(x.toObject());
+        return o["type"].toString() + (in.isEmpty() ? "" : "(" + in.join(",") + ")");
+    };
+    const auto now = [&] { QApplication::processEvents(); return shape(l->layout()); };
+    const auto entry = [](QMenu& m, const QString& name) { for (auto* a : m.actions()) if (a->text() == name) return a; return static_cast<QAction*>(nullptr); };
+    const auto press = [&](const LayoutView::Path& at, const QString& name) { QMenu m; l->fillMenu(&m, at); auto* a = entry(m, name); CHECK(a); a->trigger(); };
+    const auto ticked = [&](const LayoutView::Path& at, const QString& name) { QMenu m; l->fillMenu(&m, at); auto* a = entry(m, name); return a ? int(a->isChecked()) : -1; };
+    l->setLayout({{"type", "horizontal"}, {"children", QJsonArray{QJsonObject{{"type", "album_list"}}, QJsonObject{{"type", "playlist"}, {"caption", true}, {"title", "Mine"}}}}, {"sizes", QJsonArray{300, 700}}});
+    const LayoutView::Path panel{1};
+    CHECK(ticked(panel, "Toolbar above") == 0 && ticked(panel, "Playlist tabs above") == 0 && ticked({0}, "Toolbar above") == 0 && ticked({0}, "Playlist tabs above") == -1);
+    // On and off, from the panel and from what is above it
+    press(panel, "Playlist tabs above");
+    CHECK(now() == "horizontal(album_list,playlist_tabs(playlist))" && l->element(panel)["title"] == "Mine" && !l->element({1, 0}).contains("title"));
+    press({1, 0}, "Toolbar above");
+    CHECK(now() == "horizontal(album_list,playlist_tabs(toolbar(playlist)))");
+    for (const LayoutView::Path& at : {LayoutView::Path{1}, {1, 0}, {1, 0, 0}}) CHECK(ticked(at, "Toolbar above") == 1 && ticked(at, "Playlist tabs above") == 1);
+    press({1, 0, 0}, "Playlist tabs above");
+    CHECK(now() == "horizontal(album_list,toolbar(playlist))" && l->element(panel)["title"] == "Mine");
+    // Its own menu says what stays and what goes
+    {
+        QMenu m;
+        l->fillMenu(&m, panel);
+        CHECK(entry(m, "Cut with Playlist view") && entry(m, "Copy with Playlist view") && !entry(m, "Remove") && !entry(m, "Replace UI element") && entry(m, "Put into")->menu()->actions().size() == 3);
+    }
+    press(panel, "Remove Toolbar, keep Playlist view");
+    CHECK(now() == "horizontal(album_list,playlist)" && l->element(panel)["title"] == "Mine" && l->element(panel)["caption"].toBool());
+    CHECK(l->undo() && now() == "horizontal(album_list,toolbar(playlist))");
+    // Also with the layout not being edited
+    {
+        const std::unique_ptr<QMenu> m(l->findChild<ToolbarHeader*>()->createPopupMenu());
+        entry(*m, "Remove this toolbar")->trigger();
+    }
+    CHECK(until([&] { return now() == "horizontal(album_list,playlist)"; }));
+    // Both together can still go
+    press(panel, "Toolbar above");
+    press({1, 0}, "Remove");
+    CHECK(now() == "horizontal(album_list,toolbar(empty))");
+    press(panel, "Remove");
+    CHECK(now() == "album_list");
+    // The whole window's only panel
+    press({}, "Toolbar above");
+    CHECK(now() == "toolbar(album_list)");
+    press({}, "Toolbar above");
+    CHECK(now() == "album_list");
+}
 static void moreToolbars() {
     auto c = open();
     const auto& eq = components::builtIn().dsps[0];
@@ -6886,6 +6939,7 @@ int main(int argc, char** argv) {
     else if (t == "toolbar") toolbar();
     else if (t == "more_toolbars") moreToolbars();
     else if (t == "toolbar_header") toolbarHeader();
+    else if (t == "attached") attached();
     else if (t == "counts") counts();
     else if (t == "same_album_list") sameAlbumList();
     else if (t == "facets") facets();

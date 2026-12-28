@@ -88,6 +88,11 @@ QJsonObject make(const QString& type, const QJsonArray& children = {}, const QJs
     if (!sizes.isEmpty()) o["sizes"] = sizes;
     return o;
 }
+bool single(const QJsonObject& node) { const Type* t = typeOf(node["type"].toString()); return t && t->kind == Type::Single; }
+QString shortName(const QJsonObject& node) { return node["type"] == "toolbar" ? "Toolbar" : nameOf(node); }
+void moveFrame(QJsonObject& from, QJsonObject& to) { // what belongs to the place within a splitter
+    for (auto* key : {"caption", "hidden", "locked", "title"}) if (from.contains(key)) to[key] = from.take(key);
+}
 QJsonObject fresh(const QString& type, const QJsonObject& inside = {}) {
     const Type* t = typeOf(type);
     if (!t || t->kind == Type::Panel) return make(type);
@@ -255,7 +260,7 @@ QJsonObject LayoutView::filled(QJsonObject node) const {
 }
 
 void LayoutView::rebuild() {
-    outline(nullptr);
+    outline_->hide();
     // Views of the library move to the new layout as they are: filling them takes a while if it is large
     const auto keep = [this]<class T>(const char* type, T*) {
         if (!content_) return;
@@ -332,6 +337,9 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
     } else if (type == "toolbar") {
         auto* h = new ToolbarHeader(c_, child(0), node);
         connect(h, &ToolbarHeader::lockWanted, this, &LayoutView::toolbarLockWanted);
+        connect(h, &ToolbarHeader::removeWanted, this, [this, h] {
+            for (auto& [at, w] : widgets_) if (w == h) return detach(Path(at));
+        }, Qt::QueuedConnection); // its menu is still open
         w = h;
     } else if (type == "playlist") w = new TrackView(c_, true);
     else if (type == "playlist_manager") w = new PlaylistManager(c_);
@@ -442,6 +450,7 @@ QJsonObject LayoutView::element(const Path& at) const {
     return node;
 }
 void LayoutView::replace(const Path& at, const QString& type) {
+    if (const Type* t = typeOf(type); t && t->kind == Type::Single && element(at)["type"] != "empty") return attach(at, type);
     change(at, [&](const QJsonObject& old) {
         const Type *was = typeOf(old["type"].toString()), *is = typeOf(type);
         if (was && is && was->kind == Type::Container && is->kind == Type::Container) { // the same contents, arranged differently
@@ -487,6 +496,22 @@ void LayoutView::remove(const Path& at) {
         o["children"] = children;
         for (auto* key : {"sizes", "titles", "locked_parts"}) if (QJsonArray a = o[key].toArray(); i < a.size()) { a.removeAt(i); o[key] = a; }
         return o;
+    });
+}
+void LayoutView::attach(const Path& at, const QString& type) {
+    change(at, [&](QJsonObject inside) {
+        QJsonObject o = make(type);
+        moveFrame(inside, o);
+        o["children"] = QJsonArray{inside};
+        return o;
+    });
+}
+void LayoutView::detach(const Path& at) {
+    change(at, [](QJsonObject o) {
+        if (!single(o)) return o;
+        QJsonObject inside = o["children"].toArray()[0].toObject();
+        moveFrame(o, inside);
+        return inside;
     });
 }
 void LayoutView::move(const Path& at, int by) {
@@ -535,7 +560,7 @@ void LayoutView::setEditing(bool on) {
     editing_ = on;
     if (on) qApp->installEventFilter(this);
     else qApp->removeEventFilter(this);
-    outline(nullptr);
+    outline_->hide();
     update();
     for (auto& [path, w] : widgets_) {
         w->update();
@@ -552,9 +577,15 @@ LayoutView::Path LayoutView::at(QWidget* widget) const {
     return {};
 }
 
-void LayoutView::outline(QWidget* element) {
-    if (!element) return outline_->hide();
-    outline_->setGeometry(QRect(element->mapTo(this, QPoint(0, 0)), element->size()));
+void LayoutView::outline(const Path& at) {
+    QWidget* w = widgets_.at(at);
+    QRect r(w->mapTo(this, QPoint(0, 0)), w->size());
+    if (single(element(at))) { // only itself, and not what it is above
+        Path inside = at;
+        inside.push_back(0);
+        if (const auto i = widgets_.find(inside); i != widgets_.end()) if (const int top = i->second->mapTo(this, QPoint(0, 0)).y(); top > r.top() + 6) r.setBottom(top - 1);
+    }
+    outline_->setGeometry(r);
     outline_->raise();
     outline_->show();
 }
@@ -564,6 +595,8 @@ void LayoutView::fillMenu(QMenu* menu, const Path& at) {
     const Type* type = typeOf(node["type"].toString());
     menu->addAction(nameOf(node))->setEnabled(false);
     menu->addSeparator();
+    const bool above = type && type->kind == Type::Single; // it is attached to another one, which is not meant here
+    const QJsonObject below = above ? node["children"].toArray()[0].toObject() : QJsonObject{};
     const auto types = [&](const QString& name, auto action, auto theirs) {
         QMenu* m = menu->addMenu(name);
         const auto ofComponents = [&](bool visual) {
@@ -576,7 +609,10 @@ void LayoutView::fillMenu(QMenu* menu, const Path& at) {
         }
         ofComponents(false);
     };
-    types("Replace UI element", [this, at](const QString& id) { replace(at, id); }, [this, at](const QJsonObject& node) { paste(at, node); });
+    if (above) {
+        QMenu* m = menu->addMenu("Put into"); // together with what is below
+        for (auto& t : kTypes) if (t.kind == Type::Container) m->addAction(t.name, this, [this, at, id = QString(t.id)] { replace(at, id); });
+    } else types("Replace UI element", [this, at](const QString& id) { replace(at, id); }, [this, at](const QJsonObject& node) { paste(at, node); });
     if (type && type->kind == Type::Container) types("Add UI element", [this, at](const QString& id) { add(at, id); }, [this, at](const QJsonObject& node) { add(at, node); });
     if (auto* h = qobject_cast<ToolbarHeader*>(widgets_.at(at))) {
         QMenu* m = h->createPopupMenu();
@@ -584,10 +620,30 @@ void LayoutView::fillMenu(QMenu* menu, const Path& at) {
         m->setParent(menu, m->windowFlags()); // and goes with it
         menu->addMenu(m);
     }
-    menu->addAction("Cut", this, [this, at] { copied_ = element(at); remove(at); });
-    menu->addAction("Copy", this, [this, at] { copied_ = element(at); });
+    {   // What is above the panel, whether that or the panel was clicked
+        Path panel = at;
+        while (single(element(panel))) panel.push_back(0);
+        for (auto& [id, name] : {std::pair{"toolbar", "Toolbar above"}, {"playlist_tabs", "Playlist tabs above"}}) {
+            std::optional<Path> there;
+            for (Path p = panel; !p.empty() && !there;) {
+                p.pop_back();
+                const QJsonObject o = element(p);
+                if (!single(o)) break;
+                if (o["type"] == id) there = p;
+            }
+            if (!there && id == QString("playlist_tabs") && !hasPlaylist(element(panel))) continue;
+            auto* a = menu->addAction(name, this, [this, panel, there, id = QString(id)] { if (there) detach(*there); else attach(panel, id); });
+            a->setCheckable(true);
+            a->setChecked(there.has_value());
+        }
+    }
+    menu->addSeparator();
+    const QString with = above && below["type"] != "empty" ? " with " + shortName(below) : ""; // so that nobody loses it without knowing
+    menu->addAction("Cut" + with, this, [this, at] { copied_ = element(at); remove(at); });
+    menu->addAction("Copy" + with, this, [this, at] { copied_ = element(at); });
     menu->addAction("Paste", this, [this, at] { paste(at, copied_); })->setEnabled(!copied_.isEmpty());
-    menu->addAction("Remove", this, [this, at] { remove(at); });
+    if (with.isEmpty()) menu->addAction("Remove", this, [this, at] { remove(at); });
+    else menu->addAction(QString("Remove %1, keep %2").arg(shortName(node), shortName(below)), this, [this, at] { detach(at); });
     if (at.empty()) return;
     const Path parent(at.begin(), at.end() - 1);
     const QJsonObject around = element(parent);
@@ -641,9 +697,9 @@ bool LayoutView::eventFilter(QObject* object, QEvent* e) {
             if (!widgets_.count(path)) return;
             QMenu menu;
             fillMenu(&menu, path);
-            outline(widgets_.at(path));
+            outline(path);
             menu.exec(where);
-            outline(nullptr);
+            outline_->hide();
         });
         return true;
     }

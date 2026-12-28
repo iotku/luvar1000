@@ -18,6 +18,7 @@ public:
     QMenu* createPopupMenu() override; // also part of the menu for the layout
 
 signals:
+    void removeWanted(); // the toolbar, not what is below
     void lockWanted(bool on); // of all toolbars
 
 protected:

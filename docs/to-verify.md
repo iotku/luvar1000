@@ -438,8 +438,9 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
       is installed only after the import, its place is filled then
 - [ ] Buttons that were added to the toolbar in foobar2000, such as Preferences or Stop after current, are there
 - [ ] Preferences > Display > Undo the last import
-- [ ] Layout editing mode, right-click the playlist > Replace UI element > Toolbar: a playlist switcher as wide as the playlist is above it, and works.
+- [ ] Layout editing mode, right-click the playlist > Toolbar above: a playlist switcher as wide as the playlist is above it, and works.
       Its right-click menu adds other parts, they can be dragged (on Wayland, too), and all is still there after a restart
+- [ ] Taking a toolbar or playlist tabs away again, by the same entry or by a right-click on them: the playlist stays
 - [ ] The search box, from the right-click menu of either toolbar
 
 ## A layout from Columns UI
