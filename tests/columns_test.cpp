@@ -24,6 +24,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
+#include <QHeaderView>
 #include <QJsonArray>
 #include <QLineEdit>
 #include <QListWidget>
@@ -664,6 +665,8 @@ static void themeImport(const QStringList& files) {
     const QJsonObject other = w.layout()->layout();
     import(f.fileName());
     CHECK(!columns::active(s) && w.layout()->findChild<PlaylistManager*>() && loadColumns(s).size() == 4 && loadLook(s).theme == "dark" && s.value("status_bar") == "%codec%!" && s.value("playlist_group") == "");
+    if (auto* header = w.playlist()->header()) // the names are to be read in full
+        for (int i = 0; i < header->count(); ++i) if (loadColumns(s)[size_t(i)].format != kCover) CHECK(header->sectionSize(i) >= header->sectionSizeHint(i));
     {
         const auto all = commands(&w);
         for (auto& name : buttonsKnown()) if (std::none_of(all.begin(), all.end(), [&](auto& c) { return c.name == name; })) { std::printf("no command %s\n", qPrintable(name)); CHECK(false); }

@@ -10,10 +10,12 @@
 #include <QDialogButtonBox>
 #include <QFile>
 #include <QFontDatabase>
+#include <QHeaderView>
 #include <QJsonArray>
 #include <QLabel>
 #include <QListWidget>
 #include <QPushButton>
+#include <QTreeWidget>
 #include <QVBoxLayout>
 
 #include <stdexcept>
@@ -378,9 +380,30 @@ Plan plan(const fcl::File& file, size_t preset, bool dark, const Look& now, cons
     return out;
 }
 
+// The widths in the file are for the smaller letters of Windows, so that names of columns could be cut off
+static std::vector<Column> widened(std::vector<Column> columns, const QFont& font) {
+    constexpr int kMost = 200; // for a very long name
+    QTreeWidget like;
+    like.header()->setFont(font);
+    QStringList names;
+    for (auto& c : columns) names << c.title;
+    like.setHeaderLabels(names);
+    for (size_t i = 0; i < columns.size(); ++i)
+        if (columns[i].format != kCover) columns[i].width = std::max(columns[i].width, std::min(kMost, like.header()->sectionSizeHint(int(i))));
+    return columns;
+}
+
 void take(QSettings& s, const Plan& p) {
     if (!p.layout.isEmpty()) s.setValue("layout", writeLayout(p.layout));
-    if (p.columns) saveColumns(s, *p.columns);
+    if (p.columns) {
+        std::vector<Column> columns = *p.columns;
+        for (const char* name : {"general", "playlist"}) { // the names may be in either
+            QFont font = lookFont(name);
+            if (const QString own = p.look ? p.look->fonts.value(name) : ""; !own.isEmpty()) font.fromString(own);
+            columns = widened(std::move(columns), font);
+        }
+        saveColumns(s, columns);
+    }
     if (p.fit) s.setValue("playlist_fit", *p.fit);
     if (p.columns) s.setValue("playlist_cover_grows", false); // the file has their widths
     if (p.groups) s.setValue("playlist_group", *p.groups);
