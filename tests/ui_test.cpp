@@ -1893,6 +1893,16 @@ static void waveform() {
     CHECK(until([&] { return bar->whole(); }) && bar->waveform().over(0.1, 0.5) == (Point{32, 32, 32}) && bar->waveform().over(4, 10) == (Point{32, 32, 32})); // more than it says
     CHECK(until([&] { return c->status().position > from + 0.5; }) && !c->status().underruns);
 
+    // A slow one is read from where it plays first, and what was left out afterwards
+    c->addFiles({wav("tune.slow.fake.wav", 1)}, c->active(), 0);
+    CHECK(until([&] { return count(*c) >= 4 && !c->unread(); }));
+    c->playItem(c->active(), 0);
+    CHECK(until([&] { return c->state() == State::Playing && bar->waveform().seconds() > 3; }));
+    c->seek(40);
+    CHECK(until([&] { return bar->waveform().over(44, 46) == (Point{32, 32, 32}); }) && !bar->whole() && bar->waveform().over(30, 38) == Point{});
+    CHECK(until([&] { return bar->whole(); }, 15000) && std::fabs(bar->waveform().seconds() - 60) < 0.5 && !c->status().underruns);
+    for (int i = 0; i < 59; ++i) CHECK(bar->waveform().over(i, i + 1) == (Point{32, 32, 32}));
+
     // From a server: what has arrived is there for both, and nothing is asked for twice
     QFile f(shaped("served.wav"));
     CHECK(f.open(QIODevice::ReadOnly));

@@ -140,6 +140,8 @@ bypasses the desktop volume.
 - [ ] The waveform seekbar (View > Layout > Enable layout editing mode, then right-click a panel): it appears soon after a track
       starts, also for large files on the network share, and playback does not stutter meanwhile. The same with .miniusf files,
       which the component then decodes twice at once
+- [ ] The waveform seekbar with a PSF file (foo_input_psf) that was not played before: it fills in sooner than it did. After a
+      click far ahead it goes on from there, then fills in what was left out, and playback does not stutter
 - [ ] With *Save playback state when closing* on, close the player during a Navidrome playlist and start it again: it goes on with the
       same track, once Navidrome is connected, instead of a few further on
 - [ ] A Navidrome track: small jumps in it are heard at once, also back to its start, and one far ahead after a moment.

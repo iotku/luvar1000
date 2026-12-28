@@ -76,6 +76,44 @@ Waveform WaveformBuilder::now() const {
     return out;
 }
 
+// In parts
+
+void WaveformParts::add(const audio::Block& b, bool second) {
+    WaveformBuilder& from = second ? *second_ : first_;
+    from.add(b);
+    take(from, second ? start_ : 0);
+}
+void WaveformParts::take(const WaveformBuilder& from, size_t start) {
+    if (!regular()) return; // then only the first one counts
+    const auto& points = from.made().points;
+    size_t& taken = &from == &first_ ? takenFirst_ : takenSecond_;
+    for (; taken < points.size(); ++taken) {
+        const size_t at = start + taken;
+        if (at >= all_.size()) { all_.resize(at + 1); have_.resize(at + 1); }
+        all_[at] = points[taken];
+        have_[at] = true;
+    }
+}
+void WaveformParts::startAt(size_t point) {
+    second_.emplace(length_);
+    start_ = point;
+    takenSecond_ = 0;
+}
+std::optional<size_t> WaveformParts::gap(double seconds) const {
+    for (size_t i = size_t(std::max(0.0, seconds) / step_); i < end_; ++i) if (i >= have_.size() || !have_[i]) return i;
+    return {};
+}
+bool WaveformParts::secondEnds() {
+    const size_t at = *second();
+    if (double(at) * step_ < length_ * 0.99 - 0.5) return false;
+    end_ = std::min(end_, at);
+    return true;
+}
+Waveform WaveformParts::now() const {
+    if (finished_ || !start_ || !regular()) return first_.now();
+    return {step_, all_};
+}
+
 // On disk
 
 static constexpr quint32 kMark = 0x4c565731; // the first bytes of each file; changes with what is in it
@@ -134,6 +172,7 @@ WaveformSeekbar::WaveformSeekbar(Controller* controller, QWidget* parent) : QWid
     connect(c_, &Controller::stateChanged, this, &WaveformSeekbar::load);
     connect(c_, &Controller::componentsChanged, this, [this] { if (waveform_.points.empty()) { track_.reset(); load(); } }); // it may be readable now
     connect(c_, &Controller::positionChanged, this, [this] {
+        playing_ = c_->status().position;
         if (waiting_ && c_->status().info.kept) start();
         const double all = length();
         if (const int x = all > 0 ? int(c_->status().position / all * width() * devicePixelRatioF()) : -1; x != drawn_) update();
@@ -152,6 +191,7 @@ void WaveformSeekbar::load() {
     pool_.clear();
     waveform_ = {};
     whole_ = dragging_ = waiting_ = false;
+    playing_ = 0; // until the player says otherwise
     update();
     if (!t || !c_->decoders()) return;
     if (!audio::isAddress(t->path.str())) return start();
@@ -182,7 +222,7 @@ void WaveformSeekbar::scan(const audio::Track& track, double expected, unsigned 
     if (auto known = store.find(track, expected)) return show(mine, std::move(*known), true);
     rest(std::chrono::milliseconds(300)); // playing comes first, and one may be skipping through tracks
     if (unwanted()) return;
-    std::optional<WaveformBuilder> made;
+    std::optional<WaveformParts> made;
     auto shown = Clock::now();
     bool more = false;
     const auto tell = [&] { if (more && Clock::now() - shown > std::chrono::milliseconds(150)) { more = false; shown = Clock::now(); show(mine, made->now(), false); } };
@@ -193,20 +233,87 @@ void WaveformSeekbar::scan(const audio::Track& track, double expected, unsigned 
     const std::string version = WaveformStore::version(track, expected);
     const double length = source->info().length;
     made.emplace(length);
-    double seconds = 0;
-    auto before = Clock::now();
-    for (audio::Block b; !unwanted() && source->read(b); b = {}) {
-        made->add(b);
+    double seconds = 0; // read from the start on
+    // The player may be using the same component, and gets a turn between any two requests. A slow one gets rests as well
+    double heard = 0, busy = 0;
+    const bool shared = !source->info().component.empty();
+    const auto worked = [&](Clock::duration took, double audio) {
+        heard += audio;
+        busy += std::chrono::duration<double>(took).count();
+        if (heard < 0.1 && busy < 0.05) return;
+        if (shared && heard < 8 * busy) rest(std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(busy)));
+        heard = busy = 0;
+    };
+
+    // A second reader goes ahead to where the track plays, if the first would take long to get there. It leaves the first one
+    // where it is, to fill in the rest: many components go back only by decoding from the start
+    std::unique_ptr<audio::Source> second;
+    bool jumps = !afar && length > 0; // what comes from a server is read in the order in which it arrives
+    size_t ahead = 0;                 // where the second one is
+    double readTime = 0, readAudio = 0;
+    const auto speed = [&] { return readTime > 0 ? readAudio / readTime : 0; };
+    const auto close = [&](size_t from, size_t to) { return from <= to && double(to - from) * made->step() <= speed(); }; // a second of reading
+    const auto giveUp = [&] { jumps = false; second.reset(); };
+    const auto jump = [&](size_t to) { // in steps, so that the player has its turns. False: not there, or not yet
+        try {
+            if (!second) { second = open(wanted); ahead = 0; }
+            if (to < ahead) ahead = 0;
+            double step = 2, spent = 0, passed = 0;
+            const double aim = playing_;
+            while (ahead < to) {
+                const size_t next = std::min(to, ahead + std::max<size_t>(1, size_t(step / made->step())));
+                const auto before = Clock::now();
+                second->seek(double(next) * made->step());
+                const auto took = Clock::now() - before;
+                const double cost = std::chrono::duration<double>(took).count(), way = double(next - ahead) * made->step();
+                spent += cost;
+                passed += way;
+                ahead = next;
+                step = cost < 0.02 ? step * 2 : cost > 0.1 ? std::max(0.5, step / 2) : step;
+                if (spent > 0.5 && passed < 1.5 * speed() * spent) return giveUp(), false; // it decodes all that it skips
+                worked(took, way);
+                tell();
+                if (unwanted() || std::fabs(playing_ - aim) > 5) return false; // gone elsewhere meanwhile
+            }
+            made->startAt(to);
+            return true;
+        } catch (const std::exception&) { return giveUp(), false; } // it cannot seek
+    };
+
+    while (!unwanted()) {
+        if (jumps && !made->regular()) giveUp(); // longer than it said
+        bool other = false;
+        if (jumps && readAudio > 1) {
+            const auto gap = made->gap(playing_);
+            if (gap && !close(made->first(), *gap)) {
+                if (second && made->second() && close(*made->second(), *gap)) other = true;
+                else if (jump(*gap)) other = true;
+                else continue;
+            }
+        }
+        const auto before = Clock::now();
+        audio::Block b;
+        const bool some = (other ? second : source)->read(b);
+        const auto took = Clock::now() - before;
+        if (!some) {
+            if (!other) { made->finish(); break; }
+            if (!made->secondEnds()) giveUp(); // too early, so it is not to be trusted
+            continue;
+        }
+        readTime += std::chrono::duration<double>(took).count();
+        readAudio += b.seconds();
+        made->add(b, other);
+        if (other) ahead = *made->second();
+        else seconds += b.seconds();
         more = true;
-        seconds += b.seconds();
         if (seconds > 24 * 3600) return; // it has no end
+        if (made->whole()) break;
         tell();
-        if (!source->info().component.empty()) rest(Clock::now() - before); // which may be playing it, too
-        before = Clock::now();
+        worked(took, b.seconds());
     }
     if (unwanted()) return;
     show(mine, made->now(), true);
-    if (seconds >= length * 0.99 - 0.5 && version == WaveformStore::version(track, expected)) store.keep(track, version, made->now()); // otherwise something went wrong
+    if ((made->whole() || seconds >= length * 0.99 - 0.5) && version == WaveformStore::version(track, expected)) store.keep(track, version, made->now()); // otherwise something went wrong
 }
 
 double WaveformSeekbar::length() const {

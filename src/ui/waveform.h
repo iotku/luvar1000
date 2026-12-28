@@ -23,12 +23,40 @@ public:
     explicit WaveformBuilder(double length) { made_.step = length > 0 ? length / double(Waveform::kPoints) : 0.01; } // 0: not known
     void add(const audio::Block& block);
     Waveform now() const; // so far
+    const Waveform& made() const { return made_; } // without the point that is being made
 
 private:
     void close();
     Waveform made_;
     double low_ = 0, high_ = 0, sum_ = 0, filled_ = 0; // of the point that is being made; filled_: seconds
     size_t count_ = 0;
+};
+
+// Read by one from the start, and by a second one that begins anywhere. Points are counted from the start of the track
+class WaveformParts {
+public:
+    explicit WaveformParts(double length) : first_(length), length_(length), step_(first_.made().step) {}
+    void add(const audio::Block& block, bool second);
+    void startAt(size_t point); // the second one goes on from there
+    double step() const { return step_; }
+    size_t first() const { return first_.made().points.size(); } // where each is
+    std::optional<size_t> second() const { return second_ ? std::optional(start_ + second_->made().points.size()) : std::nullopt; }
+    std::optional<size_t> gap(double seconds) const; // the first point from there on that is not known yet
+    bool secondEnds(); // the track ends where the second one is. False if that is too early
+    void finish() { finished_ = true; } // the first one is at the end
+    bool regular() const { return first_.made().step == step_ && (!second_ || second_->made().step == step_); } // both have the same points
+    bool whole() const { return finished_ || (length_ > 0 && second_ && regular() && !gap(0)); }
+    Waveform now() const;
+
+private:
+    void take(const WaveformBuilder& from, size_t start);
+    WaveformBuilder first_;
+    std::optional<WaveformBuilder> second_{};
+    double length_, step_;
+    size_t start_ = 0, end_ = Waveform::kPoints, takenFirst_ = 0, takenSecond_ = 0;
+    std::vector<Waveform::Point> all_{};
+    std::vector<bool> have_{};
+    bool finished_ = false;
 };
 
 // Keeps them on disk, for each track until its file changes. In any thread; without a folder it keeps nothing
@@ -81,6 +109,7 @@ private:
     double mouse_ = -1; // where it is; -1: elsewhere
     int drawn_ = -1;    // the position, in pixels
     std::atomic<unsigned> wanted_{0}; // counts up with each track
+    std::atomic<double> playing_{0}; // the position, for the thread that reads
     QThreadPool pool_;  // last, so that it finishes before the rest goes
 };
 
