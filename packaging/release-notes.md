@@ -1,22 +1,17 @@
 An early version. It works, but expect rough edges, and keep backups of files you move or convert with it.
 
-## New components that work
+## Fixed
 
-- **AVS** (`foo_vis_avs`) draws in its panel, and its full screen keeps moving. Before, the panel stayed blank.
-- **Shpeck** (`foo_vis_shpeck`), which runs visualisations made for Winamp, starts and shows them. It brings none: its preferences ask for a Winamp folder with `Plugins\vis_*.dll`. So far tried with AVS.
-- **TagBox** (`foo_tagbox`) shows and edits the tags of what is selected in the playlist. Before, its panel ended the component. So far only tried in automated tests.
+- **MilkDrop 2** no longer freezes for good at some presets. Wine's shader compiler would practically never finish with them. Now such a shader is left out after 3 seconds of computing, and MilkDrop goes on. The console says so. A short pause remains.
+- **Changed tags** show at once for the playing track, in the title bar, the tray and everywhere else. Before, only the playlists had them. Components hear of changed tags, too.
+- **TagBox**: the lists beside its fields open there and in full, not in the middle of the screen.
+- **Imported Columns UI layouts**: columns are wide enough for their names. This applies to layouts that you import from now on.
 
-What is known of these and others is in the [list of tested components](https://github.com/iotku/luvar1000/blob/main/docs/components.md).
+What is known of these components and others is in the [list of tested components](https://github.com/iotku/luvar1000/blob/main/docs/components.md).
 
-## Better
+If you build it yourself, build the worker again, too, with `tools/build-worker.sh`. The fixes for components need it.
 
-- **Waveform seekbar**: tracks that are slow to decode, such as those of game consoles, fill in much sooner. If you go far ahead, it continues from there and fills in the rest afterwards.
-- **Typing in a component's panel**: Delete, Ctrl+A and other keys for text go to its field, not to the playlist.
-- **When a component stops**, the console also names what it asked for last that the player does not have. Please include that line in a report.
-
-If you build it yourself, build the worker again, too, with `tools/build-worker.sh`. The one of 0.1.5 does not work with this version.
-
-For what came before, see the notes of [0.1.5](https://github.com/iotku/luvar1000/releases/tag/v0.1.5), with options for FFmpeg and better import of Columns UI layouts, and [0.1.4](https://github.com/iotku/luvar1000/releases/tag/v0.1.4), with DSD files without conversion and toolbars above any panel.
+For what came before, see the notes of [0.1.6](https://github.com/iotku/luvar1000/releases/tag/v0.1.6), with AVS, Shpeck and TagBox, and [0.1.5](https://github.com/iotku/luvar1000/releases/tag/v0.1.5), with options for FFmpeg and better import of Columns UI layouts.
 
 ## Known
 
