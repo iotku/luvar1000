@@ -1,4 +1,6 @@
 #include "file_dialogs.h"
+
+#include "render.h"
 #include "file_pictures.h"
 #include "advanced.h"
 #include "convert/batch.h"
@@ -530,6 +532,7 @@ void addConvertActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget
     for (auto& name : presets.keys()) menu->addAction(QString(name).replace("&", "&&"), c, [=, o = presets[name].toObject()] { convertTracks(c, tracks, o, parent); });
     if (!menu->isEmpty()) menu->addSeparator();
     menu->addAction("Choose format and folder...", c, [=] { (new ConverterDialog(c, tracks, parent))->QDialog::show(); });
+    menu->addAction("Video of a visualisation...", c, [=] { (new RenderDialog(c, tracks, parent))->QDialog::show(); });
 }
 
 // ReplayGain

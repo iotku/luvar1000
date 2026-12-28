@@ -568,3 +568,5 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [x] `build/luvar-render song.flac song.mp4`: says that it used the graphics card's encoder (`h264_nvenc`, `h264_vaapi` or `h264_qsv`), how
       many times faster than playing it was, and the video looks and sounds right, with both in step (2026-12-28, `h264_vaapi`)
 - [x] The same with `--codec av1`, which should say `av1_nvenc`, `av1_vaapi` or `av1_qsv` (2026-12-28, `av1_vaapi`)
+- [ ] *Convert > Video of a visualisation...* in the menu of a track: makes the video, the player stays usable meanwhile, and playback
+      has no gaps. *Cancel* leaves no file behind

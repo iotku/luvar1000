@@ -43,6 +43,7 @@
 #include "ui/spectrum.h"
 #include "ui/visualisation.h"
 #include "ui/columns/interface.h"
+#include "ui/render.h"
 #include "ui/waveform.h"
 #include "ui/web.h"
 
@@ -6204,6 +6205,72 @@ static void files() {
     }
 }
 
+static void rendering() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    c->addFiles({wav("one.wav", 2), wav("two.wav", 1)}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 2; }));
+    std::vector<core::TrackRef> tracks;
+    for (auto& i : c->lists().find(c->active())->items) tracks.push_back(i.track);
+    const auto box = [](QWidget& d, const char* name) { return d.findChild<QComboBox*>(name); };
+    const auto choose = [](QComboBox* b, const QVariant& v) { const int i = b->findData(v); CHECK(i >= 0); b->setCurrentIndex(i); };
+    const auto finish = [](ProgressDialog* p) { CHECK(p); p->setAttribute(Qt::WA_DeleteOnClose, false); CHECK(until([&] { return p->finished(); })); const QString s = p->problems(); delete p; return s; };
+
+    RenderDialog d(c.get(), tracks, &w);
+    d.setAttribute(Qt::WA_DeleteOnClose, false);
+    QJsonObject o = d.current();
+    CHECK(o["kind"] == "spectrum" && o["width"] == 1920 && o["rate"] == 60 && o["codec"] == "h264" && o["options"].toObject()["bars"] == 0);
+    choose(box(d, "bars"), 40);
+    choose(box(d, "size"), QSize(1280, 720));
+    CHECK(d.current()["options"].toObject()["bars"] == 40);
+    choose(box(d, "kind"), "vu_meter");
+    CHECK(!box(d, "bars") && d.current()["options"].toObject().isEmpty());
+    choose(box(d, "kind"), "spectrogram");
+    choose(box(d, "speed"), 100);
+    choose(box(d, "encoder"), "software");
+    d.findChild<QLineEdit*>("folder")->setText(qt(path("videos")));
+    o = d.current();
+    RenderDialog again(c.get(), tracks, &w);
+    again.setAttribute(Qt::WA_DeleteOnClose, false);
+    again.show(o);
+    CHECK(again.current() == o);
+
+    // The window goes on meanwhile
+    o["width"] = 320;
+    o["height"] = 180;
+    int turns = 0;
+    QTimer timer;
+    QObject::connect(&timer, &QTimer::timeout, [&] { ++turns; });
+    timer.start(1);
+    CHECK(finish(renderTracks(c.get(), tracks, o, &w)).isEmpty() && turns > 3);
+    const auto one = library::readTracks(path("videos/one.mp4"));
+    CHECK(one.size() == 1 && std::abs(one[0].length - 2) < 0.1 && QFile::exists(qt(path("videos/two.mp4"))));
+    CHECK(finish(renderTracks(c.get(), tracks, o, &w)).count("exists") == 2); // nothing is replaced unasked
+    o["overwrite"] = true;
+    o["file"] = "mkv";
+    CHECK(finish(renderTracks(c.get(), tracks, o, &w)).isEmpty() && QFile::exists(qt(path("videos/two.mkv"))));
+
+    // Stopped: nothing half done stays
+    c->addFiles({wav("long.wav", 300)}, c->active(), 2);
+    CHECK(until([&] { return count(*c) == 3; }));
+    o["width"] = 1920;
+    o["height"] = 1080;
+    auto* p = renderTracks(c.get(), {c->lists().find(c->active())->items[2].track}, o, &w);
+    CHECK(until([&] { return QFile::exists(qt(path("videos/long.unfinished.mkv"))); }));
+    p->findChild<QPushButton*>()->click();
+    finish(p);
+    CHECK(!QFile::exists(qt(path("videos/long.unfinished.mkv"))) && !QFile::exists(qt(path("videos/long.mkv"))) && QFile::exists(qt(path("long.wav"))));
+    p = renderTracks(c.get(), {c->lists().find(c->active())->items[2].track}, o, &w); // closed with its window
+    CHECK(until([&] { return QFile::exists(qt(path("videos/long.unfinished.mkv"))); }));
+    delete p;
+    CHECK(!QFile::exists(qt(path("videos/long.unfinished.mkv"))));
+
+    QMenu menu;
+    addConvertActions(&menu, c.get(), tracks, &w);
+    CHECK(menu.actions().last()->text() == "Video of a visualisation...");
+}
+
 static void places() {
     bridge::setEnvironment("XDG_DATA_HOME", QByteArray::fromStdString(path("data")));
     CHECK(QDir(g_dir->path()).mkpath("gvfs/smb-share:server=nas,share=my%20music,user=me/Al bum") && QDir(g_dir->path()).mkpath("gvfs/sftp:host=box,user=me"));
@@ -7462,6 +7529,7 @@ int main(int argc, char** argv) {
     else if (t == "gain") gain();
     else if (t == "shortcuts") shortcuts();
     else if (t == "places") places();
+    else if (t == "rendering") rendering();
     else if (t == "containing_folder") return containing_folder();
     else if (t == "visualisation") visualisation();
     else if (t == "menu_pictures") { // in the style of the desktop: ui-test menu_pictures OUT

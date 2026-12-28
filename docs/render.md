@@ -1,6 +1,9 @@
 # Videos of visualisations
 
-An experiment: `luvar-render` turns a file into a video of one of the player's own visualisations, faster than it plays.
+The player turns tracks into videos of its own visualisations, faster than they play: right-click them, then *Convert > Video of
+a visualisation...*. The colours are the player's own. Several tracks are done one after the other, and playback goes on meanwhile.
+
+`luvar-render` does the same on the command line:
 
 ```
 build/luvar-render -v spectrogram song.flac song.mp4

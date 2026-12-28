@@ -28,7 +28,7 @@ const std::vector<ContextItem>& contextItems() {
         {"folder", "Open containing folder"},
         {"tagging", "Tagging", true, {"Attach picture", "Remove pictures...", "MP3 tag types..."}},
         {"files", "File Operations", true, {"Copy to...", "Move to...", "Rename to..."}},
-        {"convert", "Convert", true, {"Quick convert", "Choose format and folder..."}},
+        {"convert", "Convert", true, {"Quick convert", "Choose format and folder...", "Video of a visualisation..."}},
         {"replaygain", "ReplayGain", true, {"Scan per-file track gain", "Scan selection as a single album", "Scan selection as albums (by tags)", "Remove ReplayGain information from files"}},
         {"statistics", "Playback Statistics", true, {"Rating", "Write to file tags", "Read from file tags", "Reset..."}},
         {kComponents, "Commands of components"}, // has those as parts

@@ -7,6 +7,7 @@
 #include <QFileInfo>
 
 #include <cstdio>
+#include <thread>
 
 using namespace lv;
 
@@ -54,12 +55,14 @@ int run(const QStringList& arguments) {
     look.theme = light ? "light" : "dark";
     ui::applyLook(look);
 
-    const auto source = audio::openNative({files[0].toStdString()});
-    const double length = source->info().length;
-    const auto done = ui::renderVideo(*source, files[1].toStdString(), settings, [&](double at) {
-        std::fprintf(stderr, "\r%.0f of %.0f s", at, length);
-        return true;
-    });
+    audio::Track track;
+    track.path = files[0].toStdString();
+    ui::VideoRender render(audio::openNative, track, files[1].toStdString(), settings);
+    for (ui::VideoRender::State state; (state = render.go(0.5)) != ui::VideoRender::State::Done;) {
+        std::fprintf(stderr, "\r%.0f of %.0f s", render.at(), render.length());
+        if (state == ui::VideoRender::State::Waiting) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const ui::Rendered& done = render.result();
     std::fputs("\r", stderr);
     for (auto& r : done.refused) std::printf("not used: %s\n", r.c_str());
     std::printf("%zu pictures with %s in %.1f s: %.1f times as fast as it plays. Drawing took %.2f ms each, encoding %.2f\n",

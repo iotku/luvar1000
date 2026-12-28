@@ -1,11 +1,28 @@
 // Makes a video of a visualisation from a file, as fast as the computer can.
 #pragma once
+#include "convert/converter.h"
 #include "convert/video_file.h"
+#include "core/playlists.h"
 
+#include <QDialog>
+#include <QImage>
 #include <QJsonObject>
 #include <QString>
 
+#include <chrono>
+
+class QCheckBox;
+class QComboBox;
+class QFormLayout;
+class QLabel;
+class QLineEdit;
+
 namespace lv::ui {
+
+class Controller;
+class FileHearing;
+class ProgressDialog;
+class Visualisation;
 
 struct RenderSettings {
     QString kind = "spectrum"; // of Visualisation::kinds()
@@ -18,8 +35,49 @@ struct Rendered { // times are in seconds. Drawing and encoding go on at the sam
     std::string encoder;
     std::vector<std::string> refused; // encoders tried before it
 };
-// In the main thread, as it draws widgets. The file appears only once it is complete. progress: the seconds done; false stops, and nothing is made.
-// Throws audio::Error.
-Rendered renderVideo(audio::Source& from, const std::string& path, const RenderSettings& settings, const std::function<bool(double)>& progress = {});
+
+// Draws in the main thread, as widgets have to be, a little at a time. Two other threads read the file and encode.
+// The video appears only once it is complete, and never in place of the source.
+class VideoRender {
+public:
+    VideoRender(convert::Open open, audio::Track track, std::string path, RenderSettings settings); // begins at once
+    ~VideoRender(); // stops
+    VideoRender(const VideoRender&) = delete;
+    VideoRender& operator=(const VideoRender&) = delete;
+
+    enum class State { Busy, Waiting, Done }; // Waiting: nothing to draw at the moment
+    State go(double seconds); // for about that long, in the main thread. Throws audio::Error
+    double at() const, length() const; // seconds of the music; length: 0 if not known yet
+    const Rendered& result() const; // when it is done
+
+private:
+    struct Work;
+    const std::shared_ptr<Work> work_;
+    std::unique_ptr<FileHearing> hearing_;
+    std::unique_ptr<Visualisation> picture_;
+    Rendered result_;
+    bool over_ = false; // all is drawn
+    const std::chrono::steady_clock::time_point began_;
+};
+
+class RenderDialog : public QDialog {
+    Q_OBJECT
+
+public:
+    RenderDialog(Controller* controller, std::vector<core::TrackRef> tracks, QWidget* parent);
+    QJsonObject current() const;
+    void show(const QJsonObject& settings);
+
+private:
+    void fillOptions(const QJsonObject& chosen);
+    Controller* c_;
+    const std::vector<core::TrackRef> tracks_;
+    QComboBox *kind_, *size_, *rate_, *codec_, *encoder_, *music_;
+    QWidget* options_;
+    QFormLayout* optionRows_;
+    QLineEdit* folder_;
+    QCheckBox *beside_, *overwrite_;
+};
+ProgressDialog* renderTracks(Controller* c, const std::vector<core::TrackRef>& tracks, const QJsonObject& settings, QWidget* parent); // null if there is nothing to do
 
 } // namespace lv::ui
