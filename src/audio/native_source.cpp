@@ -11,11 +11,13 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <cmath>
 #include <cstdlib>
 #include <deque>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <sstream>
 
@@ -145,12 +147,32 @@ Web openWeb(const std::string& address, const std::string& headers, const Stop& 
 
 namespace {
 
-std::string streamName(const AVStream& s, size_t number) { // such as "2: Commentary, eng, aac, 2 channels"
-    std::string out = std::to_string(number) + ": ";
-    for (auto* key : {"title", "language"})
-        if (const auto* t = av_dict_get(s.metadata, key, nullptr, 0); t && *t->value && std::strcmp(t->value, "und")) out += std::string(t->value) + ", ";
-    const int channels = s.codecpar->ch_layout.nb_channels;
-    return out + avcodec_get_name(s.codecpar->codec_id) + (channels > 0 ? ", " + std::to_string(channels) + (channels == 1 ? " channel" : " channels") : "");
+// How the frames of an MP3 file are, by the mark that encoders leave in the first one. FFmpeg keeps that to itself
+std::string mp3Profile(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::array<unsigned char, 10> head{};
+    const auto read = [&](std::streamoff at, auto& into) { in.clear(); in.seekg(at); return bool(in.read(reinterpret_cast<char*>(into.data()), std::streamsize(into.size()))); };
+    std::streamoff at = 0;
+    if (!read(0, head)) return "";
+    if (head[0] == 'I' && head[1] == 'D' && head[2] == '3') at = 10 + ((head[6] & 127) << 21 | (head[7] & 127) << 14 | (head[8] & 127) << 7 | (head[9] & 127)) + (head[5] & 16 ? 10 : 0);
+    std::array<unsigned char, 48> frame{};
+    if (!read(at, frame) || frame[0] != 0xFF || (frame[1] & 0xE0) != 0xE0) return "";
+    const bool first = (frame[1] >> 3 & 3) == 3, mono = frame[3] >> 6 == 3; // MPEG 1
+    const std::string_view all(reinterpret_cast<const char*>(frame.data()), frame.size());
+    const auto mark = all.substr(first ? mono ? 21 : 36 : mono ? 13 : 21, 4);
+    return mark == "Xing" || all.substr(36, 4) == "VBRI" ? "VBR" : "CBR";
+}
+// Such as "MP3 / CBR, 128 kbps, 44100Hz, 2ch"; with a number: "2: Commentary, eng, AAC / LC, 96 kbps, 48000Hz, 2ch"
+std::string streamName(const AVStream& s, size_t number, int64_t bitrate, const std::string& path) {
+    std::string out = number ? std::to_string(number) + ": " : "";
+    if (number)
+        for (auto* key : {"title", "language"})
+            if (const auto* t = av_dict_get(s.metadata, key, nullptr, 0); t && *t->value && std::strcmp(t->value, "und")) out += std::string(t->value) + ", ";
+    const auto& c = *s.codecpar;
+    const char* profile = avcodec_profile_name(c.codec_id, c.profile);
+    const std::string codec = codecName(avcodec_get_name(c.codec_id));
+    return out + describe(codec, c.codec_id == AV_CODEC_ID_MP3 && !path.empty() ? mp3Profile(path) : profile ? profile : "", double(c.bit_rate > 0 ? c.bit_rate : bitrate) / 1000,
+                          uint32_t(std::max(0, c.sample_rate)) * (codec == "DSD" ? 8 : 1), uint32_t(std::max(0, c.ch_layout.nb_channels)));
 }
 
 class NativeSource : public Connection {
@@ -418,9 +440,9 @@ public:
             }
             for (int i : all) {
                 if (i == index) info_.stream = int(info_.streams.size());
-                info_.streams.push_back(streamName(*raw->streams[i], info_.streams.size() + 1));
+                info_.streams.push_back(streamName(*raw->streams[i], info_.streams.size() + 1, 0, ""));
             }
-        }
+        } else info_.streams.push_back(streamName(*raw->streams[index], 0, raw->bit_rate, afar_ ? "" : path_));
         stream_ = raw->streams[index];
         for (unsigned i = 0; i < raw->nb_streams; ++i) if (int(i) != index) raw->streams[i]->discard = AVDISCARD_ALL;
 

@@ -183,6 +183,8 @@ bypasses the desktop volume.
 - [ ] Right-click on the toolbar: the DSP, output, playlist and ReplayGain switchers do what they say while something
       plays. They seemed to on 2026-12-27, but the DSP Manager page, if open, did not show the new preset. With the fix it does,
       and has a preset "Off". While bit-perfect output is attempted, the DSP switcher is locked, too. "Stream selector" changes the language of a file with several
+- [ ] The stream selector says what plays, such as "MP3 / CBR, 128 kbps, 44100Hz, 2ch", also with a track from a component and with
+      one from Navidrome. A file with several streams lists them all in that form
 - [ ] The toolbar's output switcher shows the new device right after it was changed under Preferences > Output, opens on each
       click, and changes the device from there
 - [ ] Switch a few times between your sound card under ALSA and under PipeWire, then restart the player: the device is still

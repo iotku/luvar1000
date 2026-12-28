@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cmath>
 #include <condition_variable>
 #include <mutex>
 #include <optional>
@@ -138,6 +139,19 @@ public:
 
 std::unique_ptr<Source> openStream(const Track& track) { return std::make_unique<StreamSource>(track); }
 
+std::string codecName(std::string codec) {
+    for (char& c : codec) if (c >= 'a' && c <= 'z') c = char(c - 32);
+    for (const char* kind : {"PCM", "DSD"}) if (codec.starts_with(std::string(kind) + '_')) return kind;
+    return codec;
+}
+std::string describe(const std::string& codec, const std::string& profile, double kbps, uint32_t rate, uint32_t channels) {
+    std::string out = codec + (profile.empty() ? "" : (codec.empty() ? "" : " / ") + profile);
+    const auto add = [&](const std::string& what) { out += (out.empty() ? "" : ", ") + what; };
+    if (kbps >= 0.5) add(std::to_string(std::llround(kbps)) + " kbps");
+    if (rate) add(std::to_string(rate) + "Hz");
+    if (channels) add(std::to_string(channels) + "ch");
+    return out;
+}
 bool isStream(const std::string& path) { return !strncasecmp(path.c_str(), "http://", 7) || !strncasecmp(path.c_str(), "https://", 8); }
 bool isAddress(const std::string& path) {
     const size_t end = path.find("://");

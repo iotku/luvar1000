@@ -1337,6 +1337,24 @@ static void ogg() {
 
 // A file with two sounds, of which one is chosen
 static void streams() {
+    // What is said about one that is alone
+    CHECK(describe("FLAC", "", 851.4, 44100, 2) == "FLAC, 851 kbps, 44100Hz, 2ch" && describe("", "", 0, 0, 6) == "6ch" && codecName("pcm_s16le") == "PCM" && codecName("mp3") == "MP3");
+    for (const char* mark : {"Xing", "Info", ""}) { // silent frames of 128 kbps
+        const std::string file = "alone-test.mp3";
+        {
+            std::ofstream out(file, std::ios::binary);
+            out.write("ID3\4\0\0\0\0\0\4\0\0\0\0", 14);
+            for (int n = 0; n < 60; ++n) {
+                std::string frame(417, '\0');
+                frame.replace(0, 3, "\xFF\xFB\x90");
+                if (!n) frame.replace(36, std::strlen(mark), mark);
+                out << frame;
+            }
+        }
+        const auto s = openNative({file});
+        CHECK(s->info().stream == 0 && s->info().streams == std::vector<std::string>{std::string("MP3 / ") + (*mark == 'X' ? "VBR" : "CBR") + ", 128 kbps, 44100Hz, 2ch"});
+        std::remove(file.c_str());
+    }
     const std::string path = "streams-test.mka";
     AVFormatContext* f = nullptr;
     CHECK(avformat_alloc_output_context2(&f, nullptr, "matroska", path.c_str()) >= 0);
@@ -1371,7 +1389,7 @@ static void streams() {
         Track t{path};
         t.stream = wanted;
         const auto s = openNative(t);
-        CHECK(s->info().streams == (std::vector<std::string>{"1: eng, pcm_s16le, 1 channel", "2: Commentary, deu, pcm_s16le, 1 channel"}));
+        CHECK(s->info().streams == (std::vector<std::string>{"1: eng, PCM, 128 kbps, 8000Hz, 1ch", "2: Commentary, deu, PCM, 128 kbps, 8000Hz, 1ch"}));
         const int is = wanted == 1 ? 1 : 0; // the usual one if there is none like that
         CHECK(s->info().stream == is);
         for (const double at : {0.0, 0.5}) {

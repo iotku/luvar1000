@@ -10,10 +10,7 @@ namespace lv::library {
 core::Fields about(const audio::TrackInfo& i, double bitrate) {
     core::Fields::List about;
     const auto info = [&](const char* name, const std::string& value) { if (!value.empty() && value != "0") about.emplace_back(name, value); };
-    std::string codec = i.codec;
-    for (char& c : codec) c = char(toupper(uint8_t(c)));
-    if (codec.rfind("PCM_", 0) == 0) codec = "PCM";
-    if (codec.rfind("DSD_", 0) == 0) codec = "DSD";
+    const std::string codec = audio::codecName(i.codec);
     info("codec", codec);
     info("samplerate", std::to_string(i.format.rate));
     info("channels", std::to_string(i.format.channels));

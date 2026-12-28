@@ -292,12 +292,16 @@ Switcher* streams(Controller* c) {
             Switcher::What out;
             const auto& i = c->status().info;
             if (c->state() == Controller::State::Stopped) return out;
+            if (i.streams.empty() && i.format.rate) { // a component decodes
+                const auto said = [&](const char* name) { for (auto& [key, value] : i.tech) if (key == name) return value; return std::string(); };
+                out.entries.push_back({qt(audio::describe(audio::codecName(i.codec), said("codec_profile"), qt(said("bitrate")).toDouble(), i.format.rate, i.format.channels)), 0});
+            }
             for (size_t n = 0; n < i.streams.size(); ++n) out.entries.push_back({qt(i.streams[n]), int(n)});
             out.now = i.stream;
             return out;
         },
         [c](const QVariant& v) { if (v.toInt() != c->status().info.stream) c->chooseStream(v.toInt()); });
-    const auto show = [s] { s->refresh(); s->setEnabled(s->count() > 1); };
+    const auto show = [s] { s->refresh(); s->setEnabled(s->count() > 0); };
     for (auto signal : {&Controller::trackChanged, &Controller::stateChanged, &Controller::positionChanged}) QObject::connect(c, signal, s, show);
     show();
     return s;

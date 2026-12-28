@@ -48,9 +48,13 @@ struct TrackInfo {
     std::string component{}; // the file of the one that decodes; empty for the built-in decoder
     bool divided = false;    // FLAC: has a CUESHEET block with several tracks, see blockTracks()
     bool kept = false;       // comes from a server, and is copied here while it plays; see Track::onlyKept
-    std::vector<std::string> streams{}; // what to call each if the file has several, such as languages
+    std::vector<std::string> streams{}; // what to call each, by describe(). None: the decoder does not say
     int stream = 0;                     // the one that is read
 };
+
+std::string codecName(std::string codec); // as people know it: MP3, PCM, DSD
+// Such as "MP3 / CBR, 128 kbps, 44100Hz, 2ch", without what is empty or 0
+std::string describe(const std::string& codec, const std::string& profile, double kbps, uint32_t rate, uint32_t channels);
 
 class Source {
 public:

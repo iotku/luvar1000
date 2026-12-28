@@ -1467,6 +1467,13 @@ static void moreToolbars() {
     c->setActive(first);
     CHECK(box("Playlist switcher")->currentData(Qt::ToolTipRole).toString() == qt(c->lists().find(first)->name));
     CHECK(!box("Stream selector")->isEnabled()); // nothing plays
+    c->addFiles({wav("stream.wav", 5)}, first, 0);
+    CHECK(until([&] { return c->lists().find(first)->items.size() >= 1; }));
+    c->playItem(first, c->lists().find(first)->items.size() - 1);
+    CHECK(until([&] { return box("Stream selector")->isEnabled(); }));
+    CHECK(box("Stream selector")->currentText().startsWith("PCM, ") && box("Stream selector")->currentText().endsWith("ch") && box("Stream selector")->count() == 1);
+    c->stop();
+    CHECK(until([&] { return !box("Stream selector")->isEnabled(); }));
 
     // Layout editing, by the same command as in the menu
     auto* edit = bar("Layout editing mode")->actions()[0];
