@@ -207,11 +207,12 @@ struct VideoRender::Work {
             };
             bool more = false, ask = false;
             const bool waits = drawings.empty() && asked > made;
-            changed.wait(lock, [&] {
+            const auto next = [&] {
                 if (take()) more = true;
                 ask = (have >= wanted || (all && from < have)) && asked - made < kAhead;
                 return over() || more || ask || (pictures < kMostPictures && !drawings.empty()) || (all && from >= have && made == asked) || !host->alive();
-            });
+            };
+            while (!changed.wait_for(lock, std::chrono::milliseconds(100), next)) {} // nobody tells when its worker ends
             if (waits) drawing += since(began);
             if (over()) return;
             if (drawings.empty() && !opened->alive()) throw audio::Error("the visualisation stopped working");

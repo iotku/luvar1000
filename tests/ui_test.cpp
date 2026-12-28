@@ -6304,7 +6304,7 @@ static void rendering() {
     p = renderTracks(c.get(), {c->lists().find(c->active())->items[2].track}, foreign, &w); // stopped while Wine starts
     until([] { return false; }, 30);
     delete p;
-    CHECK(!QFile::exists(qt(path("videos/long.unfinished.mp4"))));
+    CHECK(until([&] { return !QFile::exists(qt(path("videos/long.unfinished.mp4"))); })); // in the background
 }
 
 static void places() {

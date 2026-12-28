@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <deque>
 #include <map>
 #include <mutex>
@@ -32,8 +31,20 @@ struct Due {
     std::function<bool()> fire; // must not wait. false: it is of no use any more
     uint32_t step = 0;          // when it last did
 };
-std::mutex g_mutex; // for what follows
-std::condition_variable g_changed;
+// Not those of C++: with the runtime of Wine 10, wait_for() of std::condition_variable keeps the mutex
+struct Mutex {
+    SRWLOCK it = SRWLOCK_INIT;
+    void lock() { AcquireSRWLockExclusive(&it); }
+    void unlock() { ReleaseSRWLockExclusive(&it); }
+};
+struct Changed {
+    CONDITION_VARIABLE it = CONDITION_VARIABLE_INIT;
+    void tell() { WakeAllConditionVariable(&it); }
+    void waitFor(std::unique_lock<Mutex>& lock, DWORD ms) { SleepConditionVariableSRW(&it, &lock.mutex()->it, ms, 0); }
+    template <class F> void wait(std::unique_lock<Mutex>& lock, F done) { while (!done()) waitFor(lock, INFINITE); }
+};
+Mutex g_mutex; // for what follows
+Changed g_changed;
 std::map<std::pair<uintptr_t, uintptr_t>, Due> g_dues; // by what they belong to
 std::map<DWORD, std::vector<HANDLE>> g_waiting; // threads that do nothing, and what for
 std::map<PTP_TIMER, int> g_calls; // timers of the thread pool, and how often they are still to be handled
@@ -49,10 +60,10 @@ HWND g_window = nullptr;
 SIZE g_size = {};
 
 void addDue(uintptr_t a, uintptr_t b, Ticks at, Ticks each, std::function<bool()> fire) {
-    { std::lock_guard<std::mutex> lock(g_mutex); auto& d = g_dues[{a, b}]; d.at = at; d.each = each; d.fire = std::move(fire); }
-    g_changed.notify_all();
+    { std::lock_guard<Mutex> lock(g_mutex); auto& d = g_dues[{a, b}]; d.at = at; d.each = each; d.fire = std::move(fire); }
+    g_changed.tell();
 }
-bool removeDue(uintptr_t a, uintptr_t b) { std::lock_guard<std::mutex> lock(g_mutex); return g_dues.erase({a, b}) != 0; }
+bool removeDue(uintptr_t a, uintptr_t b) { std::lock_guard<Mutex> lock(g_mutex); return g_dues.erase({a, b}) != 0; }
 
 // The next one up to that time, if there is one. Those that repeat do so once for each picture. Locked
 bool fireNext(Ticks until) {
@@ -74,8 +85,8 @@ void wake(HANDLE by) { // locked
     for (auto i = g_waiting.begin(); i != g_waiting.end();) i = std::find(i->second.begin(), i->second.end(), by) != i->second.end() ? g_waiting.erase(i) : std::next(i);
 }
 struct Idle { // this thread, from here on, until it ends
-    Idle(const HANDLE* all, DWORD count) { std::lock_guard<std::mutex> lock(g_mutex); g_waiting[GetCurrentThreadId()].assign(all, all + count); }
-    ~Idle() { std::lock_guard<std::mutex> lock(g_mutex); g_waiting.erase(GetCurrentThreadId()); }
+    Idle(const HANDLE* all, DWORD count) { std::lock_guard<Mutex> lock(g_mutex); g_waiting[GetCurrentThreadId()].assign(all, all + count); }
+    ~Idle() { std::lock_guard<Mutex> lock(g_mutex); g_waiting.erase(GetCurrentThreadId()); }
 };
 struct Alarm { // for the thread that waits
     const HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -166,7 +177,7 @@ Ticks dueOf(const LARGE_INTEGER& t) { return t.QuadPart < 0 ? now() - t.QuadPart
 std::set<std::pair<HWND, UINT_PTR>> g_posted; // locked
 LRESULT CALLBACK seeMessage(int code, WPARAM removed, LPARAM l) {
     const MSG& m = *reinterpret_cast<const MSG*>(l);
-    if (code >= 0 && removed == PM_REMOVE && m.message == WM_TIMER) { std::lock_guard<std::mutex> lock(g_mutex); g_posted.erase({m.hwnd, m.wParam}); }
+    if (code >= 0 && removed == PM_REMOVE && m.message == WM_TIMER) { std::lock_guard<Mutex> lock(g_mutex); g_posted.erase({m.hwnd, m.wParam}); }
     return CallNextHookEx(nullptr, code, removed, l);
 }
 UINT_PTR WINAPI setTimer(HWND w, UINT_PTR id, UINT ms, TIMERPROC f) {
@@ -176,7 +187,7 @@ UINT_PTR WINAPI setTimer(HWND w, UINT_PTR id, UINT ms, TIMERPROC f) {
     if (!w && !id) id = ++next;
     {
         static std::set<DWORD> seen;
-        std::lock_guard<std::mutex> lock(g_mutex);
+        std::lock_guard<Mutex> lock(g_mutex);
         if (seen.insert(thread).second) SetWindowsHookExW(WH_GETMESSAGE, &seeMessage, nullptr, thread);
         g_posted.erase({w, id});
     }
@@ -208,17 +219,17 @@ BOOL WINAPI cancelWaitableTimer(HANDLE h) { removeDue(uintptr_t(h), 1); return C
 struct PoolCall { PTP_TIMER_CALLBACK function; void* with; };
 void CALLBACK poolCall(PTP_CALLBACK_INSTANCE instance, void* p, PTP_TIMER t) {
     const PoolCall& c = *static_cast<PoolCall*>(p);
-    { std::lock_guard<std::mutex> lock(g_mutex); g_waiting.erase(GetCurrentThreadId()); }
+    { std::lock_guard<Mutex> lock(g_mutex); g_waiting.erase(GetCurrentThreadId()); }
     c.function(instance, c.with, t);
     {
-        std::lock_guard<std::mutex> lock(g_mutex);
+        std::lock_guard<Mutex> lock(g_mutex);
         g_waiting[GetCurrentThreadId()]; // it is the pool's again
         if (const auto i = g_calls.find(t); i != g_calls.end() && i->second) --i->second;
     }
-    g_changed.notify_all();
+    g_changed.tell();
 }
 PTP_TIMER WINAPI newPoolTimer(PTP_TIMER_CALLBACK f, void* with, PTP_CALLBACK_ENVIRON where) { return CreateThreadpoolTimer(&poolCall, new PoolCall{f, with}, where); } // kept, as a call may still come
-void stopPoolTimer(PTP_TIMER t) { removeDue(uintptr_t(t), 2); std::lock_guard<std::mutex> lock(g_mutex); g_calls.erase(t); }
+void stopPoolTimer(PTP_TIMER t) { removeDue(uintptr_t(t), 2); std::lock_guard<Mutex> lock(g_mutex); g_calls.erase(t); }
 void WINAPI setPoolTimer(PTP_TIMER t, FILETIME* due, DWORD each, DWORD late) {
     if (!due) { stopPoolTimer(t); return SetThreadpoolTimer(t, nullptr, 0, late); }
     LARGE_INTEGER at;
@@ -249,13 +260,13 @@ void send(uint32_t number, std::optional<FilmPicture> p) {
 }
 
 void film(uint32_t rate) {
-    std::unique_lock<std::mutex> lock(g_mutex);
+    std::unique_lock<Mutex> lock(g_mutex);
     // It starts, as if it was in a window
     const auto start = Real::now();
     std::optional<Real::time_point> ready; // all but its first picture
     auto asked = start;
     for (;;) {
-        g_changed.wait_for(lock, std::chrono::milliseconds(1));
+        g_changed.waitFor(lock, 1);
         const Ticks t = Ticks(since(start) * kSecond);
         g_limit = t;
         while (fireNext(t)) {}
@@ -292,7 +303,7 @@ void film(uint32_t rate) {
         Order o;
         o.active = g_held > 0;
         if (!g_any) g_picture.reset();
-        g_changed.notify_all();
+        g_changed.tell();
         while (fireNext(at)) o.active = true;
         if (number) { // while the next one is drawn
             lock.unlock();
@@ -304,7 +315,7 @@ void film(uint32_t rate) {
         const double patience = std::clamp(slowest * 8, 0.25, 5.0);
         auto busy = began; // when whoever draws last did something
         while (g_any ? !g_picture : true) {
-            g_changed.wait_for(lock, std::chrono::milliseconds(1));
+            g_changed.waitFor(lock, 1);
             if (g_any && g_picture) break;
             const bool idle = g_waiting.count(g_drawer) && std::none_of(g_calls.begin(), g_calls.end(), [](auto& c) { return c.second > 0; });
             if (!idle) busy = Real::now();
@@ -332,43 +343,43 @@ void beginFilm(uint32_t rate) {
     std::thread(film, rate).detach(); // until the worker ends
 }
 void filmWindow(HWND window, SIZE size) {
-    std::lock_guard<std::mutex> lock(g_mutex);
+    std::lock_guard<Mutex> lock(g_mutex);
     g_window = window;
     g_size = size;
 }
 void filmStep(uint32_t number, lv::bridge::SoundData&& sound) {
-    { std::lock_guard<std::mutex> lock(g_mutex); g_wanted.push_back({number, std::move(sound)}); }
-    g_changed.notify_all();
+    { std::lock_guard<Mutex> lock(g_mutex); g_wanted.push_back({number, std::move(sound)}); }
+    g_changed.tell();
 }
 void filmLooked(uint32_t which, std::vector<uint8_t>&& pixels) {
     {
-        std::lock_guard<std::mutex> lock(g_mutex);
+        std::lock_guard<Mutex> lock(g_mutex);
         g_looked = which;
         if (!g_any) g_picture = FilmPicture{0, uint32_t(g_size.cx), uint32_t(g_size.cy), std::move(pixels)};
     }
-    g_changed.notify_all();
+    g_changed.tell();
 }
-bool filmNeedsLook() { std::lock_guard<std::mutex> lock(g_mutex); return !g_any; }
+bool filmNeedsLook() { std::lock_guard<Mutex> lock(g_mutex); return !g_any; }
 
 void filmDrawn(HWND w) {
     if (!g_on || !isWatched(w)) return;
     HWND window;
     SIZE size;
     {
-        std::lock_guard<std::mutex> lock(g_mutex);
+        std::lock_guard<Mutex> lock(g_mutex);
         window = g_window;
         size = g_size;
         if (!g_any) g_picture.reset();
         g_any = true;
         g_drawer = GetCurrentThreadId();
-        if (!g_step) { g_changed.notify_all(); return; }
+        if (!g_step) { g_changed.tell(); return; }
     }
     std::vector<uint8_t> pixels = wholeDrawing(window, size);
-    std::unique_lock<std::mutex> lock(g_mutex);
+    std::unique_lock<Mutex> lock(g_mutex);
     g_picture = FilmPicture{0, uint32_t(size.cx), uint32_t(size.cy), std::move(pixels)};
     const uint32_t mine = g_step;
     ++g_held;
-    g_changed.notify_all();
+    g_changed.tell();
     g_changed.wait(lock, [&] { return g_step != mine; });
     --g_held;
 }
