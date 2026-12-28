@@ -17,6 +17,7 @@
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QFileInfo>
+#include <QGridLayout>
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QJsonDocument>
@@ -29,6 +30,8 @@
 #include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QTreeWidget>
@@ -141,7 +144,14 @@ void ProgressDialog::run(std::function<void()> work, std::function<void()> finis
             if (after_) std::exchange(after_, {})();
             button_->setText("Close");
             button_->setEnabled(true);
-            now_->setText(cancel_ ? "Cancelled" : problems_->toPlainText().isEmpty() ? "Done" : "Done, with problems");
+            QString text = cancel_ ? "Cancelled" : problems_->toPlainText().isEmpty() ? "Done" : "Done, with problems";
+            if (activity_) {
+                look();
+                const auto all = activity_->now();
+                if (const QString speed = qt(convert::speedText(all.speed())); !speed.isEmpty())
+                    text += QString(": %1 of sound in %2, %3").arg(qt(core::formatTime(all.worked)), qt(core::formatTime(all.seconds)), speed);
+            }
+            now_->setText(text);
             bar_->setRange(0, 1);
             bar_->setValue(1);
         });
@@ -159,6 +169,71 @@ void ProgressDialog::problem(const QString& text) {
         if (problems_->isHidden()) { problems_->show(); resize(width(), std::max(height(), 280)); }
         problems_->appendPlainText(text);
     });
+}
+void ProgressDialog::watch(std::shared_ptr<const convert::Activity> activity) {
+    activity_ = std::move(activity);
+    now_->setText("Starting...");
+    auto* timer = new QTimer(this);
+    connect(timer, &QTimer::timeout, this, [this, timer] { if (finished_) timer->stop(); else look(); });
+    timer->start(200);
+}
+void ProgressDialog::look() {
+    const auto now = activity_->now();
+    if (rows_.empty() && now.jobs > 1) { // a single file is what the bar below shows
+        auto* all = new QWidget;
+        auto* grid = new QGridLayout(all);
+        grid->setContentsMargins(0, 0, 0, 0);
+        grid->setColumnStretch(0, 3);
+        grid->setColumnStretch(1, 2);
+        for (int i = 0; i < int(now.files.size()); ++i) {
+            Row r{new QLabel, new QProgressBar, new QLabel};
+            r.name->setTextFormat(Qt::PlainText);
+            r.name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            r.speed->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            r.speed->setMinimumWidth(r.speed->fontMetrics().horizontalAdvance("0000x realtime"));
+            r.bar->setObjectName("file");
+            QSizePolicy keep = r.bar->sizePolicy(); // the lines stay where they are
+            keep.setRetainSizeWhenHidden(true);
+            r.bar->setSizePolicy(keep);
+            grid->addWidget(r.name, i, 0);
+            grid->addWidget(r.bar, i, 1);
+            grid->addWidget(r.speed, i, 2);
+            rows_.push_back(r);
+        }
+        grid->setRowStretch(int(rows_.size()), 1);
+        auto* area = new QScrollArea;
+        area->setObjectName("files");
+        area->setFrameShape(QFrame::NoFrame);
+        area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        area->setWidgetResizable(true);
+        area->setWidget(all);
+        static_cast<QVBoxLayout*>(layout())->insertWidget(0, area, 3);
+        const int wanted = all->sizeHint().height(), most = 16 * wanted / std::max(1, int(rows_.size()));
+        area->setMinimumHeight(std::min(wanted, most / 4));
+        resize(std::max(width(), 720), height() + std::min(wanted, most) + layout()->spacing());
+    }
+    const auto show = [](QProgressBar* bar, double done, double length) {
+        const int range = length > 0 ? 1000 : 0; // without a length it only moves
+        if (bar->maximum() != range) bar->setRange(0, range);
+        if (range) bar->setValue(int(std::clamp(done / length, 0.0, 1.0) * range));
+    };
+    for (size_t i = 0; i < rows_.size() && i < now.files.size(); ++i) {
+        const auto& f = now.files[i];
+        const Row& r = rows_[i];
+        const QString path = qt(f.path);
+        r.name->setText(QFileInfo(path).fileName());
+        r.name->setToolTip(path);
+        r.bar->setVisible(!path.isEmpty());
+        if (!path.isEmpty()) show(r.bar, f.done, f.length);
+        r.speed->setText(qt(convert::speedText(convert::Activity::speed(f))));
+    }
+    if (cancel_ || finished_) return;
+    show(bar_, now.done, now.length);
+    QStringList parts;
+    if (now.allTracks > 1) parts += QString("%1 of %2 tracks").arg(now.tracks).arg(now.allTracks);
+    else for (auto& f : now.files) if (!f.path.empty()) parts += QFileInfo(qt(f.path)).fileName();
+    if (const QString speed = qt(convert::speedText(now.speed())); !speed.isEmpty()) parts += {speed, qt(core::formatTime(now.left())) + " left"};
+    if (!parts.isEmpty()) now_->setText(parts.join(", "));
 }
 QString ProgressDialog::problems() const { return problems_->toPlainText(); }
 
@@ -423,14 +498,15 @@ ProgressDialog* convertTracks(Controller* c, const Tracks& tracks, const QJsonOb
         if (d.component.path.empty()) { QMessageBox::warning(parent, "Converter", "The DSP " + qt(d.name) + " is not installed."); return nullptr; }
 
     auto* p = new ProgressDialog(QString("Converting %1 tracks to %2").arg(tracks.size()).arg(encodingName(s.encoding)), parent);
-    p->run([p, jobs, s, dsps, open = c->opener()] {
+    const auto activity = std::make_shared<convert::Activity>();
+    p->watch(activity);
+    p->run([p, jobs, s, dsps, activity, open = c->opener()] {
         std::unique_ptr<components::Chain> chain;
         if (!dsps.empty()) chain = std::make_unique<components::Chain>(dsps, true); // of its own, as playback goes on
         convert::run(jobs, s, open, chain.get(), 0, [p](const convert::Progress& now) {
             for (auto& w : now.warnings) p->problem(qt(now.file + ": " + w));
             if (!now.error.empty()) p->problem(qt(now.error));
-            p->step(now.done, now.total, qt(now.file));
-        }, p->cancelled());
+        }, p->cancelled(), activity.get());
     });
     p->show();
     return p;

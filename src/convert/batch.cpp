@@ -1,6 +1,8 @@
 #include "batch.h"
 #include "core/file_names.h"
 
+#include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <map>
 #include <mutex>
@@ -35,8 +37,60 @@ std::vector<Job> plan(const std::vector<core::Track>& tracks, const std::string&
     return out;
 }
 
+Activity::Now Activity::now() const {
+    std::lock_guard lock(mutex_);
+    Now out = now_;
+    const auto time = end_ == Clock::time_point{} ? Clock::now() : end_;
+    const auto since = [&](Clock::time_point from) { return from == Clock::time_point{} ? 0 : std::chrono::duration<double>(time - from).count(); };
+    out.seconds = since(start_);
+    for (size_t i = 0; i < out.files.size(); ++i) {
+        File& f = out.files[i];
+        if (f.path.empty()) continue;
+        f.seconds = since(began_[i]);
+        out.done += f.length > 0 ? std::min(f.done, f.length) : 0;
+        out.worked += f.done;
+    }
+    return out;
+}
+std::string speedText(double speed) {
+    if (!(speed > 0)) return "";
+    const double shown = speed < 9.95 ? std::round(speed * 10) / 10 : std::round(speed);
+    const auto whole = std::to_string((long long)shown);
+    const int tenth = int(std::lround(shown * 10)) % 10;
+    return whole + (speed < 9.95 && tenth ? "." + std::to_string(tenth) : "") + "x realtime";
+}
+
+struct Watcher { // tells an Activity, if there is one
+    Activity* a;
+    void with(const auto& what) { if (!a) return; std::lock_guard lock(a->mutex_); what(*a); }
+    static double length(const Job& j) { double all = 0; for (auto& t : j.tracks) all += std::max(0.0, t.length); return all; }
+    void open(const std::vector<Job>& jobs, size_t threads) {
+        with([&](Activity& a) {
+            a.now_ = {};
+            a.now_.files.resize(threads);
+            a.began_.assign(threads, {});
+            a.now_.jobs = jobs.size();
+            for (auto& j : jobs) { a.now_.length += length(j); a.now_.allTracks += j.tracks.size(); }
+            a.start_ = Activity::Clock::now();
+            a.end_ = {};
+        });
+    }
+    void begin(size_t place, const Job& j) { with([&](Activity& a) { a.now_.files[place] = {j.out, 0, length(j), 0}; a.began_[place] = Activity::Clock::now(); }); }
+    void at(size_t place, double done) { with([&](Activity& a) { a.now_.files[place].done = done; }); }
+    void end(size_t place, const Job& j) {
+        with([&](Activity& a) {
+            auto& f = a.now_.files[place];
+            a.now_.done += f.length;
+            a.now_.worked += f.done;
+            a.now_.tracks += j.tracks.size();
+            f = {};
+        });
+    }
+    void close() { with([](Activity& a) { a.end_ = Activity::Clock::now(); }); }
+};
+
 bool run(const std::vector<Job>& jobs, const Settings& settings, const Open& open, bridge::Processor* dsp, size_t threads,
-         const std::function<void(const Progress&)>& progress, const std::atomic<bool>* cancel) {
+         const std::function<void(const Progress&)>& progress, const std::atomic<bool>* cancel, Activity* activity) {
     if (dsp) threads = 1;
     if (!threads) threads = std::max(1u, std::thread::hardware_concurrency());
     std::atomic<size_t> next{0};
@@ -50,10 +104,14 @@ bool run(const std::vector<Job>& jobs, const Settings& settings, const Open& ope
     for (auto& j : jobs) for (auto& t : j.tracks) for (const std::string& path : {t.path.str(), t.sheet.str()}) if (!path.empty()) originals.insert(which(path));
     originals.erase(std::pair<dev_t, ino_t>{}); // those that are gone
     std::vector<std::thread> all;
-    for (size_t i = 0; i < std::min(threads, jobs.size()); ++i)
-        all.emplace_back([&] {
+    Watcher watch{activity};
+    threads = std::min(threads, jobs.size());
+    watch.open(jobs, threads);
+    for (size_t i = 0; i < threads; ++i)
+        all.emplace_back([&, i] {
             for (size_t n; !stopped() && (n = next++) < jobs.size();) {
                 const Job& job = jobs[n];
+                watch.begin(i, job);
                 Progress p{0, total, job.out, {}, {}};
                 size_t counted = 0; // of this file; a DSP may have it read again from the start
                 const auto read = [&](size_t now) {
@@ -64,9 +122,10 @@ bool run(const std::vector<Job>& jobs, const Settings& settings, const Open& ope
                 };
                 try {
                     if (originals.count(which(job.out))) throw audio::Error("this would replace an original: " + job.out + ". Choose another folder or name pattern");
-                    p.warnings = convert(job.tracks, job.out, settings, open, dsp, cancel, read);
+                    p.warnings = convert(job.tracks, job.out, settings, open, dsp, cancel, read, [&](double seconds) { watch.at(i, seconds); });
                 }
                 catch (const std::exception& e) { p.error = e.what(); }
+                watch.end(i, job);
                 std::lock_guard lock(mutex);
                 p.done = done += job.tracks.size() - counted;
                 good &= p.error.empty();
@@ -74,6 +133,7 @@ bool run(const std::vector<Job>& jobs, const Settings& settings, const Open& ope
             }
         });
     for (auto& t : all) t.join();
+    watch.close();
     return good && !stopped();
 }
 

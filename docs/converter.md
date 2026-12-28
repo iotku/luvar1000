@@ -28,6 +28,11 @@
 - A source that ends early or is damaged is an error, not a shorter file. If a DSP component crashes,
   the file fails instead of going on without it.
 
+As many files as the processor has threads are converted at once; with *Apply the active DSPs* it is one after another. The
+window shows each with its progress and speed: 20x realtime means that 20 seconds of sound take one. Below is the speed of all
+together, and the time left. `luvar-convert` shows the latter in a terminal. With a program as the encoder, the first half of a
+file's progress is reading it, and the second is the program's work.
+
 Encoding is done by FFmpeg, so no separate encoder programs are needed. They can be used all the same:
 
 ## The official encoders

@@ -2,9 +2,11 @@
 #include "audio/output.h"
 
 #include <cerrno>
+#include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <dirent.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <spawn.h>
@@ -78,11 +80,31 @@ std::string lastWords(const std::string& said) {
     return out;
 }
 
+// How much of the file a process has read: where it is in it. Below 0 if it does not have it open
+double partRead(pid_t process, const std::string& file) {
+    struct stat wanted{}, open{};
+    if (stat(file.c_str(), &wanted) || !wanted.st_size) return -1;
+    const std::string own = "/proc/" + std::to_string(process);
+    double most = -1;
+    DIR* all = opendir((own + "/fd").c_str());
+    if (!all) return -1;
+    while (const dirent* one = readdir(all)) {
+        const std::string number = one->d_name;
+        if (number[0] == '.' || stat((own + "/fd/" + number).c_str(), &open) || open.st_dev != wanted.st_dev || open.st_ino != wanted.st_ino) continue;
+        FILE* info = std::fopen((own + "/fdinfo/" + number).c_str(), "re");
+        long long at = 0;
+        if (info && std::fscanf(info, "pos: %lld", &at) == 1) most = std::max(most, std::min(1.0, double(at) / double(wanted.st_size)));
+        if (info) std::fclose(info);
+    }
+    closedir(all);
+    return most;
+}
+
 } // namespace
 
 void checkCommand(const std::string& command) { bool reads = false; prepare(command, "", "", reads); }
 
-void runProgram(const std::string& command, const std::string& wav, const std::string& out, const std::atomic<bool>* cancel) {
+void runProgram(const std::string& command, const std::string& wav, const std::string& out, const std::atomic<bool>* cancel, const std::function<void(double)>& read) {
     bool reads = false;
     auto parts = prepare(command, wav, out, reads);
     const std::string name = parts[0].substr(parts[0].rfind('/') + 1);
@@ -121,14 +143,19 @@ void runProgram(const std::string& command, const std::string& wav, const std::s
         pollfd p{said[0], POLLIN, 0};
         if (!open || poll(&p, 1, wait) <= 0) return false;
         char data[4096];
-        const ssize_t n = read(said[0], data, sizeof data);
+        const ssize_t n = ::read(said[0], data, sizeof data);
         if (n > 0) words.append(data, size_t(n));
         else if (!n || errno != EINTR) open = false;
         if (words.size() > 65536) words.erase(0, words.size() - 16384);
         return n > 0;
     };
     // Not until the pipe closes, as something that it left running may hold that
+    auto looked = std::chrono::steady_clock::now();
     for (;;) {
+        if (const auto now = std::chrono::steady_clock::now(); read && now - looked > std::chrono::milliseconds(200)) {
+            looked = now;
+            if (const double part = partRead(process, wav); part >= 0) read(part);
+        }
         if (open) listen(50);
         else usleep(10000);
         const pid_t ended = waitpid(process, &status, WNOHANG);

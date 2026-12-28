@@ -27,6 +27,10 @@ namespace lv::ui {
 using Tracks = std::vector<core::TrackRef>;
 
 // Shows how work in another thread goes on. Closing it cancels the work.
+} // namespace lv::ui
+namespace lv::convert { class Activity; }
+namespace lv::ui {
+
 class ProgressDialog : public QDialog {
     Q_OBJECT
 
@@ -37,11 +41,16 @@ public:
     void run(std::function<void()> work, std::function<void()> finished = {});
     void step(size_t done, size_t total, const QString& text); // from any thread
     void problem(const QString& text);                         // too
+    void watch(std::shared_ptr<const convert::Activity> activity); // shows this instead of steps: all files at once, and how fast it goes
     const std::atomic<bool>* cancelled() const { return &cancel_; }
     bool finished() const { return finished_; }
     QString problems() const;
 
 private:
+    struct Row { QLabel* name; QProgressBar* bar; QLabel* speed; };
+    void look();
+    std::shared_ptr<const convert::Activity> activity_;
+    std::vector<Row> rows_; // of the files at the same time
     QProgressBar* bar_;
     QLabel* now_;
     QPlainTextEdit* problems_;

@@ -3,6 +3,9 @@
 #include "converter.h"
 #include "core/titleformat.h"
 
+#include <chrono>
+#include <mutex>
+
 namespace lv::convert {
 
 struct Job { std::vector<core::Track> tracks; std::string out; }; // several are joined
@@ -15,9 +18,33 @@ std::vector<Job> plan(const std::vector<core::Track>& tracks, const std::string&
                       const Encoding& encoding, bool portable, Join join = Join::None, bool beside = false);
 
 struct Progress { size_t done, total; std::string file; std::vector<std::string> warnings; std::string error; bool written = true; }; // of tracks; file: just written, or being joined
+// What is being done at the moment, to look at from any thread. All times are in seconds, and "done" and "length" those of the sound
+class Activity {
+public:
+    struct File { std::string path; double done = 0, length = 0, seconds = 0; }; // seconds: since it began. No path: nothing now
+    struct Now {
+        std::vector<File> files; // those at the same time, each in a place of its own
+        size_t jobs = 0, tracks = 0, allTracks = 0;
+        double done = 0, length = 0, worked = 0, seconds = 0; // worked: without what was left out, such as files that exist
+        double speed() const { return seconds > 0 ? worked / seconds : 0; }
+        double left() const { return speed() > 0 ? (length - done) / speed() : 0; }
+    };
+    static double speed(const File& f) { return f.seconds > 0 ? f.done / f.seconds : 0; }
+    Now now() const;
+
+private:
+    friend struct Watcher; // run()
+    using Clock = std::chrono::steady_clock;
+    mutable std::mutex mutex_;
+    Now now_;
+    std::vector<Clock::time_point> began_;
+    Clock::time_point start_, end_{};
+};
+std::string speedText(double speed); // such as "20x realtime"; empty if there is none yet
+
 // progress comes from other threads, one call at a time. With a DSP chain, one file is done after the other.
 // None of the files that are read is ever replaced, whatever the settings. False if any failed, or it was cancelled.
 bool run(const std::vector<Job>& jobs, const Settings& settings, const Open& open, bridge::Processor* dsp, size_t threads,
-         const std::function<void(const Progress&)>& progress, const std::atomic<bool>* cancel);
+         const std::function<void(const Progress&)>& progress, const std::atomic<bool>* cancel, Activity* activity = nullptr);
 
 } // namespace lv::convert

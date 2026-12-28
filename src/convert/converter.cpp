@@ -89,7 +89,7 @@ core::Track joined(const std::vector<core::Track>& tracks) {
 }
 
 std::vector<std::string> convert(const std::vector<core::Track>& tracks, const std::string& out, const Settings& settings, const Open& open,
-                                 bridge::Processor* dsp, const std::atomic<bool>* cancel, const std::function<void(size_t)>& read) {
+                                 bridge::Processor* dsp, const std::atomic<bool>* cancel, const std::function<void(size_t)>& read, const std::function<void(double)>& tell) {
     if (tracks.empty()) throw Error("nothing to convert");
     const bool join = tracks.size() > 1;
     std::error_code error;
@@ -169,8 +169,10 @@ std::vector<std::string> convert(const std::vector<core::Track>& tracks, const s
             for (auto& c : dsp->process(in, flags).chunks) encode({{c.rate, c.channels, c.channelMask, 0, false}, std::move(c.samples)});
         };
         std::vector<double> starts;
+        double all = 0; // seconds that were read
         do {
             again = false;
+            all = 0;
             if (dsp) dsp->reset();
             given = 0;
             starts.clear();
@@ -183,6 +185,7 @@ std::vector<std::string> convert(const std::vector<core::Track>& tracks, const s
                 for (Block b; !again && source->read(b); b = {}) {
                     if (cancel && *cancel) throw Error("stopped");
                     seconds += b.seconds();
+                    if (tell) tell((all + seconds) * (custom ? 0.5 : 1));
                     if (scale != 1) {
                         for (double& v : b.samples) v *= scale;
                         b.format.bits = 0;
@@ -192,6 +195,7 @@ std::vector<std::string> convert(const std::vector<core::Track>& tracks, const s
                 }
                 source.reset();
                 if (again) break;
+                all += seconds;
                 if (dsp) process({}, at + 1 == tracks.size() ? bridge::kEndOfTrack | bridge::kFlush : uint32_t(bridge::kEndOfTrack));
                 // Decoders skip damaged parts, which is right for playing but must not pass for a good copy.
                 if (seconds < info.length * 0.99 - 0.5) throw Error(tracks[at].path + " is damaged or cut short: only " + core::formatTime(seconds) + " of " + core::formatTime(info.length) + " could be read");
@@ -205,7 +209,8 @@ std::vector<std::string> convert(const std::vector<core::Track>& tracks, const s
         if (custom) {
             if (fs::file_size(wav.path) > 0xffffffffu) throw Error("more than 4 GB of sound, which is too long for a program as the encoder");
             unlink(temporary.c_str()); // some ask before they replace a file
-            runProgram(chosen.command, wav.path, temporary, cancel);
+            runProgram(chosen.command, wav.path, temporary, cancel, [&](double part) { if (tell) tell(all * (1 + part) / 2); });
+            if (tell) tell(all);
         }
 
         std::vector<std::string> warnings;

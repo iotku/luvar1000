@@ -123,6 +123,7 @@ bypasses the desktop volume.
 - [ ] Converter: *Compression level* shows for FLAC only, starts at 8, and comes back with a saved preset
 - [ ] Converter: *Profile* shows for MP3 only, with V0 at first. V0, V2 and 320 CBR give files of about the size that they should,
       your player for them (phone, car) takes them, and a saved preset and *Quick convert (MP3 V2)* keep the choice
+- [ ] Converter: with several files, each has a line with its progress and speed (`20x realtime`), and below are the speed of all and the time left
 - [ ] Converter: *Encoder* has `lame (official program)` for MP3 and `flac` for FLAC, also in the Flatpak. A file made with it plays,
       and tools that look for LAME's own header are content with it
 - [ ] Converter: *Same folder as the original files* puts the new files beside the originals, and comes back with *Quick convert* and presets

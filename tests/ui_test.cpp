@@ -77,6 +77,7 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QPlainTextEdit>
+#include <QProgressBar>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
@@ -5919,6 +5920,34 @@ static void files() {
         c->settings().remove("converter/last");
         d.show(o);
         CHECK(d.current() == o);
+    }
+    { // Several at once, each with its own progress and speed
+        std::vector<core::TrackRef> many;
+        for (int i = 0; i < 6; ++i) many.push_back(std::make_shared<core::Track>(library::readTracks(std8(wav("long" + std::to_string(i) + ".wav", 240, 44100, true)))[0]));
+        QJsonObject one = o;
+        one["pattern"] = "many/%filename%";
+        ProgressDialog* p = convertTracks(c.get(), many, one, &w);
+        CHECK(p);
+        p->setAttribute(Qt::WA_DeleteOnClose, false);
+        const auto labels = [&] { QStringList all; for (auto* l : p->findChildren<QLabel*>()) all += l->text(); return all; };
+        size_t most = 0; // of the lines with a name, a part that is done, and a speed
+        bool whole = false;
+        const std::string picture = qEnvironmentVariable("LUVAR_PICTURES").toStdString();
+        CHECK(until([&] {
+            size_t now = 0;
+            for (auto* bar : p->findChildren<QProgressBar*>("file")) now += bar->isVisible() && bar->value() > 0 && bar->value() < 1000;
+            const QStringList texts = labels();
+            if (now > most && !picture.empty()) p->grab().save(qt(picture + "/converting.png"));
+            if (texts.filter(QRegularExpression("^long\\d\\.flac$")).size() >= qsizetype(now) && texts.filter(QRegularExpression("^[\\d.]+x realtime$")).size() >= qsizetype(now)) most = std::max(most, now);
+            whole |= !texts.filter(QRegularExpression("^\\d of 6 tracks, [\\d.]+x realtime, [\\d:]+ left$")).isEmpty();
+            return p->finished();
+        }, 60000));
+        CHECK(whole && most >= std::min<size_t>(2, std::thread::hardware_concurrency()));
+        CHECK(p->problems().isEmpty() && !labels().filter(QRegularExpression("^Done: 24:00 of sound in [\\d:]+, [\\d.]+x realtime$")).isEmpty());
+        for (auto* bar : p->findChildren<QProgressBar*>("file")) CHECK(!bar->isVisible());
+        delete p;
+        CHECK(finish(convertTracks(c.get(), many, one, &w)).count("exists") == 6);
+        for (int i = 0; i < 6; ++i) CHECK(QFile::remove(qt(path("long" + std::to_string(i) + ".wav"))));
     }
     { // Beside the originals, which stay whatever is chosen
         auto* beside = d.findChild<QCheckBox*>("beside");

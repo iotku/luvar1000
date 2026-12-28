@@ -3,7 +3,7 @@
 
 usage: convert_test.py path/to/luvar-convert path/to/luvar-library
 """
-import array, math, os, pathlib, shutil, subprocess, sys, tempfile, time
+import array, math, os, pathlib, re, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
 CONVERT, LIBRARY = map(os.path.abspath, sys.argv[1:3])
@@ -194,6 +194,26 @@ open(target, "wb").write(b"unknown" * 999 if what == "strange" else data)
     check("program: stopping stops it and what it started", p.returncode == 1 and time.time() - begin < 5 and not left, (p.returncode, left))
     check("program: nothing left behind", not [x for x in out.rglob(".*")] and not list(out.glob("failed*")), list(out.rglob("*")))
 
+def terminal_test(d):
+    import pty
+    out = d / "terminal"
+    ffmpeg("-f", "lavfi", "-i", "anoisesrc=d=60:c=pink:r=44100", "-ac", "2", d / "minute.wav")
+    slow = d / "slow encoder.py"
+    slow.write_text("#!/usr/bin/env python3\nimport sys, time\nwith open(sys.argv[1], 'rb') as f, open(sys.argv[2], 'wb') as o:\n"
+                    "    while data := f.read(1 << 20): o.write(data); time.sleep(0.15)\n")
+    slow.chmod(0o755)
+    main, side = pty.openpty()
+    p = subprocess.Popen([CONVERT, "--encoder", f"'{slow}' %s %d", "--extension", "wav", "-o", str(out), str(d / "minute.wav")], stderr=side, stdout=subprocess.DEVNULL)
+    os.close(side)
+    text = b""
+    try:
+        while part := os.read(main, 4096): text += part
+    except OSError: pass  # its end
+    p.wait()
+    seen = [int(x) for x in re.findall(r"(\d+)%, [\d.]+x realtime, [\d:]+ left", text.decode())]
+    check("progress goes on while a program encodes", p.returncode == 0 and seen == sorted(seen) and len({x for x in seen if 50 < x < 100}) >= 3, (seen, text[-300:]))
+    check("the speed at the end", re.search(r"1:00 of sound in 0:0\d, [\d.]+x realtime", text.decode()), text[-300:])
+
 def official_test(d):
     out = d / "official"
     out.mkdir()
@@ -381,7 +401,7 @@ with tempfile.TemporaryDirectory() as t:
     make(d)
     with ThreadPoolExecutor(4) as pool:
         jobs = [pool.submit(lossless_test, d, f) for f in LOSSLESS] + [pool.submit(lossy_test, d, f) for f in LOSSY]
-        jobs += [pool.submit(f, d) for f in (options_test, program_test, official_test, cue_test, block_test, join_test, move_test, gain_test)]
+        jobs += [pool.submit(f, d) for f in (options_test, program_test, terminal_test, official_test, cue_test, block_test, join_test, move_test, gain_test)]
         for j in jobs:
             try:
                 j.result()

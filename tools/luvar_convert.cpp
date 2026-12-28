@@ -8,7 +8,9 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <set>
+#include <thread>
 #include <unistd.h>
 
 using namespace lv;
@@ -150,13 +152,35 @@ int main(int argc, char** argv) try {
     if (join != convert::Join::None) work = convert::plan(together, folder, pattern, settings.encoding, portable, join);
 
     for (int s : {SIGINT, SIGTERM}) std::signal(s, [](int) { g_stop = true; });
-    const bool good = convert::run(work, settings, open, dsp.get(), jobs, [](const convert::Progress& p) {
+    // In a terminal, the last line tells how it goes
+    convert::Activity activity;
+    const bool live = isatty(2);
+    std::mutex output;
+    std::atomic<bool> ended{false};
+    const auto status = [&] {
+        const auto now = activity.now();
+        const std::string speed = convert::speedText(now.speed());
+        if (now.length > 0 && !speed.empty()) std::fprintf(stderr, "\r\x1b[K%d%%, %s, %s left", int(now.done / now.length * 100), speed.c_str(), core::formatTime(now.left()).c_str());
+        std::fflush(stderr);
+    };
+    std::thread line;
+    if (live) line = std::thread([&] { while (!ended) { { std::lock_guard lock(output); status(); } std::this_thread::sleep_for(std::chrono::milliseconds(250)); } });
+    const bool good = convert::run(work, settings, open, dsp.get(), jobs, [&](const convert::Progress& p) {
         if (!p.written) return;
+        std::lock_guard lock(output);
+        if (live) std::fputs("\r\x1b[K", stderr);
         for (auto& w : p.warnings) std::fprintf(stderr, "warning: %s: %s\n", p.file.c_str(), w.c_str());
         if (p.error.empty()) std::printf("[%zu/%zu] %s\n", p.done, p.total, p.file.c_str());
         else std::fprintf(stderr, "error: %s\n", p.error.c_str());
         std::fflush(stdout);
-    }, &g_stop);
+    }, &g_stop, &activity);
+    ended = true;
+    if (line.joinable()) line.join();
+    if (live) {
+        const auto all = activity.now();
+        const std::string speed = convert::speedText(all.speed());
+        std::fprintf(stderr, "\r\x1b[K%s", speed.empty() ? "" : (core::formatTime(all.worked) + " of sound in " + core::formatTime(all.seconds) + ", " + speed + "\n").c_str());
+    }
     return failed || !good;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "error: %s\n", e.what());
