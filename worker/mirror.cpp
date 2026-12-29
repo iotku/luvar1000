@@ -102,11 +102,10 @@ class Mirror : public Handler {
     }
     void film(uint32_t which) {
         RedrawWindow(window, nullptr, nullptr, RDW_UPDATENOW | RDW_ALLCHILDREN);
-        std::vector<uint8_t> pixels;
+        std::vector<uint32_t> pixels;
         if (filmNeedsLook()) {
             fetch();
-            const auto* now = static_cast<const uint8_t*>(pixels_);
-            if (now) pixels.assign(now, now + size_t(size_.cx) * size_t(size_.cy) * 4);
+            if (pixels_) { pixels = newPixels(size_t(size_.cx) * size_t(size_.cy)); memcpy(pixels.data(), pixels_, pixels.size() * 4); }
         }
         filmLooked(which, std::move(pixels));
     }

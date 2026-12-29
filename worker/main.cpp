@@ -101,17 +101,22 @@ bool readAll(void* p, size_t n) {
     return true;
 }
 
-void send(Msg type, uint32_t id, const Bytes& payload = {}) {
-    Header h = makeHeader(type, id, payload.size());
-    Bytes frame(sizeof h + payload.size());
-    memcpy(frame.data(), &h, sizeof h);
-    if (!payload.empty()) memcpy(frame.data() + sizeof h, payload.data(), payload.size());
-    std::lock_guard<std::mutex> lock(g_outMutex);
-    for (size_t done = 0; done < frame.size();) {
+void writeAll(const void* p, size_t size) { // locked
+    for (size_t done = 0; done < size;) {
         DWORD n = 0;
-        if (!WriteFile(g_out, frame.data() + done, DWORD(frame.size() - done), &n, nullptr)) ExitProcess(3);
+        if (!WriteFile(g_out, static_cast<const uint8_t*>(p) + done, DWORD(size - done), &n, nullptr)) ExitProcess(3);
         done += n;
     }
+}
+void send(Msg type, uint32_t id, const Bytes& payload = {}) {
+    Header h = makeHeader(type, id, payload.size());
+    const bool large = payload.size() > 0x10000; // to copy it would take longer than to write twice
+    Bytes frame(sizeof h + (large ? 0 : payload.size()));
+    memcpy(frame.data(), &h, sizeof h);
+    if (!large && !payload.empty()) memcpy(frame.data() + sizeof h, payload.data(), payload.size());
+    std::lock_guard<std::mutex> lock(g_outMutex);
+    writeAll(frame.data(), frame.size());
+    if (large) writeAll(payload.data(), payload.size());
 }
 
 void sendError(uint32_t id, const char* what) {
@@ -1411,6 +1416,13 @@ std::vector<std::string> placeOfPage(const GUID& page) {
     return {};
 }
 void sendEvent(Msg type, const Bytes& payload) { send(type, 0, payload); }
+void sendFilmDrawn(uint32_t number, uint32_t width, uint32_t height, const std::vector<uint32_t>& pixels) { // a FilmPicture, without a copy
+    const size_t size = pixels.size() * 4;
+    const struct { Header h; uint32_t about[4]; } front = {makeHeader(Msg::FilmDrawn, 0, 16 + size), {number, width, height, uint32_t(size)}};
+    std::lock_guard<std::mutex> lock(g_outMutex);
+    writeAll(&front, sizeof front);
+    writeAll(pixels.data(), size);
+}
 void postState(const PlayerState& state) {
     Writer w;
     put(w, state);

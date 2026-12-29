@@ -15,7 +15,7 @@
 
 namespace {
 
-using lv::bridge::FilmPicture;
+struct Drawn { uint32_t width = 0, height = 0; std::vector<uint32_t> pixels; };
 using Ticks = int64_t; // of 100 ns, as Windows counts
 using Real = std::chrono::steady_clock;
 constexpr Ticks kSecond = 10000000, kMilli = 10000;
@@ -54,7 +54,7 @@ uint32_t g_step = 0;            // the one that is drawn, from 1 on
 uint32_t g_rate = 0;            // a second
 int g_since = 0;                // how often something was drawn since it has its size, before the first one
 bool g_any = false;             // something was drawn in a way that we notice
-std::optional<FilmPicture> g_picture;
+std::optional<Drawn> g_picture;
 DWORD g_drawer = 0;    // the thread that drew last
 int g_held = 0;        // threads that have drawn
 uint32_t g_asked = 0, g_looked = 0; // look() by number: what the windows' thread had to do before that is done
@@ -255,13 +255,10 @@ double since(Real::time_point t) { return std::chrono::duration<double>(Real::no
 
 void look() { PostMessageW(g_window, WM_FILM, ++g_asked, 0); } // locked
 
-void send(uint32_t number, std::optional<FilmPicture> p) {
+void send(uint32_t number, std::optional<Drawn> p) {
     if (!p) p.emplace();
-    p->number = number;
-    lv::bridge::Writer w;
-    w.data.reserve(p->pixels.size() + 16);
-    put(w, *p);
-    sendEvent(lv::bridge::Msg::FilmDrawn, w.data);
+    sendFilmDrawn(number, p->width, p->height, p->pixels);
+    sparePixels(std::move(p->pixels));
 }
 
 void film() {
@@ -283,14 +280,14 @@ void film() {
         if (since(asked) > 0.5) { asked = Real::now(); look(); }
         // Not every way of drawing is noticed, but one colour is hardly a picture
         const auto& p = g_picture;
-        const bool plain = !p || std::all_of(p->pixels.begin(), p->pixels.end(), [&, i = size_t(0)](uint8_t v) mutable { return v == p->pixels[i++ % 4]; });
+        const bool plain = !p || std::all_of(p->pixels.begin(), p->pixels.end(), [&](uint32_t v) { return v == p->pixels[0]; });
         if (since(*ready) > (plain ? 6 : 2)) break;
     }
     const Ticks first = g_now;
     const uint32_t rate = g_rate;
     g_runs = true;
     double slowest = 1;
-    std::optional<FilmPicture> done; // the last one, on its way
+    std::optional<Drawn> done; // the last one, on its way
     uint32_t number = 0;
     for (;;) {
         if (g_wanted.empty() && number) {
@@ -366,11 +363,11 @@ void filmStep(uint32_t number, lv::bridge::SoundData&& sound) {
     { std::lock_guard<Mutex> lock(g_mutex); g_wanted.push_back({number, std::move(sound)}); }
     g_changed.tell();
 }
-void filmLooked(uint32_t which, std::vector<uint8_t>&& pixels) {
+void filmLooked(uint32_t which, std::vector<uint32_t>&& pixels) {
     {
         std::lock_guard<Mutex> lock(g_mutex);
         g_looked = which;
-        if (!g_any) g_picture = FilmPicture{0, uint32_t(g_size.cx), uint32_t(g_size.cy), std::move(pixels)};
+        if (!g_any) g_picture = Drawn{uint32_t(g_size.cx), uint32_t(g_size.cy), std::move(pixels)};
     }
     g_changed.tell();
 }
@@ -389,9 +386,9 @@ void filmDrawn(HWND w) {
         g_drawer = GetCurrentThreadId();
         if (!g_step) { ++g_since; g_changed.tell(); return; }
     }
-    std::vector<uint8_t> pixels = wholeDrawing(window, size);
+    std::vector<uint32_t> pixels = wholeDrawing(window, size);
     std::unique_lock<Mutex> lock(g_mutex);
-    g_picture = FilmPicture{0, uint32_t(size.cx), uint32_t(size.cy), std::move(pixels)};
+    g_picture = Drawn{uint32_t(size.cx), uint32_t(size.cy), std::move(pixels)};
     const uint32_t mine = g_step;
     ++g_held;
     g_changed.tell();

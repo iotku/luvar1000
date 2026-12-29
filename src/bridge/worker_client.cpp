@@ -240,6 +240,17 @@ void WorkerClient::readLoop() {
             Header h;
             readAll(&h, sizeof h);
             checkHeader(h);
+            if (h.id == 0 && Msg(h.type) == Msg::FilmDrawn && pages_.film) { // many and large, so right to where they belong
+                uint32_t about[4];
+                if (h.size < sizeof about) throw ProtocolError("truncated payload");
+                readAll(about, sizeof about);
+                if (about[3] != h.size - sizeof about) throw ProtocolError("a picture of a film has the wrong size");
+                FilmPicture p{about[0], about[1], about[2], Bytes(about[3])};
+                readAll(p.pixels.data(), p.pixels.size());
+                check(p);
+                pages_.film(std::move(p));
+                continue;
+            }
             Bytes payload(h.size);
             readAll(payload.data(), payload.size());
             if (h.id == 0) {
@@ -259,12 +270,6 @@ void WorkerClient::readLoop() {
                     PagePicture p;
                     get(r, p);
                     pages_.picture(std::move(p));
-                }
-                if (Msg(h.type) == Msg::FilmDrawn && pages_.film) {
-                    Reader r(payload);
-                    FilmPicture p;
-                    get(r, p);
-                    pages_.film(std::move(p));
                 }
                 if (Msg(h.type) == Msg::Choices && pages_.choices) {
                     Reader r(payload);
@@ -570,7 +575,10 @@ std::pair<uint32_t, uint32_t> WorkerClient::showPanel(const std::string& compone
     const uint32_t least = r.u32();
     return {least, r.u32()};
 }
-void WorkerClient::film() { call(Msg::Film, {}, Msg::Ok, opt_.callTimeout); }
+void WorkerClient::film() {
+    fcntl(out_, F_SETPIPE_SZ, 1 << 20); // pictures of many megabytes would come in very small parts. If it fails, they do
+    call(Msg::Film, {}, Msg::Ok, opt_.callTimeout);
+}
 void WorkerClient::filmFrom(uint32_t rate, uint32_t width, uint32_t height) {
     Writer w;
     for (const uint32_t v : {rate, width, height}) w.u32(v);

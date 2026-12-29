@@ -115,6 +115,7 @@ void mirrorPanel(const std::function<HWND(HWND parent)>& make, SIZE size); // in
 // A menu that the component opens on what the player shows, which then shows that as well. None: it is not there
 std::optional<int> mirrorMenu(HMENU menu, UINT flags, POINT at, HWND owner);
 void sendEvent(lv::bridge::Msg type, const lv::bridge::Bytes& payload); // main.cpp
+void sendFilmDrawn(uint32_t number, uint32_t width, uint32_t height, const std::vector<uint32_t>& pixels);
 
 void useColours(const lv::bridge::Colours& colours); // for all windows, also those that are open. colours.cpp
 
@@ -155,7 +156,9 @@ BOOL WINAPI stretchBits(HDC to, int x, int y, int w, int h, HDC from, int fromX,
 int WINAPI stretchPixels(HDC to, int x, int y, int w, int h, int fromX, int fromY, int fromW, int fromH, const void* pixels, const BITMAPINFO* about, UINT use, DWORD how);
 FARPROC WINAPI findFunction(HMODULE module, LPCSTR name); // likewise, for GetProcAddress. capture_vulkan.cpp
 bool isWatched(HWND window);
-std::vector<uint8_t> wholeDrawing(HWND window, SIZE size); // all of it, as the player gets it
+std::vector<uint32_t> newPixels(size_t count); // for keepDrawing(), with anything in them
+void sparePixels(std::vector<uint32_t>&& pixels); // which newPixels() can use again
+std::vector<uint32_t> wholeDrawing(HWND window, SIZE size); // all of it, as the player gets it. For a film: may take it away
 bool isWatched(HWND window);
 void slowDrawing(HWND window, DWORD least);   // waits until so many milliseconds have passed since its last picture
 void keepDrawing(HWND window, int width, int height, std::vector<uint32_t>&& pixels); // the new one, as 0xRRGGBB
@@ -209,6 +212,6 @@ void filmFrom(uint32_t rate);             // before the first picture is wanted.
 void sizePanel(SIZE size);                // mirror.cpp
 void filmStep(uint32_t number, lv::bridge::SoundData&& sound); // the next picture is wanted, with that number and what is heard then. Any thread
 void filmDrawn(HWND window);              // keepDrawing() has a new picture. Returns when the next one is wanted, so nothing may be locked
-void filmLooked(uint32_t which, std::vector<uint8_t>&& pixels); // which: the wParam of that message. pixels: empty unless filmNeedsLook()
+void filmLooked(uint32_t which, std::vector<uint32_t>&& pixels); // which: the wParam of that message. pixels: empty unless filmNeedsLook()
 bool filmNeedsLook();                     // no picture went through keepDrawing() so far
 void* filmFunction(const char* name);     // ours, in place of a function of Windows that has to do with time; null if there is none, or no film

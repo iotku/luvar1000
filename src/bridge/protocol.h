@@ -194,10 +194,10 @@ struct FilmPicture {
     Bytes pixels; // 0xFFRRGGBB in rows, all of them; none if the last picture stays
 };
 inline void put(Writer& w, const FilmPicture& p) { w.u32(p.number); w.u32(p.width); w.u32(p.height); w.blob(p.pixels); }
-inline void get(Reader& r, FilmPicture& p) {
-    p.number = r.u32(); p.width = r.u32(); p.height = r.u32(); p.pixels = r.blob(); r.end();
+inline void check(const FilmPicture& p) {
     if (p.width > kMaxPage || p.height > kMaxPage || (!p.pixels.empty() && p.pixels.size() != size_t(p.width) * p.height * 4)) throw ProtocolError("a picture of a film has the wrong size");
 }
+inline void get(Reader& r, FilmPicture& p) { p.number = r.u32(); p.width = r.u32(); p.height = r.u32(); p.pixels = r.blob(); r.end(); check(p); }
 
 // How the player looks, for the windows of components
 struct Colours {

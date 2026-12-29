@@ -170,7 +170,7 @@ bool copy(Object queue, Chain& c, uint32_t image, const PresentInfo& info) { // 
     if (ofDevice<Result(WINAPI*)(Object, uint32_t, const SubmitInfo*, Handle)>(d, "vkQueueSubmit")(queue, 1, &submit, c.fence)) return false;
     if (ofDevice<Result(WINAPI*)(Object, uint32_t, const Handle*, uint32_t, uint64_t)>(d, "vkWaitForFences")(d, 1, &c.fence, 1, 5000000000)) { c.failed = true; return true; }
     ofDevice<Result(WINAPI*)(Object, uint32_t, const Handle*)>(d, "vkResetFences")(d, 1, &c.fence);
-    std::vector<uint32_t> out(size_t(c.width) * c.height);
+    std::vector<uint32_t> out = newPixels(size_t(c.width) * c.height);
     const auto* from = static_cast<const uint32_t*>(c.here);
     for (size_t i = 0; i < out.size(); ++i) {
         switch (c.format) {

@@ -22,6 +22,7 @@ struct Picture { int width = 0, height = 0; std::vector<uint32_t> pixels; ULONGL
 std::mutex g_mutex;
 std::map<HWND, Picture> g_pictures;
 std::atomic<HWND> g_watched{nullptr};
+std::vector<std::vector<uint32_t>> g_spare; // of pictures of a film
 
 template <class T> struct Ref {
     T* p = nullptr;
@@ -45,6 +46,22 @@ void slowDrawing(HWND w, DWORD least) {
     ULONGLONG last = 0;
     { std::lock_guard<std::mutex> lock(g_mutex); if (const auto i = g_pictures.find(w); i != g_pictures.end()) last = i->second.at; }
     if (const ULONGLONG gone = GetTickCount64() - last; gone < least) Sleep(DWORD(least - gone));
+}
+// Memory for a picture. For a film it is used again and again, as with Wine getting that much anew takes longer than filling it
+std::vector<uint32_t> newPixels(size_t count) {
+    if (filmRuns()) {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        while (!g_spare.empty()) {
+            std::vector<uint32_t> v = std::move(g_spare.back());
+            g_spare.pop_back();
+            if (v.size() == count) return v;
+        }
+    }
+    return std::vector<uint32_t>(count);
+}
+void sparePixels(std::vector<uint32_t>&& pixels) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!pixels.empty() && g_spare.size() < 4) g_spare.push_back(std::move(pixels));
 }
 void keepDrawing(HWND w, int width, int height, std::vector<uint32_t>&& pixels) {
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -97,7 +114,7 @@ void copy(IDXGISwapChain* chain) {
     context->CopyResource(here.p, from);
     D3D11_MAPPED_SUBRESOURCE m;
     if (FAILED(context->Map(here.p, 0, D3D11_MAP_READ, 0, &m))) return;
-    std::vector<uint32_t> out(size_t(d.Width) * d.Height);
+    std::vector<uint32_t> out = newPixels(size_t(d.Width) * d.Height);
     bool known = true;
     for (UINT y = 0; y < d.Height && known; ++y) {
         const auto* row = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(m.pData) + size_t(y) * m.RowPitch);
@@ -164,7 +181,7 @@ void copyNow(IDirect3DDevice9* device, IDirect3DSwapChain9* chain, HWND window) 
     }
     D3DLOCKED_RECT l;
     if (FAILED(device->CreateOffscreenPlainSurface(d.Width, d.Height, d.Format, D3DPOOL_SYSTEMMEM, &here.p, nullptr)) || FAILED(device->GetRenderTargetData(from, here.p)) || FAILED(here->LockRect(&l, nullptr, D3DLOCK_READONLY))) return;
-    std::vector<uint32_t> out(size_t(d.Width) * d.Height);
+    std::vector<uint32_t> out = newPixels(size_t(d.Width) * d.Height);
     for (UINT y = 0; y < d.Height; ++y) memcpy(&out[size_t(y) * d.Width], static_cast<const uint8_t*>(l.pBits) + ptrdiff_t(y) * l.Pitch, size_t(d.Width) * 4);
     here->UnlockRect();
     keepDrawing(window, int(d.Width), int(d.Height), std::move(out));
@@ -298,13 +315,14 @@ void copy(HDC dc) {
     get(GL_READ_BUFFER, &side);
     for (int i = 0; i < 4; ++i) { get(kStores[i], &stores[i]); store(kStores[i], i ? 0 : 4); }
     readFrom(GL_BACK);
-    std::vector<uint32_t> up(size_t(width) * height), out(up.size());
+    std::vector<uint32_t> up = newPixels(size_t(width) * height), out = newPixels(up.size());
     read(0, 0, width, height, kBgra, GL_UNSIGNED_BYTE, up.data());
     readFrom(GLenum(side));
     for (int i = 0; i < 4; ++i) store(kStores[i], stores[i]);
     if (buffer) bindBuffer(kPack, GLuint(buffer));
     if (frame) bindFrame(kReadFrame, GLuint(frame));
     for (int y = 0; y < height; ++y) memcpy(&out[size_t(y) * width], &up[size_t(height - 1 - y) * width], size_t(width) * 4);
+    if (filmRuns()) sparePixels(std::move(up));
     keepDrawing(window, width, height, std::move(out));
 }
 
@@ -373,7 +391,9 @@ template <class Draw> bool drawAgain(HWND w, HDC dc, int x, int y, int width, in
     SetStretchBltMode(s.dc, GetStretchBltMode(dc));
     draw(s.dc, int(p[0].x), int(p[0].y), int(p[1].x - p[0].x), int(p[1].y - p[0].y));
     GdiFlush();
-    keepDrawing(w, s.size.cx, s.size.cy, std::vector<uint32_t>(s.pixels, s.pixels + size_t(s.size.cx) * s.size.cy));
+    std::vector<uint32_t> now = newPixels(size_t(s.size.cx) * s.size.cy);
+    memcpy(now.data(), s.pixels, now.size() * 4);
+    keepDrawing(w, s.size.cx, s.size.cy, std::move(now));
     RECT done = {std::min(p[0].x, p[1].x), std::min(p[0].y, p[1].y), std::max(p[0].x, p[1].x), std::max(p[0].y, p[1].y)};
     IntersectRect(&done, &done, &r);
     return 2.0 * (done.right - done.left) * (done.bottom - done.top) > double(r.right) * r.bottom;
@@ -383,6 +403,8 @@ template <class Draw> void again(HDC dc, int x, int y, int width, int height, Dr
     const HWND w = WindowFromDC(dc);
     if (isWatched(w) && drawAgain(w, dc, x, y, width, height, draw)) filmDrawn(w);
 }
+// Once a film runs and we have its pictures from here, nobody sees the window, and to draw there takes as long as all the rest
+bool onlyFilmed(HDC dc) { return filmRuns() && !filmNeedsLook() && isWatched(WindowFromDC(dc)); }
 
 // Who goes full screen may ask for its window to be left alone. Wine makes it as large as the screen all the same, so AVS hears of
 // a new size half way, waits to be told of the last one, and shows nothing more. It hears of it afterwards instead
@@ -439,17 +461,17 @@ HRESULT WINAPI directDraw7(GUID* which, void** out, REFIID kind, IUnknown* outer
     return r;
 }
 BOOL WINAPI copyBits(HDC to, int x, int y, int w, int h, HDC from, int fromX, int fromY, DWORD how) {
-    const BOOL done = BitBlt(to, x, y, w, h, from, fromX, fromY, how);
+    const BOOL done = onlyFilmed(to) || BitBlt(to, x, y, w, h, from, fromX, fromY, how);
     if (done) again(to, x, y, w, h, [&](HDC dc, int ax, int ay, int aw, int ah) { BitBlt(dc, ax, ay, aw, ah, from, fromX, fromY, how); });
     return done;
 }
 BOOL WINAPI stretchBits(HDC to, int x, int y, int w, int h, HDC from, int fromX, int fromY, int fromW, int fromH, DWORD how) {
-    const BOOL done = StretchBlt(to, x, y, w, h, from, fromX, fromY, fromW, fromH, how);
+    const BOOL done = onlyFilmed(to) || StretchBlt(to, x, y, w, h, from, fromX, fromY, fromW, fromH, how);
     if (done) again(to, x, y, w, h, [&](HDC dc, int ax, int ay, int aw, int ah) { StretchBlt(dc, ax, ay, aw, ah, from, fromX, fromY, fromW, fromH, how); });
     return done;
 }
 int WINAPI stretchPixels(HDC to, int x, int y, int w, int h, int fromX, int fromY, int fromW, int fromH, const void* pixels, const BITMAPINFO* about, UINT use, DWORD how) {
-    const int done = StretchDIBits(to, x, y, w, h, fromX, fromY, fromW, fromH, pixels, about, use, how);
+    const int done = onlyFilmed(to) ? std::abs(fromH) : StretchDIBits(to, x, y, w, h, fromX, fromY, fromW, fromH, pixels, about, use, how);
     if (done) again(to, x, y, w, h, [&](HDC dc, int ax, int ay, int aw, int ah) { StretchDIBits(dc, ax, ay, aw, ah, fromX, fromY, fromW, fromH, pixels, about, use, how); });
     return done;
 }
@@ -521,23 +543,19 @@ void addDrawing(HWND window, HDC to) {
     }
 }
 
-std::vector<uint8_t> wholeDrawing(HWND window, SIZE size) {
-    std::vector<uint8_t> out;
+std::vector<uint32_t> wholeDrawing(HWND window, SIZE size) {
     {
         // Nearly always one picture that fills all
         std::lock_guard<std::mutex> lock(g_mutex);
         RECT r;
         if (g_pictures.size() == 1 && IsWindow(g_pictures.begin()->first)) {
-            const auto& [w, p] = *g_pictures.begin();
+            auto& [w, p] = *g_pictures.begin();
             GetClientRect(w, &r);
             MapWindowPoints(w, window, reinterpret_cast<POINT*>(&r), 2);
-            if (!r.left && !r.top && r.right == size.cx && r.bottom == size.cy && p.width == size.cx && p.height == size.cy && !p.pixels.empty()) {
-                out.resize(p.pixels.size() * 4);
-                memcpy(out.data(), p.pixels.data(), out.size());
-                return out;
-            }
+            if (!r.left && !r.top && r.right == size.cx && r.bottom == size.cy && p.width == size.cx && p.height == size.cy && !p.pixels.empty()) return std::move(p.pixels); // each of them is asked for once
         }
     }
+    std::vector<uint32_t> out;
     BITMAPINFO info = {};
     info.bmiHeader = {sizeof(BITMAPINFOHEADER), size.cx, -size.cy, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
     void* pixels = nullptr;
@@ -546,7 +564,8 @@ std::vector<uint8_t> wholeDrawing(HWND window, SIZE size) {
         const HGDIOBJ old = SelectObject(dc, bitmap);
         addDrawing(window, dc);
         GdiFlush();
-        out.assign(static_cast<const uint8_t*>(pixels), static_cast<const uint8_t*>(pixels) + size_t(size.cx) * size.cy * 4);
+        out = newPixels(size_t(size.cx) * size.cy);
+        memcpy(out.data(), pixels, out.size() * 4);
         SelectObject(dc, old);
         DeleteObject(bitmap);
     }
