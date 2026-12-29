@@ -1,28 +1,25 @@
 An early version. It works, but expect rough edges, and keep backups of files you move or convert with it.
 
-## New
-
-- **Videos of visualisations**: right-click tracks, then *Convert > Video of a visualisation...*. It works with the player's own ones and with those of components, such as MilkDrop 2, Geiss and AVS. A preview lets you set them up first, and the video goes on from there. Videos are made faster than they play in most cases, above all with a graphics card that encodes them. The time left is shown.
-- **Converter**:
-  - MP3 has profiles, such as V0, V2 and 320 CBR.
-  - The official encoders, such as LAME, can be used in place of FFmpeg, which stays the default.
-  - Each running file shows its progress, and below are the speed of all together ("20x realtime") and the time left.
-  - Tracks from a server, such as those of foo_navidrome, can be converted, too.
-
-## Better
-
-- **Visualisations of components** use next to no CPU while nobody sees them: in a tab in the background, or with the window minimised. While they are shown, some move more smoothly, and all need a little less memory.
-- **Waveform seekbar**: uses less CPU while a track plays.
+Updating is recommended: earlier versions could damage a file if the disk was full while its tags were saved.
 
 ## Fixed
 
-- **Tray menu**: a click on *Play* during playback no longer takes away its mark.
+- **Tags**:
+  - With a full disk, adding a cover or longer tags to an MP3, FLAC or Ogg file cut off the end of the song, and was reported as done. Now there is an error, and the file stays as it was.
+  - Some old fields in the tags of MP3 files (ID3v2.3), such as those for volume adjustment, are no longer dropped when other tags are changed.
+- **Layout**: it is saved, too, when you log out, or end the player with Ctrl+C in a terminal.
+- **Crashes**: some rare ones are gone, such as when a sound device is unplugged during a fade, when a radio station cannot be reached again, or when the layout changes while a menu is open.
+- **PipeWire**: the player no longer stays muted after you unmute it in the system's mixer.
+- **Components**:
+  - The settings of some older ones are no longer lost when two of them save theirs.
+  - With Wine 10, some no longer freeze for 10 seconds when they ask what is in a playlist.
+  - If one fails to update, its old version comes back.
 
-What is known of these components and others is in the [list of tested components](https://github.com/iotku/luvar1000/blob/main/docs/components.md).
+What is known of components is in the [list of tested components](https://github.com/iotku/luvar1000/blob/main/docs/components.md).
 
-If you build it yourself, build the worker again, too, with `tools/build-worker.sh`. The player does not work with that of an older version.
+If you build it yourself, build the worker again, too, with `tools/build-worker.sh`. Some of the fixes are in it.
 
-For what came before, see the notes of [0.1.7](https://github.com/iotku/luvar1000/releases/tag/v0.1.7), with fixes for MilkDrop 2 and TagBox, and [0.1.6](https://github.com/iotku/luvar1000/releases/tag/v0.1.6), with AVS, Shpeck and TagBox.
+For what came before, see the notes of [0.1.8](https://github.com/iotku/luvar1000/releases/tag/v0.1.8), with videos of visualisations and more for the converter.
 
 ## Known
 
