@@ -6,6 +6,7 @@
 #include "main_window.h"
 #include "playlist_view.h"
 
+#include <QActionGroup>
 #include <QEvent>
 
 namespace lv::ui {
@@ -17,11 +18,15 @@ Tray::Tray(Controller* controller, MainWindow* window) : QObject(window), c_(con
     menu_.addSeparator();
     now_ = menu_.addMenu("");
     line_ = menu_.addSeparator();
-    // A click turns their marks over, so they are set again
     stop_ = menu_.addAction("Stop", c_, [this] { c_->stop(); showTrack(); });
     pause_ = menu_.addAction("Pause", c_, [this] { if (c_->state() != Controller::State::Stopped) c_->playOrPause(); showTrack(); });
     play_ = menu_.addAction("Play", c_, [this] { c_->play(); showTrack(); });
-    for (auto* a : {stop_, pause_, play_}) a->setCheckable(true);
+    // One of them is always on. As a group, a click on that one leaves its mark, also in Plasma's own copy of the menu
+    auto* group = new QActionGroup(this);
+    for (auto* a : {stop_, pause_, play_}) {
+        a->setCheckable(true);
+        group->addAction(a);
+    }
     menu_.addAction("Previous", c_, [this] { c_->previous(); });
     menu_.addAction("Next", c_, [this] { c_->next(); });
     menu_.addAction("Random", c_, [this] { c_->playRandom(); });
