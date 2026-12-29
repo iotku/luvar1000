@@ -294,7 +294,8 @@ def full_test(d):
             def limit():
                 signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
                 resource.setrlimit(resource.RLIMIT_FSIZE, (len(was) + more, len(was) + more))
-            r = run(TOOL, "picture", "front", str(d / "large.jpg"), str(f), ok=False, preexec_fn=limit)
+            r = run(TOOL, "picture", "front", str(d / "large.jpg"), str(f), ok=False, preexec_fn=limit,
+                    env=os.environ | {"TEST_TMPDIR": "/nonexistent"}) # the thread sanitizer would write a file there, which the limit cuts off
             check(f"{kind}: no space for a picture, {more} bytes free", r.returncode == 1 and "cannot write to" in r.stderr and f.read_bytes() == was, r.stderr)
     check("nothing left behind on a full disk", len(list(folder.iterdir())) == 5, list(folder.iterdir()))
 
