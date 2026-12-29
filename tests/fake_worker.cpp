@@ -307,6 +307,7 @@ int main(int argc, char** argv) {
                     picture(0, pageWidth, pageHeight, 0, 0, pageWidth, pageHeight, 0x00FF00);
                     drawn = false;
                 }
+                if (i.kind == PageInput::Choose) noteInput("choice" + std::to_string(i.code)); // before the answer, which the test waits for
                 if (panel && i.kind == PageInput::Choose && i.code >= 0) { w.blob({uint8_t(i.code)}); send(Msg::PanelChanged, 0, w.data); }
                 if (panel && i.kind == PageInput::Press && i.code == PageInput::Right) {
                     PageMenu m{0, i.x, i.y, {{"&Bars", MenuEntry::Checked, {}}, {"", MenuEntry::Separator, {}}, {"Colours", 0, {{"Red", MenuEntry::Radio | MenuEntry::Checked, {}}, {"Blue", MenuEntry::Radio, {}}}}, {"Nothing", MenuEntry::Off, {}}}};
@@ -317,7 +318,6 @@ int main(int argc, char** argv) {
                     w.str("One"); w.str("Two");
                     send(Msg::Choices, 0, w.data);
                 }
-                if (i.kind == PageInput::Choose) noteInput("choice" + std::to_string(i.code));
                 if (i.kind == PageInput::Text) noteInput("text" + i.text);
                 if (i.kind == PageInput::KeyDown) noteInput("key" + std::to_string(i.code) + "+" + std::to_string(i.held));
                 break;

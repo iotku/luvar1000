@@ -2275,11 +2275,11 @@ static void playback() {
             const auto at = [&] { return int(view->model()->item(view->currentIndex().row())); };
             const uint64_t list = c->active();
             c->playItem(list, 0);
-            CHECK(until([&] { return at() == 0; }));
+            CHECK(at() == 0); // at once: a and b are short, and the next may play before anything is waited for
             for (const int row : {3, 1, 3}) {
                 cursor(row);
                 c->next();
-                CHECK(title() == QString("abcd")[row] && until([&] { return at() == row; }));
+                CHECK(title() == QString("abcd")[row] && at() == row);
             }
             CHECK(until([&] { return title() != "d"; }, 8000) && title() == "-"); // where nothing was moved, the order decides: that was the last
             for (const int order : {2, 3, 4}) { // repeat track, random, shuffle
@@ -2289,7 +2289,7 @@ static void playback() {
                 c->next();
                 CHECK(title() == "d");
                 cursor(0);
-                CHECK(until([&] { return title() != "d"; }, 8000) && title() == "a" && until([&] { return at() == 0; })); // by itself
+                CHECK(until([&] { return title() != "d"; }, 8000) && title() == "a" && at() == 0); // by itself
             }
             c->setOrder(0);
             const uint64_t other = c->lists().create("Other");
@@ -2299,7 +2299,7 @@ static void playback() {
             c->setActive(other);
             cursor(1);
             c->next();
-            CHECK(title() == "b" && c->lists().playing().list == other && until([&] { return at() == 1; }));
+            CHECK(title() == "b" && c->lists().playing().list == other && at() == 1);
             c->setActive(list);
             c->lists().remove(other);
             c->edited();
