@@ -714,7 +714,7 @@ static void viewing(const WorkerOptions& opt, const std::string& dll) {
     WorkerClient* player = nullptr;
     WorkerClient w(opt, {}, [&](PlayerCommand c) {
         std::lock_guard lock(mutex);
-        if (c.kind == Kind::Entries) { ++asked; return player->setPlayer(full); }
+        if (c.kind == Kind::Entries) { ++asked; std::this_thread::sleep_for(300ms); return player->setPlayer(full); } // while it waits
         if (c.kind == Kind::Selection) return;
         commands.push_back(std::move(c));
         changed.notify_all();
@@ -736,7 +736,9 @@ static void viewing(const WorkerOptions& opt, const std::string& dll) {
     std::atomic<bool> closed{false};
     std::thread window([&] { w.openViewer(dll, "Fixture library", "Fixture"); closed = true; });
     w.setPlayer(s);
+    const auto begun = std::chrono::steady_clock::now();
     const auto first = wait(8);
+    CHECK(std::chrono::steady_clock::now() - begun < 8s); // it gives up after 10
     { std::lock_guard lock(mutex); CHECK(asked == 1); }
     const std::vector<uint32_t> kinds{Kind::Create, Kind::Insert, Kind::Erase, Kind::Insert, Kind::Rename, Kind::Activate, Kind::Focus, Kind::Play};
     for (size_t i = 0; i < kinds.size(); ++i) CHECK(first[i].kind == kinds[i] && first[i].list == first[0].list);
@@ -955,6 +957,19 @@ int main(int argc, char** argv) {
         WorkerClient later(keeps);
         CHECK(settings(later) == "7 9 0" && !later.openSettings(dll, "Fixture"));
         CHECK(settings(other) == "0 0 1"); // as it was started before
+        { // Each of two that run at once changes another one of the old kind, which are all in one file
+            const auto too = [&](WorkerClient& w) { for (auto& [name, value] : w.openInput(dll, toWinePath(file)).tech) if (name == "older_too") return value; return std::string(); };
+            WorkerClient x(keeps), y(keeps);
+            CHECK(settings(x) == "7 9 0" && settings(y) == "7 9 0" && too(x) == "0");
+            const auto change = [&](WorkerClient& w, const std::string& name) {
+                writeTestFile(folder + ("/" + name), 10, 1);
+                w.openInput(dll, toWinePath(folder + ("/" + name)));
+                return w.openSettings(dll, "Fixture", above); // cancelled, but whatever changed is saved
+            };
+            CHECK(change(x, "too5.lvt") && change(y, "older3.lvt") && settings(y) == "7 3 0" && too(y) == "0");
+            WorkerClient z(keeps);
+            CHECK(settings(z) == "7 3 0" && too(z) == "5");
+        }
         std::filesystem::remove_all(folder);
         pass("component settings are shown, kept, and seen by new workers");
     }

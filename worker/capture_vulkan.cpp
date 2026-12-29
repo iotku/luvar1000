@@ -53,8 +53,10 @@ Result WINAPI createSurface(Object instance, const SurfaceInfo* info, const void
     return r;
 }
 Object g_instance; // the last one
+Function g_createDevice = nullptr; // theirs, for who found it without an instance
 Result WINAPI createDevice(Object physical, const void* info, const void* with, Object* out) {
-    const Result r = ofInstance<Result(WINAPI*)(Object, const void*, const void*, Object*)>(g_instance, "vkCreateDevice")(physical, info, with, out);
+    using Create = Result(WINAPI*)(Object, const void*, const void*, Object*);
+    const Result r = (g_instance ? ofInstance<Create>(g_instance, "vkCreateDevice") : reinterpret_cast<Create>(g_createDevice))(physical, info, with, out);
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!r) g_devices[*out] = {physical};
     return r;
@@ -306,5 +308,6 @@ FARPROC WINAPI findFunction(HMODULE module, LPCSTR name) {
     if (!theirs || IS_INTRESOURCE(name) || strncmp(name, "vk", 2) || module != GetModuleHandleW(L"vulkan-1.dll")) return theirs;
     if (!g_ofInstance) g_ofInstance = reinterpret_cast<GetFunction>(GetProcAddress(module, "vkGetInstanceProcAddr"));
     if (!g_ofDevice) g_ofDevice = reinterpret_cast<GetFunction>(GetProcAddress(module, "vkGetDeviceProcAddr"));
+    if (!strcmp(name, "vkCreateDevice")) g_createDevice = reinterpret_cast<Function>(theirs);
     return reinterpret_cast<FARPROC>(ours(name, reinterpret_cast<Function>(theirs)));
 }

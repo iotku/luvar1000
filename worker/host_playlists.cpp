@@ -12,10 +12,7 @@
 #include <windows.h>
 
 #include <algorithm>
-#include <chrono>
-#include <condition_variable>
 #include <cstring>
-#include <mutex>
 #include <utility>
 
 using lv::bridge::kEnd;
@@ -54,10 +51,12 @@ size_t indexOf(uint32_t key) {
 List* at(size_t i) { return i < g_lists.size() ? &g_lists[i] : nullptr; }
 
 // What is in the playlists can be much, and few components care. The player sends it once one does, which waits meanwhile
-std::mutex g_entriesMutex; // for these two
+// Not std::condition_variable: with the C++ runtime of Wine 10, its wait_until() keeps the mutex
+SRWLOCK g_entriesLock = SRWLOCK_INIT; // for these two
+CONDITION_VARIABLE g_arrival = CONDITION_VARIABLE_INIT;
 bool g_waiting = false;
 std::vector<lv::bridge::Bytes> g_arrived;
-std::condition_variable g_arrival;
+struct EntriesLock { EntriesLock() { AcquireSRWLockExclusive(&g_entriesLock); } ~EntriesLock() { ReleaseSRWLockExclusive(&g_entriesLock); } };
 uint32_t g_number = 0; // of the player's state that was used last
 void fillItems(List& to, const PlayerState::List& from) {
     for (auto& [i, t] : from.addresses) if (i < to.items.size()) to.items[i] = trackAt(t.path.c_str(), t.subsong);
@@ -65,15 +64,15 @@ void fillItems(List& to, const PlayerState::List& from) {
 void needEntries(size_t list) {
     static bool given_up = false;
     if (!at(list) || !at(list)->partial || given_up || !core_api::is_main_thread()) return;
-    std::unique_lock<std::mutex> lock(g_entriesMutex);
-    g_arrived.clear();
-    g_waiting = true;
+    { const EntriesLock lock; g_arrived.clear(); g_waiting = true; }
     PlayerCommand c;
     c.kind = PlayerCommand::Entries;
     sendCommand(c); // which is not counted
-    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    const EntriesLock lock;
+    const ULONGLONG begun = GetTickCount64();
     for (bool done = false; !done;) {
-        if (!g_arrival.wait_until(lock, end, [] { return !g_arrived.empty(); })) {
+        for (ULONGLONG gone; g_arrived.empty() && (gone = GetTickCount64() - begun) < 10000;) SleepConditionVariableSRW(&g_arrival, &g_entriesLock, DWORD(10000 - gone), 0);
+        if (g_arrived.empty()) {
             fprintf(stderr, "worker: the player did not say what is in its playlists\n");
             given_up = true; // it will, whenever something changes
             break;
@@ -608,10 +607,10 @@ void usePlayer(PlayerState state) {
 }
 
 bool takeEntries(lv::bridge::Bytes& state) {
-    std::lock_guard<std::mutex> lock(g_entriesMutex);
+    const EntriesLock lock;
     if (!g_waiting || state.size() < 4 || !lv::bridge::Reader(state).u32()) return false; // the first number in it: whether they are there
     g_arrived.push_back(std::move(state));
-    g_arrival.notify_all();
+    WakeAllConditionVariable(&g_arrival);
     return true;
 }
 void listenToPlayer(const std::vector<play_callback_static::ptr>& listeners) {

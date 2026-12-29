@@ -102,9 +102,10 @@ bool readAll(void* p, size_t n) {
 }
 
 void writeAll(const void* p, size_t size) { // locked
-    for (size_t done = 0; done < size;) {
+    static bool gone = false; // the player. The reader sees that, too, and ends this process in good order
+    for (size_t done = 0; done < size && !gone;) {
         DWORD n = 0;
-        if (!WriteFile(g_out, static_cast<const uint8_t*>(p) + done, DWORD(size - done), &n, nullptr)) ExitProcess(3);
+        if (!WriteFile(g_out, static_cast<const uint8_t*>(p) + done, DWORD(size - done), &n, nullptr)) { gone = true; break; }
         done += n;
     }
 }
@@ -1281,7 +1282,7 @@ void audioThread() {
             double latency = manager.run(&list, dsp_track_t(), sdkFlags, fb2k::noAbort);
 
             std::vector<Chunk> output;
-            for (t_size i = 0; i < list.get_count(); ++i) output.push_back(toWire(*list.get_item(i)));
+            for (t_size i = 0; i < list.get_count(); ++i) if (list.get_item(i)->get_channels() && list.get_item(i)->get_srate()) output.push_back(toWire(*list.get_item(i))); // some leave empty ones
             Writer w;
             w.f64(latency);
             w.chunks(output);
@@ -1413,6 +1414,8 @@ void __cdecl onMisuse(const wchar_t*, const wchar_t*, const wchar_t*, unsigned, 
 }
 
 LONG WINAPI onCrash(EXCEPTION_POINTERS* e) {
+    static std::atomic<DWORD> crashed{0};
+    if (crashed.exchange(GetCurrentThreadId()) == GetCurrentThreadId()) TerminateProcess(GetCurrentProcess(), 70); // in here, as after damage to the memory
     fprintf(stderr, "worker crashed: 0x%08lX at %p\n", e->ExceptionRecord->ExceptionCode, e->ExceptionRecord->ExceptionAddress);
     if (e->ExceptionRecord->ExceptionCode != 0xAA67913C && e->ExceptionRecord->ExceptionCode != EXCEPTION_STACK_OVERFLOW) tellCalls(*e->ContextRecord);
     tellMissing();

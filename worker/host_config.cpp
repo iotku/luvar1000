@@ -45,13 +45,15 @@ Bytes read(const std::wstring& path) {
 }
 
 // All or nothing, as another worker may read it now.
-void write(const std::wstring& path, const Bytes& data) {
+bool write(const std::wstring& path, const Bytes& data) {
     const std::wstring temporary = path + L".new";
     const HANDLE h = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
     DWORD n = 0;
     bool ok = h != INVALID_HANDLE_VALUE && (data.empty() || WriteFile(h, data.data(), DWORD(data.size()), &n, nullptr)) && n == data.size();
     if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
-    if (!ok || !MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) fprintf(stderr, "cannot save component settings (Windows error %lu)\n", GetLastError());
+    if (ok && MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
+    fprintf(stderr, "cannot save component settings (Windows error %lu)\n", GetLastError());
+    return false;
 }
 
 struct Lock { // among all workers
@@ -114,13 +116,13 @@ public:
             const auto at = values_.find(name);
             if (at == values_.end()) now.erase(name); else now[name] = at->second;
         }
-        changed_.clear();
-        if (now == before) return false;
+        if (now == before) { changed_.clear(); return false; }
         lv::bridge::Writer w;
         w.u32(kFormat);
         w.u32(uint32_t(now.size()));
         for (auto& [name, value] : now) { w.str(name); w.blob(value); }
-        write(path, w.data);
+        if (!write(path, w.data)) return false; // the next time
+        changed_.clear();
         return true;
     }
 
@@ -154,6 +156,42 @@ service_factory_single_t<ConfigStore> g_store;
 
 struct Older { foobar2000_client* component; std::string name; Bytes last; };
 std::vector<Older> g_older;
+
+// The SDK's older settings are in one stream: for each value its GUID, the size and the data. Empty if this is something else
+std::vector<std::pair<std::string, std::string>> split(const Bytes& all) {
+    std::vector<std::pair<std::string, std::string>> out;
+    std::set<std::string> names;
+    const auto* p = reinterpret_cast<const char*>(all.data());
+    for (size_t at = 0; at < all.size();) {
+        uint32_t size = 0;
+        if (all.size() - at < 20) return {};
+        memcpy(&size, p + at + 16, 4);
+        if (size > all.size() - at - 20 || !names.insert(std::string(p + at, 16)).second) return {};
+        out.emplace_back(std::string(p + at, 16), std::string(p + at + 20, size));
+        at += 20 + size;
+    }
+    return out;
+}
+// What is saved, with the values that changed here since the last time. The others may be newer there, from another worker
+Bytes merged(const Bytes& saved, const Bytes& last, const Bytes& now) {
+    auto all = split(saved);
+    const auto before = split(last), here = split(now);
+    if (all.empty() || before.empty() || here.empty()) return now;
+    for (auto& value : here) {
+        const auto there = std::find_if(all.begin(), all.end(), [&](auto& v) { return v.first == value.first; });
+        if (there == all.end()) all.push_back(value);
+        else if (std::find(before.begin(), before.end(), value) == before.end()) there->second = value.second;
+    }
+    Bytes out;
+    for (auto& [name, data] : all) {
+        const auto size = uint32_t(data.size());
+        const auto* s = reinterpret_cast<const uint8_t*>(&size);
+        out.insert(out.end(), name.begin(), name.end());
+        out.insert(out.end(), s, s + 4);
+        out.insert(out.end(), data.begin(), data.end());
+    }
+    return out;
+}
 
 Bytes streamOf(foobar2000_client* component) {
     stream_writer_buffer_simple out;
@@ -192,9 +230,12 @@ bool saveConfig() {
     for (auto& o : g_older) {
         Bytes now = streamOf(o.component);
         if (now.empty() || now == o.last) continue;
+        if (const std::wstring path = configFile(o.name + ".cfg"); !path.empty()) {
+            const Lock others;
+            if (!write(path, merged(read(path), o.last, now))) continue; // the next time
+        }
         any = true;
-        if (const std::wstring path = configFile(o.name + ".cfg"); !path.empty()) write(path, now);
-        o.last = std::move(now);
+        o.last = std::move(now); // of this worker, which does not have what the others changed
     }
     return any;
 }

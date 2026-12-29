@@ -160,7 +160,7 @@ struct PresetGain : Base {
 
 // Settings of each kind. The page presses OK the first time and Cancel from then on.
 cfg_var_modern::cfg_int g_setting(id(110), 0);
-cfg_var_legacy::cfg_int_t<int> g_older(id(111), 0);
+cfg_var_legacy::cfg_int_t<int> g_older(id(111), 0), g_olderToo(id(117), 0); // files with these names change them: older3.lvt, too5.lvt
 advconfig_checkbox_factory g_advanced("Fixture: Check", id(112), advconfig_entry::guid_branch_decoding, 0, true);
 advconfig_string_factory g_text("Fixture: Text", id(114), advconfig_entry::guid_branch_decoding, 1, "some text");
 
@@ -267,6 +267,8 @@ public:
         if (file_.is_empty()) filesystem::g_open_read(file_, path, a);
         char magic[4];
         file_->read_object(magic, 4, a);
+        if (strstr(path, "older3.lvt")) g_older = 3;
+        if (strstr(path, "too5.lvt")) g_olderToo = 5;
         if (!memcmp(magic, "LVTR", 4)) { // refers to a shared file beside it, like .miniusf
             pfc::string8 shared = path;
             shared.truncate(shared.scan_filename());
@@ -323,6 +325,7 @@ public:
         info.info_set("controls", g_controls);
         info.info_set_int("below", g_belowSeen);
         info.info_set("settings", pfc::format(g_setting.get(), " ", g_older.get_value(), " ", g_advanced.get() ? 1 : 0));
+        info.info_set_int("older_too", g_olderToo.get_value());
         checkPlayer(info);
     }
     void decode_initialize(t_uint32 subsong, unsigned, abort_callback& a) { subsong_ = subsong - 1; ended_ = false; decode_seek(0, a); }
