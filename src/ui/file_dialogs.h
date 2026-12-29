@@ -43,6 +43,7 @@ public:
     void step(size_t done, size_t total, const QString& text); // from any thread
     void problem(const QString& text);                         // too
     void watch(std::shared_ptr<const convert::Activity> activity); // shows this instead of steps: all files at once, and how fast it goes
+    void sum(const QString& text) { sum_ = text; } // to be shown once it is done, such as how long that took. In the main thread
     const std::atomic<bool>* cancelled() const { return &cancel_; }
     bool finished() const { return finished_; }
     QString problems() const;
@@ -58,6 +59,7 @@ private:
     QPushButton* button_;
     std::atomic<bool> cancel_{false};
     bool finished_ = false;
+    QString sum_;
     std::function<void()> after_;
     std::thread thread_;
 };

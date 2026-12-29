@@ -5,6 +5,7 @@
 #include "places.h"
 #include "audio/cue.h"
 #include "convert/batch.h"
+#include "core/titleformat.h"
 #include "component_visual.h"
 #include "visualisation.h"
 
@@ -34,6 +35,7 @@
 #include <filesystem>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <thread>
 #include <variant>
 
@@ -310,6 +312,25 @@ VideoRender::~VideoRender() {
     work_->stop();
     work_->settings.component.later([work = std::move(work_)] {}); // as Wine may be starting
 }
+void RenderPace::at(double music) {
+    const auto now = Clock::now();
+    if (last_.empty() && music <= 0) return; // it starts, which says nothing about how fast it will be
+    if (!last_.empty() && music < last_.back().second) last_.clear(); // one failed, and does not count
+    last_.emplace_back(now, music);
+    while (now - last_[0].first > std::chrono::seconds(10)) last_.pop_front();
+}
+double RenderPace::speed() const {
+    if (last_.empty()) return 0;
+    const double seconds = std::chrono::duration<double>(last_.back().first - last_[0].first).count();
+    return seconds >= 1 ? (last_.back().second - last_[0].second) / seconds : 0;
+}
+double RenderPace::took() const { return since(began_); }
+QString RenderPace::text(double left) const {
+    QString out = qt(core::formatTime(took())) + " elapsed";
+    if (const double s = speed(); s > 0 && left >= 0) out += ", " + qt(core::formatTime(left / s)) + " left";
+    return out;
+}
+
 double VideoRender::at() const { return double(result_.pictures) / work_->settings.video.rate; }
 double VideoRender::length() const { std::lock_guard lock(work_->mutex); return work_->length; }
 const Rendered& VideoRender::result() const { return result_; }
@@ -560,10 +581,13 @@ class Queue : public QObject {
     RenderSettings settings_;
     const bool replace_;
     ProgressDialog* const shown_;
-    size_t next_ = 0, made_ = 0;
+    size_t next_ = 0;
+    double made_ = 0; // seconds of video, before this one
+    RenderPace pace_;
+    std::set<QString> encoders_;
     std::unique_ptr<VideoRender> now_;
     QTimer timer_;
-    double told_ = -1;
+    std::optional<Clock::time_point> told_;
 
 public:
     // For the dialog's thread, which only waits
@@ -578,6 +602,25 @@ public:
     ~Queue() override { finish(); }
 
 private:
+    void tell(const Video& v, const QString& name) {
+        if (told_ && since(*told_) < 0.25) return;
+        told_ = Clock::now();
+        const double at = now_->at(), length = now_->length() > 0 ? now_->length() : v.track.length;
+        pace_.at(made_ + at);
+        bool known = length > 0;
+        double left = std::max(0.0, length - at);
+        for (size_t i = next_; i < videos_.size(); ++i) { left += videos_[i].track.length; known &= videos_[i].track.length > 0; }
+        QStringList now;
+        if (at <= 0) now += "Starting...";
+        else {
+            now += qt(core::formatTime(at)) + (length > 0 ? " of " + qt(core::formatTime(length)) : QString());
+            now += QString("%1 pictures").arg(now_->pictures());
+            if (const double s = pace_.speed(); s > 0) now += QString("%1 a second (%2)").arg(s * settings_.video.rate, 0, 'f', 0).arg(qt(convert::speedText(s)));
+        }
+        const QString which = videos_.size() > 1 ? QString("%1 of %2: ").arg(next_).arg(videos_.size()) : QString();
+        shown_->step(size_t((double(next_ - 1) + (length > 0 ? std::min(1.0, at / length) : 0)) * 1000), videos_.size() * 1000,
+                     which + name + "\n" + now.join(", ") + "\n" + pace_.text(known ? left : -1));
+    }
     void finish() {
         now_.reset();
         timer_.stop();
@@ -586,13 +629,15 @@ private:
         over->changed.notify_all();
     }
     void go() {
-        if (*shown_->cancelled() || (!now_ && next_ == videos_.size())) return finish();
+        if (*shown_->cancelled() || (!now_ && next_ == videos_.size())) {
+            if (made_ > 0) shown_->sum(QString("%1 of video in %2, %3, with %4").arg(qt(core::formatTime(made_)), qt(core::formatTime(pace_.took())), qt(convert::speedText(made_ / pace_.took())), QStringList(encoders_.begin(), encoders_.end()).join(" and ")));
+            return finish();
+        }
         const Video& v = videos_[now_ ? next_ - 1 : next_];
         const QString name = QFileInfo(qt(v.path)).fileName();
         try {
             if (!now_) {
                 ++next_;
-                told_ = -1;
                 if (!replace_ && QFileInfo::exists(qt(v.path))) throw audio::Error("it exists");
                 if (!QDir().mkpath(QFileInfo(qt(v.path)).path())) throw audio::Error("cannot make its folder");
                 RenderSettings s = settings_;
@@ -604,13 +649,10 @@ private:
             if (state == VideoRender::State::Done) {
                 const Rendered& r = now_->result();
                 qInfo("%s", qPrintable(QString("%1: %2 pictures with %3 in %4 s").arg(name).arg(r.pictures).arg(qt(r.encoder)).arg(r.took, 0, 'f', 1)));
+                made_ += r.music;
+                encoders_.insert(qt(r.encoder));
                 now_.reset();
-            } else if (now_->at() >= told_ + 0.5) {
-                told_ = now_->at();
-                const double length = now_->length();
-                const QString which = videos_.size() > 1 ? QString("%1 of %2: ").arg(next_).arg(videos_.size()) : QString();
-                shown_->step(size_t((double(next_ - 1) + (length > 0 ? std::min(1.0, told_ / length) : 0)) * 1000), videos_.size() * 1000, which + name);
-            }
+            } else tell(v, name);
         } catch (const std::exception& e) {
             now_.reset();
             shown_->problem(name + ": " + qt(e.what()));

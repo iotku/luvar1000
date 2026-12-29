@@ -1,4 +1,6 @@
 // Makes videos of visualisations from the command line.
+#include "convert/batch.h"
+#include "core/titleformat.h"
 #include "ui/look.h"
 #include "ui/render.h"
 #include "ui/visualisation.h"
@@ -6,6 +8,8 @@
 #include <QApplication>
 #include <QFileInfo>
 
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <thread>
 
@@ -78,12 +82,20 @@ int run(const QStringList& arguments) {
     track.path = files[0].toStdString();
     settings.track.path = files[0].toStdString();
     ui::VideoRender render(audio::openNative, track, files[1].toStdString(), settings);
+    ui::RenderPace pace;
+    std::chrono::steady_clock::time_point told{};
     for (ui::VideoRender::State state; (state = render.go(0.5)) != ui::VideoRender::State::Done;) {
-        std::fprintf(stderr, "\r%.0f of %.0f s", render.at(), render.length());
+        if (const auto now = std::chrono::steady_clock::now(); now - told > std::chrono::milliseconds(250)) {
+            told = now;
+            pace.at(render.at());
+            const std::string speed = convert::speedText(pace.speed());
+            std::fprintf(stderr, "\r%s of %s, %s%s%s\x1b[K", core::formatTime(render.at()).c_str(), core::formatTime(render.length()).c_str(), speed.c_str(), speed.empty() ? "" : ", ",
+                         pace.text(render.length() > 0 ? std::max(0.0, render.length() - render.at()) : -1).toUtf8().constData());
+        }
         if (state == ui::VideoRender::State::Waiting) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     const ui::Rendered& done = render.result();
-    std::fputs("\r", stderr);
+    std::fputs("\r\x1b[K", stderr);
     for (auto& r : done.refused) std::printf("not used: %s\n", r.c_str());
     std::printf("%zu pictures with %s in %.1f s: %.1f times as fast as it plays. Drawing took %.2f ms each, encoding %.2f\n",
                 done.pictures, done.encoder.c_str(), done.took, done.music / done.took, done.drawing * 1000 / double(done.pictures), done.encoding * 1000 / double(done.pictures));

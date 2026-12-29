@@ -11,6 +11,7 @@
 #include <QString>
 
 #include <chrono>
+#include <deque>
 
 class QCheckBox;
 class QComboBox;
@@ -50,6 +51,20 @@ struct Rendered { // times are in seconds. Drawing and encoding go on at the sam
     std::vector<std::string> refused; // encoders tried before it
 };
 
+// How fast it goes. All are seconds
+class RenderPace {
+public:
+    void at(double music); // what is made by now, of all videos. To be told a few times a second
+    double speed() const;  // seconds of music made in one, over the last few. 0: not known yet
+    double took() const;   // since it began
+    QString text(double left) const; // such as "0:16 elapsed, 0:31 left"; left: of the music, or below 0 if not known
+
+private:
+    using Clock = std::chrono::steady_clock;
+    const Clock::time_point began_ = Clock::now();
+    std::deque<std::pair<Clock::time_point, double>> last_;
+};
+
 // Draws in the main thread, as widgets have to be, a little at a time. Two other threads read the file and encode.
 // The video appears only once it is complete, and never in place of the source.
 class VideoRender {
@@ -62,6 +77,7 @@ public:
     enum class State { Busy, Waiting, Done }; // Waiting: nothing to draw at the moment
     State go(double seconds); // for about that long, in the main thread. Throws audio::Error
     double at() const, length() const; // seconds of the music; length: 0 if not known yet
+    size_t pictures() const { return result_.pictures; } // so far
     const Rendered& result() const; // when it is done
 
 private:

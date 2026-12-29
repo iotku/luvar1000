@@ -153,6 +153,7 @@ void ProgressDialog::run(std::function<void()> work, std::function<void()> finis
                 if (const QString speed = qt(convert::speedText(all.speed())); !speed.isEmpty())
                     text += QString(": %1 of sound in %2, %3").arg(qt(core::formatTime(all.worked)), qt(core::formatTime(all.seconds)), speed);
             }
+            if (!cancel_ && !sum_.isEmpty()) text += ": " + sum_;
             now_->setText(text);
             bar_->setRange(0, 1);
             bar_->setValue(1);

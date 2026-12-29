@@ -3,7 +3,8 @@
 The player turns tracks into videos of visualisations, mostly faster than they play: right-click them, then *Convert > Video of
 a visualisation...*. Its own ones have the player's colours. Several tracks are done one after the other, and playback goes on meanwhile.
 
-The window shows a preview, in the shape of the video, which moves with what is played.
+The window shows a preview, in the shape of the video, which moves with what is played. While a video is
+made, you see how far it is, how fast it goes, and about how long it still takes, with all that come after it.
 
 `luvar-render` does the same on the command line:
 

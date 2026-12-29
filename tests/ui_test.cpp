@@ -6245,7 +6245,12 @@ static void rendering() {
     QTimer timer;
     QObject::connect(&timer, &QTimer::timeout, [&] { ++turns; });
     timer.start(1);
-    CHECK(finish(renderTracks(c.get(), tracks, o, &w)).isEmpty() && turns > 3);
+    auto* made = renderTracks(c.get(), tracks, o, &w);
+    made->setAttribute(Qt::WA_DeleteOnClose, false);
+    CHECK(until([&] { return made->finished(); }));
+    const QString said = made->findChild<QLabel*>()->text();
+    if (!QRegularExpression("^Done: 0:0[34] of video in [\\d:]+, [\\d.]+x realtime, with \\w+$").match(said).hasMatch()) { std::fprintf(stderr, "said: %s\n", qPrintable(said)); CHECK(false); }
+    CHECK(finish(made).isEmpty() && turns > 3);
     const auto one = library::readTracks(path("videos/one.mp4"));
     CHECK(one.size() == 1 && std::abs(one[0].length - 2) < 0.1 && QFile::exists(qt(path("videos/two.mp4"))));
     CHECK(finish(renderTracks(c.get(), tracks, o, &w)).count("exists") == 2); // nothing is replaced unasked
@@ -6260,6 +6265,11 @@ static void rendering() {
     o["height"] = 1080;
     auto* p = renderTracks(c.get(), {c->lists().find(c->active())->items[2].track}, o, &w);
     CHECK(until([&] { return QFile::exists(qt(path("videos/long.unfinished.mkv"))); }));
+    { // How far it is, how fast it goes and how long it takes
+        const QRegularExpression all("^long\\.mkv\n[\\d:]+ of 5:00, \\d+ pictures, \\d+ a second \\([\\d.]+x realtime\\)\n[\\d:]+ elapsed, [\\d:]+ left$");
+        CHECK(until([&] { for (auto* l : p->findChildren<QLabel*>()) if (all.match(l->text()).hasMatch()) return true; return false; }, 30000));
+        if (const QString shot = qEnvironmentVariable("LV_SHOT"); !shot.isEmpty()) p->grab().save(shot + "-making.png");
+    }
     p->findChild<QPushButton*>()->click();
     finish(p);
     CHECK(!QFile::exists(qt(path("videos/long.unfinished.mkv"))) && !QFile::exists(qt(path("videos/long.mkv"))) && QFile::exists(qt(path("long.wav"))));
