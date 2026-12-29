@@ -574,6 +574,8 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [ ] The same with MilkDrop, Geiss and Matrix: the video moves evenly, fits the music, and has the settings they have in the player.
       How many times faster than playing is it, at 1920x1080?
 - [ ] While videos are made: the time that is left is about right, also with several tracks and with MilkDrop
+- [ ] AVS at 1080p and 60 pictures a second: clearly faster than 2x realtime
+
 - [ ] The preview in that window: MilkDrop, Geiss and Matrix move in it with the music, their right-click menus and keys work, and the
       video begins with the preset that was shown. With *Lock Preset*, MilkDrop keeps it to the end. The same with two tracks at once
 - [ ] Shpeck with a plugin: the video shows it

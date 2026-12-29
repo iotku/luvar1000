@@ -249,11 +249,11 @@ struct VideoRender::Work {
             }
             if (!p) continue;
             const int width = settings.video.width, height = settings.video.height;
-            if (!p->pixels.empty()) {
+            if (p->data()) {
                 if (int(p->width) != width || int(p->height) != height) throw audio::Error("the visualisation cannot be that large");
                 last = {}; // it may be the same one
                 if (onto.isNull()) onto = QImage(width, height, QImage::Format_RGB32);
-                std::memcpy(onto.bits(), p->pixels.data(), p->pixels.size());
+                std::memcpy(onto.bits(), p->data(), size_t(width) * size_t(height) * 4); // before it is counted, as the worker may use its place again then
                 last = onto;
             } else if (last.isNull()) { last = QImage(width, height, QImage::Format_RGB32); last.fill(Qt::black); }
             lock.lock();
@@ -648,7 +648,7 @@ private:
             timer_.setInterval(state == VideoRender::State::Waiting ? 2 : 0);
             if (state == VideoRender::State::Done) {
                 const Rendered& r = now_->result();
-                qInfo("%s", qPrintable(QString("%1: %2 pictures with %3 in %4 s").arg(name).arg(r.pictures).arg(qt(r.encoder)).arg(r.took, 0, 'f', 1)));
+                qInfo("%s", qPrintable(QString("%1: %2 pictures with %3 in %4 s. For each, %5 ms went into drawing and %6 into encoding, at the same time").arg(name).arg(r.pictures).arg(qt(r.encoder)).arg(r.took, 0, 'f', 1).arg(r.drawing * 1000 / double(r.pictures), 0, 'f', 1).arg(r.encoding * 1000 / double(r.pictures), 0, 'f', 1)));
                 made_ += r.music;
                 encoders_.insert(qt(r.encoder));
                 now_.reset();

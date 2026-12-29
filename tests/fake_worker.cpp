@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fcntl.h>
 #include <string>
 #include <thread>
 #include <utility>
@@ -168,6 +169,12 @@ struct Job {
     }
 };
 
+// While it has a name, which is until we answer
+static int openFilm(std::string name) {
+    std::replace(name.begin(), name.end(), '\\', '/');
+    return name.empty() ? -1 : open(name.c_str() + 2, O_WRONLY);
+}
+
 int main(int argc, char** argv) {
     const std::string mode = argc > 1 ? argv[1] : "gain";
     if (mode == "exit") return 1;
@@ -181,6 +188,7 @@ int main(int argc, char** argv) {
     bool listening = false;
     Job job;
     uint32_t shownPage = 0, pageWidth = 0, pageHeight = 0;
+    int filmFile = -1;
     uint32_t renamed = 0;
     int processed = 0;
     struct Input { bool lengthy = false; double loudness = 0.25; int readsLeft = 0; bool slow = false; }; // an open file
@@ -376,7 +384,7 @@ int main(int argc, char** argv) {
             case Msg::Answer: { SourceAnswer a; get(r, a); r.end(); job.answered(a); break; }
             case Msg::TagsAnswered: r.u32(); noteInput("tags" + std::to_string(r.u32())); r.end(); break;
             case Msg::Film: r.end(); send(Msg::Ok, h.id, {}); break;
-            case Msg::FilmFrom: noteInput("film" + std::to_string(r.u32())); pageWidth = r.u32(); pageHeight = r.u32(); r.end(); send(Msg::Ok, h.id, {}); break;
+            case Msg::FilmFrom: noteInput("film" + std::to_string(r.u32())); pageWidth = r.u32(); pageHeight = r.u32(); filmFile = openFilm(r.str()); r.end(); send(Msg::Ok, h.id, {}); break;
             case Msg::FilmStep: { // each picture has the colour of its number, and every tenth is as the one before
                 static double end = 0;
                 FilmPicture p;
@@ -392,6 +400,11 @@ int main(int argc, char** argv) {
                 if (p.number == 20 && std::getenv("LUVAR_FAKE_FILM_ENDS")) return 3;
                 p.width = pageWidth; p.height = pageHeight;
                 if (p.number % 10) p.pixels.assign(size_t(pageWidth) * pageHeight * 4, uint8_t(p.number * 2));
+                if (p.number % 2 && filmFile >= 0) { // those go into the file, the others are sent
+                    p.place = p.number % kFilmPlaces + 1;
+                    if (pwrite(filmFile, p.pixels.data(), p.pixels.size(), off_t((p.place - 1) * p.pixels.size())) != ssize_t(p.pixels.size())) return 4;
+                    p.pixels.clear();
+                }
                 Writer out;
                 put(out, p);
                 send(Msg::FilmDrawn, 0, out.data);

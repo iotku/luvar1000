@@ -8,6 +8,7 @@
 #include <poll.h>
 #include <set>
 #include <spawn.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -241,13 +242,18 @@ void WorkerClient::readLoop() {
             readAll(&h, sizeof h);
             checkHeader(h);
             if (h.id == 0 && Msg(h.type) == Msg::FilmDrawn && pages_.film) { // many and large, so right to where they belong
-                uint32_t about[4];
+                uint32_t about[5];
                 if (h.size < sizeof about) throw ProtocolError("truncated payload");
                 readAll(about, sizeof about);
-                if (about[3] != h.size - sizeof about) throw ProtocolError("a picture of a film has the wrong size");
-                FilmPicture p{about[0], about[1], about[2], Bytes(about[3])};
+                if (about[4] != h.size - sizeof about) throw ProtocolError("a picture of a film has the wrong size");
+                FilmPicture p{about[0], about[1], about[2], about[3], Bytes(about[4]), {}};
                 readAll(p.pixels.data(), p.pixels.size());
                 check(p);
+                if (p.place) {
+                    std::lock_guard l(filmMutex_);
+                    if (!filmPlaces_ || p.width != filmWidth_ || p.height != filmHeight_) throw ProtocolError("a picture of a film is in the wrong place");
+                    p.there = {filmPlaces_, filmPlaces_.get() + size_t(p.place - 1) * p.width * p.height * 4};
+                }
                 pages_.film(std::move(p));
                 continue;
             }
@@ -580,8 +586,21 @@ void WorkerClient::film() {
     call(Msg::Film, {}, Msg::Ok, opt_.callTimeout);
 }
 void WorkerClient::filmFrom(uint32_t rate, uint32_t width, uint32_t height) {
+    // Pictures are large, and through a pipe each would be copied twice. So both have a file in memory, if there is room for it
+    std::string name = "/dev/shm/luvar-film-XXXXXX";
+    const size_t size = size_t(width) * height * 4 * kFilmPlaces;
+    const int file = size ? mkostemp(name.data(), O_CLOEXEC) : -1;
+    struct Remover { const std::string& name; const int file; ~Remover() { if (file >= 0) { ::unlink(name.c_str()); ::close(file); } } } const remover{name, file}; // both have it open by then
+    void* const all = file >= 0 && !posix_fallocate(file, 0, off_t(size)) ? mmap(nullptr, size, PROT_READ, MAP_SHARED, file, 0) : MAP_FAILED;
+    if (all != MAP_FAILED) {
+        std::lock_guard l(filmMutex_);
+        filmPlaces_ = {static_cast<const uint8_t*>(all), [size](const uint8_t* p) { munmap(const_cast<uint8_t*>(p), size); }};
+        filmWidth_ = width;
+        filmHeight_ = height;
+    }
     Writer w;
     for (const uint32_t v : {rate, width, height}) w.u32(v);
+    w.str(all != MAP_FAILED ? toWinePath(name) : "");
     call(Msg::FilmFrom, w.data, Msg::Ok, opt_.callTimeout);
 }
 void WorkerClient::filmStep(uint32_t number, const SoundData& sound) {

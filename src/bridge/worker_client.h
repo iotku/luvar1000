@@ -212,6 +212,9 @@ private:
     std::set<uint32_t> unwanted_; // requests that nobody waits for any more
     uint32_t nextId_ = 1;
     std::string dead_; // reason; empty while the worker is usable
+    std::mutex filmMutex_; // for these
+    std::shared_ptr<const uint8_t> filmPlaces_; // the file for its pictures, if any
+    uint32_t filmWidth_ = 0, filmHeight_ = 0;
 };
 
 // Z:\ path for a Unix path, which every default Wine prefix maps to /. Addresses stay as they are.

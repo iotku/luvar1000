@@ -286,10 +286,10 @@ static void filming(const WorkerOptions& opt, const std::string& dll) {
         PageCallbacks calls;
         calls.picture = [&](PagePicture p) { if (p.width == 160) ++live; };
         calls.film = [&](FilmPicture p) {
-            Seen s{p.number, !p.pixels.empty(), 0, 0, 0};
+            Seen s{p.number, p.data() != nullptr, 0, 0, 0};
             if (s.fresh) {
                 CHECK(p.width == 320 && p.height == 200);
-                const auto at = [&](size_t i) { uint32_t v; std::memcpy(&v, &p.pixels[i * 4], 4); return v & 0xFFFFFF; };
+                const auto at = [&](size_t i) { uint32_t v; std::memcpy(&v, p.data() + i * 4, 4); return v & 0xFFFFFF; };
                 CHECK(at(0) == at(kSize - 1) && at(0) == at(kSize / 2));
                 s.red = int(at(0) >> 16); s.green = int(at(0) >> 8 & 255); s.blue = int(at(0) & 255);
             }

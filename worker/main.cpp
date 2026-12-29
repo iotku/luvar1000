@@ -108,6 +108,19 @@ void writeAll(const void* p, size_t size) { // locked
         done += n;
     }
 }
+// The file for pictures of a film. If it cannot be used, they go as messages
+uint8_t* g_filmPlaces = nullptr;
+size_t g_filmSize = 0; // of one
+void shareFilm(const std::string& name, size_t size) {
+    const HANDLE file = CreateFileW(pfc::stringcvt::string_wide_from_utf8(name.c_str()), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+    if (const HANDLE all = CreateFileMappingW(file, nullptr, PAGE_READWRITE, 0, 0, nullptr)) {
+        g_filmPlaces = static_cast<uint8_t*>(MapViewOfFile(all, FILE_MAP_WRITE, 0, 0, size * kFilmPlaces)); // until the worker ends
+        g_filmSize = size;
+        CloseHandle(all);
+    }
+    CloseHandle(file);
+}
 void send(Msg type, uint32_t id, const Bytes& payload = {}) {
     Header h = makeHeader(type, id, payload.size());
     const bool large = payload.size() > 0x10000; // to copy it would take longer than to write twice
@@ -890,7 +903,9 @@ void handleOnMain(const Request& q) {
     }
     case Msg::FilmFrom: {
         const uint32_t rate = r.u32(), width = r.u32(), height = r.u32();
+        const std::string file = r.str();
         r.end();
+        if (!file.empty()) shareFilm(file, size_t(width) * height * 4);
         sizePanel({LONG(std::min(width, kMaxPage)), LONG(std::min(height, kMaxPage))});
         filmFrom(rate);
         send(Msg::Ok, q.id);
@@ -1416,9 +1431,14 @@ std::vector<std::string> placeOfPage(const GUID& page) {
     return {};
 }
 void sendEvent(Msg type, const Bytes& payload) { send(type, 0, payload); }
-void sendFilmDrawn(uint32_t number, uint32_t width, uint32_t height, const std::vector<uint32_t>& pixels) { // a FilmPicture, without a copy
-    const size_t size = pixels.size() * 4;
-    const struct { Header h; uint32_t about[4]; } front = {makeHeader(Msg::FilmDrawn, 0, 16 + size), {number, width, height, uint32_t(size)}};
+
+void sendFilmDrawn(uint32_t number, uint32_t width, uint32_t height, const std::vector<uint32_t>& pixels) { // a FilmPicture, copied at most once
+    static uint32_t next = 0; // only the thread of the film is here
+    const uint32_t mine = next++ % kFilmPlaces;
+    size_t size = pixels.size() * 4;
+    const bool shared = g_filmPlaces && size && size == g_filmSize;
+    if (shared) { memcpy(g_filmPlaces + mine * size, pixels.data(), size); size = 0; }
+    const struct { Header h; uint32_t about[5]; } front = {makeHeader(Msg::FilmDrawn, 0, 20 + size), {number, width, height, shared ? mine + 1 : 0, uint32_t(size)}};
     std::lock_guard<std::mutex> lock(g_outMutex);
     writeAll(&front, sizeof front);
     writeAll(pixels.data(), size);

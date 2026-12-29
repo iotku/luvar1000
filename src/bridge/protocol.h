@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,7 +19,7 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 22;
+constexpr uint32_t kVersion = 23;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
@@ -186,18 +187,23 @@ inline void put(Writer& w, const SoundData& s) { w.f64(s.now); w.u32(s.running);
 inline void get(Reader& r, SoundData& s) { s.now = r.f64(); s.running = r.u32() != 0; s.from = r.f64(); s.chunks = r.chunks(); }
 
 // A panel for a video: Msg::Film comes first of all, then the panel is shown and can be used as any other. Msg::FilmFrom gives it
-// the pictures per second and their size. From then on each Msg::FilmStep, a number and SoundData, is answered by one of these.
+// the pictures per second, their size, and a file for kFilmPlaces of them, or no name: they come as messages then. From then on each Msg::FilmStep, a number and SoundData, is answered by one of these.
 // Its clock goes on by one picture then, and not otherwise
 struct FilmPicture {
     uint32_t number = 0;
     uint32_t width = 0, height = 0;
-    Bytes pixels; // 0xFFRRGGBB in rows, all of them; none if the last picture stays
+    uint32_t place = 0; // from 1 on: which of those in the file that both have open. 0: none of them
+    Bytes pixels;       // 0xFFRRGGBB in rows, all of them; none if they are in the file, or the last picture stays
+    std::shared_ptr<const uint8_t> there; // the player's view of that place. It is used again kFilmPlaces pictures later
+    const uint8_t* data() const { return there ? there.get() : pixels.empty() ? nullptr : pixels.data(); }
 };
-inline void put(Writer& w, const FilmPicture& p) { w.u32(p.number); w.u32(p.width); w.u32(p.height); w.blob(p.pixels); }
+constexpr uint32_t kFilmPlaces = 4; // so there may be one less that is asked for and not used yet
+inline void put(Writer& w, const FilmPicture& p) { for (const uint32_t v : {p.number, p.width, p.height, p.place}) w.u32(v); w.blob(p.pixels); }
 inline void check(const FilmPicture& p) {
     if (p.width > kMaxPage || p.height > kMaxPage || (!p.pixels.empty() && p.pixels.size() != size_t(p.width) * p.height * 4)) throw ProtocolError("a picture of a film has the wrong size");
+    if (p.place > kFilmPlaces || (p.place && !p.pixels.empty())) throw ProtocolError("a picture of a film is in the wrong place");
 }
-inline void get(Reader& r, FilmPicture& p) { p.number = r.u32(); p.width = r.u32(); p.height = r.u32(); p.pixels = r.blob(); r.end(); check(p); }
+inline void get(Reader& r, FilmPicture& p) { p.number = r.u32(); p.width = r.u32(); p.height = r.u32(); p.place = r.u32(); p.pixels = r.blob(); r.end(); check(p); }
 
 // How the player looks, for the windows of components
 struct Colours {

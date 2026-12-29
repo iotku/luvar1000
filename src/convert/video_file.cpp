@@ -12,6 +12,12 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <condition_variable>
+#include <deque>
+#include <exception>
+#include <mutex>
+#include <thread>
+#include <variant>
 
 namespace lv::convert {
 
@@ -29,13 +35,13 @@ struct Kind {
 const std::vector<Kind>& kinds() {
     static const std::vector<Kind> all = {
         {"h264_nvenc", AV_HWDEVICE_TYPE_NONE, AV_PIX_FMT_NV12, {{"preset", "p4"}, {"rc", "vbr"}, {"cq", "19"}, {"b", "0"}}},
-        {"h264_vaapi", AV_HWDEVICE_TYPE_VAAPI, AV_PIX_FMT_NV12, {{"rc_mode", "CQP"}, {"qp", "20"}}},
+        {"h264_vaapi", AV_HWDEVICE_TYPE_VAAPI, AV_PIX_FMT_NV12, {{"rc_mode", "CQP"}, {"qp", "20"}, {"async_depth", "4"}}},
         {"h264_qsv", AV_HWDEVICE_TYPE_NONE, AV_PIX_FMT_NV12, {{"global_quality", "20"}}},
         {"h264_videotoolbox", AV_HWDEVICE_TYPE_NONE, AV_PIX_FMT_NV12, {}, 20'000'000},
         {"libx264", AV_HWDEVICE_TYPE_NONE, AV_PIX_FMT_NV12, {{"preset", "veryfast"}, {"crf", "18"}}},
         {"libopenh264", AV_HWDEVICE_TYPE_NONE, AV_PIX_FMT_YUV420P, {}, 16'000'000},
         {"av1_nvenc", AV_HWDEVICE_TYPE_NONE, AV_PIX_FMT_NV12, {{"preset", "p4"}, {"rc", "vbr"}, {"cq", "26"}, {"b", "0"}}},
-        {"av1_vaapi", AV_HWDEVICE_TYPE_VAAPI, AV_PIX_FMT_NV12, {{"rc_mode", "CQP"}, {"global_quality", "90"}}}, // of 255
+        {"av1_vaapi", AV_HWDEVICE_TYPE_VAAPI, AV_PIX_FMT_NV12, {{"rc_mode", "CQP"}, {"global_quality", "90"}, {"async_depth", "4"}}}, // of 255
         {"av1_qsv", AV_HWDEVICE_TYPE_NONE, AV_PIX_FMT_NV12, {{"global_quality", "26"}}},
         {"libsvtav1", AV_HWDEVICE_TYPE_NONE, AV_PIX_FMT_YUV420P, {{"preset", "10"}, {"crf", "26"}}}};
     return all;
@@ -52,7 +58,7 @@ int check(int code, const std::string& what) { if (code < 0) throw Error(what + 
 
 } // namespace
 
-void toVideo(const uint32_t* pixels, size_t across, int width, int height, uint8_t* bright, size_t brightAcross, uint8_t* colours, size_t coloursAcross) {
+__attribute__((always_inline)) static inline void convertAll(const uint32_t* pixels, size_t across, int width, int height, uint8_t* bright, size_t brightAcross, uint8_t* colours, size_t coloursAcross) {
     // Plain loops over whole rows, which compilers turn into vector instructions
     const auto brightness = [width](const uint32_t* in, uint8_t* out) {
         for (int x = 0; x < width; ++x) {
@@ -73,6 +79,19 @@ void toVideo(const uint32_t* pixels, size_t across, int width, int height, uint8
             out[2 * x + 1] = uint8_t((112 * red - 102 * green - 10 * blue + (128 << 8) + 128) >> 8);
         }
     }
+}
+
+#ifdef __x86_64__ // where the usual instructions take several times as long
+__attribute__((target("avx2"))) static void convertFast(const uint32_t* pixels, size_t across, int width, int height, uint8_t* bright, size_t brightAcross, uint8_t* colours, size_t coloursAcross) {
+    convertAll(pixels, across, width, height, bright, brightAcross, colours, coloursAcross);
+}
+#endif
+void toVideo(const uint32_t* pixels, size_t across, int width, int height, uint8_t* bright, size_t brightAcross, uint8_t* colours, size_t coloursAcross) {
+#ifdef __x86_64__
+    static const bool fast = __builtin_cpu_supports("avx2");
+    if (fast) return convertFast(pixels, across, width, height, bright, brightAcross, colours, coloursAcross);
+#endif
+    convertAll(pixels, across, width, height, bright, brightAcross, colours, coloursAcross);
 }
 
 struct VideoFile::State {
@@ -96,7 +115,66 @@ struct VideoFile::State {
     std::vector<double> waiting;
     std::vector<int32_t> integers;
 
+    // Encoding has a thread of its own, so that the next picture can be converted meanwhile
+    using Frame = std::unique_ptr<AVFrame, void (*)(AVFrame*)>;
+    static Frame owned(AVFrame* f) { return {f, [](AVFrame* x) { av_frame_free(&x); }}; }
+    static constexpr size_t kMostWaiting = 4; // pictures
+    std::mutex mutex; // for what follows
+    std::condition_variable changed;
+    std::deque<std::variant<Frame, audio::Block>> work;
+    size_t pictureWork = 0; // among it
+    bool complete = false, stopped = false;
+    std::exception_ptr problem;
+    std::thread thread; // once the file is open. Until it ends, all above is its own but for frames and mixed
+
+    void run() {
+        try {
+            for (;;) {
+                std::unique_lock lock(mutex);
+                changed.wait(lock, [this] { return stopped || complete || !work.empty(); });
+                if (stopped || work.empty()) return;
+                auto item = std::move(work.front());
+                work.pop_front();
+                if (item.index() == 0) --pictureWork;
+                lock.unlock();
+                changed.notify_all();
+                if (auto* f = std::get_if<Frame>(&item)) encode(f->get());
+                else hear(std::get<audio::Block>(item));
+            }
+        } catch (...) {
+            { std::lock_guard lock(mutex); problem = std::current_exception(); }
+            changed.notify_all();
+        }
+    }
+    template <class T> void later(T item) {
+        {
+            std::unique_lock lock(mutex);
+            constexpr bool picture = std::is_same_v<T, Frame>;
+            changed.wait(lock, [this] { return problem || !picture || pictureWork < kMostWaiting; });
+            if (problem) std::rethrow_exception(problem);
+            pictureWork += picture;
+            work.emplace_back(std::move(item));
+        }
+        changed.notify_all();
+    }
+    void encode(const AVFrame* f) {
+        if (!surfaces) return send(pictures, f);
+        const Frame there = owned(av_frame_alloc());
+        check(av_hwframe_get_buffer(surfaces, there.get(), 0), "no memory on the graphics card");
+        check(av_hwframe_transfer_data(there.get(), f, 0), "cannot copy a picture to the graphics card");
+        check(av_frame_copy_props(there.get(), f), "cannot encode " + path);
+        send(pictures, there.get());
+    }
+    void hear(const audio::Block& b) {
+        if (!resampler) return write(b);
+        if (const audio::Block made = resampler->process(b); made.frames()) write(made);
+    }
+
     ~State() {
+        { std::lock_guard lock(mutex); stopped = true; }
+        changed.notify_all();
+        if (thread.joinable()) thread.join();
+        work.clear();
         if (file && file->pb) avio_closep(&file->pb);
         for (auto& f : frames) av_frame_free(&f);
         close();
@@ -261,6 +339,7 @@ VideoFile::VideoFile(const std::string& path, const VideoSettings& settings, con
 
     check(avio_open(&s.file->pb, ("file:" + path).c_str(), AVIO_FLAG_WRITE), "cannot write " + path);
     check(avformat_write_header(s.file, nullptr), "cannot write " + path);
+    s.thread = std::thread([&s] { s.run(); });
 }
 VideoFile::~VideoFile() = default;
 
@@ -279,22 +358,21 @@ void VideoFile::picture(const uint32_t* pixels, size_t across) {
             for (int x = 0; x < width; ++x) f->data[1 + x % 2][y * f->linesize[1 + x % 2] + x / 2] = s.mixed[size_t(y) * size_t(width) + size_t(x)];
     }
     f->pts = s.pictures.position++;
-    if (!s.surfaces) return s.send(s.pictures, f);
-    AVFrame* there = av_frame_alloc();
-    const std::unique_ptr<AVFrame, void (*)(AVFrame*)> owner(there, [](AVFrame* x) { av_frame_free(&x); });
-    check(av_hwframe_get_buffer(s.surfaces, there, 0), "no memory on the graphics card");
-    check(av_hwframe_transfer_data(there, f, 0), "cannot copy a picture to the graphics card");
-    check(av_frame_copy_props(there, f), "cannot encode " + s.path);
-    s.send(s.pictures, there);
+    auto mine = State::owned(av_frame_clone(f)); // free() leaves the picture alone until that is gone
+    if (!mine) throw Error("no memory for a picture");
+    s.later(std::move(mine));
 }
 
 void VideoFile::sound(const audio::Block& b) {
-    if (!s_->resampler) return s_->write(b);
-    if (const audio::Block made = s_->resampler->process(b); made.frames()) s_->write(made);
+    s_->later(b);
 }
 
 void VideoFile::finish() {
     State& s = *s_;
+    { std::lock_guard lock(s.mutex); s.complete = true; }
+    s.changed.notify_all();
+    if (s.thread.joinable()) s.thread.join();
+    if (s.problem) std::rethrow_exception(s.problem);
     if (s.resampler) if (const audio::Block last = s.resampler->finish(); last.frames()) s.write(last);
     s.encode(true);
     s.send(s.music, nullptr);
