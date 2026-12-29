@@ -575,7 +575,8 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
       How many times faster than playing is it, at 1920x1080?
 - [ ] While videos are made: the time that is left is about right, also with several tracks and with MilkDrop
 - [x] AVS at 1080p and 60 pictures a second is made fast enough (2026-12-29)
-- [ ] MilkDrop at 1080p is made faster than before 2026-12-29 (2.5x to 4x realtime), its pictures move evenly, and with *Max. frame rate* at 60
+- [x] MilkDrop at 1080p and 60 pictures a second is made fast enough: 6 to 6.5 times realtime (2026-12-29)
+- [ ] With MilkDrop the pictures of the video move evenly, none is torn or out of order, and with *Max. frame rate* at 60
       or more each of 60 a second is a new one. `LUVAR_TRACE_FILM=1` says where the time goes
 
 - [ ] The preview in that window: MilkDrop, Geiss and Matrix move in it with the music, their right-click menus and keys work, and the

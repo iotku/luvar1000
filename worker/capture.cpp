@@ -125,15 +125,16 @@ struct Later {
     D3D11_TEXTURE2D_DESC about = {};
     One all[3];
 
-    std::optional<int> fetch() { // the one that was drawn, if there is one. Locked, as all that follows
+    bool fetch() { // the one that was drawn, if there is one. Locked, as all that follows
         for (int i = 0; i < 3; ++i) {
             if (all[i].state != State::Drawn) continue;
             const FilmClock clock(FilmPart::Read);
             const bool good = SUCCEEDED(context->Map(all[i].texture, 0, D3D11_MAP_READ, 0, &all[i].map));
             all[i].state = good ? State::There : State::Free;
-            return good ? i : -1;
+            filmFetched(i, good);
+            return true;
         }
-        return {};
+        return false;
     }
     void giveBack() { for (auto& o : all) if (o.state == State::Read) { context->Unmap(o.texture, 0); o.state = State::Free; } }
     One* free(std::unique_lock<std::mutex>& lock) {
@@ -161,13 +162,13 @@ bool readable(DXGI_FORMAT f) {
     return std::find(std::begin(all), std::end(all), f) != std::end(all);
 }
 
-bool copy(IDXGISwapChain* chain) { // true: it is to be fetched later
+int copy(IDXGISwapChain* chain) { // which one it is, if it is to be fetched later
     DXGI_SWAP_CHAIN_DESC about = {};
-    if (FAILED(chain->GetDesc(&about)) || !isWatched(about.OutputWindow)) return false;
+    if (FAILED(chain->GetDesc(&about)) || !isWatched(about.OutputWindow)) return -1;
     slowDrawing(about.OutputWindow, 8);
     Ref<ID3D11Device> device;
     Ref<ID3D11Texture2D> back, one, here;
-    if (FAILED(chain->GetDevice(__uuidof(ID3D11Device), reinterpret_cast<void**>(&device.p))) || FAILED(chain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&back.p)))) return false;
+    if (FAILED(chain->GetDevice(__uuidof(ID3D11Device), reinterpret_cast<void**>(&device.p))) || FAILED(chain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&back.p)))) return -1;
     Ref<ID3D11DeviceContext> context;
     device->GetImmediateContext(&context.p);
     D3D11_TEXTURE2D_DESC d;
@@ -180,7 +181,7 @@ bool copy(IDXGISwapChain* chain) { // true: it is to be fetched later
         d.Usage = D3D11_USAGE_DEFAULT;
         d.BindFlags = D3D11_BIND_RENDER_TARGET;
         d.CPUAccessFlags = 0;
-        if (FAILED(device->CreateTexture2D(&d, nullptr, &one.p))) return false;
+        if (FAILED(device->CreateTexture2D(&d, nullptr, &one.p))) return -1;
         context->ResolveSubresource(one.p, 0, back.p, 0, d.Format);
         from = one.p;
     }
@@ -191,31 +192,31 @@ bool copy(IDXGISwapChain* chain) { // true: it is to be fetched later
         Later& l = later();
         std::unique_lock<std::mutex> lock(l.mutex);
         context->Flush(); // so that the card goes on with this one while we wait for the last
-        if (const auto before = l.fetch()) filmFetched(*before);
+        l.fetch();
         if (l.prepare(lock, device, context, d)) {
             Later::One* const one = l.free(lock);
             l.context->CopyResource(one->texture, from);
             l.context->Flush();
             one->state = Later::State::Drawn;
-            return true;
+            return int(one - l.all);
         }
-        if (!device || !context) return false;
+        if (!device || !context) return -1;
     }
-    if (FAILED(device->CreateTexture2D(&d, nullptr, &here.p))) return false;
+    if (FAILED(device->CreateTexture2D(&d, nullptr, &here.p))) return -1;
     context->CopyResource(here.p, from);
     D3D11_MAPPED_SUBRESOURCE m;
-    if (FAILED(context->Map(here.p, 0, D3D11_MAP_READ, 0, &m))) return false;
+    if (FAILED(context->Map(here.p, 0, D3D11_MAP_READ, 0, &m))) return -1;
     std::vector<uint32_t> out = newPixels(size_t(d.Width) * d.Height);
     const bool known = readPixels(d, m, out.data());
     context->Unmap(here.p, 0);
     if (known) keepDrawing(about.OutputWindow, int(d.Width), int(d.Height), std::move(out));
-    return false;
+    return -1;
 }
 
 // Nobody sees the window while a film runs, and to present there takes as long as much else. But who asked to be told when the
 // next picture can be drawn is only told by that
 template <class Show> HRESULT film(IDXGISwapChain* chain, Show show) {
-    const bool late = copy(chain);
+    const int late = copy(chain);
     DXGI_SWAP_CHAIN_DESC about = {};
     const bool known = SUCCEEDED(chain->GetDesc(&about));
     HRESULT r = S_OK;
@@ -223,7 +224,7 @@ template <class Show> HRESULT film(IDXGISwapChain* chain, Show show) {
         const FilmClock clock(FilmPart::Show);
         r = show();
     }
-    if (known) filmDrawn(about.OutputWindow, late);
+    if (known) filmDrawn(about.OutputWindow, late, late >= 0);
     return r;
 }
 using Present = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
@@ -442,29 +443,60 @@ void addSecond(HWND w) {
     g_seconds[w];
     g_anySeconds = true;
 }
-template <class Draw> bool drawAgain(HWND w, HDC dc, int x, int y, int width, int height, Draw draw) { // whether that was most of the window
-    std::lock_guard<std::mutex> lock(g_secondsMutex);
+// Once a film runs, those that fill all of it are each drawn on a sheet of their own, so that another thread can read one while the
+// component goes on
+struct Sheet : Second { HWND window = nullptr; bool used = false; };
+Sheet g_sheets[3];
+Sheet* g_lastSheet = nullptr; // what is in the window now, unless that is with the rest
+std::condition_variable g_sheetsChanged;
+
+bool make(Second& s, SIZE size) {
+    BITMAPINFO info = {};
+    info.bmiHeader = {sizeof(BITMAPINFOHEADER), size.cx, -size.cy, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+    void* pixels = nullptr;
+    s.dc = CreateCompatibleDC(nullptr);
+    s.bitmap = CreateDIBSection(s.dc, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+    if (!s.bitmap) { drop(s); return false; }
+    SelectObject(s.dc, s.bitmap);
+    s.pixels = static_cast<uint32_t*>(pixels);
+    s.size = size;
+    return true;
+}
+struct Again { bool drawn = false; int sheet = -1; }; // drawn: that was most of the window
+template <class Draw> Again drawAgain(HWND w, HDC dc, int x, int y, int width, int height, bool replaces, Draw draw) { // replaces: whatever was there
+    std::unique_lock<std::mutex> lock(g_secondsMutex);
     if (filming()) g_seconds[w]; // to notice when they draw
     const auto found = g_seconds.find(w);
-    if (found == g_seconds.end()) return false;
+    if (found == g_seconds.end()) return {};
     Second& s = found->second;
     RECT r;
     GetClientRect(w, &r);
-    if (r.right <= 0 || r.bottom <= 0) return false;
+    if (r.right <= 0 || r.bottom <= 0) return {};
     if (!s.bitmap || s.size.cx != r.right || s.size.cy != r.bottom) {
         drop(s);
-        BITMAPINFO info = {};
-        info.bmiHeader = {sizeof(BITMAPINFOHEADER), r.right, -r.bottom, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
-        void* pixels = nullptr;
-        s.dc = CreateCompatibleDC(nullptr);
-        s.bitmap = CreateDIBSection(s.dc, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
-        if (!s.bitmap) { drop(s); return false; }
-        SelectObject(s.dc, s.bitmap);
-        s.pixels = static_cast<uint32_t*>(pixels);
-        s.size = {r.right, r.bottom};
+        if (!make(s, {r.right, r.bottom})) return {};
     }
     POINT p[] = {{x, y}, {x + width, y + height}};
     LPtoDP(dc, p, 2);
+    if (filmRuns() && isWholeFilm(w, s.size.cx, s.size.cy)) {
+        const bool all = replaces && std::min(p[0].x, p[1].x) <= 0 && std::min(p[0].y, p[1].y) <= 0 && std::max(p[0].x, p[1].x) >= r.right && std::max(p[0].y, p[1].y) >= r.bottom;
+        Sheet* on = nullptr;
+        if (all) g_sheetsChanged.wait(lock, [&] { for (auto& o : g_sheets) if (!o.used) on = &o; return on != nullptr; });
+        if (on && (on->size.cx != s.size.cx || on->size.cy != s.size.cy)) { drop(*on); if (!make(*on, s.size)) on = nullptr; }
+        if (on) {
+            SetStretchBltMode(on->dc, GetStretchBltMode(dc));
+            draw(on->dc, int(p[0].x), int(p[0].y), int(p[1].x - p[0].x), int(p[1].y - p[0].y));
+            GdiFlush();
+            on->used = true;
+            on->window = w;
+            g_lastSheet = on;
+            return {true, int(on - g_sheets)};
+        }
+    }
+    if (g_lastSheet && g_lastSheet->window == w) { // this one draws on that
+        const Sheet& last = *std::exchange(g_lastSheet, nullptr);
+        if (last.size.cx == s.size.cx && last.size.cy == s.size.cy) memcpy(s.pixels, last.pixels, size_t(s.size.cx) * s.size.cy * 4);
+    }
     SetStretchBltMode(s.dc, GetStretchBltMode(dc));
     draw(s.dc, int(p[0].x), int(p[0].y), int(p[1].x - p[0].x), int(p[1].y - p[0].y));
     GdiFlush();
@@ -473,12 +505,13 @@ template <class Draw> bool drawAgain(HWND w, HDC dc, int x, int y, int width, in
     keepDrawing(w, s.size.cx, s.size.cy, std::move(now));
     RECT done = {std::min(p[0].x, p[1].x), std::min(p[0].y, p[1].y), std::max(p[0].x, p[1].x), std::max(p[0].y, p[1].y)};
     IntersectRect(&done, &done, &r);
-    return 2.0 * (done.right - done.left) * (done.bottom - done.top) > double(r.right) * r.bottom;
+    return 2.0 * (done.right - done.left) * (done.bottom - done.top) > double(r.right) * r.bottom ? Again{true} : Again{};
 }
-template <class Draw> void again(HDC dc, int x, int y, int width, int height, Draw draw) {
+template <class Draw> void again(HDC dc, int x, int y, int width, int height, DWORD how, Draw draw) {
     if (!g_anySeconds && !filming()) return;
     const HWND w = WindowFromDC(dc);
-    if (isWatched(w) && drawAgain(w, dc, x, y, width, height, draw)) filmDrawn(w);
+    const Again a = isWatched(w) ? drawAgain(w, dc, x, y, width, height, how == SRCCOPY, draw) : Again{};
+    if (a.drawn) filmDrawn(w, a.sheet < 0 ? -1 : kWindowDrawings + a.sheet);
 }
 // Once a film runs and we have its pictures from here, nobody sees the window, and to draw there takes as long as all the rest
 bool onlyFilmed(HDC dc) { return filmRuns() && !filmNeedsLook() && isWatched(WindowFromDC(dc)); }
@@ -539,17 +572,17 @@ HRESULT WINAPI directDraw7(GUID* which, void** out, REFIID kind, IUnknown* outer
 }
 BOOL WINAPI copyBits(HDC to, int x, int y, int w, int h, HDC from, int fromX, int fromY, DWORD how) {
     const BOOL done = onlyFilmed(to) || BitBlt(to, x, y, w, h, from, fromX, fromY, how);
-    if (done) again(to, x, y, w, h, [&](HDC dc, int ax, int ay, int aw, int ah) { BitBlt(dc, ax, ay, aw, ah, from, fromX, fromY, how); });
+    if (done) again(to, x, y, w, h, how, [&](HDC dc, int ax, int ay, int aw, int ah) { BitBlt(dc, ax, ay, aw, ah, from, fromX, fromY, how); });
     return done;
 }
 BOOL WINAPI stretchBits(HDC to, int x, int y, int w, int h, HDC from, int fromX, int fromY, int fromW, int fromH, DWORD how) {
     const BOOL done = onlyFilmed(to) || StretchBlt(to, x, y, w, h, from, fromX, fromY, fromW, fromH, how);
-    if (done) again(to, x, y, w, h, [&](HDC dc, int ax, int ay, int aw, int ah) { StretchBlt(dc, ax, ay, aw, ah, from, fromX, fromY, fromW, fromH, how); });
+    if (done) again(to, x, y, w, h, how, [&](HDC dc, int ax, int ay, int aw, int ah) { StretchBlt(dc, ax, ay, aw, ah, from, fromX, fromY, fromW, fromH, how); });
     return done;
 }
 int WINAPI stretchPixels(HDC to, int x, int y, int w, int h, int fromX, int fromY, int fromW, int fromH, const void* pixels, const BITMAPINFO* about, UINT use, DWORD how) {
     const int done = onlyFilmed(to) ? std::abs(fromH) : StretchDIBits(to, x, y, w, h, fromX, fromY, fromW, fromH, pixels, about, use, how);
-    if (done) again(to, x, y, w, h, [&](HDC dc, int ax, int ay, int aw, int ah) { StretchDIBits(dc, ax, ay, aw, ah, fromX, fromY, fromW, fromH, pixels, about, use, how); });
+    if (done) again(to, x, y, w, h, how, [&](HDC dc, int ax, int ay, int aw, int ah) { StretchDIBits(dc, ax, ay, aw, ah, fromX, fromY, fromW, fromH, pixels, about, use, how); });
     return done;
 }
 
@@ -624,17 +657,28 @@ bool isWholeFilm(HWND w, int width, int height) {
     std::lock_guard<std::mutex> lock(g_mutex);
     return w == g_whole && g_wholeSize.cx == width && g_wholeSize.cy == height && g_pictures.size() == 1;
 }
-std::optional<int> fetchDrawing() {
+bool fetchDrawing() {
     std::lock_guard<std::mutex> lock(later().mutex);
     return later().fetch();
 }
 void readDrawing(int which, uint32_t* to) {
+    if (which >= kWindowDrawings) {
+        Sheet& s = g_sheets[which - kWindowDrawings];
+        if (to) {
+            const FilmClock clock(FilmPart::Copy);
+            memcpy(to, s.pixels, size_t(s.size.cx) * s.size.cy * 4);
+        }
+        { std::lock_guard<std::mutex> lock(g_secondsMutex); s.used = false; }
+        g_sheetsChanged.notify_all();
+        return;
+    }
+    if (which >= kVulkanDrawings) return readVulkan(which - kVulkanDrawings, to);
     Later& l = later();
-    {
+    if (to) {
         const FilmClock clock(FilmPart::Copy);
         readPixels(l.about, l.all[which].map, to); // nobody else has it now
     }
-    { std::lock_guard<std::mutex> lock(l.mutex); l.all[which].state = Later::State::Read; }
+    { std::lock_guard<std::mutex> lock(l.mutex); auto& state = l.all[which].state; state = state == Later::State::Drawn ? Later::State::Free : Later::State::Read; }
     l.changed.notify_all();
 }
 std::vector<uint32_t> wholeDrawing(HWND window, SIZE size) {

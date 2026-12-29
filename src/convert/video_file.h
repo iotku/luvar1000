@@ -25,7 +25,7 @@ public:
     void sound(const audio::Block& block);
     void finish(); // without this the file is not complete
     struct Spent { double converting = 0, copying = 0, encoding = 0; }; // seconds: pictures as video has them, to the graphics card, and the encoder with the file
-    Spent spent() const; // after finish(). The first goes on at the same time as the others
+    Spent spent() const; // after finish(). They go on at the same time
 
 private:
     struct State;

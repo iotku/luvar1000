@@ -211,10 +211,14 @@ void filmWindow(HWND window, SIZE size);  // once the panel is there, and when i
 void filmFrom(uint32_t rate);             // before the first picture is wanted. rate: pictures a second
 void sizePanel(SIZE size);                // mirror.cpp
 void filmStep(uint32_t number, lv::bridge::SoundData&& sound); // the next picture is wanted, with that number and what is heard then. Any thread
-void filmDrawn(HWND window, bool late = false); // keepDrawing() has a new picture. Returns when the next one is wanted, so nothing may be locked. late: it follows with filmFetched(), or fetchDrawing() has it
-void filmFetched(int which);              // the picture that was late is there, before there is another one. Below 0: it is lost
-std::optional<int> fetchDrawing();        // the same, if there still is one that is late. While nothing draws
-void readDrawing(int which, uint32_t* to); // that picture, once. Any thread, also while the next one is drawn
+// keepDrawing() has a new picture. Returns when the next one is wanted, so nothing may be locked. which: it is not there, but what
+// readDrawing() has by that number. late: it cannot be read before filmFetched(), which comes at the next picture or by fetchDrawing()
+void filmDrawn(HWND window, int which = -1, bool late = false);
+void filmFetched(int which, bool good);    // good: it can be read now. Otherwise it is lost
+bool fetchDrawing();                       // the one that is late, if there still is one. While nothing draws
+void readDrawing(int which, uint32_t* to); // each once. nullptr: it is not needed. Any thread, also while the next one is drawn
+constexpr int kVulkanDrawings = 100, kWindowDrawings = 200; // from which on these are others than those of Direct3D 11
+void readVulkan(int which, uint32_t* to);  // without that number
 bool isWholeFilm(HWND window, int width, int height); // whether a picture of that size there was all of the film, last time
 void filmLooked(uint32_t which, std::vector<uint32_t>&& pixels); // which: the wParam of that message. pixels: empty unless filmNeedsLook()
 bool filmNeedsLook();                     // no picture went through keepDrawing() so far

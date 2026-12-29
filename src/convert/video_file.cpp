@@ -17,6 +17,7 @@ extern "C" {
 #include <deque>
 #include <exception>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <variant>
 
@@ -124,63 +125,82 @@ struct VideoFile::State {
     Spent spent;
     AVFrame* last = nullptr; // of frames
 
-    // Encoding has a thread of its own, so that the next picture can be converted meanwhile
+    // Encoding has a thread of its own, and so has copying to the graphics card, so that the next picture can be converted meanwhile
     using Frame = std::unique_ptr<AVFrame, void (*)(AVFrame*)>;
+    using Item = std::variant<Frame, audio::Block>;
     static Frame owned(AVFrame* f) { return {f, [](AVFrame* x) { av_frame_free(&x); }}; }
-    static constexpr size_t kMostWaiting = 4; // pictures
+    struct Line { // from one thread to the next
+        static constexpr size_t kMost = 4; // pictures
+        std::deque<Item> items;
+        size_t pictures = 0; // among them
+        bool complete = false;
+    };
     std::mutex mutex; // for what follows
     std::condition_variable changed;
-    std::deque<std::variant<Frame, audio::Block>> work;
-    size_t pictureWork = 0; // among it
-    bool complete = false, stopped = false;
+    Line made, copied; // the second only with a graphics card
+    bool stopped = false;
     std::exception_ptr problem;
-    std::thread thread; // once the file is open. Until it ends, all above is its own but for frames, last, mixed and the first of spent
-    Frame uploaded{nullptr, nullptr};  // the last one on the graphics card
+    std::thread copier, thread; // once the file is open. Until they end, uploaded and the second of spent belong to the first, and all above but for frames, last, mixed and the first of spent to the other
+    Frame uploaded{nullptr, nullptr}; // the last one on the graphics card
 
-    void run() {
-        try {
-            for (;;) {
-                std::unique_lock lock(mutex);
-                changed.wait(lock, [this] { return stopped || complete || !work.empty(); });
-                if (stopped || work.empty()) return;
-                auto item = std::move(work.front());
-                work.pop_front();
-                if (item.index() == 0) --pictureWork;
-                lock.unlock();
-                changed.notify_all();
-                if (auto* f = std::get_if<Frame>(&item)) encode(f->get());
-                else hear(std::get<audio::Block>(item));
-            }
-        } catch (...) {
-            { std::lock_guard lock(mutex); problem = std::current_exception(); }
-            changed.notify_all();
-        }
+    std::optional<Item> take(Line& from) { // none: that was all, or it ends early
+        std::unique_lock lock(mutex);
+        changed.wait(lock, [&] { return stopped || problem || from.complete || !from.items.empty(); });
+        if (stopped || problem || from.items.empty()) return {};
+        std::optional<Item> out(std::move(from.items.front()));
+        from.items.pop_front();
+        if (out->index() == 0) --from.pictures;
+        lock.unlock();
+        changed.notify_all();
+        return out;
     }
-    template <class T> void later(T item) {
+    void put(Line& to, Item item) {
         {
             std::unique_lock lock(mutex);
-            constexpr bool picture = std::is_same_v<T, Frame>;
-            changed.wait(lock, [this] { return problem || !picture || pictureWork < kMostWaiting; });
+            const bool picture = item.index() == 0;
+            changed.wait(lock, [&] { return stopped || problem || !picture || to.pictures < Line::kMost; });
             if (problem) std::rethrow_exception(problem);
-            pictureWork += picture;
-            work.emplace_back(std::move(item));
+            to.pictures += picture;
+            to.items.push_back(std::move(item));
         }
         changed.notify_all();
     }
-    void encode(const AVFrame* f) {
-        if (!surfaces) { const Timed t(spent.encoding); return send(pictures, f); }
+    void end(Line& l) { { std::lock_guard lock(mutex); l.complete = true; } changed.notify_all(); }
+    template <class F> void guarded(F f) {
+        try { f(); }
+        catch (...) {
+            { std::lock_guard lock(mutex); if (!problem) problem = std::current_exception(); }
+            changed.notify_all();
+        }
+    }
+    void start() {
+        if (surfaces) copier = std::thread([this] { guarded([this] {
+            while (auto item = take(made)) {
+                if (auto* f = std::get_if<Frame>(&*item)) *f = upload(f->get());
+                put(copied, std::move(*item));
+            }
+            end(copied);
+        }); });
+        thread = std::thread([this] { guarded([this] {
+            while (const auto item = take(surfaces ? copied : made)) {
+                if (auto* f = std::get_if<Frame>(&*item)) { const Timed t(spent.encoding); send(pictures, f->get()); }
+                else hear(std::get<audio::Block>(*item));
+            }
+        }); });
+    }
+    void join() { for (auto* t : {&copier, &thread}) if (t->joinable()) t->join(); }
+    Frame upload(const AVFrame* f) {
+        const Timed t(spent.copying);
         if (!f->opaque || !uploaded) {
-            const Timed t(spent.copying);
             uploaded = owned(av_frame_alloc());
             check(av_hwframe_get_buffer(surfaces, uploaded.get(), 0), "no memory on the graphics card");
             check(av_hwframe_transfer_data(uploaded.get(), f, 0), "cannot copy a picture to the graphics card");
         }
-        const Frame there = owned(av_frame_clone(uploaded.get()));
+        Frame there = owned(av_frame_clone(uploaded.get()));
         if (!there) throw Error("no memory for a picture");
         check(av_frame_copy_props(there.get(), f), "cannot encode " + path);
         there->opaque = nullptr;
-        const Timed t(spent.encoding);
-        send(pictures, there.get());
+        return there;
     }
     void hear(const audio::Block& b) {
         if (!resampler) return write(b);
@@ -190,8 +210,9 @@ struct VideoFile::State {
     ~State() {
         { std::lock_guard lock(mutex); stopped = true; }
         changed.notify_all();
-        if (thread.joinable()) thread.join();
-        work.clear();
+        join();
+        made.items.clear();
+        copied.items.clear();
         uploaded.reset();
         if (file && file->pb) avio_closep(&file->pb);
         for (auto& f : frames) av_frame_free(&f);
@@ -205,7 +226,7 @@ struct VideoFile::State {
         auto mine = owned(av_frame_clone(f)); // free() leaves the picture alone until that is gone
         if (!mine) throw Error("no memory for a picture");
         mine->opaque = repeated ? this : nullptr; // then it is on the graphics card already
-        later(std::move(mine));
+        put(made, std::move(mine));
     }
     void close() {
         avcodec_free_context(&pictures.codec);
@@ -364,7 +385,7 @@ VideoFile::VideoFile(const std::string& path, const VideoSettings& settings, con
 
     check(avio_open(&s.file->pb, ("file:" + path).c_str(), AVIO_FLAG_WRITE), "cannot write " + path);
     check(avformat_write_header(s.file, nullptr), "cannot write " + path);
-    s.thread = std::thread([&s] { s.run(); });
+    s.start();
 }
 VideoFile::~VideoFile() = default;
 
@@ -396,14 +417,13 @@ void VideoFile::again() {
 VideoFile::Spent VideoFile::spent() const { return s_->spent; }
 
 void VideoFile::sound(const audio::Block& b) {
-    s_->later(b);
+    s_->put(s_->made, b);
 }
 
 void VideoFile::finish() {
     State& s = *s_;
-    { std::lock_guard lock(s.mutex); s.complete = true; }
-    s.changed.notify_all();
-    if (s.thread.joinable()) s.thread.join();
+    s.end(s.made);
+    s.join();
     if (s.problem) std::rethrow_exception(s.problem);
     if (s.resampler) if (const audio::Block last = s.resampler->finish(); last.frames()) s.write(last);
     s.encode(true);

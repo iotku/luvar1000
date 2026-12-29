@@ -649,7 +649,7 @@ private:
             if (state == VideoRender::State::Done) {
                 const Rendered& r = now_->result();
                 const auto each = [&](double seconds) { return QString::number(seconds * 1000 / double(r.pictures), 'f', 2); };
-                qInfo("%s", qPrintable(QString("%1: %2 pictures with %3 in %4 s. For each, %5 ms went into drawing, and at the same time %6 into converting it, and %7 into copying it to the graphics card and %8 into encoding").arg(name).arg(r.pictures).arg(qt(r.encoder)).arg(r.took, 0, 'f', 1).arg(each(r.drawing), each(r.spent.converting), each(r.spent.copying), each(r.spent.encoding))));
+                qInfo("%s", qPrintable(QString("%1: %2 pictures with %3 in %4 s. For each, %5 ms went into drawing, %6 into converting, %7 into copying to the graphics card and %8 into encoding, all at the same time").arg(name).arg(r.pictures).arg(qt(r.encoder)).arg(r.took, 0, 'f', 1).arg(each(r.drawing), each(r.spent.converting), each(r.spent.copying), each(r.spent.encoding))));
                 made_ += r.music;
                 encoders_.insert(qt(r.encoder));
                 now_.reset();
