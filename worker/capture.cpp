@@ -23,6 +23,8 @@ std::mutex g_mutex;
 std::map<HWND, Picture> g_pictures;
 std::atomic<HWND> g_watched{nullptr};
 std::vector<std::vector<uint32_t>> g_spare; // of pictures of a film
+HWND g_whole = nullptr; // the only window with a picture, which fills all of a film, as wholeDrawing() saw it last
+SIZE g_wholeSize = {};
 
 template <class T> struct Ref {
     T* p = nullptr;
@@ -84,39 +86,9 @@ namespace {
 
 // Direct2D and Direct3D 10 and 11
 
-void copy(IDXGISwapChain* chain) {
-    DXGI_SWAP_CHAIN_DESC about = {};
-    if (FAILED(chain->GetDesc(&about)) || !isWatched(about.OutputWindow)) return;
-    slowDrawing(about.OutputWindow, 8);
-    Ref<ID3D11Device> device;
-    Ref<ID3D11Texture2D> back, one, here;
-    if (FAILED(chain->GetDevice(__uuidof(ID3D11Device), reinterpret_cast<void**>(&device.p))) || FAILED(chain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&back.p)))) return;
-    Ref<ID3D11DeviceContext> context;
-    device->GetImmediateContext(&context.p);
-    D3D11_TEXTURE2D_DESC d;
-    back->GetDesc(&d);
-    d.MipLevels = d.ArraySize = 1;
-    d.MiscFlags = 0;
-    ID3D11Texture2D* from = back.p;
-    if (d.SampleDesc.Count > 1) {
-        d.SampleDesc = {1, 0};
-        d.Usage = D3D11_USAGE_DEFAULT;
-        d.BindFlags = D3D11_BIND_RENDER_TARGET;
-        d.CPUAccessFlags = 0;
-        if (FAILED(device->CreateTexture2D(&d, nullptr, &one.p))) return;
-        context->ResolveSubresource(one.p, 0, back.p, 0, d.Format);
-        from = one.p;
-    }
-    d.Usage = D3D11_USAGE_STAGING;
-    d.BindFlags = 0;
-    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    if (FAILED(device->CreateTexture2D(&d, nullptr, &here.p))) return;
-    context->CopyResource(here.p, from);
-    D3D11_MAPPED_SUBRESOURCE m;
-    if (FAILED(context->Map(here.p, 0, D3D11_MAP_READ, 0, &m))) return;
-    std::vector<uint32_t> out = newPixels(size_t(d.Width) * d.Height);
-    bool known = true;
-    for (UINT y = 0; y < d.Height && known; ++y) {
+bool readPixels(const D3D11_TEXTURE2D_DESC& d, const D3D11_MAPPED_SUBRESOURCE& m, std::vector<uint32_t>& out) {
+    out = newPixels(size_t(d.Width) * d.Height);
+    for (UINT y = 0; y < d.Height; ++y) {
         const auto* row = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(m.pData) + size_t(y) * m.RowPitch);
         uint32_t* to = &out[size_t(y) * d.Width];
         switch (d.Format) {
@@ -134,16 +106,108 @@ void copy(IDXGISwapChain* chain) {
             for (UINT x = 0; x < d.Width; ++x) to[x] = rgbOf(fromHalf(v[4 * x]), fromHalf(v[4 * x + 1]), fromHalf(v[4 * x + 2]));
             break;
         }
-        default: known = false;
+        default: return false;
         }
     }
-    context->Unmap(here.p, 0);
-    if (known) keepDrawing(about.OutputWindow, int(d.Width), int(d.Height), std::move(out));
+    return true;
 }
 
-void filmed(IDXGISwapChain* chain) {
+// Where the picture is fetched from the graphics card. Once a film runs, it is only fetched when the next one was drawn, as
+// the card needs time for each, in which the component can go on. Its texture is used again and again, too
+struct Later {
+    std::mutex mutex;
+    ID3D11Device* device = nullptr; // kept with what follows until the worker ends, or another one draws
+    ID3D11DeviceContext* context = nullptr;
+    ID3D11Texture2D* texture = nullptr;
+    D3D11_TEXTURE2D_DESC about = {};
+    bool waits = false; // there is a picture in it
+};
+Later& later() { static Later& l = *new Later; return l; }
+
+bool takeLater(std::vector<uint32_t>& out) { // locked
+    Later& l = later();
+    if (!std::exchange(l.waits, false)) return false;
+    out.clear();
+    D3D11_MAPPED_SUBRESOURCE m;
+    { const FilmClock clock(FilmPart::Read); if (FAILED(l.context->Map(l.texture, 0, D3D11_MAP_READ, 0, &m))) return true; } // which is a picture that is missing
+    const FilmClock clock(FilmPart::Copy);
+    if (!readPixels(l.about, m, out)) out.clear();
+    l.context->Unmap(l.texture, 0);
+    return true;
+}
+
+bool copy(IDXGISwapChain* chain) { // true: it is to be fetched later
     DXGI_SWAP_CHAIN_DESC about = {};
-    if (SUCCEEDED(chain->GetDesc(&about))) filmDrawn(about.OutputWindow);
+    if (FAILED(chain->GetDesc(&about)) || !isWatched(about.OutputWindow)) return false;
+    slowDrawing(about.OutputWindow, 8);
+    Ref<ID3D11Device> device;
+    Ref<ID3D11Texture2D> back, one, here;
+    if (FAILED(chain->GetDevice(__uuidof(ID3D11Device), reinterpret_cast<void**>(&device.p))) || FAILED(chain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&back.p)))) return false;
+    Ref<ID3D11DeviceContext> context;
+    device->GetImmediateContext(&context.p);
+    D3D11_TEXTURE2D_DESC d;
+    back->GetDesc(&d);
+    d.MipLevels = d.ArraySize = 1;
+    d.MiscFlags = 0;
+    ID3D11Texture2D* from = back.p;
+    if (d.SampleDesc.Count > 1) {
+        d.SampleDesc = {1, 0};
+        d.Usage = D3D11_USAGE_DEFAULT;
+        d.BindFlags = D3D11_BIND_RENDER_TARGET;
+        d.CPUAccessFlags = 0;
+        if (FAILED(device->CreateTexture2D(&d, nullptr, &one.p))) return false;
+        context->ResolveSubresource(one.p, 0, back.p, 0, d.Format);
+        from = one.p;
+    }
+    d.Usage = D3D11_USAGE_STAGING;
+    d.BindFlags = 0;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (filmRuns()) {
+        Later& l = later();
+        std::lock_guard<std::mutex> lock(l.mutex);
+        if (std::vector<uint32_t> before; takeLater(before)) filmFetched(std::move(before));
+        if (l.device != device.p || memcmp(&l.about, &d, sizeof d)) {
+            if (l.texture) l.texture->Release();
+            if (l.context) l.context->Release();
+            if (l.device) l.device->Release();
+            l.texture = nullptr; l.context = nullptr; l.device = nullptr;
+            ID3D11Texture2D* made = nullptr;
+            if (FAILED(device->CreateTexture2D(&d, nullptr, &made))) return false;
+            l.texture = made;
+            l.context = std::exchange(context.p, nullptr);
+            l.device = std::exchange(device.p, nullptr);
+            l.about = d;
+        }
+        l.context->CopyResource(l.texture, from);
+        l.waits = true;
+        if (isWholeFilm(about.OutputWindow, int(d.Width), int(d.Height))) { l.context->Flush(); return true; }
+        if (std::vector<uint32_t> now; takeLater(now) && !now.empty()) keepDrawing(about.OutputWindow, int(d.Width), int(d.Height), std::move(now));
+        return false;
+    }
+    if (FAILED(device->CreateTexture2D(&d, nullptr, &here.p))) return false;
+    context->CopyResource(here.p, from);
+    D3D11_MAPPED_SUBRESOURCE m;
+    if (FAILED(context->Map(here.p, 0, D3D11_MAP_READ, 0, &m))) return false;
+    std::vector<uint32_t> out;
+    const bool known = readPixels(d, m, out);
+    context->Unmap(here.p, 0);
+    if (known) keepDrawing(about.OutputWindow, int(d.Width), int(d.Height), std::move(out));
+    return false;
+}
+
+// Nobody sees the window while a film runs, and to present there takes as long as much else. But who asked to be told when the
+// next picture can be drawn is only told by that
+template <class Show> HRESULT film(IDXGISwapChain* chain, Show show) {
+    const bool late = copy(chain);
+    DXGI_SWAP_CHAIN_DESC about = {};
+    const bool known = SUCCEEDED(chain->GetDesc(&about));
+    HRESULT r = S_OK;
+    if (!known || !filmRuns() || !isWatched(about.OutputWindow) || (about.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT)) {
+        const FilmClock clock(FilmPart::Show);
+        r = show();
+    }
+    if (known) filmDrawn(about.OutputWindow, late);
+    return r;
 }
 using Present = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
 using Present1 = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
@@ -151,19 +215,15 @@ Present g_present;
 Present1 g_present1;
 HRESULT STDMETHODCALLTYPE present(IDXGISwapChain* c, UINT sync, UINT flags) {
     if (flags & DXGI_PRESENT_TEST) return g_present(c, sync, flags);
+    if (filming()) return film(c, [&] { return g_present(c, 0, flags); });
     copy(c);
-    if (!filming()) return g_present(c, sync, flags);
-    const HRESULT r = g_present(c, 0, flags);
-    filmed(c);
-    return r;
+    return g_present(c, sync, flags);
 }
 HRESULT STDMETHODCALLTYPE present1(IDXGISwapChain1* c, UINT sync, UINT flags, const DXGI_PRESENT_PARAMETERS* p) {
     if (flags & DXGI_PRESENT_TEST) return g_present1(c, sync, flags, p);
+    if (filming()) return film(c, [&] { return g_present1(c, 0, flags, p); });
     copy(c);
-    if (!filming()) return g_present1(c, sync, flags, p);
-    const HRESULT r = g_present1(c, 0, flags, p);
-    filmed(c);
-    return r;
+    return g_present1(c, sync, flags, p);
 }
 
 // Direct3D 9
@@ -543,16 +603,29 @@ void addDrawing(HWND window, HDC to) {
     }
 }
 
+bool isWholeFilm(HWND w, int width, int height) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return w == g_whole && g_wholeSize.cx == width && g_wholeSize.cy == height && g_pictures.size() == 1;
+}
+bool fetchDrawing(std::vector<uint32_t>& out) {
+    std::lock_guard<std::mutex> lock(later().mutex);
+    return takeLater(out);
+}
 std::vector<uint32_t> wholeDrawing(HWND window, SIZE size) {
     {
         // Nearly always one picture that fills all
         std::lock_guard<std::mutex> lock(g_mutex);
         RECT r;
+        g_whole = nullptr;
         if (g_pictures.size() == 1 && IsWindow(g_pictures.begin()->first)) {
             auto& [w, p] = *g_pictures.begin();
             GetClientRect(w, &r);
             MapWindowPoints(w, window, reinterpret_cast<POINT*>(&r), 2);
-            if (!r.left && !r.top && r.right == size.cx && r.bottom == size.cy && p.width == size.cx && p.height == size.cy && !p.pixels.empty()) return std::move(p.pixels); // each of them is asked for once
+            if (!r.left && !r.top && r.right == size.cx && r.bottom == size.cy && p.width == size.cx && p.height == size.cy && !p.pixels.empty()) {
+                g_whole = w;
+                g_wholeSize = size;
+                return std::move(p.pixels); // each of them is asked for once
+            }
         }
     }
     std::vector<uint32_t> out;

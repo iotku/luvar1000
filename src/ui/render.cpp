@@ -161,7 +161,7 @@ struct VideoRender::Work {
 
     // In place of go(): asks the component for some pictures ahead, so that it need not wait for us
     void filmAll() {
-        constexpr size_t kAhead = 3;
+        constexpr size_t kAhead = 6; // as a picture may only come once the next one is drawn, and not each step has one
         constexpr double kSoundAhead = 0.5; // seconds, as some look at what is about to be heard
         const int rate = settings.video.rate;
         bridge::PageCallbacks calls;

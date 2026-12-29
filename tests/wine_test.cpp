@@ -273,10 +273,13 @@ static void mirroring(const WorkerOptions& opt, const std::string& dll) {
 // The same for a video: one picture for each step of its clock, whatever time that takes, with the sound of just then
 static void filming(const WorkerOptions& opt, const std::string& dll) {
     const auto all = [&] { WorkerClient w(opt); return w.listVisuals(dll); }();
-    int kind = -1;
-    for (const char* name : {"Fixture GDI", "Fixture Direct2D", "Fixture Direct3D 11", "Fixture Direct3D 9", "Fixture OpenGL", "Fixture Vulkan", "Fixture facts", "Fixture DirectDraw"}) {
-        if (++kind == 6 || (kind && std::getenv("LUVAR_ONLY_GDI"))) continue;
-        constexpr uint32_t kRate = 60, kPictures = 240, kStage = 60, kAhead = 4;
+    struct Film { int kind; const char* name; uint32_t rate = 60, ahead = 4; };
+    // Those of Direct3D 11 come late: also when they do not draw each time, and when nothing more is asked for until one is there
+    const Film films[] = {{0, "Fixture GDI"}, {0, "Fixture GDI", 120}, {1, "Fixture Direct2D"}, {2, "Fixture Direct3D 11"}, {2, "Fixture Direct3D 11", 120, 6}, {2, "Fixture Direct3D 11", 120, 1},
+                          {3, "Fixture Direct3D 9"}, {4, "Fixture OpenGL"}, {5, "Fixture Vulkan"}, {7, "Fixture DirectDraw"}};
+    for (const auto& [kind, name, rate, ahead] : films) {
+        if (kind && std::getenv("LUVAR_ONLY_GDI")) continue;
+        constexpr uint32_t kPictures = 240, kStage = 60;
         constexpr int kSize = 320 * 200;
         struct Seen { uint32_t number; bool fresh; int red, green, blue; };
         std::mutex mutex;
@@ -311,17 +314,17 @@ static void filming(const WorkerOptions& opt, const std::string& dll) {
             std::this_thread::sleep_for(50ms);
         }
         CHECK(live >= 5);
-        w.filmFrom(kRate, 320, 200);
+        w.filmFrom(rate, 320, 200);
         const auto loud = [](uint32_t picture) { return picture / kStage % 2 ? 0.75 : 0.25; };
         std::chrono::steady_clock::time_point begun;
         double sent = 0;
         for (uint32_t n = 0; n < kPictures; ++n) {
-            SoundData s{double(n) / kRate, true, sent, {}};
-            for (; sent < s.now + 0.2; sent += 1.0 / kRate) s.chunks.push_back({48000, 2, 3, std::vector<double>(48000 / kRate * 2, loud(uint32_t(std::lround(sent * kRate))))});
+            SoundData s{double(n) / rate, true, sent, {}};
+            for (; sent < s.now + 0.2; sent += 1.0 / rate) s.chunks.push_back({48000, 2, 3, std::vector<double>(48000 / rate * 2, loud(uint32_t(std::lround(sent * rate))))});
             w.filmStep(n + 1, s);
             std::unique_lock lock(mutex);
-            CHECK(changed.wait_for(lock, 60s, [&] { return seen.size() + kAhead > n; }));
-            if (n == kAhead) begun = std::chrono::steady_clock::now();
+            CHECK(changed.wait_for(lock, 60s, [&] { return seen.size() + ahead > n; }));
+            if (n == ahead) begun = std::chrono::steady_clock::now();
         }
         { std::unique_lock lock(mutex); CHECK(changed.wait_for(lock, 30s, [&] { return seen.size() == kPictures; })); }
         const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count();
@@ -334,8 +337,8 @@ static void filming(const WorkerOptions& opt, const std::string& dll) {
             if (n && seen[n].red != seen[n - 1].red) ++turns;
             if (n >= kStage && n % kStage > 8 && (std::abs(seen[n].green - green) > 2 || std::abs(seen[n].blue - loud(n) * 255) > 4)) ++wrong;
         }
-        std::fprintf(stderr, "film of %s: %d of %u pictures are new, %d differ from the last, %d are wrong, %.1f times as fast as it plays\n", name, fresh, kPictures, turns, wrong, (kPictures - kAhead) / double(kRate) / took);
-        CHECK(!wrong && turns >= int(kPictures) * 95 / 100);
+        std::fprintf(stderr, "film of %s, %u a second: %d of %u pictures are new, %d differ from the last, %d are wrong, %.1f times as fast as it plays\n", name, rate, fresh, kPictures, turns, wrong, (kPictures - ahead) / double(rate) / took);
+        CHECK(!wrong && turns >= int(kPictures) * (rate > 60 ? 45 : 95) / 100);
     }
 }
 

@@ -1,4 +1,4 @@
-# Bridge protocol, version 23
+# Bridge protocol, version 24
 
 Framed messages over the worker's stdin (requests) and stdout (replies, events).
 stderr is free-form diagnostics. The single source of truth for constants is
@@ -13,7 +13,7 @@ version 9 covers, version 10 names and versions, version 11 visualisations, menu
 version 12 the player's screen, version 13 commands on tracks, version 14 covers for components, version 15 menus that components make for tracks,
 version 16 requests to servers, version 17 entries of playlists only on request,
 version 18 what became of changed tags, version 19 help on title formatting, version 20 what is selected and whether a panel takes text. Version 23 lets
-both have a file in memory for the pictures of a video, see `FilmPicture` in `src/bridge/protocol.h`.
+both have a file in memory for the pictures of a video, see `FilmPicture` in `src/bridge/protocol.h`, and version 24 room for more of them.
 
 ## Frame
 

@@ -37,9 +37,10 @@ build/luvar-render --component foo_vis_milk2 -v MilkDrop song.flac song.mp4
 ```
 
 - They get a clock that goes on by one picture at a time, so they too draw each picture for its moment of the music.
-- Pictures come from Wine through a file in `/dev/shm`. If there is no room for four of them, they go through a pipe, which is slower.
+- Pictures come from Wine through a file in `/dev/shm`. If there is no room for eight of them (64 MB at 1920x1080), they go through a pipe, which is slower.
 - After each video, the player says in the terminal how long its pictures waited for the visualisation, and how long for the encoder.
+  Started with `LUVAR_TRACE_FILM=1`, it also says after each 120 pictures what the visualisation did in that time.
 - Many limit how often they draw. MilkDrop and Matrix begin with 30 pictures a second, so that at 60 each is in the video
-  twice: raise it in their settings, or make a video with 30.
+  twice: raise it in their settings, or make a video with 30. In MilkDrop that is *Max. frame rate*.
 - What they write over the picture, such as a title or a hint, is in the video as well. Their settings turn most of it off.
 - Tried in the VM, without a graphics card: MilkDrop, Geiss and Matrix. Shpeck starts, but was only tried without a plugin.

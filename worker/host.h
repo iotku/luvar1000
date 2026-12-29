@@ -211,7 +211,18 @@ void filmWindow(HWND window, SIZE size);  // once the panel is there, and when i
 void filmFrom(uint32_t rate);             // before the first picture is wanted. rate: pictures a second
 void sizePanel(SIZE size);                // mirror.cpp
 void filmStep(uint32_t number, lv::bridge::SoundData&& sound); // the next picture is wanted, with that number and what is heard then. Any thread
-void filmDrawn(HWND window);              // keepDrawing() has a new picture. Returns when the next one is wanted, so nothing may be locked
+void filmDrawn(HWND window, bool late = false); // keepDrawing() has a new picture. Returns when the next one is wanted, so nothing may be locked. late: it follows with filmFetched(), or fetchDrawing() has it
+void filmFetched(std::vector<uint32_t>&& pixels); // of the picture that was late, before there is another one
+bool fetchDrawing(std::vector<uint32_t>& out);    // the picture that is late, if there still is one. While nothing draws
+bool isWholeFilm(HWND window, int width, int height); // whether a picture of that size there was all of the film, last time
 void filmLooked(uint32_t which, std::vector<uint32_t>&& pixels); // which: the wParam of that message. pixels: empty unless filmNeedsLook()
 bool filmNeedsLook();                     // no picture went through keepDrawing() so far
 void* filmFunction(const char* name);     // ours, in place of a function of Windows that has to do with time; null if there is none, or no film
+enum class FilmPart { Draw, None, Read, Copy, Show, Send, Count };
+void filmSpent(FilmPart part, double seconds); // for LUVAR_TRACE_FILM
+struct FilmClock { // from here to the end of the block
+    const FilmPart part;
+    const std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
+    explicit FilmClock(FilmPart p) : part(p) {}
+    ~FilmClock() { if (filmRuns()) filmSpent(part, std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count()); }
+};

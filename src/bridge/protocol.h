@@ -19,7 +19,7 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 23;
+constexpr uint32_t kVersion = 24;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
@@ -197,7 +197,7 @@ struct FilmPicture {
     std::shared_ptr<const uint8_t> there; // the player's view of that place. It is used again kFilmPlaces pictures later
     const uint8_t* data() const { return there ? there.get() : pixels.empty() ? nullptr : pixels.data(); }
 };
-constexpr uint32_t kFilmPlaces = 4; // so there may be one less that is asked for and not used yet
+constexpr uint32_t kFilmPlaces = 8; // so there may be one less that is asked for and not used yet
 inline void put(Writer& w, const FilmPicture& p) { for (const uint32_t v : {p.number, p.width, p.height, p.place}) w.u32(v); w.blob(p.pixels); }
 inline void check(const FilmPicture& p) {
     if (p.width > kMaxPage || p.height > kMaxPage || (!p.pixels.empty() && p.pixels.size() != size_t(p.width) * p.height * 4)) throw ProtocolError("a picture of a film has the wrong size");
