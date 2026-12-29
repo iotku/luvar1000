@@ -56,10 +56,12 @@ void copyTags(const core::Track& track, const std::string& sheet, const std::str
     }
     if (tags.empty()) return;
     try { library::writeTags(file, tags, true); return; }
+    catch (const std::system_error&) { throw; } // as on a full disk: the sound may be damaged, too
     catch (const std::exception&) {} // find out which it cannot hold
     std::vector<std::string> lost;
     for (auto& tag : tags) {
         try { library::writeTags(file, {tag}, true); }
+        catch (const std::system_error&) { throw; }
         catch (const std::exception&) { lost.push_back("could not keep the tag \"" + tag.first + "\""); }
     }
     if (lost.size() == tags.size() && lost.size() > 1) lost = {"could not keep the tags"}; // such as in a format of another program
@@ -225,6 +227,7 @@ std::vector<std::string> convert(const std::vector<core::Track>& tracks, const s
                 else library::copyPictures(t.path, temporary);
                 break;
             }
+        } catch (const std::system_error&) { throw; // see copyTags()
         } catch (const std::exception& e) { warnings.push_back(std::string("could not keep the pictures: ") + e.what()); }
         library::moveInto(temporary, out, settings.replace);
         return warnings;

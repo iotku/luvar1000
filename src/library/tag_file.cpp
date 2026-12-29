@@ -26,6 +26,7 @@
 #include <taglib/textidentificationframe.h>
 #include <taglib/tpropertymap.h>
 #include <taglib/trueaudiofile.h>
+#include <taglib/unknownframe.h>
 #include <taglib/vorbisfile.h>
 #include <taglib/wavfile.h>
 #include <taglib/wavpackfile.h>
@@ -192,6 +193,89 @@ bool setOther(TagLib::File* f, const std::string& name, const std::vector<std::s
     return true;
 }
 
+#if TAGLIB_MAJOR_VERSION >= 2
+using Offset = TagLib::offset_t;
+using Length = size_t;
+using Place = TagLib::offset_t;
+#else
+using Offset = long;
+using Length = unsigned long;
+using Place = unsigned long;
+#endif
+
+// A file for TagLib to change. TagLib's own does not tell when something could not be written, as on a full disk: the end of the
+// sound would be missing, and all would seem well.
+class Changed : public TagLib::IOStream {
+    const std::string name_;
+    const int fd_;
+    off_t at_ = 0;
+    int problem_ = 0; // the first one. Nothing is written after it
+
+    void failed(int why) { if (!problem_) problem_ = why ? why : EIO; }
+    size_t get(char* to, size_t size, off_t at) {
+        size_t done = 0;
+        while (done < size) {
+            const ssize_t n = pread(fd_, to + done, size - done, at + off_t(done));
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0) failed(errno);
+            if (n <= 0) break;
+            done += size_t(n);
+        }
+        return done;
+    }
+    void put(const char* from, size_t size, off_t at) {
+        for (size_t done = 0; done < size && !problem_;) {
+            const ssize_t n = pwrite(fd_, from + done, size - done, at + off_t(done));
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) return failed(n ? errno : EIO);
+            done += size_t(n);
+        }
+    }
+    void move(off_t from, off_t to) { // all from there on
+        std::vector<char> part(1 << 20);
+        const off_t end = length();
+        const auto one = [&](off_t at, size_t n) { if (get(part.data(), n, at) != n) failed(EIO); else put(part.data(), n, to + (at - from)); };
+        if (to < from) for (off_t at = from; at < end && !problem_; at += off_t(part.size())) one(at, size_t(std::min(off_t(part.size()), end - at)));
+        else for (off_t left = end - from; left > 0 && !problem_;) { // from the end on, as it would run over itself
+            const auto n = size_t(std::min(off_t(part.size()), left));
+            one(from + (left -= off_t(n)), n);
+        }
+    }
+
+public:
+    explicit Changed(const std::string& name) : name_(name), fd_(open(name.c_str(), O_RDWR | O_CLOEXEC)) { if (fd_ < 0) throw std::system_error(errno, std::generic_category()); }
+    ~Changed() override { close(fd_); }
+    void check() const { if (problem_) throw std::system_error(problem_, std::generic_category()); }
+
+    TagLib::FileName name() const override { return name_.c_str(); }
+    bool readOnly() const override { return false; }
+    bool isOpen() const override { return true; }
+    TagLib::ByteVector readBlock(Length size) override {
+        const off_t left = std::max(off_t(0), length() - at_);
+        TagLib::ByteVector out(static_cast<unsigned>(std::min(size, Length(left))), 0);
+        out.resize(static_cast<unsigned>(get(out.data(), out.size(), at_)));
+        at_ += off_t(out.size());
+        return out;
+    }
+    void writeBlock(const TagLib::ByteVector& data) override { put(data.data(), data.size(), at_); at_ += off_t(data.size()); }
+    void insert(const TagLib::ByteVector& data, Place start = 0, Length replace = 0) override {
+        const off_t end = length(), behind = std::min(end, off_t(start) + off_t(replace)), then = off_t(start) + off_t(data.size());
+        if (behind < end && behind != then) move(behind, then);
+        seek(Offset(start));
+        writeBlock(data);
+        if (then < behind) truncate(Offset(end - (behind - then)));
+    }
+    void removeBlock(Place start = 0, Length size = 0) override { insert(TagLib::ByteVector(), start, size); }
+    void seek(Offset offset, Position from = Beginning) override { at_ = std::max(off_t(0), off_t(offset) + (from == Current ? at_ : from == End ? length() : 0)); }
+    Offset tell() const override { return Offset(at_); }
+    Offset length() override {
+        struct stat s{};
+        if (fstat(fd_, &s)) failed(errno);
+        return Offset(s.st_size);
+    }
+    void truncate(Offset size) override { if (!problem_ && ftruncate(fd_, off_t(size))) failed(errno); }
+};
+
 struct Pair { const char *number, *total; };
 constexpr Pair kPairs[] = {{"tracknumber", "totaltracks"}, {"discnumber", "totaldiscs"}};
 
@@ -227,9 +311,34 @@ bool sameFields(const TagLib::PropertyMap& a, const TagLib::PropertyMap& b) { //
     return true;
 }
 
+// Frames of ID3v2.3 that TagLib leaves out when it reads a file, as ID3v2.4 has none like them: an older kind of volume and
+// equaliser settings, dates of recording and the size. For addFrame()
+std::vector<TagLib::ByteVector> olderFrames(Changed& f) {
+    std::vector<TagLib::ByteVector> out;
+    f.seek(0);
+    const TagLib::ByteVector head = f.readBlock(10);
+    if (head.size() < 10 || !head.startsWith("ID3") || head[3] != 3 || head[5]) return out; // with flags the frames look different, and few programs set them
+    unsigned size = 0;
+    for (unsigned i = 6; i < 10; ++i) size = size << 7 | (head[int(i)] & 0x7F);
+    const TagLib::ByteVector all = f.readBlock(size);
+    for (unsigned at = 0; at + 10 <= all.size() && all[int(at)];) {
+        const TagLib::ByteVector name = all.mid(at, 4);
+        const unsigned n = all.toUInt(at + 4);
+        if (n > all.size() - at - 10) break;
+        const bool plain = !all[int(at) + 8] && !all[int(at) + 9];
+        for (const char* left : {"RVAD", "EQUA", "TRDA", "TSIZ"})
+            if (plain && n && name == left) {
+                TagLib::ByteVector now = name; // the size is written as ID3v2.4 has it, as an UnknownFrame expects
+                for (int i = 21; i >= 0; i -= 7) now.append(char(n >> i & 0x7F));
+                out.push_back(now.append(TagLib::ByteVector(2, 0)).append(all.mid(at + 10, n)));
+            }
+        at += 10 + n;
+    }
+    return out;
+}
+
 // ID3v2.3 cannot hold everything. What would be lost makes it ID3v2.4, or an error if it must not.
-// Closes the file, as only then all of it is written.
-void save(TagLib::FileRef& ref, const std::string& file, const std::string& shown, Mp3Tags t, bool must) {
+void save(TagLib::FileRef& ref, Changed& stream, const std::string& shown, Mp3Tags t, bool must) {
     Mp3& f = *dynamic_cast<Mp3*>(ref.file());
     const auto failed = [&] { return Error("cannot write tags to " + shown); };
     if (!(t.kinds & kId3v2) || t.version != 3) { if (!write(f, t)) throw failed(); return; }
@@ -245,14 +354,17 @@ void save(TagLib::FileRef& ref, const std::string& file, const std::string& show
             if (!texts.empty()) tag->removeFrames(name);
             for (auto& text : texts) tag->addFrame(new LaterText(name, text)); // which owns it
         }
+        for (auto& frame : olderFrames(stream)) tag->addFrame(new TagLib::ID3v2::UnknownFrame(frame));
         if (!write(f, t)) throw failed();
-        ref = TagLib::FileRef();
-        Mp3 again(file.c_str(), false);
-        if (sameFields(again.ID3v2Tag(true)->properties(), all)) return;
+        stream.check();
+        ref = TagLib::FileRef(&stream, false);
+        Mp3* again = dynamic_cast<Mp3*>(ref.file());
+        if (!again) throw failed();
+        if (sameFields(again->ID3v2Tag(true)->properties(), all)) return;
         if (!must) { // another try, with all of it
-            again.ID3v2Tag()->setProperties(all);
+            again->ID3v2Tag()->setProperties(all);
             t.version = 4;
-            if (!write(again, t)) throw failed();
+            if (!write(*again, t)) throw failed();
             return;
         }
     }
@@ -279,7 +391,8 @@ std::string firstOf(const std::vector<std::string>& v) { return v.empty() ? "" :
 // fresh: the file is new, and what tags it has are those of the program that made it
 void edit(const std::string& file, const std::string& shown, TagChanges changes, bool fresh) {
     prepare();
-    TagLib::FileRef ref(file.c_str(), false);
+    Changed stream(file);
+    TagLib::FileRef ref(&stream, false);
     if (ref.isNull()) throw Error("cannot write tags to this kind of file: " + shown);
     if (hiddenTags(ref.file(), file)) throw Error("cannot change APE tags in a TTA file: " + shown);
     if (dynamic_cast<TagLib::ASF::File*>(ref.file()))
@@ -333,8 +446,9 @@ void edit(const std::string& file, const std::string& shown, TagChanges changes,
         const bool other = std::any_of(names.begin(), names.end(), [&](auto& a) { return refused.contains(str(a)); });
         if (!setOther(ref.file(), name, other ? values : std::vector<std::string>{}) && other) throw Error("this kind of file cannot hold \"" + name + "\": " + shown);
     }
-    if (mp3) save(ref, file, shown, kept, false);
+    if (mp3) save(ref, stream, shown, kept, false);
     else if (!ref.save()) throw Error("cannot write tags to " + shown);
+    stream.check();
 }
 
 } // namespace
@@ -591,7 +705,8 @@ void add(TagLib::ASF::AttributeList& list, const Picture& p) {
 
 void setPictures(const std::string& file, const std::string& shown, const std::vector<PictureData>& all) {
     prepare();
-    TagLib::FileRef ref(file.c_str(), false);
+    Changed stream(file);
+    TagLib::FileRef ref(&stream, false);
     if (ref.isNull()) throw Error("cannot write pictures to this kind of file: " + shown);
     TagLib::File* f = ref.file();
     if (hiddenTags(f, file)) throw Error("cannot change APE tags in a TTA file: " + shown);
@@ -644,9 +759,13 @@ void setPictures(const std::string& file, const std::string& shown, const std::v
             if (fronts > 1 || backs > 1 || fronts + backs != std::ssize(all)) throw Error("APE tags hold only a front and a back cover: " + shown);
             for (auto& p : list) add(*a, *p, false);
         }
-        if (mp3) return save(ref, file, shown, kept, false);
+        if (mp3) {
+            save(ref, stream, shown, kept, false);
+            return stream.check();
+        }
     }
     if (!ref.save()) throw Error("cannot write pictures to " + shown);
+    stream.check();
 }
 
 } // namespace
@@ -686,7 +805,8 @@ void copyPictures(const std::string& from, const std::string& to) {
     if (in.isNull()) return;
     const auto all = pictures(in.file());
     if (all.empty()) return;
-    TagLib::FileRef out(to.c_str(), false);
+    Changed stream(to);
+    TagLib::FileRef out(&stream, false);
     if (out.isNull()) throw Error("cannot write to " + to);
     TagLib::File* f = out.file();
     auto* mp3 = dynamic_cast<Mp3*>(f);
@@ -701,8 +821,9 @@ void copyPictures(const std::string& from, const std::string& to) {
         else if (auto* a = mp3 && !(kept.kinds & kApe) ? nullptr : ape(f, true)) add(*a, *p, all.size() == 1);
     }
     if (auto* x = dynamic_cast<TagLib::MP4::File*>(f)) x->tag()->setItem("covr", covers);
-    if (mp3) save(out, to, to, kept, false);
+    if (mp3) save(out, stream, to, kept, false);
     else if (!out.save()) throw Error("cannot write to " + to);
+    stream.check();
 }
 
 void setNewTags(Mp3Tags style) { newTags = style; }
@@ -718,7 +839,8 @@ void setMp3Tags(const std::string& path, Mp3Tags want) {
     if (!want.kinds) throw Error("no kind of tag was chosen");
     prepare();
     replace(path, [&](const std::string& file) {
-        TagLib::FileRef ref(file.c_str(), false);
+        Changed stream(file);
+        TagLib::FileRef ref(&stream, false);
         auto* f = dynamic_cast<Mp3*>(ref.file());
         if (!f) throw Error("not an MP3 file: " + path);
         const Mp3Tags had = tagsOf(*f);
@@ -744,7 +866,8 @@ void setMp3Tags(const std::string& path, Mp3Tags want) {
             if (!(had.kinds & kApe)) for (auto& p : shown) add(*f->APETag(), *p, shown.size() == 1);
         }
         if (want.kinds & kId3v1) f->ID3v1Tag(true)->setProperties(all);
-        save(ref, file, path, want, true);
+        save(ref, stream, path, want, true);
+        stream.check();
     });
 }
 

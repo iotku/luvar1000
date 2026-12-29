@@ -70,6 +70,7 @@ that are not named, and pictures, stay as they are.
 
 - The change is made to a copy beside the file first, and stops there if anything is wrong. Then only what differs is written
   into the file, which so keeps the date of its creation, and the copy is removed. This needs room for one more copy of the file.
+- If the disk is full, that is an error, and the file stays as it was.
 - If the computer stops during that last step, the whole file is in the copy: `.tagging-`, six characters, and the name of the file.
 - If a program has the file open and its sound would have to move, for example because a cover is added to the track that plays, the
   copy takes the place of the file. It then has a new creation date. The same happens on drives that cannot tell whether a file is open.

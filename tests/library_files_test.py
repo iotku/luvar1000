@@ -3,7 +3,7 @@
 
 usage: library_files_test.py path/to/luvar-library
 """
-import os, pathlib, stat, subprocess, sys, tempfile
+import os, pathlib, resource, signal, stat, struct, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 TOOL = os.path.abspath(sys.argv[1])
@@ -282,6 +282,33 @@ def safety_test(d):
         check("a protected folder is refused", r.returncode == 1 and a.read_bytes() == content, r.stderr)
     check("nothing left behind", sorted(p.name for p in folder.iterdir()) == ["a.flac", "link.flac", "text.txt"], list(folder.iterdir()))
 
+def full_test(d):
+    """A disk that is full (here: a limit for the size of files) must not cost any sound."""
+    folder = d / "full"
+    folder.mkdir()
+    for kind in ("mp3", "flac", "ogg", "m4a", "wv"):
+        f = folder / f"a.{kind}"
+        ffmpeg("-f", "lavfi", "-i", "anoisesrc=d=5:a=0.4", "-ac", "2", *CODEC.get(kind, []), f)
+        was = f.read_bytes()
+        for more in (0, 100000):
+            def limit():
+                signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+                resource.setrlimit(resource.RLIMIT_FSIZE, (len(was) + more, len(was) + more))
+            r = run(TOOL, "picture", "front", str(d / "large.jpg"), str(f), ok=False, preexec_fn=limit)
+            check(f"{kind}: no space for a picture, {more} bytes free", r.returncode == 1 and "cannot write to" in r.stderr and f.read_bytes() == was, r.stderr)
+    check("nothing left behind on a full disk", len(list(folder.iterdir())) == 5, list(folder.iterdir()))
+
+def old_frames_test(d):
+    """What TagLib does not read of ID3v2.3 stays."""
+    f, plain = d / "old_frames.mp3", d / "old_plain.mp3"
+    def frame(name, data): return name + struct.pack(">IH", len(data), 0) + data
+    old = [frame(b"RVAD", bytes([3, 16, 1, 2, 3, 4])), frame(b"EQUA", bytes([16, 0x81, 0, 0, 9])), frame(b"PRIV", b"me\0data")]
+    body = frame(b"TIT2", b"\0Old") + b"".join(old) + bytes(200)
+    ffmpeg("-f", "lavfi", "-i", "sine=d=1", "-write_xing", "0", "-id3v2_version", "0", plain)
+    f.write_bytes(b"ID3\3\0\0" + bytes([len(body) >> 21 & 127, len(body) >> 14 & 127, len(body) >> 7 & 127, len(body) & 127]) + body + plain.read_bytes())
+    run(TOOL, "tag", "title=New", str(f))
+    check("old frames stay", all(o in f.read_bytes() for o in old) and tags(f)["title"] == ["New"])
+
 def cue_test(d):
     music = d / "cue"
     music.mkdir()
@@ -303,7 +330,7 @@ with tempfile.TemporaryDirectory() as t:
     with ThreadPoolExecutor(4) as pool:
         jobs = [pool.submit(format_test, d, e) for e in ("flac", "mp3", "ogg", "opus", "m4a", "wav", "aiff", "wv", "tta", "wma")]
         jobs += [pool.submit(picture_test, d, e) for e in ("flac", "mp3", "ogg", "opus", "m4a", "wav", "aiff", "wv", "tta", "wma")] + [pool.submit(mp3_picture_test, d)]
-        jobs += [pool.submit(safety_test, d), pool.submit(cue_test, d), pool.submit(mp3_test, d)]
+        jobs += [pool.submit(safety_test, d), pool.submit(cue_test, d), pool.submit(full_test, d), pool.submit(old_frames_test, d), pool.submit(mp3_test, d)]
         for j in jobs:
             try:
                 j.result()
