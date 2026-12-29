@@ -130,11 +130,11 @@ void Visuals::open(const std::string& id) const {
     throw exception_io_data("the component has no such visualisation");
 }
 
-SIZE Visuals::show(const std::string& id, const Bytes& settings, SIZE size) const {
+SIZE Visuals::show(const std::string& id, const Bytes& settings, SIZE size, const std::string& file, uint32_t number) const {
     if (g_panel) throw exception_io_data("a panel is already shown");
     for (auto& e : entriesOf(*this)) {
         if (e.id != id || e.panel.is_empty()) continue;
-        mirrorPanel([&](HWND parent) { g_panel = new Panel(e.panel, settings, parent); return g_panel->window; }, size);
+        mirrorPanel([&](HWND parent) { g_panel = new Panel(e.panel, settings, parent); return g_panel->window; }, size, file, number);
         return g_panel->least();
     }
     throw exception_io_data("the component has no such panel");

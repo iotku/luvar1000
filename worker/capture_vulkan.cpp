@@ -220,9 +220,7 @@ bool copy(Object queue, Chain& c, uint32_t image, const PresentInfo& info, std::
         return true;
     }
     if (!finish(c, o)) { c.failed = true; return true; }
-    std::vector<uint32_t> out = newPixels(size_t(c.width) * c.height);
-    readPixels(c, o.here, out.data());
-    keepDrawing(c.window, int(c.width), int(c.height), std::move(out));
+    keepDrawing(c.window, int(c.width), int(c.height), [&](uint32_t* to) { readPixels(c, o.here, to); });
     return true;
 }
 

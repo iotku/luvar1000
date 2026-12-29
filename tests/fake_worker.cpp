@@ -93,9 +93,25 @@ static void noteInput(const std::string& what) {
     FILE* f = std::getenv("LUVAR_FAKE_PAGE") ? fopen(std::getenv("LUVAR_FAKE_PAGE"), "a") : nullptr;
     if (f) { fprintf(f, "%s ", what.c_str()); fclose(f); }
 }
+static int panelFile = -1;
+static uint32_t panelNumber = 0; // of that
 static void picture(uint32_t page, uint32_t width, uint32_t height, uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t colour) {
-    PagePicture p{page, width, height, x, y, w, h, Bytes(size_t(w) * h * 4)};
-    for (size_t i = 0; i < p.pixels.size(); i += 4) memcpy(&p.pixels[i], &colour, 4);
+    PagePicture p;
+    p.page = page; p.width = width; p.height = height; p.x = x; p.y = y; p.w = w; p.h = h;
+    if (panelFile >= 0) { // all of it, in the place that the last one does not have
+        static std::vector<uint32_t> all;
+        static uint32_t last = 0;
+        all.resize(size_t(width) * height);
+        for (uint32_t i = 0; i < w * h; ++i) all[size_t(y + i / w) * width + x + i % w] = colour;
+        last = last % kPanelPlaces + 1;
+        p.place = last;
+        p.file = panelNumber;
+        const size_t size = all.size() * 4;
+        if (pwrite(panelFile, all.data(), size, off_t((last - 1) * size)) != ssize_t(size)) exit(4);
+    } else {
+        p.pixels.resize(size_t(w) * h * 4);
+        for (size_t i = 0; i < p.pixels.size(); i += 4) memcpy(&p.pixels[i], &colour, 4);
+    }
     Writer out;
     put(out, p);
     send(Msg::Picture, 0, out.data);
@@ -173,6 +189,12 @@ struct Job {
 static int openFilm(std::string name) {
     std::replace(name.begin(), name.end(), '\\', '/');
     return name.empty() ? -1 : open(name.c_str() + 2, O_WRONLY);
+}
+
+static void openPanel(const std::string& name, uint32_t number) {
+    if (panelFile >= 0) close(panelFile);
+    panelFile = openFilm(name);
+    panelNumber = number;
 }
 
 int main(int argc, char** argv) {
@@ -299,11 +321,13 @@ int main(int argc, char** argv) {
                     picture(shownPage, pageWidth, pageHeight, uint32_t(i.x), uint32_t(i.y), 5, 5, 0xFF0000);
                 }
                 if (i.kind == PageInput::Drawn) drawn = true;
+                if (panel && i.kind == PageInput::Hide) noteInput("hidden");
                 if (panel && i.kind == PageInput::KeyDown) noteInput("key" + std::to_string(i.code));
                 if (panel && i.kind == PageInput::KeyDown && (i.code == 'T' || i.code == 'U')) { w.u32(i.code == 'T'); send(Msg::Typing, 0, w.data); break; } // as if a field had the focus, or no longer
                 if (panel && i.kind == PageInput::Size) {
                     noteInput("size" + std::to_string(i.x) + "x" + std::to_string(i.y));
                     pageWidth = uint32_t(std::max(i.x, 1)); pageHeight = uint32_t(std::max(i.y, 1));
+                    openPanel(i.text, uint32_t(i.code));
                     picture(0, pageWidth, pageHeight, 0, 0, pageWidth, pageHeight, 0x00FF00);
                     drawn = false;
                 }
@@ -419,6 +443,8 @@ int main(int argc, char** argv) {
                 const std::string id = r.str();
                 const Bytes settings = r.blob();
                 pageWidth = std::max(r.u32(), 1u); pageHeight = std::max(r.u32(), 1u);
+                const std::string file = r.str();
+                openPanel(file, r.u32());
                 r.end();
                 if (id != "0123456789abcdef0123456789abcdef") { sendError(h.id, "the component has no such visualisation"); break; }
                 noteInput("panel" + (settings.empty() ? "" : std::to_string(settings[0])));

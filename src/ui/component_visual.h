@@ -80,12 +80,14 @@ private:
         std::unique_ptr<SoundFeed> sound;
         std::shared_ptr<FilmStage> film;
         QString problem;
+        bool resting = false; // it was told that nobody sees it
     };
     void present();
     void check(); // whether the component is there, and the same as before
     void say(const QString& text, bool again = false); // instead of the picture
     void send(const bridge::PageInput& input);
     void close();
+    void tellSeen(); // whether anybody sees it
     bool seen() const { return full_ ? full_->isVisible() : isVisible(); }
     QSize wanted() const; // of the picture
     const components::Offer* offer() const; // null if the component does not have it
@@ -102,6 +104,7 @@ private:
     PageView* view_;
     QPointer<QWidget> full_; // holds the view meanwhile
     QTimer resized_, watch_;
+    QTimer gone_; // until it is told that nobody sees it
 };
 
 } // namespace lv::ui

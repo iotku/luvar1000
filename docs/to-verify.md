@@ -579,6 +579,10 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [ ] With MilkDrop the pictures of the video move evenly, none is torn or out of order, and with *Max. frame rate* at 60
       or more each of 60 a second is a new one. `LUVAR_TRACE_FILM=1` says where the time goes
 
+- [ ] MilkDrop, Geiss, Matrix and AVS in panels and full screen look right and move at least as evenly as before 2026-12-29, also while
+      their size changes
+- [ ] In a tab that is not shown, or with the window minimised for some seconds, their workers use next to no CPU, and the
+      picture goes on at once when they are seen again. The same on another virtual desktop
 - [ ] The preview in that window: MilkDrop, Geiss and Matrix move in it with the music, their right-click menus and keys work, and the
       video begins with the preset that was shown. With *Lock Preset*, MilkDrop keeps it to the end. The same with two tracks at once
 - [ ] Shpeck with a plugin: the video shows it

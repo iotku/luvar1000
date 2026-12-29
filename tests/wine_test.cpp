@@ -136,7 +136,7 @@ static void mirroring(const WorkerOptions& opt, const std::string& dll) {
     calls.picture = [&](PagePicture p) {
         std::lock_guard lock(mutex);
         if (p.width != width || p.height != height) { width = p.width; height = p.height; shown.assign(size_t(width) * height, 0); CHECK(p.w == width && p.h == height); }
-        for (uint32_t y = 0; y < p.h; ++y) std::memcpy(&shown[size_t(p.y + y) * width + p.x], p.pixels.data() + size_t(y) * p.w * 4, size_t(p.w) * 4);
+        for (uint32_t y = 0; y < p.h; ++y) std::memcpy(&shown[size_t(p.y + y) * width + p.x], p.row(y), size_t(p.w) * 4);
         ++pictures;
         changed.notify_all();
     };
@@ -244,7 +244,7 @@ static void mirroring(const WorkerOptions& opt, const std::string& dll) {
         its.picture = [&](PagePicture p) {
             std::lock_guard lock(mutex);
             if (p.w == p.width && p.h == p.height) { late.assign(size_t(p.w) * p.h, 0); across = p.w; }
-            for (uint32_t y = 0; y < p.h && late.size() == size_t(p.width) * p.height; ++y) std::memcpy(&late[size_t(p.y + y) * p.width + p.x], p.pixels.data() + size_t(y) * p.w * 4, size_t(p.w) * 4);
+            for (uint32_t y = 0; y < p.h && late.size() == size_t(p.width) * p.height; ++y) std::memcpy(&late[size_t(p.y + y) * p.width + p.x], p.row(y), size_t(p.w) * 4);
             changed.notify_all();
         };
         WorkerClient other(opt, {}, {}, its);
@@ -359,15 +359,16 @@ static void visualising(const WorkerOptions& opt, const std::string& dll) {
         std::mutex mutex;
         std::condition_variable changed;
         std::vector<uint32_t> shown;
-        uint32_t width = 0, height = 0, pictures = 0;
+        uint32_t width = 0, height = 0, pictures = 0, through = 0; // through: shared memory
         std::vector<PageMenu> menus;
         Bytes kept;
         PageCallbacks calls;
         calls.picture = [&](PagePicture p) {
             std::lock_guard lock(mutex);
             if (p.width != width || p.height != height) { width = p.width; height = p.height; shown.assign(size_t(width) * height, 0); CHECK(p.w == width && p.h == height); }
-            for (uint32_t y = 0; y < p.h; ++y) std::memcpy(&shown[size_t(p.y + y) * width + p.x], p.pixels.data() + size_t(y) * p.w * 4, size_t(p.w) * 4);
+            for (uint32_t y = 0; y < p.h; ++y) std::memcpy(&shown[size_t(p.y + y) * width + p.x], p.row(y), size_t(p.w) * 4);
             ++pictures;
+            through += p.there != nullptr;
             changed.notify_all();
         };
         calls.menu = [&](PageMenu m) { std::lock_guard lock(mutex); menus.push_back(std::move(m)); changed.notify_all(); };
@@ -411,8 +412,24 @@ static void visualising(const WorkerOptions& opt, const std::string& dll) {
             send(I::Size, 500, 90);
             resized = wait([&] { return width == 500 && height == 90 && is(green, 64); });
         }
-        std::fprintf(stderr, "%s: %s, %u pictures a second, louder %d, resized %d, first pixel %06x\n", name, drawn ? "drawn" : "NOT DRAWN", after - before, louder, resized, shown.empty() ? 0 : shown[0]);
-        if (!drawn || !louder || !resized) failed.push_back(name);
+        bool back = false, shared = false;
+        if (resized) { // nobody looks, first without a word, as with a window that is minimised, then with one. After each it is up to date
+            draws = false;
+            std::this_thread::sleep_for(700ms);
+            loud = 0.5;
+            draws = true;
+            send(I::Drawn);
+            back = wait([&] { return is(green, 128); });
+            send(I::Hide);
+            std::this_thread::sleep_for(300ms);
+            loud = 0.25;
+            send(I::Drawn);
+            back = wait([&] { return is(green, 64); }) && back;
+            std::lock_guard lock(mutex);
+            shared = through == pictures;
+        }
+        std::fprintf(stderr, "%s: %s, %u pictures a second, louder %d, resized %d, back %d, all through shared memory %d, first pixel %06x\n", name, drawn ? "drawn" : "NOT DRAWN", after - before, louder, resized, back, shared, shown.empty() ? 0 : shown[0]);
+        if (!drawn || !louder || !resized || !back || !shared) failed.push_back(name);
         if (kind == 0) {
             CHECK(after - before > 20);
             // Nobody draws them any more, so no more come

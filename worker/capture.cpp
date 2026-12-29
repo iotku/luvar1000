@@ -20,13 +20,22 @@
 
 namespace {
 
-struct Picture { int width = 0, height = 0; std::vector<uint32_t> pixels; ULONGLONG at = 0; };
+struct Picture { int width = 0, height = 0; std::vector<uint32_t> pixels; ULONGLONG at = 0; uint32_t looks = 0; }; // looks: g_looks when it was drawn
 std::mutex g_mutex;
 std::map<HWND, Picture> g_pictures;
 std::atomic<HWND> g_watched{nullptr};
 std::vector<std::vector<uint32_t>> g_spare; // of pictures of a film
 HWND g_whole = nullptr; // the only window with a picture, which fills all of a film, as wholeDrawing() saw it last
 SIZE g_wholeSize = {};
+
+// How the player keeps up with the pictures. No std::condition_variable, as with the runtime of Wine 10 its wait_for() keeps the mutex
+SRWLOCK g_paceLock = SRWLOCK_INIT; // for these
+CONDITION_VARIABLE g_paceChanged = CONDITION_VARIABLE_INIT;
+uint32_t g_looks = 0;       // how often the pictures were taken
+bool g_wanted = true;       // the player waits for one
+ULONGLONG g_unwanted = 0;   // since when it does not
+constexpr ULONGLONG kIdle = 500; // milliseconds of that, and nobody sees the panel: it is hidden, or its window is minimised
+struct Pace { Pace() { AcquireSRWLockExclusive(&g_paceLock); } ~Pace() { ReleaseSRWLockExclusive(&g_paceLock); } };
 
 template <class T> struct Ref {
     T* p = nullptr;
@@ -43,13 +52,37 @@ bool isWatched(HWND w) {
     const HWND all = g_watched;
     return all && w && (w == all || IsChild(all, w));
 }
-// Nobody sees more than this many, and what nobody sees does not wait for the screen
+// Nobody sees more than this many, and what nobody sees does not wait for the screen. Whoever draws is one picture ahead of the
+// player at most, and only draws a few in a second if nobody looks. Still some, as the last one has to be there once somebody does
 void slowDrawing(HWND w, DWORD least) {
     if (filmRuns()) return;
-    if (filming()) least = std::max<DWORD>(least, 16); // as presenting does not wait for the screen
-    ULONGLONG last = 0;
-    { std::lock_guard<std::mutex> lock(g_mutex); if (const auto i = g_pictures.find(w); i != g_pictures.end()) last = i->second.at; }
-    if (const ULONGLONG gone = GetTickCount64() - last; gone < least) Sleep(DWORD(least - gone));
+    ULONGLONG at = 0;
+    uint32_t looks = 0;
+    { std::lock_guard<std::mutex> lock(g_mutex); const auto i = g_pictures.find(w); if (i == g_pictures.end()) return; at = i->second.at; looks = i->second.looks; }
+    if (filming()) { // as presenting does not wait for the screen
+        least = std::max<DWORD>(least, 16);
+        if (const ULONGLONG gone = GetTickCount64() - at; gone < least) Sleep(DWORD(least - gone));
+        return;
+    }
+    const bool taker = GetWindowThreadProcessId(w, nullptr) == GetCurrentThreadId(); // who takes them does so on this thread
+    const Pace lock;
+    for (;;) {
+        const ULONGLONG now = GetTickCount64(), gone = now - at;
+        ULONGLONG most = least;
+        if (!taker && g_looks == looks) most = g_wanted ? 15 : 250;
+        if (!g_wanted && now - g_unwanted > kIdle) most = taker ? 100 : 250;
+        if (gone >= most || filmRuns()) return;
+        SleepConditionVariableSRW(&g_paceChanged, &g_paceLock, DWORD(most - gone), 0);
+    }
+}
+void wantDrawing(bool on, bool seen) {
+    {
+        const Pace lock;
+        if (g_wanted && !on) g_unwanted = GetTickCount64();
+        if (!seen) g_unwanted = 0;
+        g_wanted = on;
+    }
+    WakeAllConditionVariable(&g_paceChanged);
 }
 // Memory for a picture. For a film it is used again and again, as with Wine getting that much anew takes longer than filling it
 std::vector<uint32_t> newPixels(size_t count) {
@@ -67,12 +100,20 @@ void sparePixels(std::vector<uint32_t>&& pixels) {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!pixels.empty() && g_spare.size() < 4) g_spare.push_back(std::move(pixels));
 }
-void keepDrawing(HWND w, int width, int height, std::vector<uint32_t>&& pixels) {
+void keepDrawing(HWND w, int width, int height, const std::function<void(uint32_t*)>& fill) {
+    const size_t count = size_t(width) * size_t(height);
+    const bool runs = filmRuns(); // then whoever wants the last one may take its memory away
+    std::vector<uint32_t> fresh;
+    if (runs) { fresh = newPixels(count); fill(fresh.data()); }
+    uint32_t looks;
+    { const Pace lock; looks = g_looks; }
     std::lock_guard<std::mutex> lock(g_mutex);
     Picture& p = g_pictures[w];
     p.width = width; p.height = height;
-    p.pixels = std::move(pixels);
+    if (runs) p.pixels = std::move(fresh);
+    else { p.pixels.resize(count); fill(p.pixels.data()); } // where the last one was, as new memory takes longer than to fill it
     p.at = GetTickCount64();
+    p.looks = looks;
 }
 
 uint32_t rgbOf(uint32_t r, uint32_t g, uint32_t b) { return r << 16 | g << 8 | b; }
@@ -202,14 +243,24 @@ int copy(IDXGISwapChain* chain) { // which one it is, if it is to be fetched lat
         }
         if (!device || !context) return -1;
     }
-    if (FAILED(device->CreateTexture2D(&d, nullptr, &here.p))) return -1;
+    if (!readable(d.Format)) return -1;
+    // Kept with the chain, as to make one takes time, too
+    static const GUID ours = {0x5d1f4a0e, 0x2c0b, 0x4e57, {0x9a, 0x61, 0x3b, 0x7e, 0x08, 0xd2, 0xc4, 0x15}};
+    UINT size = sizeof here.p;
+    if (SUCCEEDED(chain->GetPrivateData(ours, &size, &here.p)) && here.p) {
+        D3D11_TEXTURE2D_DESC is;
+        here->GetDesc(&is);
+        if (memcmp(&is, &d, sizeof d)) std::exchange(here.p, nullptr)->Release();
+    } else here.p = nullptr;
+    if (!here.p) {
+        if (FAILED(device->CreateTexture2D(&d, nullptr, &here.p))) return -1;
+        chain->SetPrivateDataInterface(ours, here.p);
+    }
     context->CopyResource(here.p, from);
     D3D11_MAPPED_SUBRESOURCE m;
     if (FAILED(context->Map(here.p, 0, D3D11_MAP_READ, 0, &m))) return -1;
-    std::vector<uint32_t> out = newPixels(size_t(d.Width) * d.Height);
-    const bool known = readPixels(d, m, out.data());
+    keepDrawing(about.OutputWindow, int(d.Width), int(d.Height), [&](uint32_t* to) { readPixels(d, m, to); });
     context->Unmap(here.p, 0);
-    if (known) keepDrawing(about.OutputWindow, int(d.Width), int(d.Height), std::move(out));
     return -1;
 }
 
@@ -259,10 +310,8 @@ void copyNow(IDirect3DDevice9* device, IDirect3DSwapChain9* chain, HWND window) 
     }
     D3DLOCKED_RECT l;
     if (FAILED(device->CreateOffscreenPlainSurface(d.Width, d.Height, d.Format, D3DPOOL_SYSTEMMEM, &here.p, nullptr)) || FAILED(device->GetRenderTargetData(from, here.p)) || FAILED(here->LockRect(&l, nullptr, D3DLOCK_READONLY))) return;
-    std::vector<uint32_t> out = newPixels(size_t(d.Width) * d.Height);
-    for (UINT y = 0; y < d.Height; ++y) memcpy(&out[size_t(y) * d.Width], static_cast<const uint8_t*>(l.pBits) + ptrdiff_t(y) * l.Pitch, size_t(d.Width) * 4);
+    keepDrawing(window, int(d.Width), int(d.Height), [&](uint32_t* to) { for (UINT y = 0; y < d.Height; ++y) memcpy(to + size_t(y) * d.Width, static_cast<const uint8_t*>(l.pBits) + ptrdiff_t(y) * l.Pitch, size_t(d.Width) * 4); });
     here->UnlockRect();
-    keepDrawing(window, int(d.Width), int(d.Height), std::move(out));
 }
 // Once a film runs, that is all: to present it would wait for the screen. Before that it has to be, as only then buffers get a new size
 bool copy(IDirect3DDevice9* device, IDirect3DSwapChain9* chain, HWND window) {
@@ -393,15 +442,14 @@ void copy(HDC dc) {
     get(GL_READ_BUFFER, &side);
     for (int i = 0; i < 4; ++i) { get(kStores[i], &stores[i]); store(kStores[i], i ? 0 : 4); }
     readFrom(GL_BACK);
-    std::vector<uint32_t> up = newPixels(size_t(width) * height), out = newPixels(up.size());
-    read(0, 0, width, height, kBgra, GL_UNSIGNED_BYTE, up.data());
+    keepDrawing(window, width, height, [&](uint32_t* to) {
+        read(0, 0, width, height, kBgra, GL_UNSIGNED_BYTE, to);
+        for (int y = 0; y < height / 2; ++y) std::swap_ranges(to + size_t(y) * width, to + size_t(y + 1) * width, to + size_t(height - 1 - y) * width); // from the bottom up
+    });
     readFrom(GLenum(side));
     for (int i = 0; i < 4; ++i) store(kStores[i], stores[i]);
     if (buffer) bindBuffer(kPack, GLuint(buffer));
     if (frame) bindFrame(kReadFrame, GLuint(frame));
-    for (int y = 0; y < height; ++y) memcpy(&out[size_t(y) * width], &up[size_t(height - 1 - y) * width], size_t(width) * 4);
-    if (filmRuns()) sparePixels(std::move(up));
-    keepDrawing(window, width, height, std::move(out));
 }
 
 } // namespace
@@ -500,9 +548,7 @@ template <class Draw> Again drawAgain(HWND w, HDC dc, int x, int y, int width, i
     SetStretchBltMode(s.dc, GetStretchBltMode(dc));
     draw(s.dc, int(p[0].x), int(p[0].y), int(p[1].x - p[0].x), int(p[1].y - p[0].y));
     GdiFlush();
-    std::vector<uint32_t> now = newPixels(size_t(s.size.cx) * s.size.cy);
-    memcpy(now.data(), s.pixels, now.size() * 4);
-    keepDrawing(w, s.size.cx, s.size.cy, std::move(now));
+    keepDrawing(w, s.size.cx, s.size.cy, [&](uint32_t* to) { memcpy(to, s.pixels, size_t(s.size.cx) * s.size.cy * 4); });
     RECT done = {std::min(p[0].x, p[1].x), std::min(p[0].y, p[1].y), std::max(p[0].x, p[1].x), std::max(p[0].y, p[1].y)};
     IntersectRect(&done, &done, &r);
     return 2.0 * (done.right - done.left) * (done.bottom - done.top) > double(r.right) * r.bottom ? Again{true} : Again{};
@@ -511,6 +557,7 @@ template <class Draw> void again(HDC dc, int x, int y, int width, int height, DW
     if (!g_anySeconds && !filming()) return;
     const HWND w = WindowFromDC(dc);
     const Again a = isWatched(w) ? drawAgain(w, dc, x, y, width, height, how == SRCCOPY, draw) : Again{};
+    if (a.drawn && !filming()) slowDrawing(w, 8); // some draw as fast as they can
     if (a.drawn) filmDrawn(w, a.sheet < 0 ? -1 : kWindowDrawings + a.sheet);
 }
 // Once a film runs and we have its pictures from here, nobody sees the window, and to draw there takes as long as all the rest
@@ -625,6 +672,8 @@ void watchDrawing(HWND window) {
 }
 
 void addDrawing(HWND window, HDC to) {
+    { const Pace lock; ++g_looks; }
+    WakeAllConditionVariable(&g_paceChanged);
     std::lock_guard<std::mutex> lock(g_mutex);
     for (auto i = g_pictures.begin(); i != g_pictures.end();) {
         const HWND w = i->first;

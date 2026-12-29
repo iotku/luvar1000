@@ -215,6 +215,20 @@ private:
     std::mutex filmMutex_; // for these
     std::shared_ptr<const uint8_t> filmPlaces_; // the file for its pictures, if any
     uint32_t filmWidth_ = 0, filmHeight_ = 0;
+    struct SharedFile { // that both have open
+        std::shared_ptr<const uint8_t> data; // null: there is no room
+        std::string name; // until the worker has it open, too. Empty: it is gone
+        SharedFile() = default;
+        SharedFile(const char* kind, size_t size);
+        SharedFile(SharedFile&& o) noexcept { *this = std::move(o); }
+        SharedFile& operator=(SharedFile&& o) noexcept { std::swap(data, o.data); std::swap(name, o.name); return *this; }
+        ~SharedFile() { remove(); }
+        void remove();
+    };
+    std::string newPanelFile(uint32_t width, uint32_t height); // what the worker is told
+    SharedFile panel_; // for the pictures of a panel
+    uint32_t panelFile_ = 0, panelWidth_ = 0, panelHeight_ = 0; // its number
+    bool panelShown_ = false;
 };
 
 // Z:\ path for a Unix path, which every default Wine prefix maps to /. Addresses stay as they are.

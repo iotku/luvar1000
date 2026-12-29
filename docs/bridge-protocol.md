@@ -13,7 +13,8 @@ version 9 covers, version 10 names and versions, version 11 visualisations, menu
 version 12 the player's screen, version 13 commands on tracks, version 14 covers for components, version 15 menus that components make for tracks,
 version 16 requests to servers, version 17 entries of playlists only on request,
 version 18 what became of changed tags, version 19 help on title formatting, version 20 what is selected and whether a panel takes text. Version 23 lets
-both have a file in memory for the pictures of a video, see `FilmPicture` in `src/bridge/protocol.h`, and version 24 room for more of them.
+both have a file in memory for the pictures of a video, see `FilmPicture` in `src/bridge/protocol.h`, version 24 room for more of them, and version 25 a file for
+those of a panel, see `PagePicture` there.
 
 ## Frame
 
@@ -65,7 +66,7 @@ payload gets an `Error` reply and the stream carries on.
 | ListViewers | string component | ViewerList: u32 n, n × string name of a library it can show, string how addresses begin that ListFolder takes (empty if unknown) |
 | ListVisuals | string component | VisualList: u32 n, n × (string id, string name, u32 kind: 0 opens a window itself, 1 a visualisation as a panel, 2 another panel) |
 | OpenVisual | string component, string id | Ok, once the window closes |
-| ShowPanel | string component, string id, blob settings (empty: the usual ones), u32 width, u32 height | PageShown: as with ShowPage. The worker shows this panel from then on. Its page is 0. It sends one picture, and the next that differs only after PageInput Drawn. After a change of size the whole picture comes, also without that |
+| ShowPanel | string component, string id, blob settings (empty: the usual ones), u32 width, u32 height, string file for its pictures or nothing, u32 its number | PageShown: as with ShowPage. The worker shows this panel from then on. Its page is 0. It sends one picture, and the next that differs only after PageInput Drawn. After a change of size the whole picture comes, also without that. PageInput Size has another file as its text and its number as the code. After Hide, or if Drawn does not come for two seconds, the component is told that nobody sees it, until the next Drawn |
 | Sound | f64 now, u32 running, f64 from, chunks (see `SoundData`) | none. What visualisations show; also sound that is not heard yet |
 | ListVersions | string component | VersionList: u32 n, n × (string name, string version, string about), as the component describes itself. One .dll may hold several |
 | OpenViewer | string component, string name, string window title | Ok, once the window closes |
@@ -103,7 +104,7 @@ frames than asked for.
 |---|---|
 | PresetChanged | u32 stage, blob. Sent while a dialog is open and the user changes something |
 | Command | what a component wants the player to do, below |
-| Picture | u32 page, u32 width, u32 height of the page, u32 x, y, w, h of the part that follows, its pixels as BGRX. The first one after ShowPage is the whole page |
+| Picture | u32 page, u32 width, u32 height of the page, u32 x, y, w, h of the part that follows, its pixels as BGRX, u32 place, u32 file. With a place, from 1 on, there are no pixels: the whole picture is there in that file. The first one after ShowPage is the whole page |
 | Choices | u32 page, i32 x, y, width, current, u32 count, count strings: a drop-down list was opened, also one of a component's own kind. The player answers with PageInput Choose, -1 for none |
 | Menu | u32 page, i32 x, y, entries (see `PageMenu`): the page opened a menu. The player answers with PageInput Choose and the number of the entry, -1 for none |
 | PanelChanged | blob, the settings of the panel, to be given to ShowPanel the next time |

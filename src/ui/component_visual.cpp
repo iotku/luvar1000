@@ -92,6 +92,14 @@ ComponentVisual::ComponentVisual(Controller* controller, const QString& componen
         i.y = asked_.height();
         send(i);
     });
+    gone_.setSingleShot(true);
+    gone_.setInterval(200); // a change of the layout takes it out and puts it back
+    connect(&gone_, &QTimer::timeout, this, [this] { // components can rest then
+        if (seen() || !session_ || !session_->host || std::exchange(session_->resting, true)) return;
+        PageInput i;
+        i.kind = PageInput::Hide;
+        send(i);
+    });
     watch_.setInterval(300);
     connect(&watch_, &QTimer::timeout, this, [this] {
         if (!session_ || !session_->host || session_->host->alive() || !session_->problem.isEmpty()) return;
@@ -202,6 +210,7 @@ void ComponentVisual::present() {
                 }
             });
             if (seen()) s->sound->start();
+            else tellSeen();
         });
     }
     if (!session_->problem.isEmpty()) {
@@ -213,15 +222,23 @@ void ComponentVisual::present() {
 }
 
 void ComponentVisual::showEvent(QShowEvent*) {
-    watch_.start();
     present();
-    if (session_ && session_->sound) session_->sound->start();
+    tellSeen();
     resized_.start(); // it may have had another size when it was hidden
 }
 void ComponentVisual::hideEvent(QHideEvent*) {
-    if (seen()) return;
-    watch_.stop();
-    if (session_ && session_->sound) session_->sound->stop();
+    if (!seen()) tellSeen();
+}
+void ComponentVisual::tellSeen() {
+    if (seen()) watch_.start(); else watch_.stop();
+    if (!session_ || !session_->sound) return;
+    if (seen()) session_->sound->start(); else session_->sound->stop();
+    if (!seen()) return gone_.start();
+    gone_.stop();
+    if (!std::exchange(session_->resting, false)) return;
+    PageInput i;
+    i.kind = PageInput::Drawn;
+    send(i);
 }
 void ComponentVisual::keyPressEvent(QKeyEvent* e) {
     if (e->key() == Qt::Key_F11) showFullScreen();
@@ -254,6 +271,7 @@ bool ComponentVisual::eventFilter(QObject* watched, QEvent* event) {
         view_->setVisible(text_->isHidden());
         view_->setFocus();
         resized_.start();
+        if (!seen()) tellSeen();
     }
     return false;
 }

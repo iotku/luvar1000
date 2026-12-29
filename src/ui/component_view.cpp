@@ -78,13 +78,22 @@ void PageView::clear() {
 }
 void PageView::draw(const bridge::PagePicture& p) {
     const QSize size(int(p.width), int(p.height));
-    if (picture_.size() != size) {
+    const bool resized = picture_.size() != size;
+    if (p.there) { // it stays as it is until we ask for the next but one
+        if (resized && !panel_) resize(size);
+        picture_ = QImage(p.there.get(), size.width(), size.height(), size.width() * 4, QImage::Format_RGB32, [](void* all) { delete static_cast<std::shared_ptr<const uint8_t>*>(all); }, new std::shared_ptr<const uint8_t>(p.there));
+        fresh_ = true;
+        if (scale() == 1 && !resized) update(int(p.x), int(p.y), int(p.w), int(p.h));
+        else update();
+        return;
+    }
+    if (resized) {
         if (p.w != p.width || p.h != p.height) return; // a part of what we do not have
         picture_ = QImage(size, QImage::Format_RGB32);
         if (!panel_) resize(size);
         update();
     }
-    for (uint32_t y = 0; y < p.h; ++y) std::memcpy(picture_.scanLine(int(p.y + y)) + p.x * 4, p.pixels.data() + size_t(y) * p.w * 4, size_t(p.w) * 4);
+    for (uint32_t y = 0; y < p.h; ++y) std::memcpy(picture_.scanLine(int(p.y + y)) + p.x * 4, p.row(y), size_t(p.w) * 4);
     fresh_ = true;
     if (scale() == 1) update(int(p.x), int(p.y), int(p.w), int(p.h));
     else update();

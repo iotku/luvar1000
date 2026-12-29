@@ -916,10 +916,12 @@ void handleOnMain(const Request& q) {
         const std::string id = r.str();
         const Bytes settings = r.blob();
         const uint32_t width = r.u32(), height = r.u32();
+        const std::string file = r.str();
+        const uint32_t number = r.u32();
         r.end();
         announceStart();
         listenToPlayer(c.listeners);
-        const SIZE least = c.visuals.show(id, settings, {LONG(std::min(width, kMaxPage)), LONG(std::min(height, kMaxPage))});
+        const SIZE least = c.visuals.show(id, settings, {LONG(std::min(width, kMaxPage)), LONG(std::min(height, kMaxPage))}, file, number);
         w.u32(uint32_t(least.cx)); w.u32(uint32_t(least.cy));
         send(Msg::PageShown, q.id, w.data);
         return;
@@ -1296,6 +1298,10 @@ void readerThread() {
         auto q = std::make_unique<Request>(Request{Msg(h.type), h.id, Bytes(h.size)});
         if (h.size && !readAll(q->payload.data(), h.size)) break;
         if (q->type == Msg::Quit) break;
+        if (uint32_t kind; q->type == Msg::PageInput && q->payload.size() >= sizeof kind) { // at once, as the main thread may wait for this
+            memcpy(&kind, q->payload.data(), sizeof kind);
+            if (kind == PageInput::Drawn || kind == PageInput::Size) wantDrawing(true);
+        }
         if (q->type == Msg::Process || q->type == Msg::Reset) {
             g_audioQueue.push(std::move(*q));
         } else if (q->type == Msg::Sound) {

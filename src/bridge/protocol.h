@@ -19,7 +19,7 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 24;
+constexpr uint32_t kVersion = 25;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
@@ -127,7 +127,7 @@ struct PageInput {
     enum Kind : uint32_t { Move, Press, Release, DoubleClick, Wheel, KeyDown, KeyUp, Text, Focus, Blur, Size, Hide, Choose, Drawn };
     enum Held : uint32_t { Left = 1, Right = 2, Shift = 4, Control = 8, Middle = 16, Alt = 32 }; // the first five as in Windows
     uint32_t kind = Move;
-    int32_t x = 0, y = 0; // Size: width and height
+    int32_t x = 0, y = 0; // Size: width and height. For a panel, the text is a file for its pictures from then on, if there is one, and the code its number
     uint32_t held = 0;
     int32_t code = 0;     // the button (one of Held), how far the wheel went (120 a step), the key as Windows numbers them, or which choice (-1: none).
                           // Drawn: a panel sends its next picture only after this
@@ -141,13 +141,22 @@ struct PagePicture {
     uint32_t page = 0, width = 0, height = 0; // of all of it
     uint32_t x = 0, y = 0, w = 0, h = 0;
     Bytes pixels; // rows from the top, 4 bytes each: blue, green, red, unused
+    // Of a panel, if both have a file in memory. It has room for kPanelPlaces pictures of the whole panel, and the worker never
+    // draws on the last one that it sent
+    uint32_t place = 0; // from 1 on: which of those it is, all of it. 0: only the pixels above
+    uint32_t file = 0;  // its number, from Msg::ShowPanel or the last PageInput::Size
+    std::shared_ptr<const uint8_t> there = {}; // the player's view of that place
+    const uint8_t* row(uint32_t y) const { return there ? there.get() + (size_t(this->y + y) * width + x) * 4 : pixels.data() + size_t(y) * w * 4; } // of the part
 };
+constexpr uint32_t kPanelPlaces = 2;
 constexpr uint32_t kMaxPage = 3840; // pixels each way
-inline void put(Writer& w, const PagePicture& p) { for (uint32_t v : {p.page, p.width, p.height, p.x, p.y, p.w, p.h}) w.u32(v); w.blob(p.pixels); }
+inline void put(Writer& w, const PagePicture& p) { for (uint32_t v : {p.page, p.width, p.height, p.x, p.y, p.w, p.h}) w.u32(v); w.blob(p.pixels); w.u32(p.place); w.u32(p.file); }
 inline void get(Reader& r, PagePicture& p) {
     for (uint32_t* v : {&p.page, &p.width, &p.height, &p.x, &p.y, &p.w, &p.h}) *v = r.u32();
     p.pixels = r.blob();
-    if (p.width > kMaxPage || p.height > kMaxPage || p.w > p.width || p.h > p.height || p.x > p.width - p.w || p.y > p.height - p.h || p.pixels.size() != size_t(p.w) * p.h * 4)
+    p.place = r.u32();
+    p.file = r.u32();
+    if (p.width > kMaxPage || p.height > kMaxPage || p.w > p.width || p.h > p.height || p.x > p.width - p.w || p.y > p.height - p.h || p.place > kPanelPlaces || p.pixels.size() != (p.place ? 0 : size_t(p.w) * p.h * 4))
         throw ProtocolError("bad picture");
 }
 // A drop-down list, which the player shows itself. PageInput::Choose answers

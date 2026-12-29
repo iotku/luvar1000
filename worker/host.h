@@ -111,7 +111,7 @@ SIZE showMirror(const Settings& settings, size_t tab, SIZE size); // the least s
 void mirrorInput(const lv::bridge::PageInput& input);
 void applyMirror();
 void resetMirror();
-void mirrorPanel(const std::function<HWND(HWND parent)>& make, SIZE size); // instead of pages, from now on
+void mirrorPanel(const std::function<HWND(HWND parent)>& make, SIZE size, const std::string& file, uint32_t number); // file: for its pictures, see PagePicture. Instead of pages, from now on
 // A menu that the component opens on what the player shows, which then shows that as well. None: it is not there
 std::optional<int> mirrorMenu(HMENU menu, UINT flags, POINT at, HWND owner);
 void sendEvent(lv::bridge::Msg type, const lv::bridge::Bytes& payload); // main.cpp
@@ -156,12 +156,13 @@ BOOL WINAPI stretchBits(HDC to, int x, int y, int w, int h, HDC from, int fromX,
 int WINAPI stretchPixels(HDC to, int x, int y, int w, int h, int fromX, int fromY, int fromW, int fromH, const void* pixels, const BITMAPINFO* about, UINT use, DWORD how);
 FARPROC WINAPI findFunction(HMODULE module, LPCSTR name); // likewise, for GetProcAddress. capture_vulkan.cpp
 bool isWatched(HWND window);
-std::vector<uint32_t> newPixels(size_t count); // for keepDrawing(), with anything in them
+std::vector<uint32_t> newPixels(size_t count); // with anything in them
 void sparePixels(std::vector<uint32_t>&& pixels); // which newPixels() can use again
 std::vector<uint32_t> wholeDrawing(HWND window, SIZE size); // all of it, as the player gets it. For a film: may take it away
 bool isWatched(HWND window);
-void slowDrawing(HWND window, DWORD least);   // waits until so many milliseconds have passed since its last picture
-void keepDrawing(HWND window, int width, int height, std::vector<uint32_t>&& pixels); // the new one, as 0xRRGGBB
+void slowDrawing(HWND window, DWORD least);   // waits until so many milliseconds have passed since its last picture, and longer if the player does not need the next one yet
+void wantDrawing(bool on, bool seen = true);  // whether the player waits for a picture of its panel. seen: if not, nobody will soon. Any thread
+void keepDrawing(HWND window, int width, int height, const std::function<void(uint32_t*)>& fill); // the new one, as 0xRRGGBB. fill: puts all of it there, and calls nothing of these
 uint32_t rgbOf(uint32_t r, uint32_t g, uint32_t b);
 uint32_t fromHalf(uint16_t half);             // 0 to 1, linear, as 0 to 255
 
@@ -189,7 +190,7 @@ struct Visuals {
     std::vector<mainmenu_commands::ptr> commands; // that open a window
     std::vector<Visual> list() const;
     void open(const std::string& id) const;
-    SIZE show(const std::string& id, const lv::bridge::Bytes& settings, SIZE size) const; // the least size it needs
+    SIZE show(const std::string& id, const lv::bridge::Bytes& settings, SIZE size, const std::string& file, uint32_t number) const; // the least size it needs
 };
 void keepPanel();             // tells the player its settings, and saves those of the component
 void seePanel(bool on);       // whether anybody sees it

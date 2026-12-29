@@ -134,6 +134,9 @@ static void panels() {
     CHECK_THROWS(c.showPanel("foo_fake.dll", all[1].id, {}, 100, 60), WorkerError);
     CHECK(c.showPanel("foo_fake.dll", all[0].id, {}, 100, 60) == std::pair(50u, 30u));
     CHECK(wait([&] { return pictures.size() == 1 && pictures[0].width == 100; }));
+    // They come through memory that both have, each beside the one before
+    const auto colour = [](const PagePicture& p, uint32_t y, uint32_t x) { uint32_t v; std::memcpy(&v, p.row(y) + 4 * x, 4); return v & 0xFFFFFF; };
+    { std::lock_guard l(m); CHECK(pictures[0].there && pictures[0].pixels.empty() && pictures[0].place == 1 && colour(pictures[0], 59, 99) == 0x00FF00); }
     // One more picture each time that one was drawn
     const auto sound = [&](double now) { c.sound({now, true, now, block()}); };
     sound(0); sound(0.1);
@@ -143,6 +146,7 @@ static void panels() {
     sound(0.2); sound(0.3);
     c.reset(); // everything before it was read
     CHECK(wait([&] { return pictures.size() == 2 && pictures[1].w == 5; }));
+    { std::lock_guard l(m); CHECK(pictures[1].place == 2 && (colour(pictures[1], 0, 0) & 0xFF0000) && colour(pictures[1], 5, 5) == 0x00FF00 && colour(pictures[0], 0, 0) == 0x00FF00); }
     i.kind = PageInput::Press; i.code = PageInput::Right; i.x = 7;
     c.pageInput(i);
     CHECK(wait([&] { return menus.size() == 1; }) && menus[0].x == 7 && menus[0].entries.size() == 4 && menus[0].entries[2].entries[1].text == "Blue");

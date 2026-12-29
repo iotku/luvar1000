@@ -29,6 +29,7 @@ using lv::bridge::Writer;
 constexpr int kAway = -20000; // such that points there fit into 16 bits
 constexpr UINT kEvery = 40;   // milliseconds between looks at what changed
 constexpr UINT kOften = 15;   // the same for a panel, which moves
+constexpr DWORD kUnseen = 2000; // milliseconds in which the player does not draw a picture that it has
 constexpr int kNone = -2; // no answer yet; -1 is that nothing was chosen
 constexpr UINT WM_LATER = WM_APP + 20, WM_DROPDOWN = WM_APP + 21, WM_SETTINGS = WM_APP + 22;
 
@@ -42,10 +43,14 @@ class Mirror : public Handler {
     std::map<size_t, SettingsTab> tabs_;
     size_t shown_ = 0;
     SIZE size_ = {}, sent_ = {};
-    std::vector<uint32_t> before_; // what the player has
-    HDC picture_ = nullptr;
-    HBITMAP bitmap_ = nullptr;
-    void* pixels_ = nullptr;
+    struct Canvas { HDC dc = nullptr; HBITMAP bitmap = nullptr; uint32_t* pixels = nullptr; };
+    Canvas canvas_[lv::bridge::kPanelPlaces]; // the second only with a file. One has what the player shows then, the other gets the next picture
+    std::vector<uint32_t> before_; // what the player has, without a file
+    HANDLE file_ = nullptr;        // for all of them
+    SIZE fileSize_ = {};           // of a picture there
+    uint32_t number_ = 0, next_ = 0; // its number, and the canvas for the next picture
+    bool shared_ = false, stale_ = true; // stale_: the canvases are for another size or file
+    bool whole_ = true;            // the player needs all of the next picture
     HWND focus_ = nullptr; // when the page has it
     HWND list_ = nullptr;  // whose choices the player shows
     HWND popup_ = nullptr; // or this one's, which is a component's own kind of drop-down list
@@ -78,56 +83,85 @@ class Mirror : public Handler {
         t.u32(typing);
         sendEvent(Msg::Typing, t.data);
     }
-    bool fetch() { // what the windows show now
-        if (sent_.cx != size_.cx || sent_.cy != size_.cy) {
-            BITMAPINFO info = {};
-            info.bmiHeader = {sizeof(BITMAPINFOHEADER), size_.cx, -size_.cy, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
-            const HDC screen = GetDC(nullptr);
-            if (!picture_) picture_ = CreateCompatibleDC(screen);
-            const HBITMAP bitmap = CreateDIBSection(picture_, &info, DIB_RGB_COLORS, &pixels_, nullptr, 0);
-            ReleaseDC(nullptr, screen);
-            if (!bitmap) return false;
-            SelectObject(picture_, bitmap);
-            if (bitmap_) DeleteObject(bitmap_);
-            bitmap_ = bitmap;
-            sent_ = size_;
-            before_.clear();
-        }
-        const HDC from = GetDC(window);
-        BitBlt(picture_, 0, 0, size_.cx, size_.cy, from, 0, 0, SRCCOPY);
-        ReleaseDC(window, from);
-        addDrawing(window, picture_);
-        GdiFlush();
+    void share(const std::string& name, uint32_t number, SIZE size) { // from now on
+        if (file_) CloseHandle(std::exchange(file_, nullptr));
+        number_ = number;
+        fileSize_ = size;
+        stale_ = true;
+        if (name.empty()) return;
+        const HANDLE file = CreateFileW(pfc::stringcvt::string_wide_from_utf8(name.c_str()), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return;
+        file_ = CreateFileMappingW(file, nullptr, PAGE_READWRITE, 0, 0, nullptr);
+        CloseHandle(file);
+    }
+    static void drop(Canvas& c) {
+        if (c.dc) DeleteDC(c.dc);
+        if (c.bitmap) DeleteObject(c.bitmap);
+        c = {};
+    }
+    static bool make(Canvas& c, SIZE size, HANDLE file, DWORD at) {
+        BITMAPINFO info = {};
+        info.bmiHeader = {sizeof(BITMAPINFOHEADER), size.cx, -size.cy, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+        void* pixels = nullptr;
+        c.dc = CreateCompatibleDC(nullptr);
+        c.bitmap = CreateDIBSection(c.dc, &info, DIB_RGB_COLORS, &pixels, file, at);
+        if (!c.bitmap || !pixels) { drop(c); return false; }
+        SelectObject(c.dc, c.bitmap);
+        c.pixels = static_cast<uint32_t*>(pixels);
         return true;
+    }
+    bool prepare() { // the canvases
+        if (!stale_ && sent_.cx == size_.cx && sent_.cy == size_.cy) return canvas_[0].pixels;
+        for (auto& c : canvas_) drop(c);
+        std::vector<uint32_t>().swap(before_);
+        stale_ = false;
+        whole_ = true;
+        next_ = 0;
+        sent_ = size_;
+        shared_ = file_ && fileSize_.cx == size_.cx && fileSize_.cy == size_.cy && make(canvas_[0], size_, file_, 0) && make(canvas_[1], size_, file_, DWORD(size_.cx) * DWORD(size_.cy) * 4);
+        if (!shared_) { for (auto& c : canvas_) drop(c); make(canvas_[0], size_, nullptr, 0); }
+        return canvas_[0].pixels;
+    }
+    void fetch(const Canvas& c) { // what the windows show now
+        const HDC from = GetDC(window);
+        BitBlt(c.dc, 0, 0, size_.cx, size_.cy, from, 0, 0, SRCCOPY);
+        ReleaseDC(window, from);
+        addDrawing(window, c.dc);
+        GdiFlush();
     }
     void film(uint32_t which) {
         RedrawWindow(window, nullptr, nullptr, RDW_UPDATENOW | RDW_ALLCHILDREN);
         std::vector<uint32_t> pixels;
         if (filmNeedsLook()) {
-            fetch();
-            if (pixels_) { pixels = newPixels(size_t(size_.cx) * size_t(size_.cy)); memcpy(pixels.data(), pixels_, pixels.size() * 4); }
+            if (prepare()) { fetch(canvas_[next_]); pixels = newPixels(size_t(size_.cx) * size_t(size_.cy)); memcpy(pixels.data(), canvas_[next_].pixels, pixels.size() * 4); }
         }
         filmLooked(which, std::move(pixels));
     }
     void look() {
         if (filmRuns()) return;
         seeFocus();
-        const bool fresh = sent_.cx != size_.cx || sent_.cy != size_.cy;
-        if (panel_ && !wanted_ && !fresh && !before_.empty()) return;
+        const bool fresh = stale_ || sent_.cx != size_.cx || sent_.cy != size_.cy;
+        if (panel_ && !wanted_ && !fresh && !whole_) {
+            if (GetTickCount() - looked_ > kUnseen) seePanel(false); // its window is minimised, or on another desktop. Drawn ends this
+            return;
+        }
         looked_ = GetTickCount();
-        if (!fetch()) return;
-        const auto* now = static_cast<const uint32_t*>(pixels_);
+        if (!prepare()) return;
+        const Canvas& canvas = canvas_[next_];
+        fetch(canvas);
+        const uint32_t* const now = canvas.pixels;
         const size_t width = size_t(size_.cx), height = size_t(size_.cy);
         size_t top = 0, bottom = height, left = 0, right = width;
-        if (before_.size() == width * height) {
-            const auto same = [&](size_t y) { return !memcmp(now + y * width, before_.data() + y * width, width * 4); };
+        if (!whole_) {
+            const uint32_t* const before = shared_ ? canvas_[1 - next_].pixels : before_.data();
+            const auto same = [&](size_t y) { return !memcmp(now + y * width, before + y * width, width * 4); };
             while (top < bottom && same(top)) ++top;
             if (top == bottom) return;
             while (same(bottom - 1)) --bottom;
             left = width;
             right = 0;
             for (size_t y = top; y < bottom; ++y) {
-                const uint32_t *a = now + y * width, *b = before_.data() + y * width;
+                const uint32_t *a = now + y * width, *b = before + y * width;
                 size_t x = 0;
                 while (x < left && a[x] == b[x]) ++x;
                 left = x;
@@ -135,16 +169,24 @@ class Mirror : public Handler {
                 right = x;
             }
         }
-        before_.assign(now, now + width * height);
+        whole_ = false;
         PagePicture p;
         p.page = uint32_t(shown_);
         p.width = uint32_t(width); p.height = uint32_t(height);
         p.x = uint32_t(left); p.y = uint32_t(top); p.w = uint32_t(right - left); p.h = uint32_t(bottom - top);
-        p.pixels.resize(size_t(p.w) * p.h * 4);
-        for (size_t y = 0; y < p.h; ++y) memcpy(p.pixels.data() + y * p.w * 4, now + (top + y) * width + left, size_t(p.w) * 4);
+        p.file = number_;
+        if (shared_) {
+            p.place = next_ + 1;
+            next_ = 1 - next_;
+        } else {
+            before_.assign(now, now + width * height);
+            p.pixels.resize(size_t(p.w) * p.h * 4);
+            for (size_t y = 0; y < p.h; ++y) memcpy(p.pixels.data() + y * p.w * 4, now + (top + y) * width + left, size_t(p.w) * 4);
+        }
         Writer w;
         put(w, p);
         wanted_ = false;
+        if (panel_) wantDrawing(false); // before the player can answer
         sendEvent(Msg::Picture, w.data);
     }
 
@@ -456,12 +498,13 @@ public:
         resize(size);
         ShowWindow(window, SW_SHOWNOACTIVATE);
         RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
-        before_.clear(); // the player starts anew
+        whole_ = true; // the player starts anew
         SetTimer(window, 1, kEvery, nullptr);
         look();
         return tabs_[tab].room;
     }
-    void showPanel(const std::function<HWND(HWND)>& make, SIZE size) {
+    void showPanel(const std::function<HWND(HWND)>& make, SIZE size, const std::string& file, uint32_t number) {
+        share(file, number, size);
         resize(size); // some look at their parent
         watchDrawing(window);
         tabs_[0].window = make(window);
@@ -561,7 +604,7 @@ public:
             resize({i.x, i.y});
             if (filming()) filmWindow(window, size_);
             if (!panel_) return;
-            before_.clear();
+            share(i.text, uint32_t(i.code), {i.x, i.y});
             [[fallthrough]];
         case PageInput::Drawn:
             if (!panel_) return;
@@ -575,6 +618,7 @@ public:
             KillTimer(window, 1);
             running_ = false;
             answer(-1);
+            if (panel_) wantDrawing(false, false);
             seePanel(false);
             return;
         case PageInput::Choose:
@@ -649,10 +693,10 @@ SIZE showMirror(const Settings& settings, size_t tab, SIZE size) {
     if (!g_mirror) g_mirror = new Mirror;
     return g_mirror->show(settings, tab, size);
 }
-void mirrorPanel(const std::function<HWND(HWND)>& make, SIZE size) {
+void mirrorPanel(const std::function<HWND(HWND)>& make, SIZE size, const std::string& file, uint32_t number) {
     if (g_mirror) throw exception_io_data("this worker shows a page already");
     auto mirror = std::make_unique<Mirror>();
-    mirror->showPanel(make, size);
+    mirror->showPanel(make, size, file, number);
     g_mirror = mirror.release();
 }
 void sizePanel(SIZE size) {

@@ -275,6 +275,13 @@ void WorkerClient::readLoop() {
                     Reader r(payload);
                     PagePicture p;
                     get(r, p);
+                    if (p.place) {
+                        std::lock_guard l(filmMutex_);
+                        if (p.file < panelFile_) continue; // it has another size by now
+                        if (!panel_.data || p.file != panelFile_ || p.width != panelWidth_ || p.height != panelHeight_) throw ProtocolError("a picture of a panel is in the wrong place");
+                        panel_.remove();
+                        p.there = {panel_.data, panel_.data.get() + size_t(p.place - 1) * p.width * p.height * 4};
+                    }
                     pages_.picture(std::move(p));
                 }
                 if (Msg(h.type) == Msg::Choices && pages_.choices) {
@@ -573,10 +580,37 @@ void WorkerClient::openVisual(const std::string& component, const std::string& i
     w.str(component); w.str(id);
     call(Msg::OpenVisual, w.data, Msg::Ok, kNoTimeout);
 }
+// Pictures are large, and through a pipe each would be copied twice
+WorkerClient::SharedFile::SharedFile(const char* kind, size_t size) {
+    name = std::string("/dev/shm/luvar-") + kind + "-XXXXXX";
+    const int file = size ? mkostemp(name.data(), O_CLOEXEC) : -1;
+    if (file < 0) { name.clear(); return; }
+    void* const all = !posix_fallocate(file, 0, off_t(size)) ? mmap(nullptr, size, PROT_READ, MAP_SHARED, file, 0) : MAP_FAILED;
+    ::close(file);
+    if (all == MAP_FAILED) { remove(); return; }
+    data = {static_cast<const uint8_t*>(all), [size](const uint8_t* p) { munmap(const_cast<uint8_t*>(p), size); }};
+}
+void WorkerClient::SharedFile::remove() { if (!name.empty()) ::unlink(name.c_str()); name.clear(); }
+
+std::string WorkerClient::newPanelFile(uint32_t width, uint32_t height) {
+    SharedFile fresh("panel", width <= kMaxPage && height <= kMaxPage ? size_t(width) * height * 4 * kPanelPlaces : 0);
+    std::lock_guard l(filmMutex_);
+    panel_ = std::move(fresh);
+    ++panelFile_;
+    panelWidth_ = width;
+    panelHeight_ = height;
+    return panel_.name.empty() ? "" : toWinePath(panel_.name);
+}
+
 std::pair<uint32_t, uint32_t> WorkerClient::showPanel(const std::string& component, const std::string& id, const Bytes& settings, uint32_t width, uint32_t height) {
+    std::string file;
+    uint32_t number = 0;
+    { std::lock_guard l(filmMutex_); number = panelShown_ ? 0 : panelFile_ + 1; } // there is one already: the worker will say so
+    if (number) file = newPanelFile(width, height);
     Writer w;
-    w.str(component); w.str(id); w.blob(settings); w.u32(width); w.u32(height);
+    w.str(component); w.str(id); w.blob(settings); w.u32(width); w.u32(height); w.str(file); w.u32(number);
     const Bytes b = call(Msg::ShowPanel, w.data, Msg::PageShown, kNoTimeout);
+    { std::lock_guard l(filmMutex_); panelShown_ = true; }
     Reader r(b);
     const uint32_t least = r.u32();
     return {least, r.u32()};
@@ -586,21 +620,16 @@ void WorkerClient::film() {
     call(Msg::Film, {}, Msg::Ok, opt_.callTimeout);
 }
 void WorkerClient::filmFrom(uint32_t rate, uint32_t width, uint32_t height) {
-    // Pictures are large, and through a pipe each would be copied twice. So both have a file in memory, if there is room for it
-    std::string name = "/dev/shm/luvar-film-XXXXXX";
-    const size_t size = size_t(width) * height * 4 * kFilmPlaces;
-    const int file = size ? mkostemp(name.data(), O_CLOEXEC) : -1;
-    struct Remover { const std::string& name; const int file; ~Remover() { if (file >= 0) { ::unlink(name.c_str()); ::close(file); } } } const remover{name, file}; // both have it open by then
-    void* const all = file >= 0 && !posix_fallocate(file, 0, off_t(size)) ? mmap(nullptr, size, PROT_READ, MAP_SHARED, file, 0) : MAP_FAILED;
-    if (all != MAP_FAILED) {
-        std::lock_guard l(filmMutex_);
-        filmPlaces_ = {static_cast<const uint8_t*>(all), [size](const uint8_t* p) { munmap(const_cast<uint8_t*>(p), size); }};
+    SharedFile file("film", size_t(width) * height * 4 * kFilmPlaces); // both have it open when this returns
+    if (file.data) {
+        std::lock_guard<std::mutex> l(filmMutex_);
+        filmPlaces_ = file.data;
         filmWidth_ = width;
         filmHeight_ = height;
     }
     Writer w;
     for (const uint32_t v : {rate, width, height}) w.u32(v);
-    w.str(all != MAP_FAILED ? toWinePath(name) : "");
+    w.str(file.name.empty() ? "" : toWinePath(file.name));
     call(Msg::FilmFrom, w.data, Msg::Ok, opt_.callTimeout);
 }
 void WorkerClient::filmStep(uint32_t number, const SoundData& sound) {
@@ -737,7 +766,14 @@ std::pair<uint32_t, uint32_t> WorkerClient::showPage(const std::string& componen
 void WorkerClient::pageInput(const PageInput& input) {
     if (!alive()) return;
     Writer w;
-    put(w, input);
+    bool panel = false;
+    if (input.kind == PageInput::Size) { std::lock_guard l(filmMutex_); panel = panelShown_; }
+    if (panel) {
+        PageInput with = input;
+        with.text = newPanelFile(uint32_t(std::max(input.x, 1)), uint32_t(std::max(input.y, 1)));
+        { std::lock_guard l(filmMutex_); with.code = int32_t(panelFile_); }
+        put(w, with);
+    } else put(w, input);
     if (const std::string problem = write(Msg::PageInput, 0, w.data); !problem.empty()) fail(problem);
 }
 bool WorkerClient::applyPages() { return Reader(call(Msg::ApplyPages, {}, Msg::SettingsClosed, kNoTimeout)).u32() != 0; }

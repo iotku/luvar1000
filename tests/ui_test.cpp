@@ -5221,6 +5221,13 @@ static void componentVisuals() {
         // It asked what is selected
         CHECK(until([&] { return notes().count("selected: ") == 2; }));
 
+        // It is told when nobody sees it, and is there again at once
+        CHECK(!noted("hidden "));
+        first->hide();
+        CHECK(until([&] { return notes().count("hidden ") == 1; }));
+        first->show();
+        CHECK(until([&] { return shown(first); }));
+
         // Its menu, with ours after it
         auto* m = open_menu(first);
         CHECK(m->actions().size() == 6 && m->actions()[0]->text() == "&Bars" && m->actions()[0]->isChecked() && m->actions()[1]->isSeparator() && !m->actions()[3]->isEnabled());
