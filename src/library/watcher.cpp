@@ -15,6 +15,8 @@ namespace lv::library {
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
 
+static bool isLink(const std::string& path) { std::error_code ignored; return fs::is_symlink(path, ignored); } // it may be gone, or not for us
+
 Watcher::Watcher(std::vector<std::string> folders, std::function<void()> changed, int quiet, const std::atomic<bool>* cancel)
     : folders_(std::move(folders)), changed_(std::move(changed)), quiet_(quiet), cancel_(cancel) {
     stop_ = eventfd(0, EFD_CLOEXEC);
@@ -111,7 +113,7 @@ void Watcher::run() {
                 }
             }
             // A new file is complete once it is closed; a link never is, so it counts at once.
-            else if (isAudioFile(name) && !(e->mask & IN_CREATE && !fs::is_symlink(path))) matters = true;
+            else if (isAudioFile(name) && !(e->mask & IN_CREATE && !isLink(path))) matters = true;
             if (!matters) continue;
             last = Clock::now();
             if (!dirty) first = last;

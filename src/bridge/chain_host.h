@@ -27,7 +27,7 @@ public:
     pid_t pid() const;
 
 private:
-    std::shared_ptr<WorkerClient> start();
+    std::shared_ptr<WorkerClient> start(const WorkerOptions& options);
     std::shared_ptr<WorkerClient> current() const;
     void lost(const std::shared_ptr<WorkerClient>& which, const std::string& why);
 

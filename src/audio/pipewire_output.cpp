@@ -55,6 +55,7 @@ class PipewireOutput : public RingOutput {
     uint32_t graphRate_ = 0;
     bool unsupported_ = false; // the device cannot run at the file's rate
     std::atomic<float> volume_{1}; // ours in the system's mixer
+    std::atomic<bool> muted_{false};
     // Until it is connected again. Callback only
     bool settled_ = false;
     uint32_t cycles_ = 0, frames_ = 0; // of silence so far
@@ -79,7 +80,7 @@ class PipewireOutput : public RingOutput {
     static void onControl(void* self, uint32_t id, const pw_stream_control* control) {
         auto& o = *static_cast<PipewireOutput*>(self);
         if (id == SPA_PROP_channelVolumes && control->n_values) o.volume_ = *std::min_element(control->values, control->values + control->n_values);
-        if (id == SPA_PROP_mute && control->n_values && control->values[0] != 0) o.volume_ = 0;
+        if (id == SPA_PROP_mute && control->n_values) o.muted_ = control->values[0] != 0;
     }
 
     // Where the audio ends up. Guarded by the loop's lock.
@@ -251,6 +252,7 @@ class PipewireOutput : public RingOutput {
         close();
         exclusive_ = false;
         volume_ = 1;
+        muted_ = false;
         allocate(f);
         const Limit limit = buffer_ ? Limit{} : serverLimit();
         static const pw_stream_events events = [] {
@@ -399,7 +401,7 @@ public:
     }
     std::string rateReason() const override { return unsupported_ ? "the device does not take the file's rate and runs at " + rateName(graphRate_) : "PipeWire runs at " + rateName(graphRate_); }
     std::vector<Condition> conditions(const Format& f) const override {
-        const float v = volume_;
+        const float v = muted_ ? 0 : volume_.load();
         const auto turned = [](float to) { return to == 0 ? std::string("muted") : "turned to " + percent(to); };
         std::vector<Condition> out{{"Player at 100% in mixer", v == 1, turned(v) + " in the system mixer"},
                                    {"Exclusive access", exclusive_, wanted_ ? "PipeWire did not give exclusive access to the device, perhaps as another program uses it"
@@ -438,16 +440,27 @@ pw_context* briefContext(pw_main_loop* loop) {
     return pw_context_new(pw_main_loop_get_loop(loop), pw_properties_new("module.rt", "false", nullptr), 0);
 }
 
+// Until something quits the loop. ended: the server went away, or did not answer
+void runBriefly(pw_main_loop* loop, bool& ended) {
+    struct Late { pw_main_loop* loop; bool& ended; } late{loop, ended};
+    pw_loop* const l = pw_main_loop_get_loop(loop);
+    spa_source* const timer = pw_loop_add_timer(l, [](void* p, uint64_t) { auto& t = *static_cast<Late*>(p); t.ended = true; pw_main_loop_quit(t.loop); }, &late);
+    timespec in{5, 0};
+    if (timer) pw_loop_update_timer(l, timer, &in, nullptr, false);
+    pw_main_loop_run(loop);
+    if (timer) pw_loop_destroy_source(l, timer);
+}
+
 Limit serverLimit() {
     initialise();
-    struct State { pw_main_loop* loop; pw_registry* registry = nullptr; pw_metadata* metadata = nullptr; spa_hook hook{}; int pending = 0; uint32_t most = 0, rate = 0, force = 0; } state{pw_main_loop_new(nullptr)};
+    struct State { pw_main_loop* loop; pw_registry* registry = nullptr; pw_metadata* metadata = nullptr; spa_hook hook{}; int pending = 0; uint32_t most = 0, rate = 0, force = 0; bool ended = false; } state{pw_main_loop_new(nullptr)};
     pw_context* context = briefContext(state.loop);
     if (pw_core* core = context ? pw_context_connect(context, nullptr, 0) : nullptr) {
         state.registry = pw_core_get_registry(core, PW_VERSION_REGISTRY, 0);
         pw_core_events coreEvents{};
         coreEvents.version = PW_VERSION_CORE_EVENTS;
         coreEvents.done = [](void* p, uint32_t, int seq) { auto& s = *static_cast<State*>(p); if (seq == s.pending) pw_main_loop_quit(s.loop); };
-        coreEvents.error = [](void* p, uint32_t id, int, int, const char*) { if (id == PW_ID_CORE) pw_main_loop_quit(static_cast<State*>(p)->loop); };
+        coreEvents.error = [](void* p, uint32_t id, int, int, const char*) { if (id == PW_ID_CORE) { static_cast<State*>(p)->ended = true; pw_main_loop_quit(static_cast<State*>(p)->loop); } };
         static const pw_metadata_events metadataEvents = [] {
             pw_metadata_events e{};
             e.version = PW_VERSION_METADATA_EVENTS;
@@ -474,9 +487,9 @@ Limit serverLimit() {
         spa_hook coreHook{}, registryHook{};
         pw_core_add_listener(core, &coreHook, &coreEvents, &state);
         pw_registry_add_listener(state.registry, &registryHook, &registryEvents, &state);
-        for (int round = 0; round < 2; ++round) { // finds the settings, then hears them
+        for (int round = 0; round < 2 && !state.ended; ++round) { // finds the settings, then hears them
             state.pending = pw_core_sync(core, PW_ID_CORE, 0);
-            pw_main_loop_run(state.loop);
+            runBriefly(state.loop, state.ended);
         }
         if (state.metadata) { spa_hook_remove(&state.hook); pw_proxy_destroy(reinterpret_cast<pw_proxy*>(state.metadata)); }
         spa_hook_remove(&registryHook);
@@ -529,7 +542,7 @@ std::optional<std::vector<Sink>> findSinks(bool cards) {
         pw_registry_add_listener(state.registry, &registryHook, &registryEvents, &state);
         for (int round = 0; round < (cards ? 2 : 1) && !state.ended; ++round) { // finds them, then hears about their cards
             state.pending = pw_core_sync(core, PW_ID_CORE, 0);
-            pw_main_loop_run(state.loop);
+            runBriefly(state.loop, state.ended);
         }
         for (auto& f : state.found) if (f->node) { spa_hook_remove(&f->hook); pw_proxy_destroy(reinterpret_cast<pw_proxy*>(f->node)); }
         spa_hook_remove(&registryHook);

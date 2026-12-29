@@ -34,6 +34,7 @@ bypasses the desktop volume.
 
 ## PipeWire (no `-d`)
 
+- [ ] Muting the player in the system's mixer and unmuting it: the status bar no longer says "muted"
 - [x] An `.spc` file on the onboard sound card, with the SNES Decoder's sample rate back at its default: no artifacts, and the
       status bar shows 44.1 or 48 kHz. The tooltip says that the device does not take the file's rate (2026-12-26)
 - [ ] The status bar says `PipeWire: ` and the name of the device, and its tooltip `44.1 kHz` for a CD-quality file, and it sounds right.
@@ -75,6 +76,7 @@ bypasses the desktop volume.
 
 ## Tags (try on copies of your files first)
 
+- [ ] Adding covers and editing tags works as before, also on the network share
 - [ ] Change a title and add a second artist with `build/luvar-library tag`, on files from your own
       collection. Other players, and foobar2000 if you have it at hand, show the new tags, the cover
       and everything else as before.
@@ -325,6 +327,7 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 
 ## Components in the interface (needs Wine and `tools/build-worker.sh`)
 
+- [ ] Settings of an older component changed in a panel and in the preferences at the same time: both are kept after a restart
 - [ ] Preferences > Components: install your own `.fb2k-component` files. Is each listed with what it offers?
 - [ ] After `tools/build-worker.sh`: select a decoder there and press Settings... Its pages open, a
       change is heard at once in the track that plays, and is still there after a restart
@@ -511,6 +514,7 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 
 ## The default interface (tags on copies first)
 
+- [ ] After logging out, or Ctrl+C in the terminal, with the player open, the layout and window are as they were
 - [ ] With Grouping by album or folder, a click on a column's header sorts within each album, a second one turns that round, and albums
       that were broken apart before come together again
 - [ ] A dropped file that nothing plays yet stays in the playlist, with a message that says so. After its component is installed, its

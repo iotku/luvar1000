@@ -226,7 +226,7 @@ void Host::addTracks(Members m) {
     });
     m.get<L>("Count", [](L& l) { return Value(l.items.size()); });
     // What list[i] becomes, see prelude.js
-    m.method<L>("__at", [](L& l, const Args& a) { const double i = a.number(0); return i < double(l.items.size()) ? Value(l.items[size_t(i)]) : Value(); });
+    m.method<L>("__at", [](L& l, const Args& a) { const double i = a.number(0); return i >= 0 && i < double(l.items.size()) ? Value(l.items[size_t(i)]) : Value(); });
     m.method<L>("__set", [at](L& l, const Args& a) { l.items[size_t(at(l, a, 0, false))] = a.object<H>(1); return Value(); });
     m.method<L>("Add", [](L& l, const Args& a) { l.items.push_back(a.object<H>(0)); return Value(l.items.size() - 1); });
     m.method<L>("AddRange", [of](L& l, const Args& a) { const auto more = of(a, 0)->items; l.items.insert(l.items.end(), more.begin(), more.end()); return Value(); });

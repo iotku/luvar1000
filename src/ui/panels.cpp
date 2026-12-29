@@ -99,7 +99,7 @@ void fillPlaylistMenu(QMenu* menu, Controller* c, uint64_t list, QWidget* parent
     });
     const auto* p = c->lists().find(list);
     const bool automatic = p && p->automatic();
-    menu->addAction(automatic ? "Autoplaylist properties..." : "Convert to autoplaylist...", c, [=] { (new AutoplaylistDialog(c, list, parent))->open(); });
+    menu->addAction(automatic ? "Autoplaylist properties..." : "Convert to autoplaylist...", c, [=] { if (c->lists().find(list)) (new AutoplaylistDialog(c, list, parent))->open(); });
     if (automatic) menu->addAction("Convert to normal playlist", c, [=] { c->lists().setQuery(list, "", false); c->edited(); }); // with what is in it now
 }
 
@@ -359,7 +359,7 @@ void PlaylistManager::contextMenuEvent(QContextMenuEvent* e) {
 }
 void PlaylistManager::fillColumns(QMenu* menu) {
     const auto add = [&](const QString& id, QString name) {
-        auto* a = menu->addAction(name.replace('&', "&&"), c_, [this, id] {
+        auto* a = menu->addAction(name.replace('&', "&&"), this, [this, id] {
             QStringList now = chosenFigures(c_->settings()); // shown in an order of their own
             if (!now.removeOne(id)) now.append(id);
             if (now.isEmpty()) c_->settings().remove("playlist_manager/figures");
@@ -650,7 +650,7 @@ void PropertiesPanel::fillMenu(QMenu* menu) {
     sections.insert(sections.end(), std::begin(kSections), std::end(kSections));
     for (const char* section : sections) {
         const QString name = section;
-        auto* a = menu->addAction("Show " + (name == "ReplayGain" ? name : name.toLower()), c_, [this, section] {
+        auto* a = menu->addAction("Show " + (name == "ReplayGain" ? name : name.toLower()), this, [this, section] {
             auto hidden = c_->settings().value("properties_hidden").toStringList();
             if (!hidden.removeOne(section)) hidden.append(section);
             c_->settings().setValue("properties_hidden", hidden);

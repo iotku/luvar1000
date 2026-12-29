@@ -249,9 +249,12 @@ private:
             double n = 0;
             JS_ToFloat64(context_, &n, length);
             JS_FreeValue(context_, length);
-            if (n > 10'000'000) throw Error("an array is too long");
+            if (!(n >= 0 && n <= 10'000'000)) throw Error("an array is too long"); // a Proxy may say anything
             List l;
-            for (uint32_t i = 0; i < uint32_t(n); ++i) l.push_back(taken(JS_GetPropertyUint32(context_, v, i), depth));
+            for (uint32_t i = 0; i < uint32_t(n); ++i) {
+                if (i % 4096 == 4095 && clock().over()) throw Stopped("the script took too long and was stopped");
+                l.push_back(taken(JS_GetPropertyUint32(context_, v, i), depth));
+            }
             return l;
         }
         Map m;

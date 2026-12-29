@@ -430,7 +430,7 @@ static void objects() {
     const Value list = call("plman", "GetPlaylistItems", {0});
     CHECK(number(get("FbMetadbHandleList", "Count", list)) == 2 && number(call("FbMetadbHandleList", "CalcTotalDuration", {}, list)) == 70);
     const Value first = call("FbMetadbHandleList", "__at", {0}, list), second = call("FbMetadbHandleList", "__at", {1}, list);
-    CHECK(text(get("FbMetadbHandle", "Path", first)) == a && number(get("FbMetadbHandle", "Length", second)) == 40 && call("FbMetadbHandleList", "__at", {2}, list).get<std::monostate>());
+    CHECK(text(get("FbMetadbHandle", "Path", first)) == a && number(get("FbMetadbHandle", "Length", second)) == 40 && call("FbMetadbHandleList", "__at", {2}, list).get<std::monostate>() && call("FbMetadbHandleList", "__at", {-1}, list).get<std::monostate>());
     CHECK(*call("FbMetadbHandle", "Compare", {call("FbMetadbHandleList", "__at", {0}, call("plman", "GetPlaylistItems", {0}))}, first).get<bool>() && !*call("FbMetadbHandle", "Compare", {second}, first).get<bool>());
     CHECK(number(call("FbMetadbHandleList", "Find", {second}, list)) == 1);
     const Value one = call("__host", "handleList", {second});
@@ -740,6 +740,7 @@ static void limits() {
         CHECK(stops("let s = 'abcdefgh'; for (;;) s = s + s + 'x';", ""));
         CHECK(stops("const m = new Map(); for (let i = 0;; ++i) try { m.set(i, new Uint8Array(1e6)); } catch (e) {}", "too"));
         CHECK(stops("function f() { return f() + 1; } f();", "stack") && r.start("function f() { return f() + 1; } try { f(); } catch (e) {}"));
+        CHECK(stops("window.NotifyOthers('x', new Proxy([], { get: (o, name) => name === 'length' ? -1 : o[name] }));", "array is too long"));
         CHECK(stops("/^(a+)+$/.test('a'.repeat(40) + 'b');", "too long"));
         CHECK(stops("function next() { Promise.resolve().then(next); } next();", "too long"));
         // Functions that the player holds, and which hold what holds others
@@ -801,6 +802,19 @@ static void panel() {
     click(p, {10, 12});
     CHECK(toText(p->host()->send("answer")).isEmpty());
     w.layout()->setEditing(false);
+    // The layout changes while a script's menu is open, or in the middle of its answer
+    for (const bool wheels : {false, true}) {
+        p = panelWith(w, "Menu", "function menu() { const m = window.CreatePopupMenu(); m.AppendMenuItem(0, 5, 'Five'); m.TrackPopupMenu(0, 0); return true; }\nconst on_mouse_rbtn_up = menu, on_mouse_wheel = menu;\n"
+                                 "globalThis.on_mouse_rbtn_up = menu; globalThis.on_mouse_wheel = menu;\n");
+        CHECK(until([&] { return p->host() && p->host()->running(); }));
+        const QPointer<ScriptPanel> watched = p;
+        bool opened = false;
+        QTimer::singleShot(100, &w, [&] { opened = QApplication::activePopupWidget(); w.layout()->setLayout(presets()[0].layout); });
+        QTimer::singleShot(400, &w, [] { if (auto* m = QApplication::activePopupWidget()) m->close(); });
+        if (wheels) QApplication::sendEvent(p, &wheel);
+        else mouse(p, QEvent::MouseButtonRelease, Qt::RightButton, {10, 12});
+        CHECK(opened && until([&] { return !watched; }));
+    }
     // A mistake is shown
     p = panelWith(w, "Broken", "function on_paint(gr) {\n    gr.FillSolidRec(0, 0, 10, 10, 0);\n}\n");
     CHECK(until([&] { p->grab(); return !p->problem().isEmpty(); }) && p->problem().contains("main.js") && c->console().filter("FillSolidRec").size() >= 1);

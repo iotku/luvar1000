@@ -95,9 +95,10 @@ public:
         setMinimumWidth(40);
         header()->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(header(), &QWidget::customContextMenuRequested, this, [this](const QPoint& at) {
-            QMenu menu(this);
-            owner_->fillColumnMenu(&menu, column_);
-            menu.exec(header()->mapToGlobal(at));
+            const QPointer<QMenu> menu = new QMenu(this); // not on the stack: if the layout changes while it is open, it goes with us
+            owner_->fillColumnMenu(menu, column_);
+            menu->exec(header()->mapToGlobal(at));
+            delete menu;
         });
         connect(selectionModel(), &QItemSelectionModel::selectionChanged, owner, [this] { owner_->chosen(column_); });
         connect(this, &QTreeView::doubleClicked, owner, &Facets::activate);
@@ -130,9 +131,10 @@ protected:
         drag->exec(Qt::CopyAction);
     }
     void contextMenuEvent(QContextMenuEvent* e) override {
-        QMenu menu(this);
-        fillLibraryMenu(&menu, owner_->c_, owner_->selectedTracks(), owner_->title(), window());
-        menu.exec(e->globalPos());
+        const QPointer<QMenu> menu = new QMenu(this); // not on the stack: if the layout changes while it is open, it goes with us
+        fillLibraryMenu(menu, owner_->c_, owner_->selectedTracks(), owner_->title(), window());
+        menu->exec(e->globalPos());
+        delete menu;
     }
     void mousePressEvent(QMouseEvent* e) override {
         if (e->button() != Qt::MiddleButton) return QTreeView::mousePressEvent(e);

@@ -7,6 +7,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <filesystem>
+#include <random>
 #include <set>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -64,14 +65,18 @@ void copyTo(const std::string& from, const std::string& to) {
 std::string makeTemporary(const std::string& target, const char* kind) {
     const fs::path p(target);
     std::string extension = p.extension().string();
-    std::string name = (p.parent_path() / ("." + std::string(kind) + "-XXXXXX" + extension)).string();
-    const int fd = mkstemps(name.data(), int(extension.size()));
-    if (fd < 0) throw Error("cannot write in " + p.parent_path().string() + ": " + std::strerror(errno));
-    const mode_t mask = umask(0);
-    umask(mask);
-    fchmod(fd, 0666 & ~mask); // it was made for the owner only
-    close(fd);
-    return name;
+    // Not with mkstemps(), whose files are for the owner only. What they are for others is up to the umask, which cannot be read
+    // without changing it for all threads
+    std::random_device random;
+    for (int i = 0; i < 100; ++i) {
+        char some[17];
+        std::snprintf(some, sizeof some, "%08x%08x", random(), random());
+        const std::string name = (p.parent_path() / ("." + std::string(kind) + "-" + some + extension)).string();
+        const int fd = open(name.c_str(), O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0666);
+        if (fd >= 0) { close(fd); return name; }
+        if (errno != EEXIST) break;
+    }
+    throw Error("cannot write in " + p.parent_path().string() + ": " + std::strerror(errno));
 }
 
 void moveInto(const std::string& temporary, const std::string& target, bool replace) {

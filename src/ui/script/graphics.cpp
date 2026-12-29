@@ -129,6 +129,7 @@ void Bitmap::blur(int radius) {
     if (graphics_.lock() && graphics_.lock()->p_) throw Error("ReleaseGraphics() has to be called before StackBlur()");
     changed();
     QImage other(image_.size(), image_.format());
+    if (other.isNull()) throw Error("there is not enough memory for StackBlur()");
     const int w = width(), h = height(), step = int(image_.bytesPerLine() / 4), half = (radius + 1) / 2;
     auto *a = reinterpret_cast<QRgb*>(image_.bits()), *b = reinterpret_cast<QRgb*>(other.bits());
     for (int y = 0; y < h; ++y) { average(a + y * step, b + y * step, w, 1, half); average(b + y * step, a + y * step, w, 1, half); }

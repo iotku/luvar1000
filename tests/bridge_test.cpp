@@ -232,6 +232,8 @@ static void recovery() {
     h.process(in);
     CHECK(h.state() == ChainHost::State::GaveUp); // no endless restart loop
     CHECK(h.process(in).chunks[0].samples == in[0].samples);
+    ChainHost odd(options("truncated"), {{"a.dll", Bytes(20, 5)}}); // whose answers cannot be read
+    CHECK(odd.process(in).chunks[0].samples == in[0].samples);
 }
 
 static void decoding() {

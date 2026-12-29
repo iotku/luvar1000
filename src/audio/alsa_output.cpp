@@ -367,7 +367,11 @@ public:
         if (!pcm_ || !format_.rate) return 0;
         if (seconds <= 0) { level_ = target_ = gain_ * fade_; ramp_ = 0; return 0; }
         const double before = direct() ? kSoon : delay(); // that much comes out as it is
-        changeLevel(gain_ * fade_, seconds);
+        try { changeLevel(gain_ * fade_, seconds); }
+        catch (const Error&) { // the device has gone, which the next write() tells
+            fade_ = 1;
+            return 0;
+        }
         return running ? before + seconds : 0;
     }
 

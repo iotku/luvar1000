@@ -10,8 +10,10 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <thread>
 #include <unistd.h>
 
 using namespace lv;
@@ -452,6 +454,24 @@ int main() {
         CHECK(q.create("new") > got[1].items[1].id); // no id is given twice
         s.save(q.all());
         CHECK(s.load().size() == 3);
+    }
+    { // Many at once: each is another one, and as the umask wants it, which stays as it is
+        const std::string folder = root + "/temporary";
+        fs::create_directories(folder);
+        const mode_t before = umask(027);
+        std::vector<std::vector<std::string>> made(8);
+        std::vector<std::thread> threads;
+        for (auto& m : made) threads.emplace_back([&] { for (int i = 0; i < 300; ++i) m.push_back(makeTemporary(folder + "/a.flac", "test")); });
+        for (auto& t : threads) t.join();
+        CHECK(umask(before) == 027);
+        std::set<std::string> names;
+        bool right = true;
+        for (auto& m : made) for (auto& name : m) {
+            struct stat about{};
+            right = right && !stat(name.c_str(), &about) && (about.st_mode & 0777) == 0640 && fs::path(name).extension() == ".flac";
+            names.insert(name);
+        }
+        CHECK(right && names.size() == 2400);
     }
     fs::remove_all(root);
 }

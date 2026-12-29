@@ -6,15 +6,15 @@ namespace lv::bridge {
 
 ChainHost::ChainHost(WorkerOptions options, std::vector<Stage> stages, WorkerClient::SwitchCallback onSwitched)
     : opt_(std::move(options)), onSwitched_(std::move(onSwitched)), stages_(std::move(stages)) {
-    worker_ = start();
+    worker_ = start(opt_);
 }
 
 ChainHost::~ChainHost() {
     if (restarter_.joinable()) restarter_.join();
 }
 
-std::shared_ptr<WorkerClient> ChainHost::start() {
-    auto w = std::make_shared<WorkerClient>(opt_, [this](uint32_t stage, const Bytes& preset) {
+std::shared_ptr<WorkerClient> ChainHost::start(const WorkerOptions& options) {
+    auto w = std::make_shared<WorkerClient>(options, [this](uint32_t stage, const Bytes& preset) {
         std::lock_guard lock(mutex_);
         if (stage < stages_.size()) stages_[stage].preset = preset;
     }, WorkerClient::CommandCallback{}, PageCallbacks{}, [this](uint32_t stage, bool off) {
@@ -41,6 +41,9 @@ ProcessResult ChainHost::process(const std::vector<Chunk>& in, uint32_t flags) {
         } catch (const WorkerGone& e) {
             lost(w, e.what());
         } catch (const WorkerError& e) {
+            std::lock_guard lock(mutex_);
+            error_ = e.what();
+        } catch (const ProtocolError& e) { // such as sound with too many channels
             std::lock_guard lock(mutex_);
             error_ = e.what();
         }
@@ -91,7 +94,9 @@ void ChainHost::lost(const std::shared_ptr<WorkerClient>& which, const std::stri
     if (old.joinable()) old.join();
     restarter_ = std::thread([this] {
         try {
-            auto w = start();
+            WorkerOptions again = opt_;
+            again.startTimeout = std::min<std::chrono::milliseconds>(again.startTimeout, std::chrono::seconds(30)); // the Wine prefix is there, and whoever ends this waits for it
+            auto w = start(again);
             std::lock_guard lock(mutex_);
             worker_ = std::move(w);
             state_ = State::Running;

@@ -265,6 +265,10 @@ if(AUDIO AND UI AND NOT SANITIZE_THREAD)
     set_tests_properties(ui.tray_shown PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77 ENVIRONMENT
       "QT_QPA_PLATFORM=xcb;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")
   endif()
+  if(Python3_FOUND)
+    add_test(NAME ui.quit COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/quit_test.py $<TARGET_FILE:player-ui>)
+    set_tests_properties(ui.quit PROPERTIES TIMEOUT 120 ENVIRONMENT "LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")
+  endif()
   add_test(NAME ui.memory COMMAND ui-test memory 2000) # scans again and again: nothing may hold on to an old library
   set_tests_properties(ui.memory PROPERTIES TIMEOUT 120 ENVIRONMENT
     "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")

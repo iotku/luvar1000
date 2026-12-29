@@ -3,6 +3,7 @@
 #include "audio/player.h"
 #include "bridge/chain_host.h"
 
+#include <cerrno>
 #include <chrono>
 #include <climits>
 #include <cmath>
@@ -93,7 +94,11 @@ public:
         if (!on_) { usleep(useconds_t(milliseconds) * 1000); return 0; }
         pollfd p{0, POLLIN, 0};
         char c[8] = {};
-        if (poll(&p, 1, milliseconds) <= 0 || ::read(0, c, sizeof c) <= 0) return 0;
+        if (poll(&p, 1, milliseconds) <= 0) return 0;
+        if (const auto n = ::read(0, c, sizeof c); n <= 0) { // the terminal is gone, which would never wait again
+            if (n == 0 || errno != EINTR) { tcsetattr(0, TCSANOW, &old_); on_ = false; }
+            return 0;
+        }
         if (c[0] == 27) return c[2] == 'C' ? 'R' : c[2] == 'D' ? 'L' : 0;
         return c[0];
     }

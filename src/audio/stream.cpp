@@ -67,6 +67,7 @@ class StreamSource : public Source {
     std::shared_ptr<const Fields> song_;
     double position_ = 0, since_ = 0; // seconds; since: of audio from this connection
     int failures_ = 0;
+    bool live_ = false; // the last connection. It has no end, and goes on where the station is
 
     void connect() {
         connection_.reset();
@@ -77,6 +78,7 @@ class StreamSource : public Source {
         connection_ = std::move(c);
         limits_ = std::move(l);
         limits_->cancelled = cancelled_;
+        live_ = connection_->live();
         since_ = 0;
     }
     void pause(int seconds) const {
@@ -86,10 +88,10 @@ class StreamSource : public Source {
         }
     }
     void reconnect(std::string why) {
-        const bool resume = connection_ && !connection_->live();
+        const bool resume = !live_;
         if (track_.onlyKept) throw Error(why);
         while (failures_ < networkNow().attempts) {
-            pause(std::min(10, failures_ ? 1 << (failures_ - 1) : 0)); // the first time at once
+            pause(std::min(10, failures_ ? 1 << std::min(failures_ - 1, 4) : 0)); // the first time at once
             ++failures_;
             try {
                 connect();
@@ -101,7 +103,7 @@ class StreamSource : public Source {
     }
 
 public:
-    explicit StreamSource(const Track& track) : track_{track.path, 0, 0, 0, {}, {}, track.headers, track.onlyKept}, cancelled_(track.cancelled) {
+    explicit StreamSource(const Track& track) : track_{track.path, 0, 0, 0, {}, {}, track.headers, track.onlyKept, track.stream, track.dsd}, cancelled_(track.cancelled) {
         connect();
         info_ = connection_->info();
         song_ = connection_->song();
@@ -112,6 +114,7 @@ public:
         for (;;) {
             std::string why = "the server ended it";
             bool cut = false;
+            if (!connection_) reconnect("the server does not answer"); // it failed before, and somebody tries again
             limits_->again();
             try {
                 if (connection_->read(out)) {
@@ -130,6 +133,7 @@ public:
     void seek(double seconds) override {
         if (!info_.canSeek) return;
         position_ = seconds;
+        if (!connection_) return reconnect("the server does not answer");
         try { limits_->again(); connection_->seek(seconds); }
         catch (const Error& e) { reconnect(e.what()); }
     }

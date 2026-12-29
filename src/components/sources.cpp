@@ -40,6 +40,7 @@ struct Sources::State {
     std::condition_variable ready;
     std::deque<bridge::SourceQuestion> questions;
     std::atomic<bool> over{false};
+    std::mutex answering; // for what is answered beside the thread, so that none is once it is over. Not the one above: ask() needs that meanwhile
 };
 
 Sources::Sources(Supply supply, std::shared_ptr<const Given> given, Answer answer) : state_(std::make_shared<State>()) {
@@ -48,7 +49,7 @@ Sources::Sources(Supply supply, std::shared_ptr<const Given> given, Answer answe
     state_->answer = std::move(answer);
 }
 void Sources::stop() {
-    { std::lock_guard lock(state_->mutex); state_->over = true; }
+    { const std::scoped_lock lock(state_->answering, state_->mutex); state_->over = true; }
     state_->ready.notify_one();
     if (!thread_.joinable()) return;
     if (thread_.get_id() == std::this_thread::get_id()) thread_.detach(); // what it closed was the last to need this worker
@@ -112,6 +113,7 @@ void Sources::run(const std::shared_ptr<State>& s) {
                     if (!s->supply.web) throw audio::Error("the player asks no servers here");
                     s->supply.web(q, a, [&] { return s->over || *unwanted; });
                 } catch (const std::exception& e) { failed(a, e); }
+                const std::lock_guard lock(s->answering);
                 if (!s->over && !*unwanted) s->answer(a);
             })};
             continue;

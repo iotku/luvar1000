@@ -49,7 +49,7 @@ class ElsewhereSource : public Source {
 public:
     ElsewhereSource(const bridge::OpenedInput& o, const Track& track, bool dsd) : where_(o.elsewhere) {
         if (!isStream(where_) && where_[0] != '/') throw Error("the component points to something that cannot be played");
-        source_ = named([&] { return openNative({where_, 0, 0, 0, {}, track.cancelled, o.headers, track.onlyKept, -1, dsd}); });
+        source_ = named([&] { return openNative({where_, 0, 0, 0, {}, track.cancelled, o.headers, track.onlyKept, track.stream, dsd}); });
         const TrackInfo theirs = describe(o);
         info_ = source_->info();
         if (info_.length <= 0) info_.length = theirs.length;

@@ -58,9 +58,10 @@ protected:
     }
     void contextMenuEvent(QContextMenuEvent* e) override {
         if (selectedItems().isEmpty()) return;
-        QMenu menu(this);
-        fillLibraryMenu(&menu, owner_->c_, owner_->selectedTracks(), owner_->title(), window());
-        menu.exec(e->globalPos());
+        const QPointer<QMenu> menu = new QMenu(this); // not on the stack: if the layout changes while it is open, it goes with us
+        fillLibraryMenu(menu, owner_->c_, owner_->selectedTracks(), owner_->title(), window());
+        menu->exec(e->globalPos());
+        delete menu;
     }
 
     void mousePressEvent(QMouseEvent* e) override {

@@ -121,6 +121,9 @@ static void store() {
     CHECK(s.install(file("foo_other.dll", dll(true))).name == "foo_other" && s.list().size() == 2 && s.list()[0].name == "foo_other");
     CHECK_THROWS(s.install(file("foo_none.zip", zip({{"readme.txt", "x"}}))), std::runtime_error);
     CHECK_THROWS(s.install(file("foo_text.dll", "text")), std::runtime_error);
+    CHECK_THROWS(s.install(file("..dll", dll(true))), std::runtime_error);
+    CHECK_THROWS(s.install(file("...dll", dll(true))), std::runtime_error);
+    CHECK(s.list().size() == 2);
     CHECK_THROWS(s.remove("../components"), std::runtime_error);
     s.remove("foo_test");
     CHECK(s.list().size() == 1);

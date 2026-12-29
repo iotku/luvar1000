@@ -1710,6 +1710,7 @@ void Controller::tick() {
         ++started_;
         lists_.advance(choice_);
         track_ = choice_.track;
+        if (!track_) return ended(); // it was taken away while it began
         listened_ = 0;
         played_ = false;
         if (track_) log("Playing " + qt(track_->path));

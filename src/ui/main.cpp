@@ -22,10 +22,10 @@ using namespace lv;
 
 // The end of the session, or Ctrl+C: leaves as by the menu, so that everything is saved
 static int g_signals[2];
-static void leaveOnSignals(QObject* parent) {
+static void leaveOnSignals(ui::MainWindow* window) {
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, g_signals)) return;
-    auto* n = new QSocketNotifier(g_signals[1], QSocketNotifier::Read, parent);
-    QObject::connect(n, &QSocketNotifier::activated, parent, [n] { n->setEnabled(false); QCoreApplication::exit(); });
+    auto* n = new QSocketNotifier(g_signals[1], QSocketNotifier::Read, window);
+    QObject::connect(n, &QSocketNotifier::activated, window, [n, window] { n->setEnabled(false); window->quit(); });
     struct sigaction a{};
     a.sa_handler = [](int) { const char c = 0; [[maybe_unused]] const auto n = write(g_signals[0], &c, 1); };
     a.sa_flags = SA_RESTART | int(SA_RESETHAND); // a second one ends it at once
@@ -67,7 +67,7 @@ int main(int argc, char** argv) {
                                   new QSettings(QSettings::IniFormat, QSettings::UserScope, APP_NAME, APP_NAME));
         ui::applyLook(ui::loadLook(controller.settings()));
         ui::MainWindow window(&controller);
-        leaveOnSignals(&app);
+        leaveOnSignals(&window);
         QObject::connect(&window, &ui::MainWindow::finished, &app, [] { QCoreApplication::exit(); }, Qt::QueuedConnection);
         window.show();
         new ui::Mpris(&controller, &window); // which owns it

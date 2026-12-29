@@ -490,9 +490,10 @@ TrackModel::CoverSpace TrackView::coverSpace(int width) const {
 }
 void TrackView::showStyle() { reload(true); }
 void TrackView::headerMenu(const QPoint& at) {
-    QMenu menu(this);
-    fillHeaderMenu(menu, header()->logicalIndexAt(at));
-    menu.exec(header()->mapToGlobal(at));
+    const QPointer<QMenu> menu = new QMenu(this); // not on the stack: if the layout changes while it is open, it goes with us
+    fillHeaderMenu(*menu, header()->logicalIndexAt(at));
+    menu->exec(header()->mapToGlobal(at));
+    delete menu;
 }
 void TrackView::fillHeaderMenu(QMenu& menu, int at) {
     auto columns = loadColumns(c_->settings());
@@ -919,9 +920,10 @@ void TrackView::fillMenu(QMenu* menu, bool all) {
     addTrackActions(menu, all);
 }
 void TrackView::contextMenuEvent(QContextMenuEvent* e) {
-    QMenu menu(this);
-    fillMenu(&menu, e->reason() == QContextMenuEvent::Mouse && (e->modifiers() & Qt::ShiftModifier));
-    menu.exec(e->globalPos());
+    const QPointer<QMenu> menu = new QMenu(this); // not on the stack: if the layout changes while it is open, it goes with us
+    fillMenu(menu, e->reason() == QContextMenuEvent::Mouse && (e->modifiers() & Qt::ShiftModifier));
+    menu->exec(e->globalPos());
+    delete menu;
 }
 void TrackView::keyPressEvent(QKeyEvent* e) {
     const auto plain = e->modifiers() & ~Qt::KeypadModifier;

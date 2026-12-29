@@ -214,66 +214,49 @@ This document records the deep-dive audit of `luvar1000` at commit `57ad30f` acr
 
 ## 4. Major Shortcomings, Concurrency Bugs, Crashes & UB
 
-### 4.1 Audio, Bridge & Components
+Each was read again and, where possible, tried on 2026-12-29. Many of the original claims did not hold.
 
-- **Real-time data race (`src/audio/ring_output.h:26-49,59`, `src/audio/ring_output.cpp:31-49,66-70`)**: `drop()` resets ring indices concurrently with an in-flight RT callback `take()`, allowing `write()` to overwrite samples still being read. `ring_output.cpp:79-86` also uses relaxed atomics for fade state with a torn-state race.
-- **Use-After-Free on `Host::worker_` (`src/components/sources.cpp:49-55,101-110`)**: `Sources::stop()` detaches its worker thread while in-flight `std::async` tasks still hold references to `Host::worker_`.
-- **Uncaught exception terminating `Player::outputLoop()` (`src/audio/player.cpp:444,470`)**: `AlsaOutput::fade()` can throw outside a `try/catch`, calling `std::terminate()`.
-- **FFmpeg global data races (`src/audio/native_source.cpp:104,109,394,417,558`)**: unsynchronized mutation of FFmpeg globals across threads; also missing `rate > 0` and `channels > 0` validation.
-- **`StreamSource` crash & UB (`src/audio/stream.cpp:69-129`)**: null-pointer dereference (`SIGSEGV`) after failed reconnect, signed shift UB (`1 << (failures_ - 1)`), and dropped `stream`/`dsd` fields.
-- **`WorkerClient` deadlocks & lifetime bugs**:
-  - `unwanted()` callback invoked while holding `WorkerClient::mutex_`.
-  - Global `look().mutex` held across 10-second blocking pipe I/O.
-  - Uncaught `ProtocolError` in `ChainHost::process()`.
-  - `~ChainHost()` can block for up to 180 seconds waiting on Wine startup.
-  - `hasExited()` does not retry `waitpid()` on `EINTR`.
-  - Unsynchronized `getenv()`/`setenv()` calls across threads.
-- **Security — path traversal & directory clobbering (`src/components/components.cpp:44-61,121-131`)**: `Store::install()` does not sufficiently constrain extracted archive paths or component folder names.
-- **Numeric UB & PipeWire bugs**: `isDop`/`silence` `double -> int32_t` overflow UB; PipeWire unmute bug and potential hang in `serverLimit()`.
+### 4.1 Fixed
 
-### 4.2 Core, Library, Tags, Convert & Tools
+- **Found while checking**: with a full disk, adding a picture or longer tags to MP3, FLAC and Ogg files cut off the end of the sound,
+  and was reported as done. TagLib does not say that a write failed. `tag_file.cpp` now writes through a stream of its own
+  that does, and the file stays as it was.
+- Frames of ID3v2.3 that TagLib drops when it reads (RVAD, EQUA, TRDA, TSIZ) stay in the file.
+- `file_operations.cpp`: temporary files no longer change the umask of the process for a moment.
+- `watcher.cpp`: a path that cannot be looked at no longer ends the player.
+- `stream.cpp`: reading or seeking after a connection could not be made again; the shift; the chosen audio track and DoP for web files.
+- `alsa_output.cpp`: a device that goes away during a fade no longer ends the player.
+- `pipewire_output.cpp`: "muted" ends when the volume in the system's mixer is unmuted; a server that hangs is given up after 5 seconds.
+- `chain_host.cpp`: an answer that cannot be read lets the sound through unchanged. A restarted worker has 30 seconds, not 180.
+- `sources.cpp`: a late answer from the web no longer reaches a component host that has gone.
+- `components.cpp`: names that start with a dot are refused, and a failed update puts the old version back.
+- `main.cpp`: SIGTERM, SIGINT and SIGHUP save the layout and window like quitting from the menu does.
+- Scripted panels may be removed while their menu is open; `HandleList` with a negative index; arrays of a false length; `StackBlur()` without memory.
+- Context menus of the playlist, facets and album list that are open while the layout changes.
+- `panels.cpp`: two receivers of `connect()`, and an autoplaylist that is gone. `controller.cpp`: a track that is taken away as it begins.
+- `luvar_play.cpp`: no longer busy when its terminal is gone.
+- Worker: old-style settings of two workers no longer replace each other's; asking for the contents of a playlist no longer waits 10
+  seconds with the C++ runtime of Wine 10; it ends without a deadlock when the player is gone; a crash within the crash
+  handler ends it; empty chunks of a DSP are left out; `vkCreateDevice` found without an instance.
 
-- **CRITICAL process-wide `umask(0)` race (`src/library/file_operations.cpp:68-69`)**: temporarily mutates process-wide `umask(0)` from a worker thread, affecting file permissions of all concurrent file creations across the process.
-- **Use-After-Free & uncaught throw in `Watcher` (`src/library/watcher.h:35`, `src/library/watcher.cpp:17,86,108,112`)**: `cancel_` lifetime/ordering UAF on destruction; uncaught `fs::is_symlink` exception inside `Watcher::run()` terminates the process.
-- **Non-RAII `std::thread` vectors**: `src/library/library.cpp:125`, `src/convert/batch.cpp:113`, `src/convert/gain_scan.cpp:57`, `tools/luvar_convert.cpp:166-177` can call `std::terminate()` if an exception occurs before joining.
-- **Thread-unsafe libc calls**: unsynchronized `environ`, `getenv`, `strerror`, and `strsignal`.
-- **Null derefs, infinite loops, and string-index UB**:
-  - `src/library/tag_file.cpp:236-237`: null-pointer dereference.
-  - `src/convert/video_file.cpp:183-186`: infinite loop when `frame_size == 0`.
-  - `src/convert/converter.cpp:142,182`: potential infinite loop on stalled/zero-progress conversion.
-  - `src/core/moved_files.cpp:85`: `erase(std::string::npos)` throws `std::out_of_range`.
-  - `src/core/playlist_files.cpp:105-106`: `npos + 3` unsigned wrap-around.
-  - `tools/luvar_play.cpp:89-96`: 100% CPU spin on TTY EOF.
-- **Data integrity / correctness**:
-  - `src/library/tag_file.cpp:379-445`: in-place `pwrite`/`ftruncate` violates atomic file-replacement semantics on crash/power loss, and ID3v2.3 → ID3v2.4 fallback drops non-`PropertyMap` frames.
-  - `src/tags/tags.cpp:50-58`: `validUtf8()` accepts overlong sequences and UTF-16 surrogates.
+### 4.2 Not real, or no longer so
 
-### 4.3 UI & QuickJS Script Engine
+- `Watcher`: use after free of `cancel_`. `WorkerClient::hasExited()` and `EINTR`.
+- Path traversal in archives: `unpackZip()` refuses such names, and there is a test.
+- `tag_file.cpp` null pointer, `video_file.cpp` with a `frame_size` of 0, the converter's loop, `moved_files.cpp` and `playlist_files.cpp` with `npos`.
+- `ProgressDialog`: double delete. `PageView::draw()`: overflow. `visualisation.cpp`, `on_top.cpp`: null pointers. The other receivers of `connect()`.
+- Worker: `viewer.cpp` mutex, `wined3d_create`, `sound.cpp` erase, most of the globals (one thread only) and null pointers.
 
-- **Use-After-Free in `ScriptPanel` (`src/ui/script/panel.cpp:124-205`)**: missing `QPointer` guard across nested modal event loops (e.g., JS dialog/menu callbacks destroying the panel).
-- **Double-delete / re-entrant `close()` in `~ProgressDialog()`**: `src/ui/file_dialogs.cpp:131-135,546-550,604-608`, `src/ui/file_history.cpp:299-305`, `src/ui/main_window.cpp:123`.
-- **Out-of-bounds & buffer overflows**:
-  - `src/ui/script/host_player.cpp:226`: `HandleList::__at(-1)` out-of-bounds crash.
-  - `src/ui/script/quickjs_engine.cpp:251-258`: negative or `NaN` `length` on a JS Proxy causes UB / UI freeze.
-  - `src/ui/component_view.cpp:79-91`: buffer overflow in `PageView::draw()`.
-- **Null-pointer dereferences & Qt lifetime bugs**:
-  - Null derefs in `src/ui/script/graphics.cpp:129-131`, `src/ui/visualisation.cpp:67`, `src/ui/on_top.cpp:63`, `src/ui/controller.cpp:1723`, and unchecked `lists().find(...)` calls.
-  - Wrong Qt `connect()` receiver (`c_` instead of `this` with `[this]` lambdas) in `src/ui/playlist_view.cpp:416`, `src/ui/panels.cpp:362,649`, `src/ui/remote.cpp:163`, and `src/ui/file_dialogs.cpp:526` (UAF if widget is destroyed before `Controller`).
-  - `src/ui/main.cpp:23-28`: signal-triggered exit skips `MainWindow::save()`.
+### 4.3 Real, but left
 
-### 4.4 Windows Worker
-
-- **Wine 10 `std::condition_variable::wait_until` bug + pipe deadlock (`worker/host_playlists.cpp:56,66-96,609`)**.
-- **Lock-order & re-entrancy deadlocks**:
-  - `worker/viewer.cpp:150-155`: mutex held across `SetWindowTextW` / `SendMessageW`.
-  - `worker/capture.cpp:399-405`: `wined3d_create` re-entrancy deadlock.
-- **Unsynchronized IAT/vtable hooking & global state**:
-  - `worker/runtime.cpp:52-55,106-127`, `worker/capture.cpp:178-186,222-235`: unsynchronized IAT/vtable patching and `IDirect3DDevice9` vtable overwrite.
-  - Unsynchronized cross-thread globals in `capture_vulkan.cpp`, `mirror.cpp`, `screens.cpp`, `services.cpp`, `host_player.cpp`, `viewer.cpp`, and `sound.cpp`.
-- **Bounds, null-deref & crash-handler bugs**:
-  - `worker/sound.cpp:208-213`: unclamped `vector::erase` past `end()`.
-  - `worker/host_files.cpp:69`: incorrect `GetFileAttributesW` failure check.
-  - Null dereferences in `worker/main.cpp:217,249,1070`, `worker/capture.cpp:360-369`, `worker/capture_vulkan.cpp:36-37`, `worker/host_player.cpp:272`, `worker/settings.cpp:226`, `worker/mirror.cpp:449,456`.
-  - `worker/main.cpp:99`: `ExitProcess(3)` invoked while holding `g_outMutex`.
-  - `worker/main.cpp:1335-1362`: unhandled-exception crash handler allocates heap memory.
-  - `worker/host_config.cpp:46-59,194`: cross-process race on shared `.cfg.new` temp file name when multiple workers save simultaneously.
+- If the computer stops while a tag is written, the whole file is in `.tagging-*` beside it (see `docs/library.md`), but nothing points that out.
+- Exporting a playlist overwrites a file called `NAME.m3u.new`.
+- `luvar-convert -j` ends abruptly if a thread cannot be started.
+- `validUtf8()` accepts overlong sequences.
+- `WorkerClient` calls `unwanted()` while it holds its mutex. What is passed only reads the time and flags.
+- `look().mutex` is held while a message is written to a worker.
+- `getenv()` in one thread while another calls `setenv()`.
+- `ring_output.cpp`: `drop()` and the fade against the callback of the device, which may be heard as a click.
+- Replacing a file by its copy, where it cannot be changed in place, loses its extended attributes.
+- What a script saves in `on_script_unload` while the player quits is lost.
+- Worker: tables of imported functions are patched without a lock.

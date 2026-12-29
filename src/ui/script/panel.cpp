@@ -102,14 +102,16 @@ void ScriptPanel::setName(const QString& name) {
     end();
     name_ = name;
     properties_ = {};
+    const QPointer<ScriptPanel> self = this; // the script may open a dialog, and the layout change meanwhile
     start();
-    emit changed();
+    if (self) emit changed();
 }
 void ScriptPanel::setProperties(const QJsonObject& properties) {
     end();
     properties_ = properties;
+    const QPointer<ScriptPanel> self = this;
     start();
-    emit changed();
+    if (self) emit changed();
 }
 Value ScriptPanel::tell(const QString& callback, const List& args) { return host_ && host_->running() ? host_->send(callback, args) : Value(); }
 
@@ -139,9 +141,10 @@ void ScriptPanel::paintEvent(QPaintEvent*) {
                name_.isEmpty() ? "Scripted panel\nRight-click to choose or write a script" : problem_.isEmpty() ? QString() : name_ + " has stopped\n\n" + problem_);
 }
 void ScriptPanel::changeEvent(QEvent* e) {
+    const QPointer<ScriptPanel> self = this;
     if (e->type() == QEvent::PaletteChange) tell("on_colours_changed");
     if (e->type() == QEvent::FontChange) tell("on_font_changed");
-    QWidget::changeEvent(e);
+    if (self) QWidget::changeEvent(e);
 }
 
 // The mouse. Windows says which buttons and keys are down with each
@@ -169,8 +172,10 @@ void ScriptPanel::mouseReleaseEvent(QMouseEvent* e) {
     doubled_ = Qt::NoButton;
     bool handled = false;
     if (!ours) {
+        const QPointer<ScriptPanel> self = this; // a script opens its menu here, and the layout may change before that closes
         host_->mouse = at;
         if (const char* b = nameOf(e->button())) { const Value v = tell(QString("on_mouse_%1btn_up").arg(b), {at.x(), at.y(), held(*e, e->buttons())}); handled = v.get<bool>() && *v.get<bool>(); }
+        if (!self) return;
     }
     if (e->button() == Qt::RightButton && !handled) menu(e->globalPosition().toPoint());
 }
@@ -183,13 +188,19 @@ void ScriptPanel::mouseMoveEvent(QMouseEvent* e) {
 void ScriptPanel::leaveEvent(QEvent*) { tell("on_mouse_leave"); }
 void ScriptPanel::wheelEvent(QWheelEvent* e) {
     if (!host_ || !host_->running()) return e->ignore();
+    const QPointer<ScriptPanel> self = this;
     const auto turn = [&](int& sum, int by, const char* callback) { // touchpads send many small steps
         if ((sum < 0) != (by < 0) && by) sum = 0;
         sum += by;
-        for (; std::abs(sum) >= 120; sum += sum > 0 ? -120 : 120) tell(callback, {sum > 0 ? 1 : -1});
+        while (std::abs(sum) >= 120) {
+            const int way = sum > 0 ? 1 : -1;
+            sum -= 120 * way;
+            tell(callback, {way});
+            if (!self) return;
+        }
     };
     turn(wheel_, e->angleDelta().y(), "on_mouse_wheel");
-    turn(wheelAcross_, e->angleDelta().x(), "on_mouse_wheel_h");
+    if (self) turn(wheelAcross_, e->angleDelta().x(), "on_mouse_wheel_h");
 }
 void ScriptPanel::contextMenuEvent(QContextMenuEvent* e) { // of the mouse, it comes when the button is pressed; the script wants it released
     if (e->reason() != QContextMenuEvent::Mouse) menu(e->globalPos());
@@ -208,9 +219,10 @@ void ScriptPanel::menu(const QPoint& at) {
 // The keyboard. The player's shortcuts come first
 void ScriptPanel::keyPressEvent(QKeyEvent* e) {
     if (!host_ || !host_->running() || !host_->grabsFocus) return QWidget::keyPressEvent(e);
+    const QPointer<ScriptPanel> self = this;
     const auto host = host_;
     if (const int k = windowsKey(e->key())) { host->keys.insert(k); tell("on_key_down", {k}); }
-    for (const QChar ch : e->text()) tell("on_char", {int(ch.unicode())});
+    for (const QChar ch : e->text()) if (self) tell("on_char", {int(ch.unicode())});
 }
 void ScriptPanel::keyReleaseEvent(QKeyEvent* e) {
     if (!host_ || e->isAutoRepeat()) return;

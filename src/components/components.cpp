@@ -124,12 +124,12 @@ Component Store::install(const std::string& file) {
         if (core::lower(fs::path(file).extension().string()) == ".dll") fs::copy_file(file, fs::path(temporary) / fs::path(file).filename());
         else unpackZip(file, temporary);
         const Found f = search(temporary);
-        if (f.name.empty()) throw std::runtime_error("there is no component in " + file);
+        if (f.name.empty() || f.name[0] == '.') throw std::runtime_error("there is no component in " + file);
         const fs::path to = fs::path(folder_) / f.name, old = temporary + "-old";
         std::error_code none;
         chmod(temporary.c_str(), 0755);
         fs::rename(to, old, none); // there may be none
-        fs::rename(temporary, to);
+        try { fs::rename(temporary, to); } catch (...) { fs::rename(old, to, none); throw; }
         fs::remove_all(old, none);
         for (auto& c : list()) if (c.name == f.name) return c;
         throw std::runtime_error("cannot install " + file);
