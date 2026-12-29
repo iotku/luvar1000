@@ -1,7 +1,7 @@
 // Visualisations whose pictures go into a video. They are to draw each picture of it once, however long that takes and
 // however fast the computer is. So the component gets a clock of ours, which goes on by one picture at a time, everything
 // that waits for a time waits for that clock, and whoever has drawn a picture is held until the next one is wanted.
-// Until the first is wanted, that clock goes as any other, so that the component can start.
+// Until the first is wanted, that clock goes as any other, so that the component can start, and the user can set it up.
 #include "host.h"
 
 #include <algorithm>
@@ -20,7 +20,7 @@ using Ticks = int64_t; // of 100 ns, as Windows counts
 using Real = std::chrono::steady_clock;
 constexpr Ticks kSecond = 10000000, kMilli = 10000;
 
-std::atomic<bool> g_on{false};
+std::atomic<bool> g_on{false}, g_runs{false};
 std::atomic<Ticks> g_now{0}, g_limit{0}; // the clock, and where it stops until the next picture
 
 // Reading the clock takes time, too, as some do nothing else until it is late enough
@@ -51,6 +51,8 @@ std::map<PTP_TIMER, int> g_calls; // timers of the thread pool, and how often th
 struct Wanted { uint32_t number; lv::bridge::SoundData sound; };
 std::deque<Wanted> g_wanted;    // pictures
 uint32_t g_step = 0;            // the one that is drawn, from 1 on
+uint32_t g_rate = 0;            // a second
+int g_since = 0;                // how often something was drawn since it has its size, before the first one
 bool g_any = false;             // something was drawn in a way that we notice
 std::optional<FilmPicture> g_picture;
 DWORD g_drawer = 0;    // the thread that drew last
@@ -141,6 +143,8 @@ DWORD WINAPI waitForMessagesEx(DWORD count, const HANDLE* all, DWORD ms, DWORD w
     return r == WAIT_OBJECT_0 + count ? WAIT_TIMEOUT : r == WAIT_OBJECT_0 + count + 1 ? WAIT_OBJECT_0 + count : r;
 }
 DWORD WINAPI waitForMessages(DWORD count, const HANDLE* all, BOOL every, DWORD ms, DWORD which) { return waitForMessagesEx(count, all, ms, which, every ? MWMO_WAITALL : 0); }
+BOOL WINAPI nextMessageW(MSG* m, HWND w, UINT first, UINT last) { const Idle idle(nullptr, 0); return GetMessageW(m, w, first, last); }
+BOOL WINAPI nextMessageA(MSG* m, HWND w, UINT first, UINT last) { const Idle idle(nullptr, 0); return GetMessageA(m, w, first, last); }
 HRESULT WINAPI waitForScreen() { return S_OK; }
 
 // Clocks. Each begins where that of Windows was
@@ -194,6 +198,7 @@ UINT_PTR WINAPI setTimer(HWND w, UINT_PTR id, UINT ms, TIMERPROC f) {
     const Ticks each = std::max<Ticks>(ms, USER_TIMER_MINIMUM) * kMilli;
     addDue(uintptr_t(w), id, now() + each, each, [=] {
         if (!g_posted.insert({w, id}).second) return true;
+        g_waiting.erase(thread); // it has something to do
         return (w ? PostMessageW(w, WM_TIMER, id, LPARAM(f)) : PostThreadMessageW(thread, WM_TIMER, id, LPARAM(f))) != 0;
     });
     return id ? id : 1;
@@ -259,7 +264,7 @@ void send(uint32_t number, std::optional<FilmPicture> p) {
     sendEvent(lv::bridge::Msg::FilmDrawn, w.data);
 }
 
-void film(uint32_t rate) {
+void film() {
     std::unique_lock<Mutex> lock(g_mutex);
     // It starts, as if it was in a window
     const auto start = Real::now();
@@ -271,9 +276,10 @@ void film(uint32_t rate) {
         g_limit = t;
         while (fireNext(t)) {}
         if (t > g_now) g_now = t;
-        if (g_wanted.empty() || !g_window) continue;
+        if (g_wanted.empty() || !g_window || !g_rate) continue;
         if (!ready) ready = Real::now();
-        if (g_any) break;
+        if (g_any && (g_since > 2 || since(*ready) > 3)) break; // what was under way may still have the size before
+        if (g_any) continue;
         if (since(asked) > 0.5) { asked = Real::now(); look(); }
         // Not every way of drawing is noticed, but one colour is hardly a picture
         const auto& p = g_picture;
@@ -281,6 +287,8 @@ void film(uint32_t rate) {
         if (since(*ready) > (plain ? 6 : 2)) break;
     }
     const Ticks first = g_now;
+    const uint32_t rate = g_rate;
+    g_runs = true;
     double slowest = 1;
     std::optional<FilmPicture> done; // the last one, on its way
     uint32_t number = 0;
@@ -336,16 +344,23 @@ void film(uint32_t rate) {
 } // namespace
 
 bool filming() { return g_on; }
-void beginFilm(uint32_t rate) {
-    if (g_on || !rate) throw exception_io_data("a film was begun already");
+bool filmRuns() { return g_runs; }
+void beginFilm() {
+    if (g_on) throw exception_io_data("a film was begun already");
     began();
     g_on = true;
-    std::thread(film, rate).detach(); // until the worker ends
+    std::thread(film).detach(); // until the worker ends
 }
 void filmWindow(HWND window, SIZE size) {
     std::lock_guard<Mutex> lock(g_mutex);
     g_window = window;
+    if (g_size.cx != size.cx || g_size.cy != size.cy) g_since = 0;
     g_size = size;
+}
+void filmFrom(uint32_t rate) {
+    if (!g_on || g_runs || !rate) throw exception_io_data("this is no panel for a film, or one that runs already");
+    std::lock_guard<Mutex> lock(g_mutex);
+    g_rate = rate;
 }
 void filmStep(uint32_t number, lv::bridge::SoundData&& sound) {
     { std::lock_guard<Mutex> lock(g_mutex); g_wanted.push_back({number, std::move(sound)}); }
@@ -372,7 +387,7 @@ void filmDrawn(HWND w) {
         if (!g_any) g_picture.reset();
         g_any = true;
         g_drawer = GetCurrentThreadId();
-        if (!g_step) { g_changed.tell(); return; }
+        if (!g_step) { ++g_since; g_changed.tell(); return; }
     }
     std::vector<uint8_t> pixels = wholeDrawing(window, size);
     std::unique_lock<Mutex> lock(g_mutex);
@@ -395,6 +410,7 @@ void* filmFunction(const char* name) {
         {"WaitForSingleObject", reinterpret_cast<void*>(&waitForOne)}, {"WaitForSingleObjectEx", reinterpret_cast<void*>(&waitForOneEx)},
         {"WaitForMultipleObjects", reinterpret_cast<void*>(&waitForMany)}, {"WaitForMultipleObjectsEx", reinterpret_cast<void*>(&waitForManyEx)},
         {"MsgWaitForMultipleObjects", reinterpret_cast<void*>(&waitForMessages)}, {"MsgWaitForMultipleObjectsEx", reinterpret_cast<void*>(&waitForMessagesEx)},
+        {"GetMessageW", reinterpret_cast<void*>(&nextMessageW)}, {"GetMessageA", reinterpret_cast<void*>(&nextMessageA)},
         {"DwmFlush", reinterpret_cast<void*>(&waitForScreen)}, {"SetTimer", reinterpret_cast<void*>(&setTimer)}, {"KillTimer", reinterpret_cast<void*>(&killTimer)},
         {"SetWaitableTimer", reinterpret_cast<void*>(&setWaitableTimer)}, {"SetWaitableTimerEx", reinterpret_cast<void*>(&setWaitableTimerEx)}, {"CancelWaitableTimer", reinterpret_cast<void*>(&cancelWaitableTimer)},
         {"CreateThreadpoolTimer", reinterpret_cast<void*>(&newPoolTimer)}, {"SetThreadpoolTimer", reinterpret_cast<void*>(&setPoolTimer)}, {"WaitForThreadpoolTimerCallbacks", reinterpret_cast<void*>(&awaitPoolTimer)}, {"CloseThreadpoolTimer", reinterpret_cast<void*>(&closePoolTimer)},

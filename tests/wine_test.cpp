@@ -282,7 +282,9 @@ static void filming(const WorkerOptions& opt, const std::string& dll) {
         std::mutex mutex;
         std::condition_variable changed;
         std::vector<Seen> seen;
+        std::atomic<int> live{0};
         PageCallbacks calls;
+        calls.picture = [&](PagePicture p) { if (p.width == 160) ++live; };
         calls.film = [&](FilmPicture p) {
             Seen s{p.number, !p.pixels.empty(), 0, 0, 0};
             if (s.fresh) {
@@ -296,10 +298,20 @@ static void filming(const WorkerOptions& opt, const std::string& dll) {
             changed.notify_all();
         };
         WorkerClient w(opt, {}, {}, calls);
-        w.film(kRate);
+        w.film();
         const auto id = std::find_if(all.begin(), all.end(), [&](auto& v) { return v.name == name; });
         CHECK(id != all.end());
-        w.showPanel(dll, id->id, {}, 320, 200);
+        // First it is a panel as any other, which the user sets up, and of another size
+        w.showPanel(dll, id->id, {}, 160, 100);
+        for (int i = 0; i < 1200 && live < 5; ++i) {
+            PageInput drawn;
+            drawn.kind = PageInput::Drawn;
+            w.pageInput(drawn);
+            w.sound({100 + i * 0.05, true, 100 + i * 0.05, {{48000, 2, 3, std::vector<double>(4800, i % 2 ? 0.6 : 0.3)}}});
+            std::this_thread::sleep_for(50ms);
+        }
+        CHECK(live >= 5);
+        w.filmFrom(kRate, 320, 200);
         const auto loud = [](uint32_t picture) { return picture / kStage % 2 ? 0.75 : 0.25; };
         std::chrono::steady_clock::time_point begun;
         double sent = 0;

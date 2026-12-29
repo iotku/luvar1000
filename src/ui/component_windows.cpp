@@ -317,6 +317,7 @@ void Controller::openPages(const components::Component& component, bridge::PageC
     if (shared->menu) here.menu = [this, shared](bridge::PageMenu m) { QMetaObject::invokeMethod(this, [shared, m = std::move(m)] { shared->menu(m); }); };
     if (shared->changed) here.changed = [this, shared](bridge::Bytes b) { QMetaObject::invokeMethod(this, [shared, b = std::move(b)] { shared->changed(b); }); };
     if (shared->typing) here.typing = [this, shared](bool on) { QMetaObject::invokeMethod(this, [shared, on] { shared->typing(on); }); };
+    here.film = shared->film; // not in this one
     componentPool_.start([this, component, here = std::move(here), ready = std::move(ready)] {
         HostRef host;
         QString problem;

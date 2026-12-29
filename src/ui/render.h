@@ -17,12 +17,15 @@ class QComboBox;
 class QFormLayout;
 class QLabel;
 class QLineEdit;
+class QPushButton;
 
 namespace lv::ui {
 
 class Controller;
 class FileHearing;
 class ProgressDialog;
+class ComponentVisual;
+struct FilmStage;
 class Visualisation;
 
 // A visualisation of a component, which its worker draws
@@ -31,6 +34,7 @@ struct ComponentPicture {
     bridge::Bytes settings;
     std::function<std::shared_ptr<components::Host>(bridge::PageCallbacks)> open; // in another thread, as Wine has to start. Null if there is no use for it any more
     std::function<void(std::function<void()>)> later; // does something that may have to wait for that
+    std::shared_ptr<FilmStage> stage; // a worker that shows it already, set up by the user. If it ends, open() is used from then on
 };
 struct RenderSettings {
     QString kind = "spectrum"; // of Visualisation::kinds()
@@ -80,6 +84,9 @@ public:
 
 private:
     void fillOptions(const QJsonObject& chosen);
+    void preview(); // shows what is chosen
+    void fitPreview();
+    bool eventFilter(QObject* watched, QEvent* event) override; // of the preview's place
     Controller* c_;
     const std::vector<core::TrackRef> tracks_;
     QComboBox *kind_, *size_, *rate_, *codec_, *encoder_, *music_;
@@ -87,7 +94,10 @@ private:
     QFormLayout* optionRows_;
     QLineEdit* folder_;
     QCheckBox *beside_, *overwrite_;
+    QWidget *place_, *shown_ = nullptr; // where the preview is, as large as fits, and that
+    QLabel* hint_;
+    QPushButton* play_;
 };
-ProgressDialog* renderTracks(Controller* c, const std::vector<core::TrackRef>& tracks, const QJsonObject& settings, QWidget* parent); // null if there is nothing to do
+ProgressDialog* renderTracks(Controller* c, const std::vector<core::TrackRef>& tracks, const QJsonObject& settings, QWidget* parent, ComponentVisual* preview = nullptr); // null if there is nothing to do. Otherwise it takes the preview's worker
 
 } // namespace lv::ui

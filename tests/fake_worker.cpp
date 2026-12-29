@@ -375,7 +375,8 @@ int main(int argc, char** argv) {
             }
             case Msg::Answer: { SourceAnswer a; get(r, a); r.end(); job.answered(a); break; }
             case Msg::TagsAnswered: r.u32(); noteInput("tags" + std::to_string(r.u32())); r.end(); break;
-            case Msg::Film: noteInput("film" + std::to_string(r.u32())); r.end(); send(Msg::Ok, h.id, {}); break;
+            case Msg::Film: r.end(); send(Msg::Ok, h.id, {}); break;
+            case Msg::FilmFrom: noteInput("film" + std::to_string(r.u32())); pageWidth = r.u32(); pageHeight = r.u32(); r.end(); send(Msg::Ok, h.id, {}); break;
             case Msg::FilmStep: { // each picture has the colour of its number, and every tenth is as the one before
                 static double end = 0;
                 FilmPicture p;
@@ -383,6 +384,7 @@ int main(int argc, char** argv) {
                 SoundData s;
                 get(r, s);
                 r.end();
+                if (p.number == 1) end = 0; // the next video
                 if (std::abs(s.from - end) > 1e-3) noteInput("gap");
                 end = s.from;
                 for (auto& c : s.chunks) end += double(c.frames()) / c.rate;

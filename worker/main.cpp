@@ -878,9 +878,16 @@ void handleOnMain(const Request& q) {
         return;
     }
     case Msg::Film: {
-        const uint32_t rate = r.u32();
         r.end();
-        beginFilm(rate);
+        beginFilm();
+        send(Msg::Ok, q.id);
+        return;
+    }
+    case Msg::FilmFrom: {
+        const uint32_t rate = r.u32(), width = r.u32(), height = r.u32();
+        r.end();
+        sizePanel({LONG(std::min(width, kMaxPage)), LONG(std::min(height, kMaxPage))});
+        filmFrom(rate);
         send(Msg::Ok, q.id);
         return;
     }
@@ -1306,7 +1313,7 @@ void readerThread() {
     }
     // The player is gone or asked us to stop. Components that were told of the start hear of the end, if
     // they are quick. Their teardown is a common source of crashes, so skip that.
-    if (g_started && !filming()) {
+    if (g_started && !filmRuns()) {
         const HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         if (PostMessageW(g_window, WM_END, 0, LPARAM(done))) WaitForSingleObject(done, 1500);
     }

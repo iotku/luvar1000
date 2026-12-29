@@ -142,8 +142,10 @@ public:
     void openVisual(const std::string& component, const std::string& id); // its own window; blocks until the user closes it
     std::pair<uint32_t, uint32_t> showPanel(const std::string& component, const std::string& id, const Bytes& settings, uint32_t width, uint32_t height); // the least size it needs. No settings: the usual ones
     void sound(const SoundData& sound); // does not wait for the worker
-    // For a video: film() before showPanel(), and then each filmStep() gets one picture, in this order. Several may be asked for ahead
-    void film(uint32_t rate);
+    // For a video: film() before showPanel(). Until filmFrom(), once, it is a panel as any other. Then each filmStep() gets one
+    // picture, in this order. Several may be asked for ahead
+    void film();
+    void filmFrom(uint32_t rate, uint32_t width, uint32_t height);
     void filmStep(uint32_t number, const SoundData& sound); // does not wait
     // What components do with tracks
     std::vector<TrackCommand> listCommands(const std::string& component);

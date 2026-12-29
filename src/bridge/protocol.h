@@ -18,7 +18,7 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 21;
+constexpr uint32_t kVersion = 22;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
@@ -29,7 +29,7 @@ enum class Msg : uint32_t {
     ListSettings = 30, OpenSettings, RaiseWindow,
     ListViewers = 40, OpenViewer, SetPlayer, Plays, CloseWindow, Listens, Listen, ListFolder, FindArtwork, ListVersions,
     ShowPage = 60, PageInput, ApplyPages, ResetPage, SetColours, SetScreen,
-    ListVisuals = 70, OpenVisual, ShowPanel, Sound, Film, FilmStep,
+    ListVisuals = 70, OpenVisual, ShowPanel, Sound, Film, FilmFrom, FilmStep,
     ListCommands = 80, RunCommand, Answer, ListEntries, TagsAnswered,
     Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed, ViewerList, FolderList, PageShown, Artwork, VersionList, VisualList, CommandList, EntryList,
     PresetChanged = 200, Command, Picture, Choices, Copied, Menu, PanelChanged, StageSwitched, Question, Typing, FilmDrawn,
@@ -185,8 +185,9 @@ struct SoundData {
 inline void put(Writer& w, const SoundData& s) { w.f64(s.now); w.u32(s.running); w.f64(s.from); w.chunks(s.chunks); }
 inline void get(Reader& r, SoundData& s) { s.now = r.f64(); s.running = r.u32() != 0; s.from = r.f64(); s.chunks = r.chunks(); }
 
-// A panel for a video: Msg::Film with the pictures per second comes first of all, then the panel is shown as usual, and each
-// Msg::FilmStep, a number and SoundData, is answered by one of these. Its clock goes on by one picture then, and not otherwise
+// A panel for a video: Msg::Film comes first of all, then the panel is shown and can be used as any other. Msg::FilmFrom gives it
+// the pictures per second and their size. From then on each Msg::FilmStep, a number and SoundData, is answered by one of these.
+// Its clock goes on by one picture then, and not otherwise
 struct FilmPicture {
     uint32_t number = 0;
     uint32_t width = 0, height = 0;
@@ -253,7 +254,7 @@ struct PlayerState {
         uint32_t packedCount = 0;
         void add(uint32_t index, const std::string& path, uint32_t subsong);
     };
-    uint32_t commands = 0; // how many of the worker's have been carried out
+    uint32_t commands = 0; // how many of the worker's have been carried out; kEnd: that does not matter
     uint32_t active = 0;   // key
     std::vector<List> lists;
     uint32_t playing = 0, index = kEnd; // the entry, if it is in a playlist

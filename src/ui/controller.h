@@ -139,6 +139,7 @@ public:
     void openPages(const components::Component& component, bridge::PageCallbacks callbacks, std::function<void(HostRef, QString)> ready);
     HostRef makeHost(const components::Component& component, bridge::PageCallbacks pages = {}); // in another thread; null if we are quitting. It is told nothing
     void waitElsewhere(std::function<void()> work) { componentPool_.start(std::move(work)); } // what may have to wait for Wine
+    void leave(const HostRef& host) { followers_.erase(host->id); } // it is not told of the player any more
     void closePages(HostRef host, std::shared_ptr<QThreadPool> work, bool patient); // once that work is done, which is not waited for long unless patient
     void settingsApplied(const std::string& path, bool changed, const QString& problem);
     // Whether a component has a worker all the time, to hear what is played. Its open windows and panels do in any case

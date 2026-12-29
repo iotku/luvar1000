@@ -21,6 +21,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QThreadPool>
 #include <QTimer>
 
 #include <algorithm>
@@ -123,7 +124,7 @@ struct VideoRender::Work {
     }
     void stop() {
         std::shared_ptr<components::Host> h;
-        { std::lock_guard lock(mutex); stopped = true; h = host; }
+        { std::lock_guard lock(mutex); stopped = true; if (!drawn || !settings.component.stage) h = host; } // it may go on with the next video
         changed.notify_all();
         if (h) h->kill(); // it may be busy
     }
@@ -163,16 +164,23 @@ struct VideoRender::Work {
         const int rate = settings.video.rate;
         bridge::PageCallbacks calls;
         calls.film = [this](bridge::FilmPicture p) { { std::lock_guard lock(mutex); drawings.push_back(std::move(p)); } changed.notify_all(); };
-        auto opened = settings.component.open(std::move(calls));
+        const auto stage = settings.component.stage;
+        const bool live = stage && stage->host->alive();
+        if (live) stage->tell(std::move(calls.film));
+        struct Leave { FilmStage* from; ~Leave() { if (from) from->tell({}); } } const leave{live ? stage.get() : nullptr};
+        auto opened = live ? stage->host : settings.component.open(std::move(calls));
         std::unique_lock lock(mutex);
         host = opened;
         changed.wait(lock, [this] { return over() || format; });
         if (over() || !opened) return;
         const audio::Format f = *format;
         lock.unlock();
-        opened->film(uint32_t(rate));
+        if (live && stage->work) stage->work->waitForDone();
+        if (!live) opened->film();
         bridge::PlayerState state;
-        state.number = state.active = state.playing = state.started = 1;
+        state.active = state.playing = 1;
+        state.number = state.started = live ? (1u << 30) + ++stage->films : 1; // after all that the player told it
+        state.commands = bridge::kEnd;
         state.lists.resize(1);
         state.lists[0].key = state.lists[0].count = 1;
         state.lists[0].changed = true;
@@ -180,7 +188,8 @@ struct VideoRender::Work {
         state.on = true;
         state.track = components::fromTrack(settings.track);
         opened->tell(state);
-        opened->showPanel(settings.component.id, settings.component.settings, uint32_t(settings.video.width), uint32_t(settings.video.height));
+        if (!live) opened->showPanel(settings.component.id, settings.component.settings, uint32_t(settings.video.width), uint32_t(settings.video.height));
+        if (!live || stage->films == 1) opened->filmFrom(uint32_t(rate), uint32_t(settings.video.width), uint32_t(settings.video.height));
 
         size_t have = 0, sent = 0; // frames that were taken from sound, and that it knows
         std::vector<bridge::Chunk> fresh;
@@ -376,8 +385,9 @@ VideoRender::State VideoRender::go(double seconds) {
 
 static constexpr char kLast[] = "video/last";
 static const QString kOfComponent = "component/"; // followed by its name, "/" and the visualisation's id
-// As it is set where it was used last
+// As it was set up for the last video, or where it was used last
 static bridge::Bytes settingsOf(Controller* c, const QString& component, const QString& id) {
+    if (const QByteArray own = c->settings().value("video/" + component + "/" + id).toByteArray(); !own.isEmpty()) return {own.begin(), own.end()};
     for (auto* w : QApplication::allWidgets()) if (const auto* v = qobject_cast<ComponentVisual*>(w); v && v->component() == component && v->id() == id && !v->settings().empty()) return v->settings();
     const QByteArray kept = c->settings().value("visualisations/" + component + "/" + id).toByteArray();
     return {kept.begin(), kept.end()};
@@ -386,11 +396,11 @@ static constexpr std::pair<const char*, QSize> kSizes[] = {{"1280 x 720", {1280,
 
 RenderDialog::RenderDialog(Controller* controller, std::vector<core::TrackRef> tracks, QWidget* parent)
     : QDialog(parent), c_(controller), tracks_(std::move(tracks)), kind_(new QComboBox), size_(new QComboBox), rate_(new QComboBox), codec_(new QComboBox), encoder_(new QComboBox), music_(new QComboBox),
-      options_(new QWidget), folder_(new QLineEdit), beside_(new QCheckBox("Same folder as the original files")), overwrite_(new QCheckBox("Replace existing files")) {
+      options_(new QWidget), folder_(new QLineEdit), beside_(new QCheckBox("Same folder as the original files")), overwrite_(new QCheckBox("Replace existing files")), place_(new QWidget), hint_(new QLabel("The video begins as this looks now. Right-click it for its settings; F11 shows it on the whole screen.")), play_(new QPushButton("Play")) {
     setAttribute(Qt::WA_DeleteOnClose);
     setObjectName("render");
     setWindowTitle("Video of a visualisation");
-    resize(480, 0);
+    resize(1000, 420);
     kind_->setObjectName("kind");
     for (auto& k : Visualisation::kinds()) kind_->addItem(k.name, k.id);
     for (auto& o : c_->offers()) for (auto& v : o.visuals) if (v.panel && v.visual && o.problem.empty()) kind_->addItem(qt(v.name), kOfComponent + qt(o.component.name) + "/" + qt(v.id));
@@ -433,18 +443,43 @@ RenderDialog::RenderDialog(Controller* controller, std::vector<core::TrackRef> t
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
     auto* go = buttons->addButton("Make video", QDialogButtonBox::AcceptRole);
     go->setDefault(true);
+    // It hears what is played, as any other
+    place_->setObjectName("preview");
+    place_->setMinimumSize(320, 180);
+    place_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    place_->installEventFilter(this);
+    hint_->setWordWrap(true);
+    play_->setObjectName("play");
+    play_->setAutoDefault(false);
+    play_->setToolTip("The preview moves with what is played");
+    auto* below = new QHBoxLayout;
+    below->addWidget(hint_, 1);
+    below->addWidget(play_, 0, Qt::AlignTop);
+    auto* left = new QVBoxLayout;
+    left->addWidget(place_, 1);
+    left->addLayout(below);
+    auto* right = new QVBoxLayout;
+    right->addLayout(form);
+    right->addStretch(1);
+    auto* both = new QHBoxLayout;
+    both->addLayout(left, 1);
+    both->addLayout(right);
     auto* all = new QVBoxLayout(this);
-    all->addLayout(form);
-    all->addStretch(1);
+    all->addLayout(both, 1);
     all->addWidget(buttons);
-    connect(kind_, &QComboBox::currentIndexChanged, this, [this] { fillOptions({}); });
+    const auto playing = [this] { play_->setVisible(!c_->isPlaying()); };
+    playing();
+    connect(c_, &Controller::stateChanged, this, playing);
+    connect(play_, &QPushButton::clicked, c_, &Controller::play);
+    connect(kind_, &QComboBox::currentIndexChanged, this, [this] { fillOptions({}); preview(); });
+    connect(size_, &QComboBox::currentIndexChanged, this, &RenderDialog::fitPreview);
     connect(beside_, &QCheckBox::toggled, destination, &QWidget::setDisabled);
     connect(choose, &QPushButton::clicked, this, [this] { if (const QString f = lasting(QFileDialog::getExistingDirectory(this, "Destination", folder_->text())); !f.isEmpty()) folder_->setText(f); });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(buttons, &QDialogButtonBox::accepted, this, [this] {
         const QJsonObject o = current();
         c_->settings().setValue(kLast, QJsonDocument(o).toJson(QJsonDocument::Compact));
-        if (renderTracks(c_, tracks_, o, parentWidget())) accept();
+        if (renderTracks(c_, tracks_, o, parentWidget(), qobject_cast<ComponentVisual*>(shown_))) accept();
     });
     show(QJsonDocument::fromJson(c_->settings().value(kLast).toByteArray()).object());
 }
@@ -456,9 +491,40 @@ void RenderDialog::fillOptions(const QJsonObject& chosen) {
         box->setObjectName(c.key);
         for (auto& [name, value] : c.values) box->addItem(name, value);
         box->setCurrentIndex(std::max(0, box->findData(chosen[c.key].toInt(c.usual))));
+        connect(box, &QComboBox::currentIndexChanged, this, [this] { if (auto* v = qobject_cast<Visualisation*>(shown_)) v->setOptions(current()["options"].toObject()); });
         optionRows_->addRow(c.name, box);
     }
     options_->setVisible(optionRows_->rowCount());
+}
+void RenderDialog::preview() {
+    delete std::exchange(shown_, nullptr);
+    const QString kind = kind_->currentData().toString();
+    if (const QStringList parts = kind.split('/'); kind.startsWith(kOfComponent) && parts.size() == 3) {
+        auto* v = new ComponentVisual(c_, parts[1], parts[2], kind_->currentText(), settingsOf(c_, parts[1], parts[2]), place_);
+        v->beForVideo();
+        connect(v, &ComponentVisual::settingsChanged, this, [this, v] { c_->settings().setValue("video/" + v->component() + "/" + v->id(), QByteArray(reinterpret_cast<const char*>(v->settings().data()), qsizetype(v->settings().size()))); });
+        shown_ = v;
+    } else if (auto* v = Visualisation::make(kind, c_, place_)) {
+        v->setOptions(current()["options"].toObject());
+        connect(v, &Visualisation::optionsChanged, this, [this, v] { // with its own menu
+            const QJsonObject o = v->options();
+            for (auto& c : v->choices()) if (auto* box = options_->findChild<QComboBox*>(c.key)) box->setCurrentIndex(std::max(0, box->findData(o[c.key].toInt(c.usual))));
+        });
+        shown_ = v;
+    }
+    hint_->setVisible(qobject_cast<ComponentVisual*>(shown_));
+    fitPreview();
+    if (shown_) shown_->show();
+}
+void RenderDialog::fitPreview() { // in the shape of the video
+    if (!shown_) return;
+    QRect r({}, size_->currentData().toSize().scaled(place_->size(), Qt::KeepAspectRatio));
+    r.moveCenter(place_->rect().center());
+    shown_->setGeometry(r);
+}
+bool RenderDialog::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == place_ && event->type() == QEvent::Resize) fitPreview();
+    return QDialog::eventFilter(watched, event);
 }
 QJsonObject RenderDialog::current() const {
     QJsonObject options;
@@ -469,9 +535,10 @@ QJsonObject RenderDialog::current() const {
 }
 void RenderDialog::show(const QJsonObject& o) {
     const auto choose = [](QComboBox* b, const QVariant& v, int otherwise) { const int i = b->findData(v); b->setCurrentIndex(i < 0 ? otherwise : i); };
-    choose(kind_, o["kind"].toString(), 0);
-    fillOptions(o["options"].toObject());
     choose(size_, QSize(o["width"].toInt(), o["height"].toInt()), 1);
+    { const QSignalBlocker once(kind_); choose(kind_, o["kind"].toString(), 0); }
+    fillOptions(o["options"].toObject());
+    preview();
     choose(rate_, o["rate"].toInt(), 1);
     choose(codec_, o["codec"].toString(), 0);
     choose(encoder_, o["encoder"].toString(), 0);
@@ -490,7 +557,7 @@ class Queue : public QObject {
     static constexpr double kAtOnce = 0.008; // seconds, after which the windows have their turn
     const convert::Open open_;
     const std::vector<Video> videos_;
-    const RenderSettings settings_;
+    RenderSettings settings_;
     const bool replace_;
     ProgressDialog* const shown_;
     size_t next_ = 0, made_ = 0;
@@ -514,6 +581,7 @@ private:
     void finish() {
         now_.reset();
         timer_.stop();
+        if (settings_.component.stage) settings_.component.later([stage = std::move(settings_.component.stage)] {}); // its worker may take a moment to end
         { std::lock_guard lock(over->mutex); over->yes = true; }
         over->changed.notify_all();
     }
@@ -552,7 +620,7 @@ private:
 
 } // namespace
 
-ProgressDialog* renderTracks(Controller* c, const std::vector<core::TrackRef>& tracks, const QJsonObject& o, QWidget* parent) {
+ProgressDialog* renderTracks(Controller* c, const std::vector<core::TrackRef>& tracks, const QJsonObject& o, QWidget* parent, ComponentVisual* preview) {
     RenderSettings s;
     s.kind = o["kind"].toString();
     s.options = o["options"].toObject();
@@ -561,7 +629,7 @@ ProgressDialog* renderTracks(Controller* c, const std::vector<core::TrackRef>& t
         const auto offer = std::find_if(c->offers().begin(), c->offers().end(), [&](auto& o) { return parts.size() == 3 && qt(o.component.name) == parts[1]; });
         if (offer == c->offers().end()) { QMessageBox::warning(parent, "Video", "That component is not installed any more."); return nullptr; }
         s.component = {std8(parts[2]), settingsOf(c, parts[1], parts[2]), [c, component = offer->component](bridge::PageCallbacks calls) { return c->makeHost(component, std::move(calls)); },
-                       [c](std::function<void()> f) { c->waitElsewhere(std::move(f)); }};
+                       [c](std::function<void()> f) { c->waitElsewhere(std::move(f)); }, nullptr};
     }
     s.video.width = o["width"].toInt();
     s.video.height = o["height"].toInt();
@@ -580,6 +648,7 @@ ProgressDialog* renderTracks(Controller* c, const std::vector<core::TrackRef>& t
         return nullptr;
     }
     if (videos.empty()) return nullptr;
+    if (preview && !s.component.id.empty()) s.component.stage = preview->take();
     auto* p = new ProgressDialog(videos.size() == 1 ? QString("Making a video") : QString("Making %1 videos").arg(videos.size()), parent);
     auto* queue = new Queue(c->opener(), std::move(videos), std::move(s), o["overwrite"].toBool(), p);
     p->run([over = queue->over, stop = p->cancelled()] {

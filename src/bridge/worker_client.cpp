@@ -570,10 +570,11 @@ std::pair<uint32_t, uint32_t> WorkerClient::showPanel(const std::string& compone
     const uint32_t least = r.u32();
     return {least, r.u32()};
 }
-void WorkerClient::film(uint32_t rate) {
+void WorkerClient::film() { call(Msg::Film, {}, Msg::Ok, opt_.callTimeout); }
+void WorkerClient::filmFrom(uint32_t rate, uint32_t width, uint32_t height) {
     Writer w;
-    w.u32(rate);
-    call(Msg::Film, w.data, Msg::Ok, opt_.callTimeout);
+    for (const uint32_t v : {rate, width, height}) w.u32(v);
+    call(Msg::FilmFrom, w.data, Msg::Ok, opt_.callTimeout);
 }
 void WorkerClient::filmStep(uint32_t number, const SoundData& sound) {
     if (!alive()) return;

@@ -111,6 +111,7 @@ class Mirror : public Handler {
         filmLooked(which, std::move(pixels));
     }
     void look() {
+        if (filmRuns()) return;
         seeFocus();
         const bool fresh = sent_.cx != size_.cx || sent_.cy != size_.cy;
         if (panel_ && !wanted_ && !fresh && !before_.empty()) return;
@@ -471,9 +472,14 @@ public:
         RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
         SetTimer(window, 1, kOften, nullptr);
         running_ = true;
-        if (filming()) return filmWindow(window, size_);
+        if (filming()) filmWindow(window, size_);
         SetTimer(window, 2, 2000, nullptr);
         look();
+    }
+
+    void sizeTo(SIZE size) {
+        resize(size);
+        filmWindow(window, size_);
     }
 
     void answer(int which) {
@@ -552,7 +558,9 @@ public:
         if (!tabs_.count(shown_)) return;
         switch (i.kind) {
         case PageInput::Size:
+            if (filmRuns()) return;
             resize({i.x, i.y});
+            if (filming()) filmWindow(window, size_);
             if (!panel_) return;
             before_.clear();
             [[fallthrough]];
@@ -623,8 +631,9 @@ public:
 
     LRESULT on(UINT m, WPARAM w, LPARAM l) override {
         if (m == WM_FILM) { film(uint32_t(w)); return 0; }
-        if (m == WM_TIMER && w == 1 && filming()) { watchDrawing(window); return 0; }
+        if (m == WM_TIMER && w == 1 && filmRuns()) { watchDrawing(window); return 0; }
         if (m == WM_TIMER && w == 1) { watchDrawing(window); fetchList(); fetchWindows(); look(); return 0; }
+        if (m == WM_TIMER && w == 2 && filmRuns()) return 0;
         if (m == WM_TIMER && w == 2) { SetTimer(window, 2, 2000, nullptr); keepPanel(); return 0; }
         if (m == WM_LATER) { act(*std::unique_ptr<PageInput>(reinterpret_cast<PageInput*>(l))); return 0; }
         if (m == WM_DROPDOWN) { if (IsWindow(HWND(l))) dropDown(HWND(l)); return 0; }
@@ -646,6 +655,10 @@ void mirrorPanel(const std::function<HWND(HWND)>& make, SIZE size) {
     auto mirror = std::make_unique<Mirror>();
     mirror->showPanel(make, size);
     g_mirror = mirror.release();
+}
+void sizePanel(SIZE size) {
+    if (!g_mirror) throw exception_io_data("no panel is shown");
+    g_mirror->sizeTo(size);
 }
 std::optional<int> mirrorMenu(HMENU menu, UINT flags, POINT at, HWND owner) { return g_mirror ? g_mirror->menu(menu, flags, at, owner) : std::nullopt; }
 void mirrorInput(const PageInput& input) { if (g_mirror) g_mirror->input(input); }

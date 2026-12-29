@@ -91,6 +91,7 @@ bypasses the desktop volume.
 ## Interface (`build/luvar1000`)
 
 - [x] Under Plasma, View > Visualisations no longer runs into its arrow (2026-12-24)
+- [ ] The icon in the notification area: *Play* while it plays starts the track again and keeps its mark, which is a dot now. *Pause* and *Stop* too
 - [x] It starts under your desktop (Wayland or X11), and text and icons look right (2026-12-24)
 - [x] Preferences > Media Library: add your music folder; the album list fills (2026-12-24)
 - [x] With the large library: choosing layouts in Quick setup is quick, and the album list stays filled (2026-12-24)
@@ -572,4 +573,6 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
       has no gaps. *Cancel* leaves no file behind
 - [ ] The same with MilkDrop, Geiss and Matrix: the video moves evenly, fits the music, and has the settings they have in the player.
       How many times faster than playing is it, at 1920x1080?
+- [ ] The preview in that window: MilkDrop, Geiss and Matrix move in it with the music, their right-click menus and keys work, and the
+      video begins with the preset that was shown. With *Lock Preset*, MilkDrop keeps it to the end. The same with two tracks at once
 - [ ] Shpeck with a plugin: the video shows it

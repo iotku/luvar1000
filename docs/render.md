@@ -3,6 +3,8 @@
 The player turns tracks into videos of visualisations, mostly faster than they play: right-click them, then *Convert > Video of
 a visualisation...*. Its own ones have the player's colours. Several tracks are done one after the other, and playback goes on meanwhile.
 
+The window shows a preview, in the shape of the video, which moves with what is played.
+
 `luvar-render` does the same on the command line:
 
 ```
@@ -20,8 +22,13 @@ build/luvar-render -v spectrogram song.flac song.mp4
 
 ## Those of components
 
-Visualisations of installed components, such as MilkDrop, are in the same list, with the settings they have in the player. For
-`luvar-render`, `--component` is the name of the component's folder; without `-v` it lists what there is:
+Visualisations of installed components, such as MilkDrop, are in the same list. The preview works as their panel does: right-click it,
+or use its keys, to choose a preset or to change its settings. *Make video* goes on with that very one, so the video begins with the
+preset that is shown, and several videos continue from one to the next. Whether the preset changes later on is up to the component:
+MilkDrop has *Lock Preset* in its menu. What it keeps as its settings is there again the next time; at first it has those from the
+player.
+
+For `luvar-render`, which has no preview and uses the component's settings, `--component` is the name of the component's folder; without `-v` it lists what there is:
 
 ```
 build/luvar-render --component foo_vis_milk2

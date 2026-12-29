@@ -40,7 +40,8 @@ bool isWatched(HWND w) {
 }
 // Nobody sees more than this many, and what nobody sees does not wait for the screen
 void slowDrawing(HWND w, DWORD least) {
-    if (filming()) return;
+    if (filmRuns()) return;
+    if (filming()) least = std::max<DWORD>(least, 16); // as presenting does not wait for the screen
     ULONGLONG last = 0;
     { std::lock_guard<std::mutex> lock(g_mutex); if (const auto i = g_pictures.find(w); i != g_pictures.end()) last = i->second.at; }
     if (const ULONGLONG gone = GetTickCount64() - last; gone < least) Sleep(DWORD(least - gone));
@@ -168,16 +169,16 @@ void copyNow(IDirect3DDevice9* device, IDirect3DSwapChain9* chain, HWND window) 
     here->UnlockRect();
     keepDrawing(window, int(d.Width), int(d.Height), std::move(out));
 }
-// For a film, that is all: to present it would wait for the screen
+// Once a film runs, that is all: to present it would wait for the screen. Before that it has to be, as only then buffers get a new size
 bool copy(IDirect3DDevice9* device, IDirect3DSwapChain9* chain, HWND window) {
     D3DPRESENT_PARAMETERS about = {};
     if (FAILED(chain->GetPresentParameters(&about))) return false;
     if (!window) window = about.hDeviceWindow;
     if (!isWatched(window)) return false;
     copyNow(device, chain, window);
-    if (!filming()) return false;
+    const bool runs = filmRuns();
     filmDrawn(window);
-    return true;
+    return runs;
 }
 using Present9 = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*);
 using Present9Ex = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9Ex*, const RECT*, const RECT*, HWND, const RGNDATA*, DWORD);
@@ -312,9 +313,9 @@ void copy(HDC dc) {
 BOOL WINAPI swapBuffers(HDC dc) {
     copy(dc);
     const HWND w = filming() ? WindowFromDC(dc) : nullptr;
-    if (!isWatched(w)) return SwapBuffers(dc);
-    filmDrawn(w); // the screen has no part in it
-    return TRUE;
+    const bool runs = filmRuns();
+    if (isWatched(w)) filmDrawn(w);
+    return isWatched(w) && runs ? TRUE : SwapBuffers(dc); // the screen has no part in a film
 }
 
 // DirectDraw. A window that it is told of gets a surface of its own from Wine, and from then on all that is drawn in the window

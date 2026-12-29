@@ -6,6 +6,9 @@
 #include <QPointer>
 #include <QWidget>
 
+#include <atomic>
+#include <mutex>
+
 class QLabel;
 class QPushButton;
 
@@ -33,6 +36,19 @@ private:
     QTimer timer_;
 };
 
+// The worker of a panel that was set up for videos: as it is, it draws them, one after the other
+struct FilmStage {
+    std::shared_ptr<components::Host> host;
+    std::shared_ptr<QThreadPool> work; // may still have something for it
+    std::atomic<uint32_t> films{0};    // that were begun
+    void tell(std::function<void(bridge::FilmPicture)> f) { std::lock_guard lock(mutex_); told_ = std::move(f); }
+    void drawn(bridge::FilmPicture p) { std::lock_guard lock(mutex_); if (told_) told_(std::move(p)); }
+
+private:
+    std::mutex mutex_;
+    std::function<void(bridge::FilmPicture)> told_;
+};
+
 class ComponentVisual : public QWidget {
     Q_OBJECT
 
@@ -44,6 +60,8 @@ public:
     const bridge::Bytes& settings() const { return settings_; } // what the component keeps for this one
     PageView* view() const { return view_; }
     void showFullScreen(); // until Escape or F11
+    void beForVideo() { film_ = true; } // before it is shown
+    std::shared_ptr<FilmStage> take();  // then this shows nothing any more. Null if it does not run
 
 signals:
     void settingsChanged();
@@ -60,6 +78,7 @@ private:
         Controller::HostRef host; // null while it starts
         std::shared_ptr<QThreadPool> work; // one thing after the other
         std::unique_ptr<SoundFeed> sound;
+        std::shared_ptr<FilmStage> film;
         QString problem;
     };
     void present();
@@ -74,6 +93,7 @@ private:
     const QString component_, id_, name_;
     bridge::Bytes settings_;
     std::shared_ptr<Session> session_;
+    bool film_ = false, taken_ = false;
     bool old_ = false; // the settings of the component changed since it started
     qint64 stamp_ = 0; // of the component's file then
     QSize asked_;

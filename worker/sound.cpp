@@ -32,7 +32,7 @@ bool g_running = false, g_any = false;
 std::atomic<double> g_kept{kKept};
 std::atomic<bool> g_wanted{false}; // most components never look at it, and it is much
 
-double timeNow() { return g_running && !filming() ? g_time + std::min(seconds() - g_at, 1.0) : g_time; } // the player tells more often
+double timeNow() { return g_running && !filmRuns() ? g_time + std::min(seconds() - g_at, 1.0) : g_time; } // the player tells more often
 
 void mixDown(Chunk& c, t_uint32 mode) {
     if (mode == visualisation_stream_v2::channel_mode_default || c.channels < 2) return;
@@ -192,7 +192,7 @@ void useSound(SoundData data) {
     std::lock_guard<std::mutex> lock(g_mutex);
     const double expected = timeNow(), off = data.now - expected;
     if (data.now < g_time - 1) g_pieces.clear(); // another clock
-    g_time = data.running && g_running && !filming() && std::abs(off) < 0.05 ? expected + off * 0.1 : data.now; // evens out what the output is not sure of
+    g_time = data.running && g_running && !filmRuns() && std::abs(off) < 0.05 ? expected + off * 0.1 : data.now; // evens out what the output is not sure of
     g_at = seconds();
     g_running = data.running;
     g_any |= data.running;

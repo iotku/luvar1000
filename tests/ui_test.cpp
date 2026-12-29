@@ -6301,6 +6301,38 @@ static void rendering() {
     bridge::setEnvironment("LUVAR_FAKE_FILM_ENDS", "1"); // it crashes
     CHECK(finish(renderTracks(c.get(), {tracks[0]}, foreign, &w)).contains("one.mp4") && !QFile::exists(qt(path("videos/one.unfinished.mp4"))));
     bridge::setEnvironment("LUVAR_FAKE_FILM_ENDS", nullptr);
+    { // Set up first, and the same worker makes both videos
+        CHECK(QFile::remove(qt(path("notes"))));
+        const auto noted = [&] { QFile f(qt(path("notes"))); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+        RenderDialog set(c.get(), tracks, &w);
+        set.setAttribute(Qt::WA_DeleteOnClose, false);
+        CHECK(set.findChild<Visualisation*>() && !set.findChild<ComponentVisual*>()); // ours
+        choose(box(set, "kind"), "oscilloscope");
+        choose(box(set, "ms"), 100);
+        CHECK(set.findChild<Visualisation*>()->options()["ms"] == 100);
+        set.show(foreign);
+        set.QDialog::show();
+        auto* shown = set.findChild<ComponentVisual*>();
+        CHECK(shown && !set.findChild<Visualisation*>() && set.findChild<QPushButton*>("play")->isVisible());
+        CHECK(until([&] { return !shown->view()->picture().isNull(); }));
+        if (const QString shot = qEnvironmentVariable("LV_SHOT"); !shot.isEmpty()) set.grab().save(shot + "-set-up.png");
+        choose(box(set, "size"), QSize(1080, 1920));
+        CHECK(std::abs(shown->width() * 1920 - shown->height() * 1080) < 3000);
+        CHECK(finish(renderTracks(c.get(), tracks, foreign, &w, shown)).isEmpty() && !shown->take());
+        const QByteArray n = noted();
+        CHECK(n.count("panel7") == 1 && n.count("film60") == 1 && !n.contains("gap") && !n.contains("late"));
+        for (const char* f : {"videos/one.mp4", "videos/two.mp4"}) CHECK(library::readTracks(path(f)).size() == 1);
+        bridge::setEnvironment("LUVAR_FAKE_FILM_ENDS", "1"); // it crashes in the first, and the second gets a new one
+        RenderDialog crash(c.get(), tracks, &w);
+        crash.setAttribute(Qt::WA_DeleteOnClose, false);
+        crash.show(foreign);
+        crash.QDialog::show();
+        shown = crash.findChild<ComponentVisual*>();
+        CHECK(until([&] { return !shown->view()->picture().isNull(); }));
+        bridge::setEnvironment("LUVAR_FAKE_FILM_ENDS", nullptr);
+        const QString problems = finish(renderTracks(c.get(), tracks, foreign, &w, shown));
+        CHECK(problems.contains("one.mp4") && !problems.contains("two.mp4"));
+    }
     p = renderTracks(c.get(), {c->lists().find(c->active())->items[2].track}, foreign, &w); // stopped while Wine starts
     until([] { return false; }, 30);
     delete p;

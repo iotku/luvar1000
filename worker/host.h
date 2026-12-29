@@ -201,9 +201,12 @@ struct Talking { Talking(); ~Talking(); };
 
 // Panels whose pictures go into a video. film.cpp
 constexpr UINT WM_FILM = WM_APP + 23; // to the window that holds the panel: finish drawing, then filmLooked()
-bool filming();
-void beginFilm(uint32_t rate);            // before the component is loaded. rate: pictures a second
-void filmWindow(HWND window, SIZE size);  // once the panel is there
+bool filming();                           // from beginFilm() on
+bool filmRuns();                          // from the first picture on. Until then the panel works as any other
+void beginFilm();                         // before the component is loaded
+void filmWindow(HWND window, SIZE size);  // once the panel is there, and when it has another size
+void filmFrom(uint32_t rate);             // before the first picture is wanted. rate: pictures a second
+void sizePanel(SIZE size);                // mirror.cpp
 void filmStep(uint32_t number, lv::bridge::SoundData&& sound); // the next picture is wanted, with that number and what is heard then. Any thread
 void filmDrawn(HWND window);              // keepDrawing() has a new picture. Returns when the next one is wanted, so nothing may be locked
 void filmLooked(uint32_t which, std::vector<uint8_t>&& pixels); // which: the wParam of that message. pixels: empty unless filmNeedsLook()

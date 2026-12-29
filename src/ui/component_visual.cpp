@@ -135,13 +135,26 @@ void ComponentVisual::close() {
     if (s->host) c_->closePages(std::move(s->host), std::move(s->work), false);
 }
 
+std::shared_ptr<FilmStage> ComponentVisual::take() {
+    if (!film_ || !session_ || !session_->host || !session_->host->alive() || !session_->problem.isEmpty() || view_->picture().isNull()) return nullptr;
+    const auto s = std::exchange(session_, nullptr);
+    taken_ = true;
+    s->sound.reset();
+    c_->leave(s->host);
+    s->film->host = std::move(s->host);
+    s->film->work = std::move(s->work);
+    return s->film;
+}
+
 void ComponentVisual::check() {
+    if (taken_) return;
     const auto* o = offer();
     if (session_ && (!o || (!c_->examining() && (old_ || stamp_ != changed(o->component))))) close();
     if (seen() && (!session_ || !session_->host)) present();
 }
 
 void ComponentVisual::present() {
+    if (taken_) return;
     const auto* o = offer();
     if (!o) {
         if (c_->examining()) return say("Starting Wine...");
@@ -165,6 +178,10 @@ void ComponentVisual::present() {
         calls.copied = [ours](const std::string& text) { if (ours()) QGuiApplication::clipboard()->setText(qt(text)); };
         calls.typing = [this, ours](bool on) { if (ours()) view_->setTyping(on); };
         calls.changed = [this, ours](const bridge::Bytes& settings) { if (ours() && settings != settings_) { settings_ = settings; emit settingsChanged(); } };
+        if (film_) {
+            s->film = std::make_shared<FilmStage>();
+            calls.film = [film = std::weak_ptr(s->film)](bridge::FilmPicture p) { if (const auto f = film.lock()) f->drawn(std::move(p)); }; // it has the worker, which has this
+        }
         c_->openPages(o->component, std::move(calls), [this, c = c_, weak](Controller::HostRef host, const QString& problem) {
             const auto s = weak.lock();
             if (!s) { if (host) c->closePages(std::move(host), nullptr, false); return; }
@@ -173,8 +190,8 @@ void ComponentVisual::present() {
             if (!s->host) { if (seen()) present(); return; }
             s->sound = std::make_unique<SoundFeed>(c_, s->host, s->work);
             asked_ = wanted();
-            s->work->start([c, host = s->host, id = std8(id_), settings = settings_, size = asked_, weak, self = QPointer(this)] {
-                try { host->showPanel(id, settings, uint32_t(size.width()), uint32_t(size.height())); }
+            s->work->start([c, host = s->host, id = std8(id_), settings = settings_, size = asked_, film = film_, weak, self = QPointer(this)] {
+                try { if (film) host->film(); host->showPanel(id, settings, uint32_t(size.width()), uint32_t(size.height())); }
                 catch (const std::exception& e) {
                     QMetaObject::invokeMethod(c, [weak, self, problem = qt(e.what())] {
                         const auto s = weak.lock();

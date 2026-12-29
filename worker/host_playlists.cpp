@@ -83,7 +83,7 @@ void needEntries(size_t list) {
             PlayerState s;
             try { lv::bridge::Reader r(bytes); get(r, s); } catch (std::exception const& e) { fprintf(stderr, "worker: %s\n", e.what()); continue; }
             bytes = {};
-            if (s.commands != g_sent) continue; // it writes again once it has done all that was asked here
+            if (s.commands != g_sent && s.commands != lv::bridge::kEnd) continue; // it writes again once it has done all that was asked here
             for (auto& l : s.lists) {
                 const size_t i = indexOf(l.key);
                 if (i == SIZE_MAX) continue;
@@ -575,7 +575,7 @@ service_factory_single_t<PlaybackCallbacks> g_playbackCallbacks;
 
 void usePlayer(PlayerState state) {
     if (state.number && state.number < g_number) return; // it waited here while a newer one was used
-    if (state.commands != g_sent) return; // it does not know yet what was changed here, and will write again
+    if (state.commands != g_sent && state.commands != lv::bridge::kEnd) return; // it does not know yet what was changed here, and will write again
     const double expected = playback_control::get()->playback_get_position();
     const uint32_t wasActive = at(g_active) ? at(g_active)->key : 0, wasStarted = g_now.on ? g_now.started : 0;
     std::vector<List> fresh;
