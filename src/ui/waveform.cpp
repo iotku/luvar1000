@@ -167,6 +167,7 @@ WaveformSeekbar::WaveformSeekbar(Controller* controller, QWidget* parent) : QWid
     setObjectName("waveform");
     setMinimumSize(60, 24);
     setMouseTracking(true);
+    setAttribute(Qt::WA_OpaquePaintEvent); // it fills all of itself
     pool_.setMaxThreadCount(1);
     connect(c_, &Controller::trackChanged, this, &WaveformSeekbar::load);
     connect(c_, &Controller::stateChanged, this, &WaveformSeekbar::load);
@@ -175,7 +176,14 @@ WaveformSeekbar::WaveformSeekbar(Controller* controller, QWidget* parent) : QWid
         playing_ = c_->status().position;
         if (waiting_ && c_->status().info.kept) start();
         const double all = length();
-        if (const int x = all > 0 ? int(c_->status().position / all * width() * devicePixelRatioF()) : -1; x != drawn_) update();
+        const double ratio = devicePixelRatioF();
+        const int x = all > 0 ? int(c_->status().position / all * width() * ratio) : -1;
+        if (x == drawn_) return;
+        if (x < 0 || drawn_ < 0) return update();
+        // Only what is between them looks different, and all of it takes long to draw
+        const int from = int(std::min(x, drawn_) / ratio) - 1, to = int(std::ceil((std::max(x, drawn_) + ratio) / ratio)) + 1;
+        drawn_ = x;
+        update(from, 0, to - from, height());
     });
 }
 void WaveformSeekbar::showEvent(QShowEvent*) { load(); }
@@ -323,16 +331,15 @@ double WaveformSeekbar::length() const {
 }
 double WaveformSeekbar::timeAt(double x) const { return std::clamp(x / std::max(1, width()), 0.0, 1.0) * length(); }
 
-void WaveformSeekbar::paintEvent(QPaintEvent*) {
+void WaveformSeekbar::paintEvent(QPaintEvent* e) {
     QPainter p(this);
     p.fillRect(rect(), palette().color(QPalette::Base));
     const double all = length(), ratio = devicePixelRatioF();
-    drawn_ = -1;
-    if (all <= 0) return;
+    if (all <= 0) { drawn_ = -1; return; }
     p.scale(1 / ratio, 1 / ratio); // in pixels of the screen
     const int across = std::max(1, int(std::lround(width() * ratio))), high = std::max(1, int(std::lround(height() * ratio))), thin = std::max(1, int(ratio));
     const double middle = high / 2.0, tall = high * 0.47 / 127;
-    drawn_ = int(c_->status().position / all * width() * ratio);
+    if (e->region() == QRegion(rect())) drawn_ = int(c_->status().position / all * width() * ratio); // otherwise the rest still shows the last one
     const int played = dragging_ ? int(std::clamp(mouse_, 0.0, double(width())) * ratio) : drawn_;
     const QColor gone = accentColour(palette()), ahead = palette().color(QPalette::Text);
     const auto fill = [&](int x, double from, double to, QColor colour, int opaque) {
@@ -340,7 +347,8 @@ void WaveformSeekbar::paintEvent(QPaintEvent*) {
         const int top = int(std::floor(from)), bottom = std::max(top + thin, int(std::ceil(to)));
         p.fillRect(x, top, 1, bottom - top, colour);
     };
-    for (int x = 0; x < across; ++x) {
+    const int first = std::max(0, int(std::floor(e->rect().left() * ratio))), end = std::min(across, int(std::ceil((e->rect().right() + 1) * ratio)));
+    for (int x = first; x < end; ++x) {
         const auto v = waveform_.over(all * x / across, all * (x + 1) / across);
         const QColor& colour = x < played ? gone : ahead;
         fill(x, middle - v.high * tall, middle - v.low * tall, colour, x < played ? 130 : 70); // the highest samples
