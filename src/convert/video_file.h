@@ -21,8 +21,11 @@ public:
     const std::string& encoder() const;             // that is used
     const std::vector<std::string>& refused() const; // those tried before it, and why not
     void picture(const uint32_t* pixels, size_t across); // 0xffRRGGBB; across: pixels from one row to the next
+    void again();                                        // the last picture once more, which takes less time. None so far: black
     void sound(const audio::Block& block);
     void finish(); // without this the file is not complete
+    struct Spent { double converting = 0, copying = 0, encoding = 0; }; // seconds: pictures as video has them, to the graphics card, and the encoder with the file
+    Spent spent() const; // after finish(). The first goes on at the same time as the others
 
 private:
     struct State;

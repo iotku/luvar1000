@@ -12,6 +12,7 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <exception>
@@ -54,6 +55,12 @@ std::string reason(int code) {
     av_strerror(code, text, sizeof text);
     return text;
 }
+struct Timed { // from here to the end of the block
+    double& to;
+    const std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
+    explicit Timed(double& t) : to(t) {}
+    ~Timed() { to += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count(); }
+};
 int check(int code, const std::string& what) { if (code < 0) throw Error(what + ": " + reason(code)); return code; }
 
 } // namespace
@@ -114,6 +121,8 @@ struct VideoFile::State {
     audio::Quantiser quantiser;
     std::vector<double> waiting;
     std::vector<int32_t> integers;
+    Spent spent;
+    AVFrame* last = nullptr; // of frames
 
     // Encoding has a thread of its own, so that the next picture can be converted meanwhile
     using Frame = std::unique_ptr<AVFrame, void (*)(AVFrame*)>;
@@ -125,7 +134,8 @@ struct VideoFile::State {
     size_t pictureWork = 0; // among it
     bool complete = false, stopped = false;
     std::exception_ptr problem;
-    std::thread thread; // once the file is open. Until it ends, all above is its own but for frames and mixed
+    std::thread thread; // once the file is open. Until it ends, all above is its own but for frames, last, mixed and the first of spent
+    Frame uploaded{nullptr, nullptr};  // the last one on the graphics card
 
     void run() {
         try {
@@ -158,11 +168,18 @@ struct VideoFile::State {
         changed.notify_all();
     }
     void encode(const AVFrame* f) {
-        if (!surfaces) return send(pictures, f);
-        const Frame there = owned(av_frame_alloc());
-        check(av_hwframe_get_buffer(surfaces, there.get(), 0), "no memory on the graphics card");
-        check(av_hwframe_transfer_data(there.get(), f, 0), "cannot copy a picture to the graphics card");
+        if (!surfaces) { const Timed t(spent.encoding); return send(pictures, f); }
+        if (!f->opaque || !uploaded) {
+            const Timed t(spent.copying);
+            uploaded = owned(av_frame_alloc());
+            check(av_hwframe_get_buffer(surfaces, uploaded.get(), 0), "no memory on the graphics card");
+            check(av_hwframe_transfer_data(uploaded.get(), f, 0), "cannot copy a picture to the graphics card");
+        }
+        const Frame there = owned(av_frame_clone(uploaded.get()));
+        if (!there) throw Error("no memory for a picture");
         check(av_frame_copy_props(there.get(), f), "cannot encode " + path);
+        there->opaque = nullptr;
+        const Timed t(spent.encoding);
         send(pictures, there.get());
     }
     void hear(const audio::Block& b) {
@@ -175,12 +192,20 @@ struct VideoFile::State {
         changed.notify_all();
         if (thread.joinable()) thread.join();
         work.clear();
+        uploaded.reset();
         if (file && file->pb) avio_closep(&file->pb);
         for (auto& f : frames) av_frame_free(&f);
         close();
         avcodec_free_context(&music.codec);
         avformat_free_context(file);
         av_packet_free(&packet);
+    }
+    void add(AVFrame* f, bool repeated) {
+        f->pts = pictures.position++;
+        auto mine = owned(av_frame_clone(f)); // free() leaves the picture alone until that is gone
+        if (!mine) throw Error("no memory for a picture");
+        mine->opaque = repeated ? this : nullptr; // then it is on the graphics card already
+        later(std::move(mine));
     }
     void close() {
         avcodec_free_context(&pictures.codec);
@@ -348,7 +373,8 @@ const std::vector<std::string>& VideoFile::refused() const { return s_->refused;
 
 void VideoFile::picture(const uint32_t* pixels, size_t across) {
     State& s = *s_;
-    AVFrame* f = s.free();
+    const auto began = std::chrono::steady_clock::now();
+    AVFrame* f = s.last = s.free();
     const int width = s.settings.width, height = s.settings.height;
     if (s.pixels == AV_PIX_FMT_NV12) toVideo(pixels, across, width, height, f->data[0], size_t(f->linesize[0]), f->data[1], size_t(f->linesize[1]));
     else {
@@ -357,11 +383,17 @@ void VideoFile::picture(const uint32_t* pixels, size_t across) {
         for (int y = 0; y < height / 2; ++y)
             for (int x = 0; x < width; ++x) f->data[1 + x % 2][y * f->linesize[1 + x % 2] + x / 2] = s.mixed[size_t(y) * size_t(width) + size_t(x)];
     }
-    f->pts = s.pictures.position++;
-    auto mine = State::owned(av_frame_clone(f)); // free() leaves the picture alone until that is gone
-    if (!mine) throw Error("no memory for a picture");
-    s.later(std::move(mine));
+    s.spent.converting += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    s.add(f, false);
 }
+
+void VideoFile::again() {
+    State& s = *s_;
+    if (s.last) return s.add(s.last, true);
+    const std::vector<uint32_t> black(size_t(s.settings.width) * size_t(s.settings.height));
+    picture(black.data(), size_t(s.settings.width));
+}
+VideoFile::Spent VideoFile::spent() const { return s_->spent; }
 
 void VideoFile::sound(const audio::Block& b) {
     s_->later(b);

@@ -1432,16 +1432,19 @@ std::vector<std::string> placeOfPage(const GUID& page) {
 }
 void sendEvent(Msg type, const Bytes& payload) { send(type, 0, payload); }
 
-void sendFilmDrawn(uint32_t number, uint32_t width, uint32_t height, const std::vector<uint32_t>& pixels) { // a FilmPicture, copied at most once
+void sendFilmDrawn(uint32_t number, uint32_t width, uint32_t height, const std::function<void(uint32_t*)>& fill) { // a FilmPicture, right to where it goes
     static uint32_t next = 0; // only the thread of the film is here
+    static std::vector<uint32_t> room; // unless there is the file
     const uint32_t mine = next++ % kFilmPlaces;
-    size_t size = pixels.size() * 4;
+    size_t size = fill ? size_t(width) * height * 4 : 0;
     const bool shared = g_filmPlaces && size && size == g_filmSize;
-    if (shared) { memcpy(g_filmPlaces + mine * size, pixels.data(), size); size = 0; }
+    if (size && !shared) room.resize(size / 4);
+    if (size) fill(shared ? reinterpret_cast<uint32_t*>(g_filmPlaces + mine * size) : room.data());
+    if (shared) size = 0;
     const struct { Header h; uint32_t about[5]; } front = {makeHeader(Msg::FilmDrawn, 0, 20 + size), {number, width, height, shared ? mine + 1 : 0, uint32_t(size)}};
     std::lock_guard<std::mutex> lock(g_outMutex);
     writeAll(&front, sizeof front);
-    writeAll(pixels.data(), size);
+    writeAll(room.data(), size);
 }
 void postState(const PlayerState& state) {
     Writer w;

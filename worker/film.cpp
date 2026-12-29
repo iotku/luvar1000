@@ -15,7 +15,7 @@
 
 namespace {
 
-struct Drawn { uint32_t width = 0, height = 0; std::vector<uint32_t> pixels; bool late = false; }; // late: the pixels follow
+struct Drawn { uint32_t width = 0, height = 0; std::vector<uint32_t> pixels; bool late = false; int which = -1; }; // late: which follows, for readDrawing()
 using Ticks = int64_t; // of 100 ns, as Windows counts
 using Real = std::chrono::steady_clock;
 constexpr Ticks kSecond = 10000000, kMilli = 10000;
@@ -55,7 +55,7 @@ uint32_t g_rate = 0;            // a second
 int g_since = 0;                // how often something was drawn since it has its size, before the first one
 bool g_any = false;             // something was drawn in a way that we notice
 std::optional<Drawn> g_picture;
-std::deque<std::vector<uint32_t>> g_fetched; // of those that were late
+std::deque<int> g_fetched; // of those that were late
 DWORD g_drawer = 0;    // the thread that drew last
 bool g_byTimer = false; // and whether it did so for a timer of the thread pool
 int g_held = 0;        // threads that have drawn
@@ -263,7 +263,7 @@ struct Spent { std::atomic<int> times{0}; std::atomic<int64_t> all{0}; }; // mic
 Spent g_spent[size_t(FilmPart::Count)];
 bool traced() { static const bool on = GetEnvironmentVariableA("LUVAR_TRACE_FILM", nullptr, 0) != 0; return on; }
 void tellSpent() {
-    static const char* const names[] = {"new pictures", "to see that there is none", "read from the card", "copied", "presented", "sent"};
+    static const char* const names[] = {"new pictures", "to see that there is none", "waited for on the card", "read from there", "presented", "sent"};
     char line[400] = "film:";
     for (size_t i = 0; i < size_t(FilmPart::Count); ++i) {
         const int n = g_spent[i].times.exchange(0);
@@ -296,10 +296,11 @@ Waits waitsForClock() {
 void look() { PostMessageW(g_window, WM_FILM, ++g_asked, 0); } // locked
 
 void send(uint32_t number, std::optional<Drawn> p) {
-    if (!p || p->pixels.empty()) p.emplace();
     const FilmClock clock(FilmPart::Send);
-    sendFilmDrawn(number, p->width, p->height, p->pixels);
-    sparePixels(std::move(p->pixels));
+    if (p && p->which >= 0) sendFilmDrawn(number, p->width, p->height, [&](uint32_t* to) { readDrawing(p->which, to); });
+    else if (p && !p->pixels.empty()) sendFilmDrawn(number, p->width, p->height, [&](uint32_t* to) { memcpy(to, p->pixels.data(), p->pixels.size() * 4); });
+    else sendFilmDrawn(number, 0, 0, {});
+    if (p) sparePixels(std::move(p->pixels));
 }
 
 void film() {
@@ -330,11 +331,11 @@ void film() {
     double slowest = 1;
     int alone = 0; // how often nothing was drawn after that, since something was
     std::deque<std::pair<uint32_t, std::optional<Drawn>>> done; // on their way, by number
-    const auto complete = [&](std::vector<uint32_t>&& pixels) {
-        for (auto& [n, p] : done) if (p && p->late) { p->pixels = std::move(pixels); p->late = false; return; }
+    const auto complete = [&](int which) {
+        for (auto& [n, p] : done) if (p && p->late) { p->which = which; p->late = false; return; }
     };
     const auto sendDone = [&] { // locked, but not meanwhile. In their order, so those after one that is late wait
-        for (; !g_fetched.empty(); g_fetched.pop_front()) complete(std::move(g_fetched.front()));
+        for (; !g_fetched.empty(); g_fetched.pop_front()) complete(g_fetched.front());
         while (!done.empty() && !(done.front().second && done.front().second->late)) {
             auto next = std::move(done.front());
             done.pop_front();
@@ -348,11 +349,10 @@ void film() {
             sendDone();
             if (g_wanted.empty() && !done.empty()) {
                 lock.unlock();
-                std::vector<uint32_t> pixels;
-                const bool there = fetchDrawing(pixels);
+                const auto there = fetchDrawing();
                 lock.lock();
-                if (there) complete(std::move(pixels));
-                else if (g_fetched.empty()) complete({});
+                if (there) complete(*there);
+                else if (g_fetched.empty()) complete(-1);
                 sendDone();
             }
         }
@@ -382,6 +382,7 @@ void film() {
             if (!idle) busy = Real::now();
             if ((idle || g_drawer == windows || !g_any || !o.active) && fireNext(g_limit)) { o.active = true; quiet = false; busy = Real::now(); continue; }
             const double gone = since(began);
+            if (!g_fetched.empty() && gone > 0.05) { sendDone(); continue; } // whoever draws may wait for room
             if (gone > patience) break;
             if (g_any && idle) {
                 quiet = true;
@@ -443,7 +444,7 @@ void filmLooked(uint32_t which, std::vector<uint32_t>&& pixels) {
 }
 bool filmNeedsLook() { std::lock_guard<Mutex> lock(g_mutex); return !g_any; }
 
-void filmFetched(std::vector<uint32_t>&& pixels) { std::lock_guard<Mutex> lock(g_mutex); g_fetched.push_back(std::move(pixels)); }
+void filmFetched(int which) { std::lock_guard<Mutex> lock(g_mutex); g_fetched.push_back(which); }
 void filmDrawn(HWND w, bool late) {
     if (!g_on || !isWatched(w)) return;
     HWND window;

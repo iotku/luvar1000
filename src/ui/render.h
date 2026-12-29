@@ -47,6 +47,7 @@ struct RenderSettings {
 struct Rendered { // times are in seconds. Drawing and encoding go on at the same time
     size_t pictures = 0;
     double music = 0, took = 0, drawing = 0, encoding = 0; // the last two: without waiting for each other
+    convert::VideoFile::Spent spent; // of encoding
     std::string encoder;
     std::vector<std::string> refused; // encoders tried before it
 };

@@ -115,7 +115,7 @@ void mirrorPanel(const std::function<HWND(HWND parent)>& make, SIZE size); // in
 // A menu that the component opens on what the player shows, which then shows that as well. None: it is not there
 std::optional<int> mirrorMenu(HMENU menu, UINT flags, POINT at, HWND owner);
 void sendEvent(lv::bridge::Msg type, const lv::bridge::Bytes& payload); // main.cpp
-void sendFilmDrawn(uint32_t number, uint32_t width, uint32_t height, const std::vector<uint32_t>& pixels);
+void sendFilmDrawn(uint32_t number, uint32_t width, uint32_t height, const std::function<void(uint32_t*)>& fill); // fill: puts all the pixels there; none if there is no new picture
 
 void useColours(const lv::bridge::Colours& colours); // for all windows, also those that are open. colours.cpp
 
@@ -212,8 +212,9 @@ void filmFrom(uint32_t rate);             // before the first picture is wanted.
 void sizePanel(SIZE size);                // mirror.cpp
 void filmStep(uint32_t number, lv::bridge::SoundData&& sound); // the next picture is wanted, with that number and what is heard then. Any thread
 void filmDrawn(HWND window, bool late = false); // keepDrawing() has a new picture. Returns when the next one is wanted, so nothing may be locked. late: it follows with filmFetched(), or fetchDrawing() has it
-void filmFetched(std::vector<uint32_t>&& pixels); // of the picture that was late, before there is another one
-bool fetchDrawing(std::vector<uint32_t>& out);    // the picture that is late, if there still is one. While nothing draws
+void filmFetched(int which);              // the picture that was late is there, before there is another one. Below 0: it is lost
+std::optional<int> fetchDrawing();        // the same, if there still is one that is late. While nothing draws
+void readDrawing(int which, uint32_t* to); // that picture, once. Any thread, also while the next one is drawn
 bool isWholeFilm(HWND window, int width, int height); // whether a picture of that size there was all of the film, last time
 void filmLooked(uint32_t which, std::vector<uint32_t>&& pixels); // which: the wParam of that message. pixels: empty unless filmNeedsLook()
 bool filmNeedsLook();                     // no picture went through keepDrawing() so far

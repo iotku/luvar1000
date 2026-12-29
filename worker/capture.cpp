@@ -10,8 +10,10 @@
 
 #include <commctrl.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <map>
 #include <mutex>
 #include <utility>
@@ -86,11 +88,10 @@ namespace {
 
 // Direct2D and Direct3D 10 and 11
 
-bool readPixels(const D3D11_TEXTURE2D_DESC& d, const D3D11_MAPPED_SUBRESOURCE& m, std::vector<uint32_t>& out) {
-    out = newPixels(size_t(d.Width) * d.Height);
+bool readPixels(const D3D11_TEXTURE2D_DESC& d, const D3D11_MAPPED_SUBRESOURCE& m, uint32_t* out) {
     for (UINT y = 0; y < d.Height; ++y) {
         const auto* row = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(m.pData) + size_t(y) * m.RowPitch);
-        uint32_t* to = &out[size_t(y) * d.Width];
+        uint32_t* to = out + size_t(y) * d.Width;
         switch (d.Format) {
         case DXGI_FORMAT_B8G8R8A8_UNORM: case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB: case DXGI_FORMAT_B8G8R8A8_TYPELESS: case DXGI_FORMAT_B8G8R8X8_UNORM: case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
             memcpy(to, row, size_t(d.Width) * 4);
@@ -112,28 +113,52 @@ bool readPixels(const D3D11_TEXTURE2D_DESC& d, const D3D11_MAPPED_SUBRESOURCE& m
     return true;
 }
 
-// Where the picture is fetched from the graphics card. Once a film runs, it is only fetched when the next one was drawn, as
-// the card needs time for each, in which the component can go on. Its texture is used again and again, too
+// Where pictures are fetched from the graphics card. Once a film runs, that is only done when the next one was drawn, as the
+// card needs time for each, in which the component can go on. Another thread reads them meanwhile, so there are three
 struct Later {
+    enum class State { Free, Drawn, There, Read }; // Drawn: the card may still be at it. There: it can be read. Read: to be given back
+    struct One { ID3D11Texture2D* texture = nullptr; D3D11_MAPPED_SUBRESOURCE map = {}; State state = State::Free; };
     std::mutex mutex;
+    std::condition_variable changed;
     ID3D11Device* device = nullptr; // kept with what follows until the worker ends, or another one draws
     ID3D11DeviceContext* context = nullptr;
-    ID3D11Texture2D* texture = nullptr;
     D3D11_TEXTURE2D_DESC about = {};
-    bool waits = false; // there is a picture in it
+    One all[3];
+
+    std::optional<int> fetch() { // the one that was drawn, if there is one. Locked, as all that follows
+        for (int i = 0; i < 3; ++i) {
+            if (all[i].state != State::Drawn) continue;
+            const FilmClock clock(FilmPart::Read);
+            const bool good = SUCCEEDED(context->Map(all[i].texture, 0, D3D11_MAP_READ, 0, &all[i].map));
+            all[i].state = good ? State::There : State::Free;
+            return good ? i : -1;
+        }
+        return {};
+    }
+    void giveBack() { for (auto& o : all) if (o.state == State::Read) { context->Unmap(o.texture, 0); o.state = State::Free; } }
+    One* free(std::unique_lock<std::mutex>& lock) {
+        One* found = nullptr;
+        changed.wait(lock, [&] { giveBack(); for (auto& o : all) if (o.state == State::Free) found = &o; return found != nullptr; });
+        return found;
+    }
+    bool prepare(std::unique_lock<std::mutex>& lock, Ref<ID3D11Device>& d, Ref<ID3D11DeviceContext>& c, const D3D11_TEXTURE2D_DESC& a) {
+        if (device == d.p && !memcmp(&about, &a, sizeof a)) return true;
+        changed.wait(lock, [this] { giveBack(); return std::all_of(std::begin(all), std::end(all), [](const One& o) { return o.state == State::Free; }); });
+        for (auto& o : all) if (o.texture) std::exchange(o.texture, nullptr)->Release();
+        if (context) std::exchange(context, nullptr)->Release();
+        if (device) std::exchange(device, nullptr)->Release();
+        for (auto& o : all) if (FAILED(d->CreateTexture2D(&a, nullptr, &o.texture))) return false;
+        context = std::exchange(c.p, nullptr);
+        device = std::exchange(d.p, nullptr);
+        about = a;
+        return true;
+    }
 };
 Later& later() { static Later& l = *new Later; return l; }
-
-bool takeLater(std::vector<uint32_t>& out) { // locked
-    Later& l = later();
-    if (!std::exchange(l.waits, false)) return false;
-    out.clear();
-    D3D11_MAPPED_SUBRESOURCE m;
-    { const FilmClock clock(FilmPart::Read); if (FAILED(l.context->Map(l.texture, 0, D3D11_MAP_READ, 0, &m))) return true; } // which is a picture that is missing
-    const FilmClock clock(FilmPart::Copy);
-    if (!readPixels(l.about, m, out)) out.clear();
-    l.context->Unmap(l.texture, 0);
-    return true;
+bool readable(DXGI_FORMAT f) {
+    static const DXGI_FORMAT all[] = {DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, DXGI_FORMAT_B8G8R8A8_TYPELESS, DXGI_FORMAT_B8G8R8X8_UNORM, DXGI_FORMAT_B8G8R8X8_UNORM_SRGB,
+                                      DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT};
+    return std::find(std::begin(all), std::end(all), f) != std::end(all);
 }
 
 bool copy(IDXGISwapChain* chain) { // true: it is to be fetched later
@@ -162,34 +187,26 @@ bool copy(IDXGISwapChain* chain) { // true: it is to be fetched later
     d.Usage = D3D11_USAGE_STAGING;
     d.BindFlags = 0;
     d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    if (filmRuns()) {
+    if (filmRuns() && isWholeFilm(about.OutputWindow, int(d.Width), int(d.Height)) && readable(d.Format)) {
         Later& l = later();
-        std::lock_guard<std::mutex> lock(l.mutex);
-        if (std::vector<uint32_t> before; takeLater(before)) filmFetched(std::move(before));
-        if (l.device != device.p || memcmp(&l.about, &d, sizeof d)) {
-            if (l.texture) l.texture->Release();
-            if (l.context) l.context->Release();
-            if (l.device) l.device->Release();
-            l.texture = nullptr; l.context = nullptr; l.device = nullptr;
-            ID3D11Texture2D* made = nullptr;
-            if (FAILED(device->CreateTexture2D(&d, nullptr, &made))) return false;
-            l.texture = made;
-            l.context = std::exchange(context.p, nullptr);
-            l.device = std::exchange(device.p, nullptr);
-            l.about = d;
+        std::unique_lock<std::mutex> lock(l.mutex);
+        context->Flush(); // so that the card goes on with this one while we wait for the last
+        if (const auto before = l.fetch()) filmFetched(*before);
+        if (l.prepare(lock, device, context, d)) {
+            Later::One* const one = l.free(lock);
+            l.context->CopyResource(one->texture, from);
+            l.context->Flush();
+            one->state = Later::State::Drawn;
+            return true;
         }
-        l.context->CopyResource(l.texture, from);
-        l.waits = true;
-        if (isWholeFilm(about.OutputWindow, int(d.Width), int(d.Height))) { l.context->Flush(); return true; }
-        if (std::vector<uint32_t> now; takeLater(now) && !now.empty()) keepDrawing(about.OutputWindow, int(d.Width), int(d.Height), std::move(now));
-        return false;
+        if (!device || !context) return false;
     }
     if (FAILED(device->CreateTexture2D(&d, nullptr, &here.p))) return false;
     context->CopyResource(here.p, from);
     D3D11_MAPPED_SUBRESOURCE m;
     if (FAILED(context->Map(here.p, 0, D3D11_MAP_READ, 0, &m))) return false;
-    std::vector<uint32_t> out;
-    const bool known = readPixels(d, m, out);
+    std::vector<uint32_t> out = newPixels(size_t(d.Width) * d.Height);
+    const bool known = readPixels(d, m, out.data());
     context->Unmap(here.p, 0);
     if (known) keepDrawing(about.OutputWindow, int(d.Width), int(d.Height), std::move(out));
     return false;
@@ -607,9 +624,18 @@ bool isWholeFilm(HWND w, int width, int height) {
     std::lock_guard<std::mutex> lock(g_mutex);
     return w == g_whole && g_wholeSize.cx == width && g_wholeSize.cy == height && g_pictures.size() == 1;
 }
-bool fetchDrawing(std::vector<uint32_t>& out) {
+std::optional<int> fetchDrawing() {
     std::lock_guard<std::mutex> lock(later().mutex);
-    return takeLater(out);
+    return later().fetch();
+}
+void readDrawing(int which, uint32_t* to) {
+    Later& l = later();
+    {
+        const FilmClock clock(FilmPart::Copy);
+        readPixels(l.about, l.all[which].map, to); // nobody else has it now
+    }
+    { std::lock_guard<std::mutex> lock(l.mutex); l.all[which].state = Later::State::Read; }
+    l.changed.notify_all();
 }
 std::vector<uint32_t> wholeDrawing(HWND window, SIZE size) {
     {

@@ -75,7 +75,7 @@ public:
 
 // What the threads share
 struct VideoRender::Work {
-    using Item = std::variant<QImage, audio::Block>;
+    using Item = std::variant<QImage, audio::Block, bridge::FilmPicture>; // the last: of a component
     static constexpr size_t kMostPictures = 12;
     static constexpr double kMostSound = 4; // seconds, that wait to be drawn
     const convert::Open open;
@@ -103,6 +103,7 @@ struct VideoRender::Work {
     std::shared_ptr<components::Host> host; // once it is there
     std::deque<bridge::FilmPicture> drawings; // from it
     size_t made = 0;     // pictures
+    size_t taken = 0;    // of those, as the worker may use the place of one again once it was taken
     double music = 0;    // seconds
     double drawing = 0;  // seconds that we waited for it
 
@@ -161,7 +162,7 @@ struct VideoRender::Work {
 
     // In place of go(): asks the component for some pictures ahead, so that it need not wait for us
     void filmAll() {
-        constexpr size_t kAhead = 6; // as a picture may only come once the next one is drawn, and not each step has one
+        constexpr size_t kAhead = bridge::kFilmPlaces - 1; // as a picture may only come once the next one is drawn, and not each step has one
         constexpr double kSoundAhead = 0.5; // seconds, as some look at what is about to be heard
         const int rate = settings.video.rate;
         bridge::PageCallbacks calls;
@@ -196,7 +197,6 @@ struct VideoRender::Work {
         size_t have = 0, sent = 0; // frames that were taken from sound, and that it knows
         std::vector<bridge::Chunk> fresh;
         size_t asked = 0;
-        QImage last;
         for (;;) {
             lock.lock();
             const auto began = Clock::now();
@@ -220,7 +220,7 @@ struct VideoRender::Work {
             const bool waits = drawings.empty() && asked > made;
             const auto next = [&] {
                 if (take()) more = true;
-                ask = (have >= wanted || (all && from < have)) && asked - made < kAhead;
+                ask = (have >= wanted || (all && from < have)) && asked - taken < kAhead;
                 return over() || more || ask || (pictures < kMostPictures && !drawings.empty()) || (all && from >= have && made == asked) || !host->alive();
             };
             while (!changed.wait_for(lock, std::chrono::milliseconds(100), next)) {} // nobody tells when its worker ends
@@ -234,11 +234,9 @@ struct VideoRender::Work {
                 return; // the others are told
             }
             std::optional<bridge::FilmPicture> p;
-            QImage onto;
             if (pictures < kMostPictures && !drawings.empty()) {
                 p = std::move(drawings.front());
                 drawings.pop_front();
-                if (!spare.empty()) { onto = std::move(spare.back()); spare.pop_back(); }
             }
             lock.unlock();
             if (more) changed.notify_all();
@@ -248,18 +246,11 @@ struct VideoRender::Work {
                 ++asked;
             }
             if (!p) continue;
-            const int width = settings.video.width, height = settings.video.height;
-            if (p->data()) {
-                if (int(p->width) != width || int(p->height) != height) throw audio::Error("the visualisation cannot be that large");
-                last = {}; // it may be the same one
-                if (onto.isNull()) onto = QImage(width, height, QImage::Format_RGB32);
-                std::memcpy(onto.bits(), p->data(), size_t(width) * size_t(height) * 4); // before it is counted, as the worker may use its place again then
-                last = onto;
-            } else if (last.isNull()) { last = QImage(width, height, QImage::Format_RGB32); last.fill(Qt::black); }
+            if (p->data() && (int(p->width) != settings.video.width || int(p->height) != settings.video.height)) throw audio::Error("the visualisation cannot be that large");
             lock.lock();
             ++made;
             ++pictures;
-            waiting.push_back(last);
+            waiting.push_back(std::move(*p));
             lock.unlock();
             changed.notify_all();
         }
@@ -287,18 +278,26 @@ struct VideoRender::Work {
             lock.unlock();
             const auto began = Clock::now();
             auto* picture = std::get_if<QImage>(&item);
+            auto* drawing = std::get_if<bridge::FilmPicture>(&item);
             if (last) file.finish();
+            else if (drawing && drawing->data()) file.picture(reinterpret_cast<const uint32_t*>(drawing->data()), drawing->width);
+            else if (drawing) file.again();
             else if (picture) file.picture(reinterpret_cast<const uint32_t*>(picture->constBits()), size_t(picture->bytesPerLine()) / 4);
             else file.sound(std::get<audio::Block>(item));
             busy += since(began);
             if (last) break;
-            if (!picture) continue;
-            { std::lock_guard again(mutex); --pictures; spare.push_back(std::move(*picture)); }
+            if (!picture && !drawing) continue;
+            {
+                std::lock_guard again(mutex);
+                --pictures;
+                if (picture) spare.push_back(std::move(*picture)); else ++taken;
+            }
             changed.notify_all();
         }
         if (std::rename(unfinished.c_str(), path.c_str())) throw audio::Error("cannot write " + path);
         lock.lock();
         result.encoding = busy;
+        result.spent = file.spent();
         result.encoder = file.encoder();
         result.refused = file.refused();
         encoded = true;
@@ -344,6 +343,7 @@ VideoRender::State VideoRender::go(double seconds) {
         if (over_) {
             if (!w.encoded) return State::Waiting;
             result_.encoding = w.result.encoding;
+            result_.spent = w.result.spent;
             result_.encoder = w.result.encoder;
             result_.refused = w.result.refused;
             result_.took = since(began_);
@@ -648,7 +648,8 @@ private:
             timer_.setInterval(state == VideoRender::State::Waiting ? 2 : 0);
             if (state == VideoRender::State::Done) {
                 const Rendered& r = now_->result();
-                qInfo("%s", qPrintable(QString("%1: %2 pictures with %3 in %4 s. For each, %5 ms went into drawing and %6 into encoding, at the same time").arg(name).arg(r.pictures).arg(qt(r.encoder)).arg(r.took, 0, 'f', 1).arg(r.drawing * 1000 / double(r.pictures), 0, 'f', 1).arg(r.encoding * 1000 / double(r.pictures), 0, 'f', 1)));
+                const auto each = [&](double seconds) { return QString::number(seconds * 1000 / double(r.pictures), 'f', 2); };
+                qInfo("%s", qPrintable(QString("%1: %2 pictures with %3 in %4 s. For each, %5 ms went into drawing, and at the same time %6 into converting it, and %7 into copying it to the graphics card and %8 into encoding").arg(name).arg(r.pictures).arg(qt(r.encoder)).arg(r.took, 0, 'f', 1).arg(each(r.drawing), each(r.spent.converting), each(r.spent.copying), each(r.spent.encoding))));
                 made_ += r.music;
                 encoders_.insert(qt(r.encoder));
                 now_.reset();
