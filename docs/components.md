@@ -20,6 +20,7 @@ Components are not part of this project and are not distributed with it. Get the
 | [USF decoder](#usf-decoder) (`foo_input_usf`) | not noted | Decoder | Plays | - |
 | [SNES Decoder](#snes-decoder) (`foo_input_snes`) | 1.0.2 | Decoder | Plays well | 64-bit |
 | [Graphic Equalizer](#graphic-equalizer) (`foo_dsp_xgeq`) | 0.4.8 | DSP | Works | 64-bit; 32-bit window only |
+| [MathAudio Headphone EQ](#mathaudio-headphone-eq) (`foo_headphone_eq`) | not noted | DSP | - | 64-bit |
 | [Amplify](#amplify) | not noted | DSP | Works | - |
 | [Effect DSP](#effect-dsp) (`foo_dsp_effect`) | not noted | DSP | Works | - |
 | [Dehum](#dehum) (`foo_dsp_dehum`) | 1.1.3 | DSP | - | 64-bit, 32-bit |
@@ -81,6 +82,12 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 - Desktop: it loads, its window opens, and the bands can be set.
 - Automated testing: with 1 kHz raised by 12 dB and its automatic volume on, a 100 Hz tone fell by 11.8 dB, and a 1 kHz tone
   stayed the same.
+
+### MathAudio Headphone EQ
+
+- Automated testing: its window opens, *Import* reads AutoEq's `ParametricEQ.txt`, and presets are kept. With ten filters, at 44.1, 48
+  and 96 kHz, it gives the same sound as the player's own *Parametric equalizer*: the difference is at -152 dB, which is the
+  rounding to 32 bits. Only the volume differs, by less than 0.1 dB, as it chooses its own instead of the file's preamp.
 
 ### Amplify
 

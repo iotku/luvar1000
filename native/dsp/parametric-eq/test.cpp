@@ -1,5 +1,7 @@
 #include "check.h"
 
+#include <complex>
+
 namespace lv::native {
 
 DspPlugin dsp_parametric_eq();
@@ -16,7 +18,35 @@ static double level(const std::string& text, double frequency, uint32_t rate = 4
     return loudness(run(*dsp, in, rate, 2), in.size() / 2) - loudness(in, in.size() / 2);
 }
 
+// The response of a whole correction at any frequency, against the analogue filters that the formulas come from, worked out apart from the plugin.
+// MathAudio Headphone EQ, a component, gives the same for such a file, but for the volume, which it chooses itself
+static void exact() {
+    struct Band { const char* type; double frequency, gain, q; };
+    const std::vector<Band> bands{{"LSC", 105, -3, 0.7}, {"PK", 6430, -4.2, 0.97}, {"PK", 3684, 6.8, 2.88}, {"PK", 139, -3.9, 4.92}, {"HSC", 10000, -5.4, 0.7}, {"PK", 45, 1.3, 1.74}};
+    std::string text = "Preamp: -5.1 dB\n";
+    for (auto& b : bands) text += std::string("Filter 1: ON ") + b.type + " Fc " + std::to_string(b.frequency) + " Hz Gain " + std::to_string(b.gain) + " dB Q " + std::to_string(b.q) + "\n";
+    using C = std::complex<double>;
+    const double pi = std::acos(-1.0);
+    for (uint32_t rate : {44100u, 48000u, 96000u, 192000u}) {
+        Samples impulse(rate, 0.0);
+        impulse[0] = 1;
+        const Samples out = run(*dsp_parametric_eq().make(with(text)), impulse, rate, 1);
+        for (double f : {20, 45, 93, 105, 139, 213, 1000, 3000, 3684, 6430, 10000, 15000, 20000}) {
+            C is = 0, step = std::polar(1.0, -2 * pi * f / rate), turn = 1, wanted = std::pow(10, -5.1 / 20);
+            for (double s : out) { is += s * turn; turn *= step; }
+            for (auto& b : bands) {
+                const double a = std::pow(10, b.gain / 40), r = std::sqrt(a) / b.q;
+                const C s(0, std::tan(pi * f / rate) / std::tan(pi * b.frequency / rate));
+                const std::string type = b.type;
+                wanted *= type == "PK" ? (s * s + s * a / b.q + 1.0) / (s * s + s / (a * b.q) + 1.0) : type == "LSC" ? a * (s * s + r * s + a) / (a * s * s + r * s + 1.0) : a * (a * s * s + r * s + 1.0) / (s * s + r * s + a);
+            }
+            CHECK(std::abs(is - wanted) < 1e-6 * std::abs(wanted)); // phase, too
+        }
+    }
+}
+
 void ownTests() {
+    exact();
     const auto p = dsp_parametric_eq();
     const auto is = [](double a, double b) { return std::abs(a - b) < 0.02; };
     const Samples n = noise(20000);
