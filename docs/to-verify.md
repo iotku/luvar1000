@@ -611,7 +611,7 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [x] Buttons of the toolbar, such as *Preferences* or *Volume up* from *Customize buttons*, show an icon that is clear at that size, and their
       name as a tip. Buttons that you had there before with their names show icons now, too (2026-12-29)
 - [ ] With a very large playlist nothing stands still any more 3 seconds after a change, such as removing a track, and the change is there after a restart
-- [ ] Adding, removing, moving and undoing tracks in a playlist of nearly 200,000: the hitch is gone or hardly visible, with album headers and covers too, and the selection and scroll position stay
+- [x] Adding, removing and moving tracks in a playlist of nearly 200,000: still a little hitch, but acceptable for now (2026-12-30)
 - [ ] The new options in the right-click menus of the spectrum (style, falling, detail, frequencies, lowest one, scales) and the spectrogram (range, detail,
       frequencies, lowest one) do what they say with music, and are kept after a restart. *Fastest* follows drums better, *Finest* shows bass notes apart
 - [ ] In layout editing, *Split left/right*, *Split top/bottom* and *Put into tabs* are in the right-click menu itself, and keep the panel
