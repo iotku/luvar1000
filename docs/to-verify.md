@@ -19,11 +19,11 @@ bypasses the desktop volume.
 - [x] The Flatpak: installs from the file, starts from the menu with its icon, opens music from the
       file manager and from a network share, and runs components (the first one takes longer)
       (2026-12-24)
-- [ ] The Flatpak plays bit-perfectly on the real device, and PipeWire lets go of it
+- [x] The Flatpak plays bit-perfectly on the real device, and PipeWire lets go of it (2026-12-30)
 - [ ] The tooltip of the output in the status bar says `32-bit container (24 used)` on a 24-bit interface.
-- [ ] A 96 or 192 kHz file plays and is called bit-perfect. If the interface shows its rate, it follows.
-- [ ] A mono file plays on both sides.
-- [ ] Desktop sound and recording come back after the player exits.
+- [x] A 96 or 192 kHz file plays and is called bit-perfect. If the interface shows its rate, it follows. (2026-12-30)
+- [x] A mono file plays on both sides. (2026-12-30)
+- [x] Desktop sound and recording come back after the player exits. (2026-12-30)
 - [ ] While a program records through ALSA directly (not the sound server) at 48 kHz, a 44.1 kHz file
       plays resampled and the status names that program.
 - [x] With JACK chosen and no server running, or the interface unplugged while playing: a message appears,
