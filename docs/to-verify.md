@@ -211,8 +211,9 @@ bypasses the desktop volume.
       gives no errors (2026-12-29)
 - [ ] The window of a component's DSP stays open while other DSPs are checked, unchecked or moved
 - [x] With MathAudio Headphone EQ active and something playing, a conversion with DSPs works (2026-12-29)
-- [ ] With MathAudio Headphone EQ active, changing a setting of another component, such as MilkDrop's "Suppress all errors and
-      warnings", gives no "AppData Error!", and the DSPs go on. Opening its window gives none either, also while a conversion runs
+- [x] With MathAudio Headphone EQ active, changing a setting of another component, such as MilkDrop's "Suppress all errors and
+      warnings", gives no "AppData Error!", and the DSPs go on (2026-12-29)
+- [ ] Opening the window of MathAudio Headphone EQ while a conversion runs gives no error either
 - [ ] Equalizer, "Drag across bands": holding the mouse button and moving sideways sets each band it passes. Off, one at a time
 - [ ] View > DSP > Equalizer: moving a band is heard within half a second, without clicks. "Load preset..." reads a
       `.feq` file saved by the original (written from what is known of the format, not tried with a real one)

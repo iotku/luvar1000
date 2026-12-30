@@ -95,7 +95,7 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
   conversions at once during playback give exactly the sound that one alone does, and playback is not disturbed. Desktop: converting works.
 - Desktop: "AppData Error!" also came whenever a setting of another component, such as MilkDrop, was changed, and the DSP was gone. The
   player then asks all components again what they offer, and some versions of this one write their DLL for that, too. Automated testing,
-  with a copy that was changed to do so: the error came, and does not any more. The same goes for opening its window in a worker that
+  with a copy that was changed to do so: the error came, and does not any more, which is confirmed on the desktop. The same goes for opening its window in a worker that
   has not played anything yet.
 
 ### Amplify
