@@ -1,4 +1,5 @@
 #include "main_window.h"
+#include "icons.h"
 #include "tag_question.h"
 #include "look.h"
 #include "columns/import.h"
@@ -68,46 +69,6 @@ public:
     using QToolBar::QToolBar;
     QSize minimumSizeHint() const override { return sizeHint(); }
 };
-
-// Drawn here so that they fit any palette, and are there without an icon theme.
-enum class Symbol { Stop, Play, Pause, Previous, Next, Random, Layout };
-QIcon icon(Symbol symbol, const QColor& colour) {
-    QPixmap picture(64, 64);
-    picture.fill(Qt::transparent);
-    QPainter p(&picture);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.scale(4, 4); // drawn on 16 by 16
-    p.setPen(Qt::NoPen);
-    p.setBrush(colour);
-    const auto triangle = [&](double x, double y, double w, double h) { p.drawPolygon(QPolygonF({{x, y}, {x + w, y + h / 2}, {x, y + h}})); };
-    if (symbol == Symbol::Previous) { p.translate(16, 0); p.scale(-1, 1); }
-    switch (symbol) {
-    case Symbol::Stop: p.drawRect(QRectF(3.5, 3.5, 9, 9)); break;
-    case Symbol::Play: triangle(4, 2.5, 9.5, 11); break;
-    case Symbol::Pause: p.drawRect(QRectF(3.5, 3, 3.2, 10)); p.drawRect(QRectF(9.3, 3, 3.2, 10)); break;
-    case Symbol::Previous:
-    case Symbol::Next: triangle(3, 3, 8, 10); p.drawRect(QRectF(11, 3, 2, 10)); break;
-    case Symbol::Random: {
-        QPainterPath lines;
-        for (const bool up : {false, true}) {
-            const auto y = [up](double v) { return up ? 16 - v : v; };
-            lines.moveTo(1.5, y(4.5));
-            lines.cubicTo(6.5, y(4.5), 7, y(11.5), 11.5, y(11.5));
-            triangle(11, y(11.5) - 2.5, 4, 5);
-        }
-        p.strokePath(lines, QPen(colour, 1.6));
-        break;
-    }
-    case Symbol::Layout: // a window in three parts
-        p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(colour, 1.4));
-        p.drawRect(QRectF(2, 3, 12, 10));
-        p.drawLine(QPointF(6.5, 3), QPointF(6.5, 13));
-        p.drawLine(QPointF(6.5, 8.5), QPointF(14, 8.5));
-    }
-    p.end();
-    return QIcon(picture);
-}
 
 struct Clicked : QObject { // passes on double-clicks
     std::function<void()> then;
@@ -252,9 +213,10 @@ void MainWindow::putAway() { if (isVisible()) { save(); hide(); } }
 
 void MainWindow::drawIcons() {
     const QColor colour = palette().color(QPalette::ButtonText);
-    for (auto& i : commands(this))
-        if (const auto at = buttons::standard().indexOf(i.name); at >= 0) i.action->setIcon(icon(Symbol(at), colour));
-    editLayout_->setIcon(icon(Symbol::Layout, colour));
+    for (auto& i : commands(this)) {
+        i.action->setIcon(commandIcon(i.name, colour));
+        i.action->setIconVisibleInMenu(false);
+    }
 }
 void MainWindow::changeEvent(QEvent* e) {
     if (e->type() == QEvent::PaletteChange) drawIcons();

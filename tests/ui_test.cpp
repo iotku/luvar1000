@@ -22,6 +22,7 @@
 #include "ui/main_window.h"
 #include "ui/menus.h"
 #include "ui/mpris.h"
+#include "ui/icons.h"
 #include "ui/tag_question.h"
 #include "ui/toolbar_header.h"
 #include "ui/toolbar_parts.h"
@@ -1509,6 +1510,37 @@ static void moreToolbars() {
     CHECK(w.layout()->editing() && edit->isChecked());
     edit->trigger();
     CHECK(!w.layout()->editing() && !edit->isChecked());
+
+    // Icons, only of buttons. What has none shows its name
+    {
+        QStringList none, some;
+        for (auto& i : commands(&w)) {
+            CHECK(!i.action->isIconVisibleInMenu());
+            (i.action->icon().isNull() ? none : some) << i.name;
+        }
+        for (const char* group : {"Edit / Sort / Sort by ", "Playback / Order / ", "View / Layout / ", "View / Visualisations / "}) none.erase(std::remove_if(none.begin(), none.end(), [&](auto& n) { return n.startsWith(group); }), none.end());
+        if (none != QStringList{"Library / Undo file changes", "Library / Redo file changes"}) std::fprintf(stderr, "without an icon: %s\n", qPrintable(none.join(", ")));
+        CHECK(none == QStringList({"Library / Undo file changes", "Library / Redo file changes"}));
+        if (const QString to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) {
+            QImage all(6 * 260, (int(some.size()) / 6 + 1) * 44, QImage::Format_RGB32);
+            QPainter p(&all);
+            for (int i = 0; i < some.size(); ++i) {
+                const QPoint at(i % 6 * 260, i / 6 * 44);
+                p.fillRect(QRect(at, QSize(130, 44)), QColor(239, 240, 241));
+                p.fillRect(QRect(at + QPoint(130, 0), QSize(130, 44)), QColor(49, 54, 59));
+                for (const bool dark : {false, true}) {
+                    const QColor ink = dark ? QColor(252, 252, 252) : QColor(35, 38, 41);
+                    const QIcon icon = commandIcon(some[i], ink);
+                    icon.paint(&p, QRect(at + QPoint(dark ? 134 : 4, 13), QSize(18, 18)));
+                    icon.paint(&p, QRect(at + QPoint(dark ? 160 : 30, 4), QSize(36, 36)));
+                    p.setPen(ink);
+                    p.setFont(QFont("sans", 6));
+                    p.drawText(QRect(at + QPoint(dark ? 198 : 68, 2), QSize(60, 40)), Qt::AlignVCenter | Qt::TextWordWrap, some[i].section(" / ", -1));
+                }
+            }
+            CHECK(all.save(to + "/icons.png"));
+        }
+    }
 
     // Buttons
     const auto names = [&] { QStringList out; for (auto* a : bar("Playback buttons")->actions()) out << (a->isSeparator() ? "-" : a->property("command").toString()); return out; };

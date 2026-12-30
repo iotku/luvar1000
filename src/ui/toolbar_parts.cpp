@@ -1,4 +1,5 @@
 #include "toolbar_parts.h"
+#include "icons.h"
 #include "dialogs.h"
 #include "main_window.h"
 #include "shortcuts.h"
@@ -341,12 +342,17 @@ void fill(QToolBar* bar, QWidget* window, const QStringList& names) {
         if (name.isEmpty()) { bar->addSeparator(); continue; }
         const auto i = std::find_if(all.begin(), all.end(), [&](auto& c) { return c.name == name; });
         if (i == all.end()) continue; // of another version
-        i->action->setIconVisibleInMenu(false);
         bar->addAction(i->action);
     }
 }
 } // namespace buttons
 
+static QIcon pictureOf(const QString& command, const QPalette& palette) { // an empty one if there is none, so that all names begin at the same place
+    if (const QIcon i = commandIcon(command, palette.color(QPalette::Text)); !i.isNull()) return i;
+    QPixmap none(16, 16);
+    none.fill(Qt::transparent);
+    return none;
+}
 ButtonsDialog::ButtonsDialog(const QStringList& commands, const QStringList& now, QWidget* parent) : QDialog(parent), all_(new QListWidget), chosen_(new QListWidget) {
     setWindowTitle("Customize buttons");
     all_->setObjectName("commands");
@@ -354,7 +360,8 @@ ButtonsDialog::ButtonsDialog(const QStringList& commands, const QStringList& now
     auto* filter = new QLineEdit;
     filter->setPlaceholderText("Filter");
     filter->setClearButtonEnabled(true);
-    all_->addItems(commands);
+    for (auto& c : commands) new QListWidgetItem(pictureOf(c, palette()), c, all_);
+    for (auto* l : {all_, chosen_}) l->setIconSize({16, 16});
     chosen_->setDragDropMode(QAbstractItemView::InternalMove);
     show(now);
     const auto button = [](const char* name, const char* id) { auto* b = new QPushButton(name); b->setObjectName(id); b->setAutoDefault(false); return b; };
@@ -402,6 +409,7 @@ ButtonsDialog::ButtonsDialog(const QStringList& commands, const QStringList& now
 void ButtonsDialog::add(const QString& name) { // after the one that is selected
     auto* i = new QListWidgetItem(name.isEmpty() ? "(separator)" : name);
     i->setData(Qt::UserRole, name);
+    if (!name.isEmpty()) i->setIcon(pictureOf(name, palette()));
     i->setFlags(i->flags() & ~Qt::ItemIsDropEnabled); // between them only
     const int at = chosen_->currentRow();
     chosen_->insertItem(at < 0 ? chosen_->count() : at + 1, i);
