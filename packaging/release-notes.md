@@ -1,25 +1,26 @@
 An early version. It works, but expect rough edges, and keep backups of files you move or convert with it.
 
-Updating is recommended: earlier versions could damage a file if the disk was full while its tags were saved.
+## New
+
+- **Layout**:
+  - Exported layouts and themes have the main toolbar, too: its parts, rows and buttons.
+  - In layout editing, a panel can be split directly from its menu, no longer under *Replace UI element*.
+- **Connections**: errors say in words what is wrong, such as with a radio station, and a lost connection is shown while the player tries it again.
 
 ## Fixed
 
-- **Tags**:
-  - With a full disk, adding a cover or longer tags to an MP3, FLAC or Ogg file cut off the end of the song, and was reported as done. Now there is an error, and the file stays as it was.
-  - Some old fields in the tags of MP3 files (ID3v2.3), such as those for volume adjustment, are no longer dropped when other tags are changed.
-- **Layout**: it is saved, too, when you log out, or end the player with Ctrl+C in a terminal.
-- **Crashes**: some rare ones are gone, such as when a sound device is unplugged during a fade, when a radio station cannot be reached again, or when the layout changes while a menu is open.
-- **PipeWire**: the player no longer stays muted after you unmute it in the system's mixer.
-- **Components**:
-  - The settings of some older ones are no longer lost when two of them save theirs.
-  - With Wine 10, some no longer freeze for 10 seconds when they ask what is in a playlist.
-  - If one fails to update, its old version comes back.
+- **MilkDrop**: it no longer freezes when you select something in a very long playlist. If a visualisation still stands still, the console says so, with the preset.
+- **DSP components**:
+  - MathAudio Headphone EQ no longer fails with "AppData Error!" or crashes when you switch other DSPs on or off, convert during playback, or change the settings of another component.
+  - A change of the DSP list goes to the components that are running already, where possible, rather than starting them again.
+  - If a component cannot be asked again what it offers, its DSP stays in use.
+- **Always on top**: in the Flatpak under KDE Plasma, the player says how to allow it, and it works once that is done.
 
 What is known of components is in the [list of tested components](https://github.com/iotku/luvar1000/blob/main/docs/components.md).
 
-If you build it yourself, build the worker again, too, with `tools/build-worker.sh`. Some of the fixes are in it.
+If you build it yourself, build the worker again, too, with `tools/build-worker.sh`. The fix for MilkDrop is in it.
 
-For what came before, see the notes of [0.1.8](https://github.com/iotku/luvar1000/releases/tag/v0.1.8), with videos of visualisations and more for the converter.
+For what came before, see the notes of [0.1.9](https://github.com/iotku/luvar1000/releases/tag/v0.1.9), which fixes damage to files when their tags are saved on a full disk. If you have an older version, updating is recommended.
 
 ## Known
 
