@@ -920,14 +920,23 @@ void FileOperationsDialog::preview() {
     }
     size_t good = 0;
     QList<QTreeWidgetItem*> rows;
-    for (auto& m : plan_) {
-        good += m.problem.empty();
-        auto* i = new QTreeWidgetItem({m.problem.empty() ? kKinds[int(kind_)] : "Skip", qt(m.from), m.problem.empty() ? qt(m.to) : qt(m.problem)});
+    const auto add = [&](const QString& what, const std::string& from, const QString& to) {
+        auto* i = new QTreeWidgetItem({what, qt(from), to});
         for (int column : {1, 2}) i->setToolTip(column, i->text(column));
         rows.append(i);
+    };
+    std::set<std::string> listed;
+    for (auto& m : plan_) {
+        good += m.problem.empty();
+        listed.insert(m.from);
+        add(m.problem.empty() ? kKinds[int(kind_)] : "Skip", m.from, qt(m.problem.empty() ? m.to : m.problem));
     }
+    const size_t skipped = plan_.size() - good, before = listed.size();
+    for (auto& t : tracks_) // those that the plan leaves out. They are shown, as they would seem to be forgotten
+        if (listed.insert(t->path).second) add("Unchanged", t->path, kind_ == Kind::Rename ? "has this name already" : "is there already");
+    const size_t same = listed.size() - before;
     list_->addTopLevelItems(rows);
-    note_->setText(plan_.empty() ? "Everything is in place already." : QString("%1 files, %2 skipped").arg(good).arg(plan_.size() - good));
+    note_->setText(!good && !skipped ? QString("Everything is in place already.") : QString("%1 files, %2 unchanged, %3 skipped").arg(good).arg(same).arg(skipped));
     run_->setEnabled(good > 0);
 }
 

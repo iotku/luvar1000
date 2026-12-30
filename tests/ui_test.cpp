@@ -6297,6 +6297,18 @@ static void files() {
     r.findChild<QLineEdit*>("pattern")->setText("%filename%/x");
     r.preview();
     CHECK(!r.start());
+    { // All files are listed, also those that have their name already
+        const auto list = [&](const char* pattern) {
+            r.findChild<QLineEdit*>("pattern")->setText(pattern);
+            r.preview();
+            QStringList out;
+            auto* l = r.findChild<QTreeWidget*>("preview");
+            for (int i = 0; i < l->topLevelItemCount(); ++i) out.append(l->topLevelItem(i)->text(0) + " " + QFileInfo(l->topLevelItem(i)->text(1)).fileName());
+            return out;
+        };
+        CHECK(list("$if($strcmp(%filename%,two),2,%filename%)") == QStringList({"Rename two.wav", "Unchanged one.wav"}));
+        CHECK(list("%filename%") == QStringList({"Unchanged one.wav", "Unchanged two.wav"}) && !r.start());
+    }
     r.findChild<QLineEdit*>("pattern")->setText("%filename% again");
     r.preview();
     CHECK(finish(r.start()).isEmpty() && tracks()[0]->path == path("moved/x/one again.wav") && tracks()[1]->path == path("two again.wav"));
