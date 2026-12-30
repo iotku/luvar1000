@@ -110,8 +110,8 @@ public:
         WaitForSingleObject(process_, 1000);
         GetExitCodeProcess(process_, &end);
         close();
-        if (end == kTooLong) fprintf(stderr, "worker: a shader of a component takes too long to compile, and is left out\n");
-        else fprintf(stderr, "worker: a shader of a component ends the compiler (0x%08lX), and is left out\n", end);
+        if (end == kTooLong) fprintf(stderr, "worker: a shader of a component takes too long to compile, and is left out%s\n", atPreset().c_str());
+        else fprintf(stderr, "worker: a shader of a component ends the compiler (0x%08lX), and is left out%s\n", end, atPreset().c_str());
         tooLong_.insert(text);
         code.clear();
         errors.clear();

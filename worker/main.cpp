@@ -1311,6 +1311,7 @@ void readerThread() {
                 SoundData data;
                 get(r, data);
                 r.end();
+                stallHeard(data.running);
                 useSound(std::move(data));
             });
         } else if (q->type == Msg::FilmStep) {
@@ -1369,31 +1370,11 @@ void __cdecl onAbort(int) {
     TerminateProcess(GetCurrentProcess(), 71);
 }
 
-std::string placeOf(const void* address) { // as "file.dll+1234"
-    HMODULE m = nullptr;
-    char name[MAX_PATH] = {};
-    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<const char*>(address), &m) || !GetModuleFileNameA(m, name, MAX_PATH)) return "?";
-    const char* file = strrchr(name, '\\');
-    char offset[32];
-    snprintf(offset, sizeof offset, "+%zx", size_t(static_cast<const char*>(address) - reinterpret_cast<const char*>(m)));
-    return (file ? file + 1 : name) + std::string(offset);
-}
 // The calls that led there, for the console: components do not come with more than that
 void tellCalls(const CONTEXT& at) {
-#ifdef _WIN64
-    CONTEXT c = at;
     std::string all;
-    for (int i = 0; i < 16 && c.Rip; ++i) {
-        all += (i ? " < " : "") + placeOf(reinterpret_cast<const void*>(c.Rip));
-        DWORD64 base = 0, frame = 0;
-        void* data = nullptr;
-        if (auto* f = RtlLookupFunctionEntry(c.Rip, &base, nullptr)) RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, f, &c, &data, &frame, nullptr);
-        else { c.Rip = *reinterpret_cast<const DWORD64*>(c.Rsp); c.Rsp += 8; }
-    }
+    for (const void* p : callsFrom(at, 16)) all += (all.empty() ? "" : " < ") + placeOf(p);
     fprintf(stderr, "worker: called by %s\n", all.c_str());
-#else
-    fprintf(stderr, "worker: in %s\n", placeOf(reinterpret_cast<const void*>(at.Eip)).c_str());
-#endif
 }
 // How the SDK ends a component that finds something wrong. It handles that itself, so this is told before
 LONG CALLBACK onGivingUp(EXCEPTION_POINTERS* e) {
@@ -1424,6 +1405,40 @@ LONG WINAPI onCrash(EXCEPTION_POINTERS* e) {
 }
 
 } // namespace
+
+std::string placeOf(const void* address) { // as "file.dll+1234"
+    HMODULE m = nullptr;
+    char name[MAX_PATH] = {};
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<const char*>(address), &m) || !GetModuleFileNameA(m, name, MAX_PATH)) return "?";
+    const char* file = strrchr(name, '\\');
+    char offset[32];
+    snprintf(offset, sizeof offset, "+%zx", size_t(static_cast<const char*>(address) - reinterpret_cast<const char*>(m)));
+    return (file ? file + 1 : name) + std::string(offset);
+}
+static int unwind(const CONTEXT& at, const void** out, int most) { // the stack may be damaged, or of a thread that goes on meanwhile
+    int n = 0;
+#ifdef _WIN64
+    CONTEXT c = at;
+    __try {
+        while (n < most && c.Rip) {
+            out[n++] = reinterpret_cast<const void*>(c.Rip);
+            DWORD64 base = 0, frame = 0;
+            void* data = nullptr;
+            if (auto* f = RtlLookupFunctionEntry(c.Rip, &base, nullptr)) RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, f, &c, &data, &frame, nullptr);
+            else { c.Rip = *reinterpret_cast<const DWORD64*>(c.Rsp); c.Rsp += 8; }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+#else
+    if (most > 0) out[n++] = reinterpret_cast<const void*>(at.Eip);
+#endif
+    return n;
+}
+std::vector<const void*> callsFrom(const CONTEXT& at, int most) {
+    std::vector<const void*> out(size_t(most), nullptr);
+    out.resize(size_t(unwind(at, out.data(), most)));
+    return out;
+}
+DWORD mainThread() { return GetWindowThreadProcessId(g_window, nullptr); }
 
 // Window managers may ignore a window that merely asks for it, but not one that is restored
 void toFront(HWND w) {

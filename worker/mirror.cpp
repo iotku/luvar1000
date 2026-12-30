@@ -139,6 +139,7 @@ class Mirror : public Handler {
     }
     void look() {
         if (filmRuns()) return;
+        if (panel_) stallAlive();
         seeFocus();
         const bool fresh = stale_ || sent_.cx != size_.cx || sent_.cy != size_.cy;
         if (panel_ && !wanted_ && !fresh && !whole_) {

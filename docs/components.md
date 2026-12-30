@@ -183,6 +183,9 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
   practically for ever, and all of MilkDrop waited for it. A second MilkDrop that came to such a preset stood still, too. Now each shader
   gets 3 seconds of computing time. After that it is left out, the console says so, and MilkDrop goes on without it. Tried in a VM with
   made-up presets.
+- It may still freeze at some presets, for a reason that is not known yet. After version 0.1.9, the console (*View > Console*) says "a
+  visualisation stands still at the preset ..." after 5 seconds without a picture during playback, and in the lines below where it is.
+  These lines are what a report needs, and the preset. Tried in a VM with made-up presets.
 - It brings no presets. Until there are some it shows a plain wave and its list of presets, whose first line says in which
   folder it looks.
 - It gets the cover of the playing track. Not tried: presets that show it, its settings and its own full screen.

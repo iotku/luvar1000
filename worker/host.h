@@ -47,6 +47,17 @@ void* replaceImport(HMODULE module, const char* from, const char* function, void
 bool compilesShaders(); // whether this process was started for only that
 int compileShaders();   // its main()
 
+// A visualisation that stands still is told on the console. stall.cpp, any thread
+void stallDrawn();              // there is a new picture
+void stallAlive();              // the main thread is at work, as it always is while a panel is shown. The first time begins to watch
+void stallWanted(bool on);      // whether the player waits for a picture
+void stallHeard(bool playing);  // sound came for it
+std::string atPreset();         // " at the preset C:\\x.milk", the last that MilkDrop opened, or empty
+errno_t __cdecl openFile(FILE** out, const wchar_t* path, const wchar_t* how); // for components, in place of _wfopen_s()
+std::string placeOf(const void* address);                       // as "file.dll+1234". main.cpp
+std::vector<const void*> callsFrom(const CONTEXT& at, int most); // that led there, the last one first. main.cpp
+DWORD mainThread(); // main.cpp
+
 // fonts.cpp
 bool chooseFonts(); // for Japanese, Chinese and Korean. True if something is new, which only processes started afterwards know
 

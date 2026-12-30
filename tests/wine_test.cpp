@@ -14,6 +14,8 @@
 #include <iostream>
 #include <map>
 #include <mutex>
+#include <fcntl.h>
+#include <unistd.h>
 
 using namespace lv::bridge;
 using namespace std::chrono_literals;
@@ -499,6 +501,54 @@ static void visualising(const WorkerOptions& opt, const std::string& dll) {
     window.join();
 }
 
+// One that stands still is told on the console, with what MilkDrop had opened and where it is
+static void standingStill(const WorkerOptions& opt, const std::string& dll) {
+    using I = PageInput;
+    std::vector<const char*> names{"Fixture GDI"}; // on the main thread; the other has one of its own
+    if (!std::getenv("LUVAR_ONLY_GDI")) names.push_back("Fixture DirectDraw");
+    for (const char* name : names) {
+        const std::string log = "/tmp/luvar-still.txt";
+        const int real = dup(2), file = open(log.c_str(), O_CREAT | O_TRUNC | O_WRONLY | O_CLOEXEC, 0600);
+        CHECK(real >= 0 && file >= 0);
+        dup2(file, 2); // the worker's, too
+        std::string said;
+        {
+            std::atomic<unsigned> pictures{0};
+            PageCallbacks calls;
+            calls.picture = [&](PagePicture) { ++pictures; };
+            WorkerClient w(opt, {}, {}, calls);
+            std::string id;
+            for (auto& v : w.listVisuals(dll)) if (v.name == name) id = v.id;
+            w.showPanel(dll, id, {}, 160, 100);
+            const auto begun = std::chrono::steady_clock::now();
+            const auto send = [&](uint32_t what, int code = 0) { I i; i.kind = what; i.code = code; w.pageInput(i); };
+            bool asked = false;
+            double sent = 0;
+            for (unsigned seen = 0; said.find("goes on") == said.npos;) {
+                const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count();
+                if (now > 25) break;
+                const auto frames = size_t((now + 0.2 - sent) * 48000);
+                w.sound({now, true, sent, {{48000, 2, 3, std::vector<double>(frames * 2, 0.5)}}});
+                sent += double(frames) / 48000;
+                if (const unsigned n = pictures; n != seen) { seen = n; send(I::Drawn); }
+                if (!asked && now > 3 && pictures > 40) { asked = true; send(I::KeyDown, 0x13); }
+                std::this_thread::sleep_for(16ms);
+                std::ifstream in(log);
+                said.assign(std::istreambuf_iterator<char>(in), {});
+            }
+        }
+        dup2(real, 2);
+        close(real);
+        close(file);
+        std::fprintf(stderr, "%s stands still:\n%s", name, said.c_str());
+        const auto says = [&](const char* what) { return said.find(what) != said.npos; };
+        CHECK(says("a visualisation stands still at the preset Z:\\tmp\\stands still.milk") && says("its main thread") && says("goes on, after"));
+        CHECK(sizeof(void*) != 8 || opt.command.back().find("64") == std::string::npos || says("foo_dsp_fixture.dll+"));
+        CHECK(!says("it still does"));
+        std::remove(log.c_str());
+    }
+}
+
 // A panel that shows what is selected, and has fields to type in. We are the player.
 static void selecting(const WorkerOptions& opt, const std::string& dll) {
     using I = PageInput;
@@ -887,6 +937,8 @@ int main(int argc, char** argv) {
     pass("visualisations draw one picture for each step of a film, however they are drawn");
     visualising(opt, dll);
     pass("visualisations are mirrored however they are drawn, with sound, menus and settings");
+    standingStill(opt, dll);
+    pass("a visualisation that stands still is told, and where");
     switching(opt, dll, stage(0), stage(2));
     pass("DSPs are switched off and on, also by components");
     selecting(opt, dll);

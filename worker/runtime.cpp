@@ -80,6 +80,7 @@ const Ours kOurs[] = {
     {"kernel32.dll", "LoadLibraryExW", reinterpret_cast<void*>(&loadLibraryEx)},
     {"kernel32.dll", "LoadLibraryA", reinterpret_cast<void*>(&loadLibraryOld)},
     {"kernel32.dll", "LoadLibraryExA", reinterpret_cast<void*>(&loadLibraryExOld)},
+    {"api-ms-win-crt-stdio-l1-1-0.dll", "_wfopen_s", reinterpret_cast<void*>(&openFile)},
     {"gdi32.dll", "SwapBuffers", reinterpret_cast<void*>(&swapBuffers)},
     {"gdi32.dll", "BitBlt", reinterpret_cast<void*>(&copyBits)},
     {"gdi32.dll", "StretchBlt", reinterpret_cast<void*>(&stretchBits)},

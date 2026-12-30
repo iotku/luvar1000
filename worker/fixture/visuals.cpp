@@ -334,6 +334,12 @@ class Instance : public ui_element_instance {
         auto* self = reinterpret_cast<Instance*>(GetWindowLongPtrW(w, GWLP_USERDATA));
         if (m == WM_TIMER && self) { if (self->thread_) { const SIZE s = sizeOf(self->window_); MoveWindow(w, 0, 0, s.cx, s.cy, FALSE); } self->draw(); return 0; }
         if (m == WM_KEYDOWN && wp == VK_SPACE && self) { self->choice_ = 50; return 0; }
+        if (m == WM_KEYDOWN && wp == VK_PAUSE && self) { // as with a preset that takes too long
+            FILE* preset = nullptr;
+            if (!_wfopen_s(&preset, L"Z:\\tmp\\stands still.milk", L"rb")) fclose(preset);
+            Sleep(7000);
+            return 0;
+        }
         if (m == WM_KEYDOWN && wp == VK_RETURN && self && self->thread_) { self->fillScreen(); return 0; }
         if (m == WM_SIZE && self) { ++self->sizes_; return 0; }
         if (m == WM_ERASEBKGND) return 1;

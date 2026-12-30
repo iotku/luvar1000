@@ -82,6 +82,7 @@ void wantDrawing(bool on, bool seen) {
         if (!seen) g_unwanted = 0;
         g_wanted = on;
     }
+    stallWanted(on);
     WakeAllConditionVariable(&g_paceChanged);
 }
 // Memory for a picture. For a film it is used again and again, as with Wine getting that much anew takes longer than filling it
@@ -114,6 +115,7 @@ void keepDrawing(HWND w, int width, int height, const std::function<void(uint32_
     else { p.pixels.resize(count); fill(p.pixels.data()); } // where the last one was, as new memory takes longer than to fill it
     p.at = GetTickCount64();
     p.looks = looks;
+    if (!runs) stallDrawn();
 }
 
 uint32_t rgbOf(uint32_t r, uint32_t g, uint32_t b) { return r << 16 | g << 8 | b; }
