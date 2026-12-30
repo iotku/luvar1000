@@ -103,13 +103,26 @@ static int side(const Column& c) { return int((c.right ? Qt::AlignRight : c.cent
 
 TrackModel::TrackModel(Controller* controller, QObject* parent) : QAbstractTableModel(parent), c_(controller) { setColumns(loadColumns(c_->settings())); }
 
-void TrackModel::setItems(std::vector<core::Item> items, uint64_t list) {
+bool TrackModel::setItems(const std::vector<core::Item>& items, uint64_t list, bool anew) {
+    // Most edits leave nearly all of a long playlist as it was: only what is between its unchanged ends is taken over.
+    const auto same = [](const core::Item& a, const core::Item& b) { return a.id == b.id && a.track == b.track; };
+    const size_t most = std::min(items.size(), items_.size());
+    size_t from = 0, end = 0;
+    while (from < most && same(items[from], items_[from])) ++from;
+    while (end < most - from && same(items[items.size() - 1 - end], items_[items_.size() - 1 - end])) ++end;
+    if (from == items.size() && items.size() == items_.size() && list == list_ && !anew) return false;
     beginResetModel();
-    const auto before = std::move(items_); // its tracks must not make way for new ones at the same addresses
-    items_ = std::move(items);
+    const auto first = items_.begin() + long(from), last = items_.end() - long(end);
+    const std::vector<core::Item> before(std::make_move_iterator(first), std::make_move_iterator(last)); // these tracks must not make way for new ones at the same addresses
+    const auto put = items.begin() + long(from);
+    const size_t count = items.size() - end - from, common = std::min(count, before.size());
+    std::copy(put, put + long(common), first);
+    if (count > common) items_.insert(first + long(common), put + long(common), put + long(count));
+    else items_.erase(first + long(common), last);
     list_ = list;
-    arrange(before);
+    arrange(from, before, count);
     endResetModel();
+    return true;
 }
 void TrackModel::setColumns(std::vector<Column> columns) {
     beginResetModel();
@@ -154,8 +167,7 @@ int TrackModel::rowsWith(const CoverSpace& covers) const {
     for (auto& g : groups_) rows += padded(g.first, g.count, covers) - g.rows;
     return rows;
 }
-void TrackModel::arrange() { arrange(items_); }
-void TrackModel::arrange(const std::vector<core::Item>& before) {
+void TrackModel::arrange(size_t first, const std::vector<core::Item>& before, size_t count) {
     groups_.clear();
     outer_.clear();
     rows_.clear();
@@ -168,10 +180,17 @@ void TrackModel::arrange(const std::vector<core::Item>& before) {
     if (titles_.size() > 2 * items_.size() + 1000) { keys_.clear(); titles_.clear(); } // mostly of tracks that are gone
     // Titles are worked out once for each track, as a long playlist would otherwise be slow to edit.
     std::unordered_map<const core::Track*, uint32_t> known;
-    known.reserve(items_.size());
-    for (size_t i = 0; i < std::min(keys_.size(), before.size()); ++i) known.emplace(before[i].track.get(), keys_[i]);
-    keys_.resize(items_.size());
-    for (size_t i = 0; i < items_.size(); ++i) {
+    if (keys_.size() + count == items_.size() + before.size()) {
+        const auto old = keys_.begin() + long(first);
+        for (size_t i = 0; i < before.size(); ++i) known.emplace(before[i].track.get(), old[long(i)]);
+        if (count > before.size()) keys_.insert(old, count - before.size(), 0);
+        else keys_.erase(old, old + long(before.size() - count));
+    } else { // there are none yet
+        keys_.resize(items_.size());
+        first = 0;
+        count = items_.size();
+    }
+    for (size_t i = first; i < first + count; ++i) {
         const core::Track* t = items_[i].track.get();
         const auto [at, fresh] = known.try_emplace(t);
         if (fresh) at->second = titles_.emplace(titlesOf(*t), uint32_t(titles_.size())).first->second;
@@ -427,10 +446,11 @@ void TrackView::reload() { reload(false); }
 void TrackView::reload(bool style) {
     const core::Playlist* p = c_->lists().find(c_->active());
     if (!p) return;
-    std::set<uint64_t> selected;
+    if (resting && resting()) { model_->setItems({}, 0); return; }
+    std::vector<uint64_t> selected;
     uint64_t current = 0;
     if (model_->list() == p->id) {
-        for (const size_t r : selection()) selected.insert(model_->items()[r].id);
+        for (const size_t r : selection()) selected.push_back(model_->items()[r].id);
         if (const size_t r = model_->item(currentIndex().row()); r != SIZE_MAX) current = model_->items()[r].id;
     }
     const QModelIndex top = indexAt({0, 0});
@@ -444,7 +464,8 @@ void TrackView::reload(bool style) {
         model_->setGrouping(c_->settings().value("playlist_group").toString(), coverSpace());
         resized_.stop(); // this was it
     }
-    model_->setItems(p->items, p->id);
+    std::sort(selected.begin(), selected.end());
+    if (!model_->setItems(p->items, p->id, style)) return model_->refresh(); // another playlist changed, or the queue
     // As few ranges as possible, also across headers: Qt goes through all of them for much of what it does.
     QItemSelection again;
     int from = -1, to = -1;
@@ -453,7 +474,7 @@ void TrackView::reload(bool style) {
         const size_t item = model_->item(r);
         if (item == SIZE_MAX) continue;
         const uint64_t id = p->items[item].id;
-        if (selected.count(id)) { if (from < 0) from = r; to = r; }
+        if (!selected.empty() && std::binary_search(selected.begin(), selected.end(), id)) { if (from < 0) from = r; to = r; }
         else add();
         if (id == current) selectionModel()->setCurrentIndex(model_->index(r, 0), QItemSelectionModel::NoUpdate);
     }
@@ -467,9 +488,11 @@ void TrackView::reload(bool style) {
 }
 
 std::vector<size_t> TrackView::selection() const {
-    std::set<size_t> rows;
-    for (auto& range : selectionModel()->selection()) for (int r = range.top(); r <= range.bottom(); ++r) if (const size_t item = model_->item(r); item != SIZE_MAX) rows.insert(item);
-    return {rows.begin(), rows.end()};
+    std::vector<size_t> rows;
+    for (auto& range : selectionModel()->selection()) for (int r = range.top(); r <= range.bottom(); ++r) if (const size_t item = model_->item(r); item != SIZE_MAX) rows.push_back(item);
+    std::sort(rows.begin(), rows.end());
+    rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
+    return rows;
 }
 std::vector<core::TrackRef> TrackView::selectedTracks() const {
     std::vector<core::TrackRef> out;

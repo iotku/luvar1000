@@ -42,7 +42,7 @@ class TrackModel : public QAbstractTableModel {
 
 public:
     TrackModel(Controller* controller, QObject* parent);
-    void setItems(std::vector<core::Item> items, uint64_t list); // list 0: not a playlist, so read-only
+    bool setItems(const std::vector<core::Item>& items, uint64_t list, bool anew = false); // whether that changed any; anew: resets even if not. list 0: not a playlist, so read-only
     void setColumns(std::vector<Column> columns);
     // How covers are shown: as wide as the column, but no higher than the tracks beside them, or than `least` if those take less
     struct CoverSpace {
@@ -91,8 +91,7 @@ private:
     std::vector<char> marked_; // which of them have dimmed or highlighted parts
     uint64_t list_ = 0;
     // Grouping
-    void arrange();
-    void arrange(const std::vector<core::Item>& before); // the entries that keys_ is of
+    void arrange(size_t from = 0, const std::vector<core::Item>& before = {}, size_t count = 0); // after `count` entries from there took the place of these
     std::string titlesOf(const core::Track& track) const;
     QString pattern_;
     core::TitleFormat groupFormat_;
@@ -128,6 +127,8 @@ public:
     void addTrackActions(QMenu* menu, bool all); // what applies to the selection, here and in the main menu. all: also what the preferences hide
     void fillMenu(QMenu* menu, bool all); // as at a right-click
     bool canPaste() const;
+    std::function<bool()> resting; // if set and true, nobody sees this one, and it stays empty
+    void wake() { if (model_->list() != c_->active()) reload(); } // as it no longer is
 
 public slots:
     void removeSelected();

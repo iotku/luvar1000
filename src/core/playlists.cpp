@@ -10,7 +10,7 @@
 namespace lv::core {
 namespace {
 
-constexpr size_t kUndoEntries = 500000; // in all steps of a playlist, 24 bytes each
+constexpr size_t kUndoEntries = 500000; // that all steps of a playlist changed, 24 bytes each
 constexpr size_t kUndo = 100, kPlayed = 1000, kRemoved = 20;
 
 uint64_t mix(uint64_t x) { // splitmix64
@@ -95,39 +95,55 @@ void Playlists::load(std::vector<Playlist> lists) {
 
 // Editing
 
-void Playlists::replace(Playlist& p, std::vector<Item> items) {
+// Only the entries that change are touched, as going through all of a large playlist can be seen.
+Playlists::Step Playlists::apply(Playlist& p, Step step) {
+    const long from = long(step.at), to = long(step.at + step.count), grown = long(step.items.size()) - long(step.count);
     if (p.id == list_) { // playback goes on from where its entry is, or was
-        const auto at = std::find_if(p.items.begin(), p.items.end(), [this](auto& i) { return i.id == item_; });
-        std::unordered_map<uint64_t, long> now;
-        for (size_t i = 0; i < items.size(); ++i) now.emplace(items[i].id, long(i));
-        if (!now.count(item_)) {
-            long before = at != p.items.end() ? at - p.items.begin() : std::min(after_, long(p.items.size()) - 1);
-            while (before >= 0 && !now.count(p.items[size_t(before)].id)) --before;
-            after_ = before < 0 ? -1 : now[p.items[size_t(before)].id];
+        const auto playing = [this](auto& i) { return i.id == item_; };
+        const long at = std::find_if(p.items.begin(), p.items.end(), playing) - p.items.begin();
+        const bool there = at < long(p.items.size());
+        if ((!there || (at >= from && at < to)) && std::none_of(step.items.begin(), step.items.end(), playing)) {
+            long before = there ? at : std::min(after_, long(p.items.size()) - 1);
+            if (before >= to) before += grown;
+            else if (before >= from) {
+                std::unordered_map<uint64_t, long> now;
+                for (size_t i = 0; i < step.items.size(); ++i) now.emplace(step.items[i].id, from + long(i));
+                for (; before >= from; --before)
+                    if (const auto i = now.find(p.items[size_t(before)].id); i != now.end()) { before = i->second; break; }
+            }
+            after_ = before;
         }
     }
-    p.items = std::move(items);
+    const auto old = p.items.begin() + from;
+    const auto common = long(std::min(step.count, step.items.size()));
+    std::swap_ranges(old, old + common, step.items.begin());
+    if (grown > 0) {
+        p.items.insert(old + common, std::make_move_iterator(step.items.begin() + common), std::make_move_iterator(step.items.end()));
+        step.items.resize(size_t(common));
+    } else {
+        step.items.insert(step.items.end(), std::make_move_iterator(old + common), std::make_move_iterator(p.items.begin() + to));
+        p.items.erase(old + common, p.items.begin() + to);
+    }
     p.revision = nextRevision_++;
+    return {step.at, size_t(to - from + grown), std::move(step.items)};
 }
 
-bool Playlists::change(uint64_t list, std::vector<Item> items) {
+bool Playlists::change(uint64_t list, Step step) {
     Playlist* p = get(list);
     if (!p || p->automatic()) return false;
     History& h = history_[list];
     h.redo.clear();
-    h.undo.push_back(p->items);
+    h.undo.push_back(apply(*p, std::move(step)));
     size_t entries = 0;
-    for (auto& step : h.undo) entries += step.size();
-    while (h.undo.size() > kUndo || (entries > kUndoEntries && h.undo.size() > 1)) { entries -= h.undo.front().size(); h.undo.erase(h.undo.begin()); }
-    replace(*p, std::move(items));
+    for (auto& s : h.undo) entries += s.items.size();
+    while (h.undo.size() > kUndo || (entries > kUndoEntries && h.undo.size() > 1)) { entries -= h.undo.front().items.size(); h.undo.erase(h.undo.begin()); }
     return true;
 }
 bool Playlists::undo(uint64_t list) {
     Playlist* p = get(list);
     History& h = history_[list];
     if (!p || p->automatic() || h.undo.empty()) return false;
-    h.redo.push_back(p->items);
-    replace(*p, std::move(h.undo.back()));
+    h.redo.push_back(apply(*p, std::move(h.undo.back())));
     h.undo.pop_back();
     return true;
 }
@@ -135,8 +151,7 @@ bool Playlists::redo(uint64_t list) {
     Playlist* p = get(list);
     History& h = history_[list];
     if (!p || p->automatic() || h.redo.empty()) return false;
-    h.undo.push_back(p->items);
-    replace(*p, std::move(h.redo.back()));
+    h.undo.push_back(apply(*p, std::move(h.redo.back())));
     h.redo.pop_back();
     return true;
 }
@@ -147,37 +162,39 @@ bool Playlists::insert(uint64_t list, size_t at, const std::vector<TrackRef>& tr
     if (tracks.empty()) return true;
     std::vector<Item> added;
     for (auto& t : tracks) added.push_back({nextId_++, t});
-    auto items = p->items;
-    items.insert(items.begin() + long(std::min(at, items.size())), added.begin(), added.end());
-    return change(list, std::move(items));
+    return change(list, {std::min(at, p->items.size()), 0, std::move(added)});
 }
 bool Playlists::replace(uint64_t list, const std::vector<TrackRef>& tracks) {
+    const Playlist* p = find(list);
+    if (!p) return false;
     std::vector<Item> items;
     for (auto& t : tracks) items.push_back({nextId_++, t});
-    return change(list, std::move(items));
+    return change(list, {0, p->items.size(), std::move(items)});
 }
 bool Playlists::erase(uint64_t list, std::vector<size_t> which) {
     const Playlist* p = find(list);
     if (!p || p->automatic() || !tidy(which, p->items.size())) return false;
     if (which.empty()) return true;
-    std::vector<Item> items;
-    for (size_t i = 0, w = 0; i < p->items.size(); ++i) {
-        if (w < which.size() && which[w] == i) ++w;
-        else items.push_back(p->items[i]);
+    const size_t from = which.front(), to = which.back() + 1;
+    std::vector<Item> kept;
+    for (size_t i = from, w = 0; i < to; ++i) {
+        if (which[w] == i) ++w;
+        else kept.push_back(p->items[i]);
     }
-    return change(list, std::move(items));
+    return change(list, {from, to - from, std::move(kept)});
 }
 bool Playlists::moveItems(uint64_t list, std::vector<size_t> which, size_t before) {
     const Playlist* p = find(list);
     if (!p || p->automatic() || !tidy(which, p->items.size())) return false;
     if (which.empty()) return true;
     before = std::min(before, p->items.size());
+    const size_t from = std::min(which.front(), before), to = std::max(which.back() + 1, before);
     std::vector<Item> head, moved, tail;
-    for (size_t i = 0; i < p->items.size(); ++i)
+    for (size_t i = from; i < to; ++i)
         (std::binary_search(which.begin(), which.end(), i) ? moved : i < before ? head : tail).push_back(p->items[i]);
     head.insert(head.end(), moved.begin(), moved.end());
     head.insert(head.end(), tail.begin(), tail.end());
-    return change(list, std::move(head));
+    return change(list, {from, to - from, std::move(head)});
 }
 
 template <class F> bool Playlists::rearrange(uint64_t list, std::vector<size_t> which, F order) {
@@ -187,9 +204,11 @@ template <class F> bool Playlists::rearrange(uint64_t list, std::vector<size_t> 
     std::vector<Item> part;
     for (const size_t i : which) part.push_back(p->items[i]);
     order(part);
-    auto items = p->items;
-    for (size_t i = 0; i < which.size(); ++i) items[which[i]] = part[i];
-    return change(list, std::move(items));
+    if (which.empty()) return change(list, {0, 0, {}});
+    const size_t from = which.front(), to = which.back() + 1;
+    std::vector<Item> items(p->items.begin() + long(from), p->items.begin() + long(to));
+    for (size_t i = 0; i < which.size(); ++i) items[which[i] - from] = std::move(part[i]);
+    return change(list, {from, to - from, std::move(items)});
 }
 bool Playlists::sort(uint64_t list, const TitleFormat& by, bool descending, std::vector<size_t> which, const std::vector<TitleFormat>& within) {
     return rearrange(list, std::move(which), [&](std::vector<Item>& items) {
@@ -257,7 +276,7 @@ void Playlists::refresh(const std::shared_ptr<const std::vector<Track>>& library
         return at->second.second;
     };
     for (auto& [p, at] : removed_) for (auto& item : p.items) renew(item.track);
-    for (auto& [id, h] : history_) for (auto* steps : {&h.undo, &h.redo}) for (auto& items : *steps) for (auto& item : items) renew(item.track);
+    for (auto& [id, h] : history_) for (auto* steps : {&h.undo, &h.redo}) for (auto& step : *steps) for (auto& item : step.items) renew(item.track);
     for (auto& q : queue_) renew(q.track);
     for (auto* track : others) renew(*track);
     for (auto& p : lists_) {
@@ -299,7 +318,7 @@ template <class F> void Playlists::eachTrack(F change) {
     };
     for (auto& p : lists_) if (all(p.items)) p.revision = nextRevision_++;
     for (auto& [p, at] : removed_) all(p.items);
-    for (auto& [id, h] : history_) for (auto* steps : {&h.undo, &h.redo}) for (auto& items : *steps) all(items);
+    for (auto& [id, h] : history_) for (auto* steps : {&h.undo, &h.redo}) for (auto& step : *steps) all(step.items);
     for (auto& q : queue_) change(q.track);
 }
 
@@ -331,9 +350,35 @@ void Playlists::fill(const std::unordered_map<const Track*, std::vector<TrackRef
         }
         return true;
     };
-    for (auto& p : lists_) if (std::vector<Item> now; filled(p.items, now)) replace(p, std::move(now));
-    for (auto& [p, at] : removed_) if (std::vector<Item> now; filled(p.items, now)) p.items = std::move(now);
-    for (auto& [id, h] : history_) for (auto* steps : {&h.undo, &h.redo}) for (auto& items : *steps) if (std::vector<Item> now; filled(items, now)) items = std::move(now);
+    // The steps of undo are for places in the playlist as it is after the ones before them, which move if an entry becomes none or several.
+    const bool moves = std::any_of(read.begin(), read.end(), [](auto& r) { return r.second.size() != 1; });
+    const auto history = [&](const Playlist& p) {
+        const auto h = history_.find(p.id);
+        if (h == history_.end()) return;
+        const auto sizes = [&](const std::vector<Item>& items) {
+            std::vector<uint32_t> out;
+            out.reserve(items.size());
+            for (auto& i : items) { const auto found = read.find(i.track.get()); out.push_back(found == read.end() ? 1 : uint32_t(found->second.size())); }
+            return out;
+        };
+        const std::vector<uint32_t> now = moves ? sizes(p.items) : std::vector<uint32_t>{};
+        for (auto* steps : {&h->second.undo, &h->second.redo}) {
+            auto each = now;
+            for (auto step = steps->rbegin(); step != steps->rend(); ++step) {
+                if (moves) {
+                    const auto from = each.begin() + long(step->at), to = from + long(step->count);
+                    const size_t at = std::accumulate(each.begin(), from, size_t(0)), count = std::accumulate(from, to, size_t(0));
+                    const auto put = sizes(step->items);
+                    each.insert(each.erase(from, to), put.begin(), put.end());
+                    step->at = at;
+                    step->count = count;
+                }
+                if (std::vector<Item> all; filled(step->items, all)) step->items = std::move(all);
+            }
+        }
+    };
+    for (auto& p : lists_) { history(p); if (std::vector<Item> all; filled(p.items, all)) replace(p, std::move(all)); }
+    for (auto& [p, at] : removed_) { history(p); if (std::vector<Item> all; filled(p.items, all)) p.items = std::move(all); }
     std::deque<Queued> queue;
     for (auto& q : queue_) {
         const auto found = read.find(q.track.get());

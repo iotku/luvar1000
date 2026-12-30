@@ -98,6 +98,7 @@ MainWindow::MainWindow(Controller* controller)
     loadShortcuts(this, c_);
     hidden_->setObjectName("hidden");
     hidden_->hide();
+    hidden_->resting = [this] { return layout_->findChild<TrackView*>("playlist") != nullptr; };
     auto* middle = new QWidget;
     auto* rows = new QVBoxLayout(middle);
     rows->setContentsMargins(0, 0, 0, 0);
@@ -764,6 +765,7 @@ TrackView* MainWindow::playlist() const {
         if (v->hasFocus()) return v;
         if (!first) first = v;
     }
+    if (!first) hidden_->wake();
     return first ? first : hidden_;
 }
 

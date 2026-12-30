@@ -728,7 +728,19 @@ static void radio() {
     CHECK(item(0)->path == std8(station.address + "live") && item(0)->values("title") == std::vector<std::string>{"Test Radio"} && *item(0)->information("bitrate") == "1411");
     CHECK(item(1)->values("title")[0] == "Far away" && c->messages().isEmpty()); // it was not asked, as its name is known
 
-    auto* table = w.findChild<TrackView*>()->model();
+    { // One that nobody sees is of use only without a playlist in the layout, and empty otherwise
+        auto* spare = w.findChild<TrackView*>("hidden");
+        CHECK(spare && spare != w.playlist() && spare->model()->items().empty());
+        const QJsonObject layout = w.layout()->layout();
+        w.layout()->setLayout(QJsonObject{{"type", "properties"}});
+        CHECK(w.playlist() == spare && spare->model()->items().size() == 2);
+        c->edited();
+        CHECK(spare->model()->items().size() == 2);
+        w.layout()->setLayout(layout);
+        c->edited();
+        CHECK(w.playlist() != spare && spare->model()->items().empty());
+    }
+    auto* table = w.playlist()->model();
     const auto cell = [&](int column) { return table->index(0, column).data().toString(); };
     int songs = 0;
     QObject::connect(c.get(), &Controller::songChanged, [&] { ++songs; });
@@ -743,7 +755,7 @@ static void radio() {
     c->seek(1);
     CHECK(until([&] { return c->status().position > at + 0.3; })); // which a station cannot
     QMenu menu;
-    auto* view = w.findChild<TrackView*>();
+    auto* view = w.playlist();
     view->selectAll();
     view->addTrackActions(&menu, true);
     for (auto* a : menu.actions()) if (QStringList{"Convert", "File Operations", "Open containing folder"}.contains(a->text())) CHECK(!a->isEnabled());
@@ -8206,6 +8218,70 @@ int main(int argc, char** argv) {
             std::fflush(stdout);
         };
         for (const bool letters : {false, true}) for (const char* text : {"night river", "artist HAS golden", "zzz", "cafe", ""}) type(text, letters && *text);
+    }
+    else if (t == "edits") { // ui-test edits COUNT: how long each change to a large playlist holds up the window
+        const size_t n = size_t(QString(argv[2]).toInt());
+        auto c = open();
+        MainWindow w(c.get());
+        w.resize(1200, 800);
+        w.show();
+        std::vector<core::TrackRef> tracks;
+        for (size_t i = 0; i < n; ++i) { // each on its own, as those of a component are
+            core::Track track;
+            track.path = "http://server/" + std::to_string(i);
+            track.length = 200;
+            track.tags = {{"artist", "Artist " + std::to_string(i / 120)}, {"album", "Album " + std::to_string(i / 12)}, {"title", "Song " + std::to_string(i)}, {"tracknumber", std::to_string(i % 12 + 1)}, {"date", "1999"}};
+            tracks.push_back(std::make_shared<const core::Track>(std::move(track)));
+        }
+        std::vector<core::TrackRef> apart(n); // as the albums of a real one: together in the playlist, but not in memory
+        std::shuffle(tracks.begin(), tracks.end(), std::mt19937(1));
+        for (auto& t : tracks) { auto copy = std::make_shared<const core::Track>(*t); apart[size_t(std::stoul(t->path.str().substr(14)))] = std::move(copy); }
+        tracks = std::move(apart);
+        const uint64_t list = c->active();
+        c->lists().insert(list, 0, tracks);
+        c->edited();
+        QElapsedTimer clock;
+        const auto lap = [&](const char* what, auto change) {
+            double list = 0, shown = 0, after = 0;
+            constexpr int kTimes = 5;
+            for (int i = 0; i < kTimes; ++i) {
+                until([] { return false; }, 200);
+                clock.start();
+                change(i);
+                list += double(clock.nsecsElapsed()) / 1e6 / kTimes;
+                clock.start();
+                c->edited();
+                shown += double(clock.nsecsElapsed()) / 1e6 / kTimes;
+                double most = 0; // the longest that the window stands still in the time after it
+                QElapsedTimer all;
+                for (all.start(); all.elapsed() < 400;) { clock.start(); QApplication::processEvents(); most = std::max(most, double(clock.nsecsElapsed()) / 1e6); }
+                after += most / kTimes;
+            }
+            std::printf("  %-22s list %6.1f ms, shown %6.1f ms, afterwards %6.1f ms\n", what, list, shown, after);
+            std::fflush(stdout);
+        };
+        auto& lists = c->lists();
+        lists.play(list, 5);
+        for (auto [name, order] : std::initializer_list<std::pair<const char*, core::Order>>{{"default", core::Order::Default}, {"shuffle tracks", core::Order::ShuffleTracks}, {"shuffle albums", core::Order::ShuffleAlbums}}) {
+            lists.order = order;
+            clock.start();
+            lists.choose(false);
+            std::printf("what plays next, %s: %.1f ms\n", name, double(clock.nsecsElapsed()) / 1e6);
+        }
+        lists.order = core::Order::Default;
+        for (const int style : {1, 0}) {
+            setPlaylistStyle(c.get(), playlistStyles()[size_t(style)]);
+            std::printf("%s\n", qPrintable(playlistStyles()[size_t(style)].name));
+            w.playlist()->setCurrentIndex(w.playlist()->model()->index(20, 0));
+            lap("add one at the end", [&](int) { lists.insert(list, SIZE_MAX, {tracks[0]}); });
+            lap("add one at the top", [&](int) { lists.insert(list, 0, {tracks[0]}); });
+            lap("remove one", [&](int i) { lists.erase(list, {size_t(10 + i)}); });
+            lap("move one", [&](int i) { lists.moveItems(list, {size_t(10 + i)}, 30); });
+            lap("undo", [&](int) { lists.undo(list); });
+            w.playlist()->selectAll();
+            lap("move one, all selected", [&](int i) { lists.moveItems(list, {size_t(10 + i)}, 30); });
+            w.playlist()->clearSelection();
+        }
     }
     else if (t == "speed") { // ui-test speed COUNT
         const int n = QString(argv[2]).toInt();

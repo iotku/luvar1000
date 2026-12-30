@@ -625,6 +625,7 @@ void Controller::tellFollowers() {
         s.entries = f.entries;
         s.number = ++f.number;
         s.commands = f.commands;
+        std::vector<std::pair<size_t, std::vector<core::Item>>> changed; // of s.lists: what is in them. Told from there on in the background, as they may be large
         for (auto& p : lists_.all()) {
             if (!f.keys.count(p.id)) f.keys[p.id] = f.nextKey++;
             bridge::PlayerState::List l;
@@ -637,13 +638,7 @@ void Controller::tellFollowers() {
                 f.told[p.id] = p.revision;
                 if (p.id == active_) f.chosen = 0;
                 f.unsure.insert(p.id);
-                for (size_t i = 0; i < p.items.size() && (f.entries || !l.more); ++i) {
-                    const core::Track& t = *p.items[i].track;
-                    const std::string path = t.path;
-                    if (!audio::isAddress(path)) continue;
-                    l.more = true;
-                    if (f.entries) l.add(uint32_t(i), path, t.subsong);
-                }
+                changed.emplace_back(s.lists.size(), p.items);
             }
             s.lists.push_back(std::move(l));
         }
@@ -670,13 +665,24 @@ void Controller::tellFollowers() {
             f.chosen = chosen_.number;
             if (chosen_.entries.size() <= kMost) for (const uint32_t i : chosen_.entries) if (i < p->items.size()) chosen.emplace_back(i, p->items[i].track);
         }
-        size_t size = 0;
-        for (auto& l : s.lists) size += l.packed.size();
-        const bool much = size > (1u << 20);
-        tellPool_.start([this, much, host = f.host, s = std::move(s), chosen = std::move(chosen), now = s.on ? track_ : nullptr]() mutable {
+        tellPool_.start([this, host = f.host, s = std::move(s), changed = std::move(changed), chosen = std::move(chosen), now = s.on ? track_ : nullptr]() mutable {
             const auto h = host.lock();
             if (!h) return;
             if (now) h->play(*now);
+            size_t size = 0;
+            for (auto& [at, items] : changed) {
+                auto& l = s.lists[at];
+                for (size_t i = 0; i < items.size() && (s.entries || !l.more); ++i) {
+                    const core::Track& t = *items[i].track;
+                    const std::string path = t.path;
+                    if (!audio::isAddress(path)) continue;
+                    l.more = true;
+                    if (s.entries) l.add(uint32_t(i), path, t.subsong);
+                }
+                size += l.packed.size();
+            }
+            changed.clear();
+            const bool much = size > (1u << 20);
             for (auto& [i, t] : chosen) s.chosen.emplace_back(i, components::fromTrack(*t));
             try { h->tell(s); } catch (const std::exception&) {} // it ended
             s = {};

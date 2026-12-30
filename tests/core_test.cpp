@@ -272,6 +272,75 @@ static void playlists() {
         CHECK(name(q.next(true)) == "a"); // the playing entry is gone, so what followed it
     }
 
+    { // Any edits are taken back and done again exactly, also when entries are read in between; and playback goes on from the right place
+        std::mt19937 random(7);
+        const auto any = [&](size_t n) { return size_t(random() % n); };
+        for (int round = 0; round < 60; ++round) {
+            Playlists q{uint32_t(round)};
+            const auto l = q.create("L");
+            q.insert(l, 0, letters("abcdefghijklmnop"));
+            q.play(l, any(16));
+            const auto ids = [&] { std::vector<uint64_t> out; for (auto& i : q.find(l)->items) out.push_back(i.id); return out; };
+            std::vector<std::vector<uint64_t>> states{ids()};
+            const auto check = [&](const std::vector<uint64_t>& was, size_t playing) { // the entry before the one that played, of those still there
+                const auto now = ids();
+                const auto c = q.choose(true);
+                if (playing == SIZE_MAX || std::count(now.begin(), now.end(), was[playing])) return true;
+                size_t next = 0;
+                for (size_t i = playing; i-- > 0;) if (const auto at = std::find(now.begin(), now.end(), was[i]); at != now.end()) { next = size_t(at - now.begin()) + 1; break; }
+                return next < now.size() ? c.item == now[next] : !c.track;
+            };
+            for (int i = 0; i < 30; ++i) {
+                const size_t n = q.find(l)->items.size();
+                std::vector<size_t> which;
+                for (size_t k = 0; n && k < 1 + any(4); ++k) which.push_back(any(n));
+                const size_t playing = q.playing().index;
+                const auto was = ids();
+                std::vector<uint64_t> wanted = was;
+                switch (any(5)) {
+                case 0: { const size_t at = any(n + 2); q.insert(l, at, letters("XY")); wanted = ids(); wanted.erase(wanted.begin() + long(std::min(at, n)), wanted.begin() + long(std::min(at, n)) + 2); CHECK(wanted == was); wanted = ids(); break; }
+                case 1: for (size_t k = n; k-- > 0;) if (std::count(which.begin(), which.end(), k)) wanted.erase(wanted.begin() + long(k)); q.erase(l, which); break;
+                case 2: {
+                    const size_t before = any(n + 1);
+                    std::vector<uint64_t> head, moved, tail;
+                    for (size_t k = 0; k < n; ++k) (std::count(which.begin(), which.end(), k) ? moved : k < before ? head : tail).push_back(was[k]);
+                    for (auto* part : {&moved, &tail}) head.insert(head.end(), part->begin(), part->end());
+                    q.moveItems(l, which, before);
+                    if (n) wanted = head;
+                    break;
+                }
+                case 3: q.reverse(l); std::reverse(wanted.begin(), wanted.end()); break;
+                default: q.shuffle(l, which); wanted = ids(); break;
+                }
+                CHECK(ids() == wanted && check(was, playing));
+                if (ids() != states.back()) states.push_back(ids());
+            }
+            const auto distinct = [&](auto step) { std::vector<std::vector<uint64_t>> out{ids()}; while (step()) if (ids() != out.back()) out.push_back(ids()); return out; };
+            auto back = distinct([&] { return q.undo(l); });
+            CHECK(back.back().empty() && back.size() == states.size() + 1);
+            std::reverse(back.begin(), back.end());
+            CHECK(std::equal(states.begin(), states.end(), back.begin() + 1));
+            CHECK(distinct([&] { return q.redo(l); }) == back);
+            // One that was not read yet becomes two, and another none, in every state
+            const auto items = q.find(l)->items;
+            if (items.size() < 2) continue;
+            const TrackRef two = items[0].track, none = items[1].track;
+            const uint64_t id = items[0].id, gone = items[1].id;
+            q.fill({{two.get(), {track("1"), track("2")}}, {none.get(), {}}});
+            uint64_t second = 0;
+            for (size_t i = 0; i + 1 < q.find(l)->items.size(); ++i) if (q.find(l)->items[i].id == id) second = q.find(l)->items[i + 1].id;
+            for (auto& state : back) {
+                std::vector<uint64_t> out;
+                for (const uint64_t i : state) if (i != gone) { out.push_back(i); if (i == id) out.push_back(second); }
+                state = out;
+            }
+            back.erase(std::unique(back.begin(), back.end()), back.end());
+            auto again = distinct([&] { return q.undo(l); });
+            std::reverse(again.begin(), again.end());
+            CHECK(again == back && distinct([&] { return q.redo(l); }) == back);
+        }
+    }
+
     // Autoplaylists
     auto library = std::make_shared<std::vector<Track>>();
     for (const char* t : {"d", "b", "c"}) library->push_back(*track(t));

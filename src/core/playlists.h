@@ -84,10 +84,12 @@ public:
     Position playingItem() const { return {list_, item_}; } // without the index, for what is asked for each row
 
 private:
-    struct History { std::vector<std::vector<Item>> undo, redo; };
+    struct Step { size_t at, count; std::vector<Item> items; }; // an edit: these take the place of `count` entries from `at`
+    struct History { std::vector<Step> undo, redo; };
     Playlist* get(uint64_t id);
-    bool change(uint64_t list, std::vector<Item> items); // an edit that can be undone
-    void replace(Playlist& p, std::vector<Item> items);
+    bool change(uint64_t list, Step step); // can be undone
+    Step apply(Playlist& p, Step step);    // returns what takes it back
+    void replace(Playlist& p, std::vector<Item> items) { apply(p, {0, p.items.size(), std::move(items)}); }
     template <class F> bool rearrange(uint64_t list, std::vector<size_t> which, F order);
     std::vector<size_t> playOrder(const Playlist& p) const;
     template <class F> void eachTrack(F change); // wherever one is kept; change returns whether it did
