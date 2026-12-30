@@ -134,7 +134,8 @@ Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above 
   topmost while the player or one of them has the focus, and takes that back when the user goes to another program. KWin
   keeps to both, and the other program is then above them. It asks again until the window has it, as that may belong to
   another thread. The editor of AVS is a tool window, which desktops leave out of Alt+Tab, so the worker makes such windows
-  ordinary ones. `LUVAR_TRACE_WINDOWS=1` tells what it does with each.
+  ordinary ones, with the same room inside. KWin does not let a window of Wine take the focus from the player: it marks it as wanting
+  attention instead, and on a user's desktop it stayed out of sight until clicked in the taskbar. So windows are made topmost before they appear, and the mark is taken back. `LUVAR_TRACE_WINDOWS=1` tells what it does with each.
 - A mirrored panel is far outside of all screens, so components took the first screen for theirs, and the mouse for being
   elsewhere: full screen was on the wrong monitor, and menus at the edge of the player. The worker now answers for Windows
   (`worker/screens.cpp`). The player says which screen it is on as a place among all of them, as Wine may count pixels

@@ -4,7 +4,9 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdio>
+#include <map>
 #include <set>
 #include <vector>
 
@@ -52,13 +54,14 @@ bool g_used = false;
 std::set<HWND> g_front; // made so by us
 
 void setFront(HWND w, bool on) { SetWindowPos(w, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS); }
-struct Windows { std::vector<HWND> floating, tools; };
+struct Windows { std::vector<HWND> floating, hidden, tools; };
 BOOL CALLBACK addWindow(HWND w, LPARAM p) { // of any thread, as components have their own. One as large as the screen would leave no way to the player
     DWORD process = 0;
     GetWindowThreadProcessId(w, &process);
     if (process != GetCurrentProcessId() || (GetWindowLongPtrW(w, GWL_STYLE) & WS_CAPTION) != WS_CAPTION) return TRUE;
     Windows& all = *reinterpret_cast<Windows*>(p);
-    if (IsWindowVisible(w) && !IsZoomed(w)) all.floating.push_back(w);
+    if (IsWindowVisible(w)) { if (!IsZoomed(w)) all.floating.push_back(w); }
+    else if (GetWindowLongPtrW(w, GWL_STYLE) & WS_SYSMENU && !inMirror(w)) all.hidden.push_back(w); // not our own, which are without one
     const HWND owner = GetWindow(w, GW_OWNER);
     if (GetWindowLongPtrW(w, GWL_EXSTYLE) & WS_EX_TOOLWINDOW && (!owner || !IsWindowVisible(owner) || inMirror(owner))) all.tools.push_back(w);
     return TRUE;
@@ -77,8 +80,13 @@ void makeOrdinary(HWND w) {
     const bool seen = IsWindowVisible(w); // the desktop looks at the kind of a window only as it appears
     const UINT rest = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
     if (seen) SetWindowPos(w, nullptr, 0, 0, 0, 0, rest | SWP_HIDEWINDOW);
+    RECT inside, now, all;
+    GetClientRect(w, &inside);
     SetWindowLongPtrW(w, GWL_EXSTYLE, (GetWindowLongPtrW(w, GWL_EXSTYLE) & ~LONG_PTR(WS_EX_TOOLWINDOW)) | WS_EX_APPWINDOW);
-    SetWindowPos(w, nullptr, 0, 0, 0, 0, rest | SWP_FRAMECHANGED | (seen ? SWP_SHOWWINDOW : 0));
+    SetWindowPos(w, nullptr, 0, 0, 0, 0, rest | SWP_FRAMECHANGED);
+    // The title bar is higher now, for which the inside is not to become smaller
+    if (GetClientRect(w, &now) && GetWindowRect(w, &all)) SetWindowPos(w, nullptr, 0, 0, all.right - all.left + inside.right - now.right, all.bottom - all.top + inside.bottom - now.bottom, rest & ~SWP_NOSIZE);
+    if (seen) SetWindowPos(w, nullptr, 0, 0, 0, 0, rest | SWP_SHOWWINDOW);
     trace("made an ordinary one", w);
 }
 bool inUse() { // the player, or a window of any component
@@ -93,15 +101,27 @@ void lookAtWindows() {
     const ULONGLONG now = GetTickCount64();
     if (inUse()) used = now;
     const bool on = used && now - used < 500; // on the way from one of ours to the player neither has the focus
+    static std::set<HWND> before; // those that were seen
     const std::set<HWND> seen(all.floating.begin(), all.floating.end());
+    // Hidden ones, too, so that they are in front as they appear: the desktop may put a window that wants the focus behind
+    std::vector<HWND> ours = all.floating;
+    ours.insert(ours.end(), all.hidden.begin(), all.hidden.end());
     for (auto i = g_front.begin(); i != g_front.end();) {
-        if (seen.count(*i)) { ++i; continue; }
+        if (std::find(ours.begin(), ours.end(), *i) != ours.end()) { ++i; continue; }
         if (IsWindow(*i)) setFront(*i, false);
         i = g_front.erase(i);
     }
-    for (auto i = all.floating.rbegin(); i != all.floating.rend(); ++i) { // so that they stay in order
+    for (auto i = ours.rbegin(); i != ours.rend(); ++i) { // so that they stay in order
         if (on && !(GetWindowLongPtrW(*i, GWL_EXSTYLE) & WS_EX_TOPMOST)) { trace(g_front.count(*i) ? "in front, asked once more" : "in front", *i); setFront(*i, true); g_front.insert(*i); }
         else if (!on && g_front.erase(*i)) { trace("among the others", *i); setFront(*i, false); }
+    }
+    // ... and then marks it as one that wants attention, which it need not, as it is in front
+    static std::map<HWND, int> fresh; // how often that is still to be taken back
+    for (HWND w : seen) if (!before.count(w)) { trace("appeared", w); fresh[w] = 4; }
+    before = seen;
+    for (auto i = fresh.begin(); i != fresh.end();) {
+        if (on && seen.count(i->first)) { FLASHWINFO f = {sizeof f, i->first, FLASHW_STOP, 0, 0}; FlashWindowEx(&f); }
+        if (--i->second <= 0 || !seen.count(i->first)) i = fresh.erase(i); else ++i;
     }
 }
 void CALLBACK onTimer(HWND, UINT, UINT_PTR, DWORD) { lookAtWindows(); }
