@@ -3,6 +3,7 @@
 #include "processor.h"
 #include "protocol.h"
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <functional>
@@ -205,6 +206,7 @@ private:
     int in_ = -1, out_ = -1;
     std::string ident_;
     uint32_t bits_ = 0;
+    std::atomic<bool> startsDsps_{false}; // the next block may, see loaded_files.h
     std::thread reader_;
     std::mutex writeMutex_;
     mutable std::mutex mutex_; // guards everything below

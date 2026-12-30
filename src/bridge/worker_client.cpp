@@ -1,4 +1,5 @@
 #include "worker_client.h"
+#include "loaded_files.h"
 
 #include <cerrno>
 #include <csignal>
@@ -263,6 +264,7 @@ void WorkerClient::readLoop() {
                 if (Msg(h.type) == Msg::PresetChanged && onPreset_) {
                     Reader r(payload);
                     uint32_t stage = r.u32();
+                    startsDsps_ = true;
                     onPreset_(stage, r.blob());
                 }
                 if (Msg(h.type) == Msg::Command && onCommand_) {
@@ -303,6 +305,7 @@ void WorkerClient::readLoop() {
                 if (Msg(h.type) == Msg::StageSwitched && onSwitched_) {
                     Reader r(payload);
                     const uint32_t stage = r.u32();
+                    startsDsps_ = true;
                     onSwitched_(stage, r.u32() != 0);
                 }
                 if (Msg(h.type) == Msg::Question) {
@@ -470,6 +473,7 @@ void WorkerClient::setChain(const std::vector<Stage>& stages) {
     w.u32(uint32_t(stages.size()));
     for (const auto& s : stages) { w.str(s.path); w.blob(s.preset); w.u32(s.off); }
     call(Msg::SetChain, w.data, Msg::Ok, opt_.callTimeout);
+    startsDsps_ = true;
 }
 
 static ProcessResult parseAudio(const Bytes& b) {
@@ -485,10 +489,19 @@ ProcessResult WorkerClient::process(const std::vector<Chunk>& in, uint32_t flags
     Writer w;
     w.u32(flags);
     w.chunks(in);
+    std::unique_lock<std::mutex> alone;
+    if (startsDsps_.exchange(false)) { // with this block: one worker at a time, so that each finds its files free
+        static std::mutex starting;
+        alone = std::unique_lock(starting);
+        freeLoadedFiles(opt_.winePrefix.empty() ? defaultWinePrefix() : opt_.winePrefix, pid_);
+    }
     return parseAudio(call(Msg::Process, w.data, Msg::Audio, opt_.callTimeout));
 }
 
-void WorkerClient::reset() { call(Msg::Reset, {}, Msg::Ok, opt_.callTimeout); }
+void WorkerClient::reset() {
+    call(Msg::Reset, {}, Msg::Ok, opt_.callTimeout);
+    startsDsps_ = true;
+}
 
 static Bytes parsePreset(const Bytes& b) {
     Reader r(b);
@@ -507,6 +520,7 @@ void WorkerClient::setPreset(uint32_t stage, const Bytes& preset) {
     w.u32(stage);
     w.blob(preset);
     call(Msg::SetPreset, w.data, Msg::Ok, opt_.callTimeout);
+    startsDsps_ = true;
 }
 
 Bytes WorkerClient::configure(uint32_t stage) {

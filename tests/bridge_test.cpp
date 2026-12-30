@@ -1,4 +1,5 @@
 #include "bridge/chain_host.h"
+#include "bridge/loaded_files.h"
 #include "check.h"
 
 #include <atomic>
@@ -9,6 +10,11 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 using namespace lv::bridge;
 using namespace std::chrono_literals;
@@ -262,6 +268,47 @@ static void otherChain() { // for the same worker
     CHECK(h.pid() == -1 && !h.use(on, {}) && h.process(in).chunks[0].samples == in[0].samples);
 }
 
+static void loadedFiles() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("luvar-loaded-" + std::to_string(getpid())), users = root / "drive_c/users/x y";
+    fs::create_directories(users);
+    fs::create_directories(root / "drive_c/windows");
+    const std::vector<fs::path> files{users / "Engine.DLL", users / "idle.dll", users / "data.bin", root / "drive_c/windows/w.dll"};
+    for (auto& f : files) std::ofstream(f) << "content of " << f.filename().string();
+    const auto inode = [](const fs::path& f) { struct stat s{}; CHECK(::stat(f.c_str(), &s) == 0); return s.st_ino; };
+    const auto text = [](const fs::path& f) { std::ifstream i(f); return std::string(std::istreambuf_iterator<char>(i), {}); };
+    std::vector<ino_t> before;
+    for (auto& f : files) before.push_back(inode(f));
+    const auto age = fs::last_write_time(files[0]);
+    int ready[2];
+    CHECK(::pipe(ready) == 0);
+    const pid_t other = ::fork(); // has all but the second one loaded
+    if (!other) {
+        ::setpgid(0, 0);
+        bool fine = true;
+        for (size_t i : {0, 2, 3}) {
+            const int fd = ::open(files[i].c_str(), O_RDONLY);
+            fine = fine && ::mmap(nullptr, 5, PROT_READ, MAP_PRIVATE, fd, 0) != MAP_FAILED;
+            ::close(fd);
+        }
+        fine = ::write(ready[1], fine ? "y" : "n", 1) == 1 && fine;
+        for (;;) ::pause();
+    }
+    char c = 0;
+    CHECK(::read(ready[0], &c, 1) == 1 && c == 'y');
+    const auto run = [&](pid_t own, const char* name) { return freeLoadedFiles(root.string(), own, name); };
+    CHECK(run(other, "bridge-test") == 0 && run(-1, "no such worker") == 0 && inode(files[0]) == before[0]); // its own, and those of others
+    CHECK(run(-1, "bridge-test") == 1);
+    CHECK(inode(files[0]) != before[0] && text(files[0]) == "content of Engine.DLL" && fs::last_write_time(files[0]) == age);
+    for (size_t i : {1, 2, 3}) CHECK(inode(files[i]) == before[i]);
+    CHECK(run(-1, "bridge-test") == 0); // nobody has the new one
+    CHECK(std::distance(fs::directory_iterator(users), fs::directory_iterator()) == 3); // nothing left over
+    CHECK(freeLoadedFiles((root / "none").string(), -1) == 0);
+    ::kill(other, SIGKILL);
+    ::waitpid(other, nullptr, 0);
+    fs::remove_all(root);
+}
+
 static void decoding() {
     WorkerClient c(options("gain"));
     auto list = c.listInputs("x.dll");
@@ -322,6 +369,7 @@ int main(int argc, char** argv) {
     else if (t == "failures") failures();
     else if (t == "recovery") recovery();
     else if (t == "other_chain") otherChain();
+    else if (t == "loaded_files") loadedFiles();
     else if (t == "decoding") decoding();
     else if (t == "wine_prefix") winePrefix();
     else return 2;

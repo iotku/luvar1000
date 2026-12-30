@@ -89,8 +89,10 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
   and 96 kHz, it gives the same sound as the player's own *Parametric equalizer*: the difference is at -152 dB, which is the
   rounding to 32 bits. Only the volume differs, by less than 0.1 dB, as it chooses its own instead of the file's preamp.
 - Desktop: up to version 0.1.9 of the player, switching any DSP on or off while it was active ended in error messages: it cannot run
-  twice at a time, and the player started a second worker for each change. Now the worker goes on.
-- Converting with DSPs still has a worker of its own. So while this one is active for playback, converting with it fails.
+  twice at a time, and the player started a second worker for each change. Now the worker goes on, which is confirmed.
+- Converting has a worker of its own, which up to 0.1.9 failed while this one was active for playback: it writes a DLL into the Wine
+  prefix each time it starts, which the other worker has loaded. Now the player puts a copy in its place first. Automated testing: two
+  conversions at once during playback give exactly the sound that one alone does, and playback is not disturbed.
 
 ### Amplify
 
