@@ -581,7 +581,7 @@ static void selecting(const WorkerOptions& opt, const std::string& dll) {
     PlayerState s;
     s.number = 1;
     s.active = 1;
-    s.lists = {{1, "First", 4, true, false, {}}, {2, "Second", 1, true, false, {}}};
+    s.lists = {{1, "First", 200000, true, false, {}}, {2, "Second", 1, true, false, {}}};
     s.chooses = true;
     s.chosen = {{1, track("Z:\\music\\a.flac", "One")}, {3, track("Z:\\music\\b.flac", "Two")}};
     w.setPlayer(s);

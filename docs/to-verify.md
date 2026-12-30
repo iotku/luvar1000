@@ -583,7 +583,9 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [ ] With MilkDrop the pictures of the video move evenly, none is torn or out of order, and with *Max. frame rate* at 60
       or more each of 60 a second is a new one. `LUVAR_TRACE_FILM=1` says where the time goes
 
-- [ ] After `tools/build-worker.sh`: when MilkDrop 2 freezes during playback, *View > Console* says after 5 seconds "a visualisation stands
+- [ ] After `tools/build-worker.sh`: MilkDrop 2 in a panel draws on while tracks are selected and playlists are switched, with the whole
+      Navidrome library in a playlist. It stood still for minutes then, whatever the preset was
+- [ ] After `tools/build-worker.sh`: when MilkDrop 2 still freezes during playback, *View > Console* says after 5 seconds "a visualisation stands
       still at the preset ...", and where its threads are; "goes on" once it does. It says nothing of the kind while all is well.
       What is wanted: these lines from a real freeze, whether it went on by itself, and the preset
 - [ ] MilkDrop, Geiss, Matrix and AVS in panels and full screen look right and move at least as evenly as before 2026-12-29, also while

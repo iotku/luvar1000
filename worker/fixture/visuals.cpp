@@ -446,7 +446,9 @@ class Fields : public ui_element_instance, private playlist_callback_single_impl
         metadb_handle_list tracks;
         const auto lists = playlist_manager::get();
         lists->activeplaylist_get_selected_items(tracks);
-        tell(pfc::format("list ", lists->activeplaylist_get_selection_count(SIZE_MAX), " ", titles(tracks)));
+        size_t each = 0; // as MilkDrop does it
+        for (size_t i = 0; i < lists->activeplaylist_get_item_count(); ++i) each += lists->activeplaylist_is_item_selected(i);
+        tell(pfc::format("list ", each == lists->activeplaylist_get_selection_count(SIZE_MAX) ? each : SIZE_MAX, " ", titles(tracks)));
     }
     void on_playlist_switch() override { tell("switch"); }
     void on_changed_sorted(metadb_handle_list_cref tracks, bool) override { tell(pfc::format("tags ", titles(tracks))); }

@@ -201,9 +201,14 @@ public:
         if (!at(i)) return;
         needEntries(i);
         wantSelection();
-        const auto items = at(i)->items;
-        const bool active = i == g_active;
-        for (size_t n = 0; n < items.size(); ++n) if (mask[n] && items[n].is_valid() && !callback.on_item(n, items[n], active && isChosen(n))) return;
+        // MilkDrop asks for each entry on its own, of all there are. So nothing here may take longer the more there are
+        const uint32_t key = at(i)->key;
+        const size_t count = at(i)->items.size();
+        for (size_t n = mask.find_first(true, 0, count); n < count; n = mask.find_next(true, n, count)) {
+            if (!at(i) || at(i)->key != key || n >= at(i)->items.size()) return; // the callback changed something
+            const metadb_handle_ptr item = at(i)->items[n];
+            if (item.is_valid() && !callback.on_item(n, item, i == g_active && isChosen(n))) return;
+        }
     }
     t_size playlist_get_focus_item(t_size i) override { return at(i) && at(i)->focus < at(i)->items.size() ? at(i)->focus : SIZE_MAX; }
     bool playlist_get_name(t_size i, pfc::string_base& out) override { if (at(i)) out = at(i)->name.c_str(); return at(i) != nullptr; }
