@@ -375,9 +375,10 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
         in front of the player. So do the settings of components in a window, and library windows (2026-12-30)
   - [ ] After `tools/build-worker.sh`: they stay in front of the player after a click on it, and go behind another program as
         soon as that is used. Geiss does (2026-12-30)
-  - [ ] The same for the editor of AVS in Shpeck, with *AVS Editor* and *Dock in AVS Editor*. It has a title bar as others (2026-12-30),
-        shows its last line whole, is in Alt+Tab, and appears at once instead of only being marked as important in the
-        taskbar (staying out of sight could not be repeated in a VM; if it still does, start with `LUVAR_TRACE_WINDOWS=1`)
+  - [x] The editor of AVS in Shpeck has a title bar as others, and is not marked as important in the taskbar (2026-12-30)
+  - [ ] It shows its last line whole, and is in Alt+Tab
+  - Known, set aside on 2026-12-30: on the desktop it still opens below the player, also without *Always on top*. In a VM with
+    KWin 6.8.4 it does not. To go on: start with `LUVAR_TRACE_WINDOWS=1`, and ask KWin with `queryWindowInfo` for its layer
   - [ ] With *View > Always on top* enabled, too: the editor of AVS opens above the player, and stays there after a click on it
         (Plasma 6 only)
   - [ ] The same after moving the player to the other monitor
