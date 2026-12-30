@@ -6,6 +6,54 @@ until someone has tried it on a real system. Tick an item, or note what happened
 Replace `hw:CARD=X,DEV=0` with a name from `build/luvar-play -l`. Start with the volume low: `hw:`
 bypasses the desktop volume.
 
+## For 0.2.0
+
+The ones that decide whether the Default User Interface counts as finished. What is further below can wait, unless something
+fails. Columns UI, scripted panels, DSD and JACK are not part of this release.
+
+Changes to files (on a copied album):
+
+- [ ] Properties: change a title and the cover, *Apply*. Another program shows both. *Library > Undo file changes...* brings the old ones back
+- [ ] *File Operations > Rename and Move*: the names are as in the preview, and the files still play from their playlist
+- [ ] *ReplayGain > Scan selection as albums*, *Update file tags*: with ReplayGain on, a loud and a quiet album are about equally loud
+- [ ] *Convert* to MP3 V0: tags and cover are right, and the tracks join without a gap
+- [ ] A component that changes tags asks first, and after *Don't allow* the file is as it was
+
+Playing:
+
+- [ ] Pause, seek, next track, and tracks of different rates one after the other: no clicks
+- [ ] A browser and Discord sound normal while music plays, and after it
+- [ ] Change between PipeWire and ALSA while something plays: it goes on, and the switcher in the toolbar shows the new device
+- [ ] *Attempt bit-perfect output* on: the status bar says so and the volume is grey. Off again: volume and other programs are as before
+- [ ] Quit while something plays, start again: the same track goes on at the same place
+- [ ] Media keys and the player widget of the desktop
+
+The interface:
+
+- [ ] Import a theme (`.fth`) from foobar2000: panels, columns, colours and fonts are where and as they were
+- [ ] Layout editing: split, replace and remove panels, restart, export the layout, choose another, import it again
+- [ ] The toolbar: *Customize buttons*, drag parts, lock, reset. The same with a toolbar above the playlist. All is kept after a restart
+- [ ] Colours and fonts: change, *Apply*, restart, back to *Default*
+- [ ] Playlists: drag tracks and files into the list and onto tabs, cut, copy and paste, move and hide columns, sort a grouped one by a column
+- [ ] Album list and Facets with the whole library: filtering and choosing follow without a wait
+- [ ] Ctrl+W and *Restore removed playlist*, a key of your own for *Selection / Properties*, and one that works in all programs
+- [ ] The options of the spectrum, oscilloscope and spectrogram, and a double-click for the full screen of the right monitor
+- [ ] The icon in the notification area: a click hides and shows the window, and *Play*, *Pause* and *Stop* do what they say
+
+Library and components:
+
+- [ ] Add, rename and delete files in a music folder: the library follows by itself. *Rescan* and *Exclude* work
+- [ ] An album with a `.cue` file: each track once, with the right title and length, and without gaps
+- [ ] The page of a component in Preferences: *OK* keeps a change, *Cancel* does not
+- [ ] OpenLyrics finds lyrics for a new song by itself
+- [ ] Navidrome: an album plays without gaps, with covers and seeking, and each song is counted once
+
+The Flatpak (that of 0.1.10, or the next one):
+
+- [ ] Media keys, a key for all programs, a component, and *Open containing folder*
+
+Still to be done for it, not to be checked: the remaining submenus and the list of keys compared with the original, and what goes into the Help menu.
+
 ## Confirmed
 
 - [x] 16-bit 44.1 kHz FLAC through `hw:` on a USB interface (2026-12-24)
