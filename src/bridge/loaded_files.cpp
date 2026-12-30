@@ -5,7 +5,6 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <set>
 #include <strings.h>
 #include <sys/stat.h>
@@ -39,7 +38,9 @@ size_t freeLoadedFiles(const std::string& winePrefix, pid_t own, const std::stri
         pid_t pid = 0;
         if (std::from_chars(name.data(), name.data() + name.size(), pid).ptr != name.data() + name.size() || ::getpgid(pid) == own) continue;
         std::ifstream command(i->path() / "cmdline", std::ios::binary);
-        if (std::string(std::istreambuf_iterator<char>(command), {}).find(worker) == std::string::npos) continue;
+        bool found = false; // by getline(), as other ways throw if the process ends meanwhile
+        for (std::string part; !found && std::getline(command, part, '\0');) found = part.find(worker) != std::string::npos;
+        if (!found) continue;
         std::ifstream maps(i->path() / "maps");
         for (std::string line; std::getline(maps, line);) { // addresses, rights, offset, device, inode, path
             const size_t at = line.find('/');
