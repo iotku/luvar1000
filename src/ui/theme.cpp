@@ -42,21 +42,21 @@ QByteArray writeTheme(Controller* c, const LayoutView* layout) {
         if (x.right || x.centre) o["align"] = x.right ? "right" : "centre";
         columns.append(o);
     }
-    return QJsonDocument(QJsonObject{{"version", 1}, {"layout", layout->layout()},
+    return QJsonDocument(QJsonObject{{"version", 1}, {"layout", layout->layout()}, {"toolbar", layout->toolbar.now ? layout->toolbar.now() : QJsonObject{}},
                                      {"look", QJsonObject{{"theme", look.theme}, {"colours", object(look.colours)}, {"fonts", object(look.fonts)}}},
                                      {"playlist", QJsonObject{{"columns", columns}, {"grouping", c->settings().value("playlist_group").toString()}}}}).toJson();
 }
 QJsonObject readTheme(const QByteArray& text) {
     const QJsonObject o = QJsonDocument::fromJson(text).object();
     QJsonObject out;
-    for (auto& part : kThemeParts) if (o[part.key].isObject()) out[part.key] = o[part.key];
+    for (auto& part : kThemeParts) if (!o[part.key].toObject().isEmpty()) out[part.key] = o[part.key];
     if (out.isEmpty()) throw std::runtime_error("this is not a theme or layout file");
     if (o["version"].toInt() != 1) throw std::runtime_error("this theme is from a newer version of the program");
     if (out.contains("layout")) out["layout"] = readLayout(text); // checked
     return out;
 }
 void applyTheme(Controller* c, LayoutView* layout, const QJsonObject& parts) {
-    if (parts.contains("layout")) layout->setLayout(parts["layout"].toObject());
+    if (parts.contains("layout") || parts.contains("toolbar")) layout->setLayout(parts.contains("layout") ? parts["layout"].toObject() : layout->layout(), parts["toolbar"].toObject());
     if (parts.contains("look")) {
         const auto o = parts["look"];
         const QString theme = o["theme"].toString();

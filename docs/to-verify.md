@@ -527,7 +527,8 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [ ] The properties panel: a double-click edits a tag, which is written with *Apply* only, and not at all with *Discard*
 - [ ] Right-click a playlist's tab > Convert to autoplaylist, and back
 - [ ] A double-click on the status bar shows the playing track; its right-click menu adds the selection's length and the volume
-- [ ] Preferences > Display > Default User Interface: export a theme, change the look and layout, import it again
+- [ ] Preferences > Display > Default User Interface: export a theme, change the look, layout and toolbar, import it again
+- [ ] View > Layout: export a layout, change the main toolbar (parts, rows, buttons) and import the file: the toolbar is back as it was
 - [ ] In layout editing, lock a part of a splitter: it keeps its size when the window changes
 - [ ] On copies: change and remove values in the ReplayGain tab of Properties, then undo it
 - [ ] On copies: Tagging > Attach picture for an album, and the Artwork tab of Properties. The panels show the new picture at once,

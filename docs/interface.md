@@ -194,9 +194,9 @@ keeps the theme's. The playlist, the album list with Facets, the playlist tabs a
 
 ## Themes
 
-*Import...* and *Export...* in *Preferences > Display > Default User Interface* read and write a file with the layout, colours and fonts,
+*Import...* and *Export...* in *Preferences > Display > Default User Interface* read and write a file with the layout, the toolbar, colours and fonts,
 and the columns and grouping of playlists. When importing, one chooses which of them to use. Files from *View > Layout > Export
-layout* have only the first, and *Import layout* there takes only that from a theme. Themes of foobar2000 (`.fth`) go through *Import layout*, see below.
+layout* have only the first two, and *Import layout* there takes only these from a theme. Themes of foobar2000 (`.fth`) go through *Import layout*, see below.
 
 ## Advanced options
 
@@ -267,7 +267,9 @@ Each panel keeps its own settings, in the layout; windows keep theirs apart from
 again. A panel whose component is not installed keeps its place and says what is missing. Some components
 open a window themselves instead; those are only in the menu.
 
-*Export layout* writes JSON. Each element has a `type`, containers have `children`, and `sizes`,
+*Export layout* writes JSON. `toolbar` has the main toolbar: its `bars`, its `buttons`, and in `state` where each part is. Importing such a file replaces
+the toolbar, too, but does not hide the menu, and *Undo layout change* brings both back. A file without it, as up to version 0.1.9, leaves the toolbar alone.
+In `layout`, each element has a `type`, containers have `children`, and `sizes`,
 `titles` or `locked` for them. Elements this version does not know are kept and shown by name:
 
     {"version": 1, "layout": {"type": "horizontal", "sizes": [280, 820], "children": [

@@ -202,7 +202,11 @@ bool sameLayout(QJsonObject a, QJsonObject b) {
     return a == b && std::equal(in.begin(), in.end(), other.begin(), other.end(), [](const QJsonValue& x, const QJsonValue& y) { return sameLayout(x.toObject(), y.toObject()); });
 }
 
-QByteArray writeLayout(const QJsonObject& root) { return QJsonDocument(QJsonObject{{"version", 1}, {"layout", root}}).toJson(); }
+QByteArray writeLayout(const QJsonObject& root, const QJsonObject& toolbar) {
+    QJsonObject o{{"version", 1}, {"layout", root}};
+    if (!toolbar.isEmpty()) o["toolbar"] = toolbar;
+    return QJsonDocument(o).toJson();
+}
 QJsonObject readLayout(const QByteArray& text) {
     const QJsonObject o = QJsonDocument::fromJson(text).object();
     if (!o["layout"].isObject()) throw std::runtime_error("this is not a layout file");
@@ -226,19 +230,23 @@ LayoutView::~LayoutView() {
     for (auto& w : old_) delete w;
 }
 
-void LayoutView::setLayout(const QJsonObject& root) {
+void LayoutView::setLayout(const QJsonObject& root, const QJsonObject& above) {
+    const bool both = !above.isEmpty() && toolbar.set;
     if (content_) {
-        undo_.push_back(layout());
+        undo_.emplace_back(layout(), both ? toolbar.now() : QJsonObject{});
         if (undo_.size() > kUndo) undo_.erase(undo_.begin());
     }
     root_ = filled(checked(root));
     rebuild();
+    if (both) toolbar.set(above);
 }
 bool LayoutView::undo() {
     if (undo_.empty()) return false;
-    root_ = filled(undo_.back());
+    const auto [before, above] = std::move(undo_.back());
     undo_.pop_back();
+    root_ = filled(before);
     rebuild();
+    if (!above.isEmpty()) toolbar.set(above);
     return true;
 }
 

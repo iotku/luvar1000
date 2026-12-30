@@ -170,6 +170,7 @@ MainWindow::MainWindow(Controller* controller)
     status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred); // a long text does not widen the window
     saying_.setSingleShot(true);
     connect(&saying_, &QTimer::timeout, this, &MainWindow::showPosition);
+    layout_->toolbar = {[this] { return toolbarNow(); }, [this](const QJsonObject& t) { setToolbar(t); }};
 
     connect(c_, &Controller::trackChanged, this, &MainWindow::showTitle);
     connect(c_, &Controller::songChanged, this, &MainWindow::showTitle);
@@ -580,6 +581,24 @@ void MainWindow::arrangeToolbar(const QStringList& shown) {
     }
     for (auto* bar : bars_) if (!there.count(bar)) { addToolBar(Qt::TopToolBarArea, bar); bar->hide(); } // where the menu shows them
 }
+QJsonObject MainWindow::toolbarNow() const {
+    std::vector<QToolBar*> all;
+    for (auto* b : bars_) if (!b->isHidden() && !b->isFloating()) all.push_back(b);
+    std::stable_sort(all.begin(), all.end(), [](auto* a, auto* b) { return std::pair(a->y(), a->x()) < std::pair(b->y(), b->x()); });
+    QStringList names;
+    for (size_t i = 0; i < all.size(); ++i) names << (i && all[i]->y() > all[i - 1]->y() ? "|" : "") + all[i]->objectName();
+    return {{"bars", QJsonArray::fromStringList(names)}, {"buttons", QJsonArray::fromStringList(buttons::load(c_->settings()))}, {"state", QString(saveState(2).toBase64())}};
+}
+void MainWindow::setToolbar(const QJsonObject& toolbar) {
+    const auto list = [&](const char* key) { QStringList out; for (const QJsonValue v : toolbar[key].toArray()) out << v.toString(); return out; };
+    QToolBar* const menus = bars_[0];
+    const bool menu = !menus->isHidden();
+    buttons::store(c_->settings(), list("buttons"));
+    fillButtons();
+    if (toolbar["bars"].isArray()) arrangeToolbar(list("bars")); // also for parts that the state does not know
+    if (const QString state = toolbar["state"].toString(); !state.isEmpty()) restoreState(QByteArray::fromBase64(state.toLatin1()), 2);
+    if (menu) menus->show(); // whoever uses a file of somebody else is not to lose it
+}
 void MainWindow::fillButtons() { buttons::fill(buttonBar_, this, buttons::load(c_->settings())); }
 void MainWindow::customizeButtons() {
     QStringList names;
@@ -812,7 +831,8 @@ void MainWindow::importLayout() {
     QFile f(path);
     try {
         if (!f.open(QIODevice::ReadOnly)) throw std::runtime_error(std8(f.errorString()));
-        layout_->setLayout(readLayout(f.readAll()));
+        const QByteArray text = f.readAll();
+        layout_->setLayout(readLayout(text), QJsonDocument::fromJson(text)["toolbar"].toObject());
     } catch (const std::exception& e) { QMessageBox::warning(this, "Import layout", qt(e.what())); }
 }
 void MainWindow::importForeign(const QString& path) {
@@ -837,7 +857,7 @@ void MainWindow::exportLayout() {
     const QString path = QFileDialog::getSaveFileName(this, "Export layout", "layout.json", "Layouts (*.json)");
     if (path.isEmpty()) return;
     QSaveFile f(path); // replaces an old one only when complete
-    if (!f.open(QIODevice::WriteOnly) || f.write(writeLayout(layout_->layout())) < 0 || !f.commit()) QMessageBox::warning(this, "Export layout", f.errorString());
+    if (!f.open(QIODevice::WriteOnly) || f.write(writeLayout(layout_->layout(), toolbarNow())) < 0 || !f.commit()) QMessageBox::warning(this, "Export layout", f.errorString());
 }
 
 void MainWindow::sortBy(const std::string& format) {

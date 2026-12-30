@@ -26,6 +26,7 @@
 #include <QPaintEvent>
 #include <QProxyStyle>
 #include <QStyle>
+#include <QToolBar>
 #include <QWindow>
 #include <QMessageBox>
 #include <QTreeWidget>
@@ -891,6 +892,36 @@ static void themes() {
     CHECK(some.findChild<QCheckBox*>("layout")->isChecked() && !some.findChild<QCheckBox*>("look")->isEnabled());
     CHECK_THROWS(readTheme("{}"), std::runtime_error);
     CHECK_THROWS(readTheme(R"({"version":2,"look":{}})"), std::runtime_error);
+
+    // The toolbar goes with it: parts, rows, places and buttons. An older file leaves it alone, and none hides the menu
+    back();
+    const auto bar = [&](const char* name) { auto* b = w.findChild<QToolBar*>(name); CHECK(b); return b; };
+    const auto toolbar = [&] { QApplication::processEvents(); return l->toolbar.now(); };
+    const auto same = [](const QJsonObject& a, const QJsonObject& b) { return a["bars"] == b["bars"] && a["buttons"] == b["buttons"]; };
+    const QJsonObject before = toolbar();
+    CHECK(before["bars"].toArray().contains("Menu") && !before["bars"].toArray().contains("Playlist switcher") && !before["state"].toString().isEmpty());
+    l->toolbar.set({{"bars", QJsonArray{"Menu", "Volume", "|Playlist switcher", "Playback buttons"}}, {"buttons", QJsonArray{"Playback / Stop", "", "Playback / Next"}}});
+    const QJsonObject own = toolbar();
+    CHECK((own["bars"].toArray() == QJsonArray{"Menu", "Volume", "|Playlist switcher", "Playback buttons"}) && (own["buttons"].toArray() == QJsonArray{"Playback / Stop", "", "Playback / Next"}));
+    CHECK(bar("Playback buttons")->actions().size() == 3 && bar("Playlist switcher")->y() > bar("Menu")->y());
+    const int at = bar("Playback buttons")->x();
+    const QByteArray exported = writeLayout(l->layout(), own), whole = writeTheme(c.get(), l);
+    CHECK(readLayout(exported) == l->layout() && readTheme(exported)["toolbar"] == QJsonValue(own));
+    l->toolbar.set(before);
+    CHECK(same(toolbar(), before) && bar("Playlist switcher")->isHidden());
+    applyTheme(c.get(), l, readTheme(writeLayout(usual)));
+    CHECK(same(toolbar(), before));
+    for (auto& text : {exported, whole}) {
+        applyTheme(c.get(), l, readTheme(text));
+        CHECK(same(toolbar(), own) && bar("Playback buttons")->x() == at);
+        CHECK(l->undo() && same(toolbar(), before));
+    }
+    applyTheme(c.get(), l, {{"toolbar", own}}); // on its own
+    CHECK(same(toolbar(), own) && sameLayout(l->layout(), usual) && l->undo() && same(toolbar(), before));
+    applyTheme(c.get(), l, {{"toolbar", QJsonObject{{"bars", QJsonArray{"Volume"}}, {"buttons", own["buttons"]}}}});
+    CHECK(toolbar()["bars"].toArray().contains("Menu") && !bar("Menu")->isHidden() && l->undo() && same(toolbar(), before));
+    back();
+    setPlaylistStyle(c.get(), mine, "%genre%");
 
     // The page of the preferences follows what is changed elsewhere, and does not undo it
     PlaylistViewPage p(c.get());

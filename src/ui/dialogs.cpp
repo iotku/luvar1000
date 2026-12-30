@@ -554,8 +554,8 @@ QWidget* PreferencesDialog::standardPage() {
         row->addWidget(b);
     };
     button("Quick setup...", "quick_setup_button", "Whole layouts, colours and playlist styles to choose from", [this] { emit quickSetupWanted(); });
-    button("Import...", "import_theme", "Of a file, the layout, colours, fonts and playlist columns that you want of it", [this] { emit themeWanted(true); });
-    button("Export...", "export_theme", "Writes the layout, colours, fonts and playlist columns into a file", [this] { emit themeWanted(false); });
+    button("Import...", "import_theme", "Of a file, the layout, toolbar, colours, fonts and playlist columns that you want of it", [this] { emit themeWanted(true); });
+    button("Export...", "export_theme", "Writes the layout, toolbar, colours, fonts and playlist columns into a file", [this] { emit themeWanted(false); });
     button("Edit layout", "edit_layout", "Layout editing mode, as in View > Layout", [this] { emit editingWanted(); });
     row->addStretch();
     layout->addWidget(themes);
