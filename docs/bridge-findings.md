@@ -132,7 +132,9 @@ Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above 
   worker minimises and restores it, which they do not ignore. A click on the player put it behind again, and the desktop cannot
   be told that it belongs to the player, as one is a window of X11 and the other of Wayland. So the worker makes such windows
   topmost while the player or one of them has the focus, and takes that back when the user goes to another program. KWin
-  keeps to both, and the other program is then above them.
+  keeps to both, and the other program is then above them. It asks again until the window has it, as that may belong to
+  another thread. The editor of AVS is a tool window, which desktops leave out of Alt+Tab, so the worker makes such windows
+  ordinary ones. `LUVAR_TRACE_WINDOWS=1` tells what it does with each.
 - A mirrored panel is far outside of all screens, so components took the first screen for theirs, and the mouse for being
   elsewhere: full screen was on the wrong monitor, and menus at the edge of the player. The worker now answers for Windows
   (`worker/screens.cpp`). The player says which screen it is on as a place among all of them, as Wine may count pixels

@@ -374,7 +374,9 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
   - [x] Geiss: right-click > Configure, and foo_vis_matrix: right-click > Tuning... (which stopped it before) open on that monitor,
         in front of the player. So do the settings of components in a window, and library windows (2026-12-30)
   - [ ] After `tools/build-worker.sh`: they stay in front of the player after a click on it, and go behind another program as
-        soon as that is used. The same for the editor of AVS in Shpeck, with *AVS Editor* and *Dock in AVS Editor*
+        soon as that is used. Geiss does (2026-12-30)
+  - [ ] The same for the editor of AVS in Shpeck, with *AVS Editor* and *Dock in AVS Editor*. It has a title bar as others, and is
+        in Alt+Tab (it stayed behind before, which could not be repeated in a VM; if it still does, start with `LUVAR_TRACE_WINDOWS=1`)
   - [ ] With *Always on top* they are not lost behind the player either
   - [ ] The same after moving the player to the other monitor
   - [ ] Geiss can save a preset, and still has it after a restart

@@ -182,6 +182,7 @@ bool isForDialog(MSG& m); // and done with, for windows of components without a 
 // Where the player is, and for components in place of what Windows has. screens.cpp
 RECT playerScreen(); // the part that windows may cover
 void useScreen(uint32_t x, uint32_t y, HWND owner); // see lv::bridge::Screen. Dialogs open around their owner
+bool putInFront(HWND window); // above the player and other windows of components, if one of these is used
 void keepInFront(bool used); // the windows of components, while the player or one of them is used
 HMONITOR WINAPI monitorOfWindow(HWND window, DWORD otherwise);
 HMONITOR WINAPI monitorAt(POINT p, DWORD otherwise);

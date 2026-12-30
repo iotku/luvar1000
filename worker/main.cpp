@@ -1441,8 +1441,14 @@ std::vector<const void*> callsFrom(const CONTEXT& at, int most) {
 }
 DWORD mainThread() { return GetWindowThreadProcessId(g_window, nullptr); }
 
-// Window managers may ignore a window that merely asks for it, but not one that is restored
+// Window managers may ignore a window that merely asks for it, but not one that is restored, or kept above others. Not both: KWin
+// then sometimes does not show it at all
 void toFront(HWND w) {
+    if (putInFront(w)) {
+        ShowWindow(w, SW_SHOW); // it may be new
+        SetForegroundWindow(w);
+        return;
+    }
     if (!IsIconic(w)) ShowWindow(w, SW_MINIMIZE); // hiding it instead would lose its place and size
     ShowWindow(w, SW_RESTORE);
     SetForegroundWindow(w);

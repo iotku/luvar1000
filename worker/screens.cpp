@@ -4,6 +4,7 @@
 
 #include <windows.h>
 
+#include <cstdio>
 #include <set>
 #include <vector>
 
@@ -51,33 +52,72 @@ bool g_used = false;
 std::set<HWND> g_front; // made so by us
 
 void setFront(HWND w, bool on) { SetWindowPos(w, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS); }
-BOOL CALLBACK addFloating(HWND w, LPARAM p) { // of any thread, as components have their own. One as large as the screen would leave no way to the player
+struct Windows { std::vector<HWND> floating, tools; };
+BOOL CALLBACK addWindow(HWND w, LPARAM p) { // of any thread, as components have their own. One as large as the screen would leave no way to the player
     DWORD process = 0;
     GetWindowThreadProcessId(w, &process);
-    if (process == GetCurrentProcessId() && IsWindowVisible(w) && (GetWindowLongPtrW(w, GWL_STYLE) & WS_CAPTION) == WS_CAPTION && !IsZoomed(w)) reinterpret_cast<std::vector<HWND>*>(p)->push_back(w);
+    if (process != GetCurrentProcessId() || (GetWindowLongPtrW(w, GWL_STYLE) & WS_CAPTION) != WS_CAPTION) return TRUE;
+    Windows& all = *reinterpret_cast<Windows*>(p);
+    if (IsWindowVisible(w) && !IsZoomed(w)) all.floating.push_back(w);
+    const HWND owner = GetWindow(w, GW_OWNER);
+    if (GetWindowLongPtrW(w, GWL_EXSTYLE) & WS_EX_TOOLWINDOW && (!owner || !IsWindowVisible(owner) || inMirror(owner))) all.tools.push_back(w);
     return TRUE;
 }
-void CALLBACK lookAtWindows(HWND, UINT, UINT_PTR, DWORD) {
-    std::vector<HWND> windows; // from the top
-    EnumWindows(addFloating, LPARAM(&windows));
+void trace(const char* what, HWND w) {
+    static const bool wanted = GetEnvironmentVariableA("LUVAR_TRACE_WINDOWS", nullptr, 0) != 0;
+    if (!wanted) return;
+    wchar_t title[80] = {};
+    InternalGetWindowText(w, title, 80);
+    fprintf(stderr, "%llu window %p \"%ls\": %s\n", GetTickCount64() % 1000000, static_cast<void*>(w), title, what);
+    fflush(stderr);
+}
+// Such as the editor of AVS: the desktop leaves them out of its list of windows, so there would be no way to one that is behind
+// others. Those of another window that is seen stay as they are, as they go with that
+void makeOrdinary(HWND w) {
+    const bool seen = IsWindowVisible(w); // the desktop looks at the kind of a window only as it appears
+    const UINT rest = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+    if (seen) SetWindowPos(w, nullptr, 0, 0, 0, 0, rest | SWP_HIDEWINDOW);
+    SetWindowLongPtrW(w, GWL_EXSTYLE, (GetWindowLongPtrW(w, GWL_EXSTYLE) & ~LONG_PTR(WS_EX_TOOLWINDOW)) | WS_EX_APPWINDOW);
+    SetWindowPos(w, nullptr, 0, 0, 0, 0, rest | SWP_FRAMECHANGED | (seen ? SWP_SHOWWINDOW : 0));
+    trace("made an ordinary one", w);
+}
+bool inUse() { // the player, or a window of any component
     const HWND front = GetForegroundWindow(); // none, or the desktop, while the focus is outside of Wine
-    const bool on = g_used || (front && front != GetDesktopWindow());
-    const std::set<HWND> now(windows.begin(), windows.end());
+    return g_used || (front && front != GetDesktopWindow());
+}
+void lookAtWindows() {
+    static ULONGLONG used = 0; // last
+    Windows all;
+    EnumWindows(addWindow, LPARAM(&all)); // from the top
+    for (HWND w : all.tools) makeOrdinary(w);
+    const ULONGLONG now = GetTickCount64();
+    if (inUse()) used = now;
+    const bool on = used && now - used < 500; // on the way from one of ours to the player neither has the focus
+    const std::set<HWND> seen(all.floating.begin(), all.floating.end());
     for (auto i = g_front.begin(); i != g_front.end();) {
-        if (now.count(*i)) { ++i; continue; }
+        if (seen.count(*i)) { ++i; continue; }
         if (IsWindow(*i)) setFront(*i, false);
         i = g_front.erase(i);
     }
-    for (auto i = windows.rbegin(); i != windows.rend(); ++i) { // so that they stay in order
-        if (on && !g_front.count(*i) && !(GetWindowLongPtrW(*i, GWL_EXSTYLE) & WS_EX_TOPMOST)) { setFront(*i, true); g_front.insert(*i); }
-        else if (!on && g_front.erase(*i)) setFront(*i, false);
+    for (auto i = all.floating.rbegin(); i != all.floating.rend(); ++i) { // so that they stay in order
+        if (on && !(GetWindowLongPtrW(*i, GWL_EXSTYLE) & WS_EX_TOPMOST)) { trace(g_front.count(*i) ? "in front, asked once more" : "in front", *i); setFront(*i, true); g_front.insert(*i); }
+        else if (!on && g_front.erase(*i)) { trace("among the others", *i); setFront(*i, false); }
     }
 }
+void CALLBACK onTimer(HWND, UINT, UINT_PTR, DWORD) { lookAtWindows(); }
 } // namespace
+bool putInFront(HWND w) {
+    if (!inUse() || IsIconic(w) || IsZoomed(w) || (GetWindowLongPtrW(w, GWL_STYLE) & WS_CAPTION) != WS_CAPTION) return false;
+    trace("to the front", w);
+    if (!(GetWindowLongPtrW(w, GWL_EXSTYLE) & WS_EX_TOPMOST)) g_front.insert(w);
+    setFront(w, true); // also above others that are kept there
+    return true;
+}
 void keepInFront(bool used) {
-    static const UINT_PTR timer = SetTimer(nullptr, 0, 300, lookAtWindows);
+    static const UINT_PTR timer = SetTimer(nullptr, 0, 200, onTimer);
+    trace(used ? "the player is used" : "the player is not used", GetForegroundWindow());
     g_used = used;
-    if (timer) lookAtWindows(nullptr, 0, 0, 0);
+    if (timer) lookAtWindows();
 }
 
 // For the component in place of those of Windows
