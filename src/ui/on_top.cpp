@@ -37,8 +37,32 @@ QString KWinOnTop::script(bool on) const {
     QString s = QString(R"(function set(w) { if (w && %1 && w.normalWindow && !w.transient) w.keepAbove = %2; }
 (workspace.windowList ? workspace.windowList() : workspace.clientList()).forEach(set);
 )").arg(ours, QString(on ? "true" : "false"));
-    if (on) s += "(workspace.windowAdded || workspace.clientAdded).connect(set);\n";
-    return s;
+    if (!on) return s;
+    // Those of components, which belong to Wine, are kept above others as well while we are used (worker/screens.cpp). So KWin
+    // would leave them behind us, as they are new or as we are clicked. Plasma 5 cannot raise a window from here.
+    return s + QString(R"((workspace.windowAdded || workspace.clientAdded).connect(set);
+if (workspace.raiseWindow) {
+    const isOurs = w => %1, isTheirs = w => String(w.resourceClass).startsWith("luvar-worker");
+    const lift = () => {
+        const all = workspace.stackingOrder; // from the bottom
+        if (!workspace.activeWindow || !isOurs(workspace.activeWindow)) return;
+        const last = all.reduce((found, w, i) => isOurs(w) && (w.normalWindow || w.dialog) && !w.popupWindow ? i : found, -1);
+        all.filter((w, i) => i < last && isTheirs(w) && w.keepAbove && !w.minimized).forEach(w => workspace.raiseWindow(w));
+    };
+    const soon = new QTimer(); // once KWin is done with what it does
+    soon.singleShot = true;
+    soon.interval = 20;
+    soon.timeout.connect(lift);
+    const start = () => soon.start();
+    const follow = w => {
+        if (isTheirs(w)) w.keepAboveChanged.connect(start);
+        if (isTheirs(w) || isOurs(w)) { w.stackingOrderChanged.connect(start); start(); }
+    };
+    workspace.windowList().forEach(follow);
+    workspace.windowAdded.connect(follow);
+    workspace.windowActivated.connect(start);
+}
+)").arg(ours);
 }
 
 KWinOnTop::~KWinOnTop() { if (on_) QDBusConnection::sessionBus().call(message("unloadScript", {name()}), QDBus::Block, 500); }

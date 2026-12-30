@@ -378,7 +378,8 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
   - [ ] The same for the editor of AVS in Shpeck, with *AVS Editor* and *Dock in AVS Editor*. It has a title bar as others (2026-12-30),
         shows its last line whole, is in Alt+Tab, and appears at once instead of only being marked as important in the
         taskbar (staying out of sight could not be repeated in a VM; if it still does, start with `LUVAR_TRACE_WINDOWS=1`)
-  - [ ] With *Always on top* they are not lost behind the player either
+  - [ ] With *View > Always on top* enabled, too: the editor of AVS opens above the player, and stays there after a click on it
+        (Plasma 6 only)
   - [ ] The same after moving the player to the other monitor
   - [ ] Geiss can save a preset, and still has it after a restart
 - [ ] After `tools/build-worker.sh`:
