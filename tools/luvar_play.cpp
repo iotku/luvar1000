@@ -199,7 +199,7 @@ int main(int argc, char** argv) try {
     Keys keys;
     player.play(queue, 0, start);
     size_t shown = SIZE_MAX, errors = 0;
-    std::string output;
+    std::string output, lost;
     std::shared_ptr<const Fields> song;
     const bool terminal = isatty(1);
     for (;;) {
@@ -239,6 +239,7 @@ int main(int argc, char** argv) try {
             if (song) for (auto& [name, value] : *song) if (name == "artist" || name == "title") line += (line.empty() ? "" : " - ") + value;
             if (!line.empty()) std::printf("%s  now: %s\n", clear, line.c_str());
         }
+        if (s.lost != lost) { lost = s.lost; std::printf("%s  %s\n", clear, lost.empty() ? "connected again" : ("connection lost, trying again: " + lost).c_str()); }
         if (now != output) { output = now; std::printf("%s  %s\n", clear, now.c_str()); }
         if (terminal) std::printf("%s  %s / %s%s%s", clear, clock(s.position).c_str(), clock(s.info.length).c_str(),
                                   s.state == Player::State::Paused ? "  paused" : s.buffering ? "  buffering" : "",

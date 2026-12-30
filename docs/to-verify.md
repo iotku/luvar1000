@@ -595,3 +595,6 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [ ] The preview in that window: MilkDrop, Geiss and Matrix move in it with the music, their right-click menus and keys work, and the
       video begins with the preset that was shown. With *Lock Preset*, MilkDrop keeps it to the end. The same with two tracks at once
 - [ ] Shpeck with a plugin: the video shows it
+- [ ] With the network switched off during a radio station: the status bar says "Connection lost, trying again", *View > Console* says why in
+      words instead of "Input/output error", and the station goes on once the network is back within about a minute. The same with a track of
+      a component, such as from Navidrome

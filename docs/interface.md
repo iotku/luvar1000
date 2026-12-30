@@ -58,7 +58,7 @@ line, or be in playlist files.
   the properties panel. The station's name then takes the place of the album.
   Some stations announce none.
 - "Buffering" in the status bar means that the server is slow. A broken connection is made again, for
-  about a minute.
+  about a minute; the status bar then says "Connection lost, trying again", and *View > Console* why.
 - A station cannot be sought in. After a long pause, it goes on where it was and then skips ahead.
 - MP3, AAC, Ogg (Vorbis, Opus, FLAC) and HLS.
 - *Preferences > Networking* sets a proxy, and whether certificates of `https://` servers are checked, which they are at first.

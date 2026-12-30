@@ -62,6 +62,7 @@ void Player::jump(size_t track, double position, const Fades::One* fade) {
     ++epoch_;
     ++batch_;
     status_.waiting = false;
+    status_.lost.clear();
     buffer_.clear();
     raw_.clear();
     done_.clear();
@@ -255,6 +256,7 @@ void Player::decodeLoop() {
             status_.decoding = track;
             Track which = queue_[track];
             which.cancelled = [this, epoch] { std::lock_guard l(mutex_); return quit_ || epoch != epoch_; };
+            which.lost = [this, epoch](const std::string& why) { std::lock_guard l(mutex_); if (epoch == epoch_) status_.lost = why; };
             song.reset();
             lock.unlock();
             try {
@@ -286,7 +288,11 @@ void Player::decodeLoop() {
                 if (!source->info().format.dop) deliver({}, bridge::kEndOfTrack, track, position, gain);
             } catch (const std::exception& e) {
                 std::lock_guard l(mutex_);
-                if (current()) status_.errors.push_back(which.path + ": " + e.what());
+                const std::string what = e.what();
+                if (current()) {
+                    status_.errors.push_back(isStream(which.path) && what.find(which.path) != what.npos ? what : which.path + ": " + what);
+                    status_.lost.clear();
+                }
             }
             lock.lock();
         }

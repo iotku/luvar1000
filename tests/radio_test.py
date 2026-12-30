@@ -79,6 +79,13 @@ class Station(http.server.BaseHTTPRequestHandler):
                     return self.send_error(503)
                 self.head("audio/mpeg", meta)
                 self.send(icy(RAW[:64000], [(0, b"Part %d" % count)]))
+            elif self.path == "/returns":  # once
+                if count == 2:
+                    return self.send_error(503)
+                self.head("audio/mpeg")
+                self.send(RAW[:64000] if count == 1 else RAW)
+                if count > 1:
+                    finished.wait(30)
             elif self.path == "/silent":
                 self.head("audio/mpeg")
                 self.wfile.write(RAW[:40000])
@@ -219,6 +226,8 @@ def station(path, name):
 def drops():
     text, _, _ = play("/drops", 12)
     report("a station that breaks off is connected again", 0 <= when(text, "Part 1") < when(text, "Part 3") and "error" not in text, text)
+    text, _, _ = play("/returns", 9)
+    report("and says why, until it is", 0 <= when(text, "trying again: Server returned 5") < when(text, "connected again") and text.count("connected again") == 1 and "error" not in text, text)
 
 
 def silent():
@@ -245,6 +254,19 @@ def file():
 def missing():
     text, _, code = play("/none", 10)
     report("an address with nothing there gives an error", code == 1 and "404" in text, text)
+
+
+def unreachable():
+    """What is wrong, in words, and the address only once"""
+    with socket.socket() as s:  # where nobody listens, as this one does not
+        s.bind(("127.0.0.1", 0))
+        nobody = f"127.0.0.1:{s.getsockname()[1]}"
+        for name, what, says, *more in (("a server that is not there", f"http://{nobody}/x", "127.0.0.1 refuses the connection"),
+                                        ("a server with a certificate that is not there", f"https://{nobody}/x", "127.0.0.1 refuses the connection"),
+                                        ("a proxy that is not there", "http://station.invalid/x", "the proxy refuses the connection", "--proxy", "me:secret@" + nobody),
+                                        ("a name that is not known", "http://nowhere.invalid/x", "cannot find nowhere.invalid. Is the ")):
+            text, _, code = play(what, 25, *more, whole=True)
+            report(f"{name} is told", code == 1 and says in text and text.count(what) == 1 and "secret" not in text and "Input/output" not in text, text)
 
 
 def elsewhere():
@@ -325,7 +347,7 @@ if shutil.which("openssl"):
 else:
     print("skip certificates: there is no openssl")
 with concurrent.futures.ThreadPoolExecutor(30) as pool:
-    for job in [pool.submit(*j) for j in [(station, "/mp3", "MP3"), (station, "/aac", "AAC"), (station, "/old", "an old server"), (drops,), (silent,), (never,), (file,), (missing,), (elsewhere,), *((ogg, p) for p in OGG), *jobs]]:
+    for job in [pool.submit(*j) for j in [(station, "/mp3", "MP3"), (station, "/aac", "AAC"), (station, "/old", "an old server"), (drops,), (silent,), (never,), (file,), (missing,), (unreachable,), (elsewhere,), *((ogg, p) for p in OGG), *jobs]]:
         job.result()
 report("it says who asks", re.match(r"\w+/\d", seen["agent"]) is not None, seen["agent"])
 finished.set()

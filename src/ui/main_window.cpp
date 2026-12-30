@@ -620,7 +620,7 @@ void MainWindow::say(const QString& text) {
 void MainWindow::showPosition() {
     const auto& s = c_->status();
     const bool playing = c_->state() != Controller::State::Stopped && c_->track();
-    if (!saying_.isActive()) status_->setText(playing ? (s.buffering ? "Buffering | " : "") + qt(statusFormat_(*c_->track(), c_->extra())) : "Playback stopped.");
+    if (!saying_.isActive()) status_->setText(playing ? (!s.buffering ? "" : s.lost.empty() ? "Buffering | " : "Connection lost, trying again | ") + qt(statusFormat_(*c_->track(), c_->extra())) : "Playback stopped.");
     const auto show = [](QToolButton* b, const QString& text, const QString& tip) {
         b->setText(QString(text).replace('&', "&&"));
         b->setToolTip(tip);

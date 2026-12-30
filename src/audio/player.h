@@ -38,6 +38,7 @@ public:
         std::shared_ptr<const Fields> song; // what a radio station says of the music being heard, or null
         bool buffering = false; // silent, waiting for a server
         bool waiting = false; // that one is decoded, and setNext() has yet to say what follows
+        std::string lost; // why the connection to the server broke, while it is tried again. What was read ahead may still be heard
     };
 
     // chain may be null. All calls are thread-safe and return without waiting for audio.

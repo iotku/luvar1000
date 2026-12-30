@@ -12,6 +12,7 @@ extern "C" {
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cstring>
 #include <cmath>
 #include <cstdlib>
@@ -20,6 +21,9 @@ extern "C" {
 #include <fstream>
 #include <mutex>
 #include <sstream>
+
+#include <netdb.h>
+#include <sys/socket.h>
 
 namespace lv::audio {
 
@@ -40,6 +44,54 @@ void check(int code, const std::string& what) {
     char text[AV_ERROR_MAX_STRING_SIZE] = {};
     av_strerror(code, text, sizeof text);
     throw Error(what + ": " + text);
+}
+
+// Whom FFmpeg turns to for an address: its server, or the proxy for it. FFmpeg's own rules are followed, but for rare forms of no_proxy
+struct Peer { std::string host, name; }; // name: as it is shown. That of a proxy is not, as it may come with a password
+Peer peerOf(const std::string& address) {
+    char host[256] = {};
+    av_url_split(nullptr, 0, nullptr, 0, host, sizeof host, nullptr, nullptr, 0, address.c_str());
+    const std::string server = host;
+    std::string proxy;
+    if (const auto set = networkNow().proxy) proxy = set->empty() ? "" : "http://" + *set;
+    else if (const char* theirs = std::getenv("http_proxy")) {
+        proxy = theirs;
+        const char* list = std::getenv("no_proxy");
+        std::string one;
+        for (std::istringstream left(list ? list : ""); std::getline(left, one, ',');) {
+            one.erase(0, one.find_first_not_of(" *."));
+            one.erase(one.find_last_not_of(' ') + 1);
+            if (one.empty() ? std::string(list).find('*') != std::string::npos : server == one || server.ends_with("." + one)) proxy.clear();
+        }
+    }
+    if (proxy.rfind("http://", 0) != 0) return {server, server};
+    av_url_split(nullptr, 0, nullptr, 0, host, sizeof host, nullptr, nullptr, 0, proxy.c_str());
+    return {host, "the proxy"};
+}
+// What a failure of the network means, or "" if the code does not say. FFmpeg would only have "Input/output error" for most.
+// connecting: that failed, so that the name may not have been found. Looking it up again takes a while
+std::string networkProblem(int code, const std::string& address, bool connecting) {
+    const Peer peer = peerOf(address);
+    switch (code) {
+    case AVERROR(ECONNREFUSED): return peer.name + " refuses the connection";
+    case AVERROR(ENETDOWN): case AVERROR(ENETUNREACH): return "the network is not connected, or has no way to " + peer.name;
+    case AVERROR(EHOSTUNREACH): return peer.name + " cannot be reached";
+    case AVERROR(ETIMEDOUT): return peer.name + " does not answer";
+    case AVERROR(ECONNRESET): case AVERROR(EPIPE): return peer.name + " broke the connection off";
+    }
+    if (code != AVERROR(EIO)) return "";
+    if (!connecting) return "the connection broke off";
+    addrinfo* found = nullptr;
+    addrinfo wanted{};
+    wanted.ai_socktype = SOCK_STREAM;
+    const int result = getaddrinfo(peer.host.c_str(), nullptr, &wanted, &found);
+    if (!result) { freeaddrinfo(found); return ""; }
+    return "cannot find " + peer.name + (result == EAI_AGAIN ? ". Is the network connected?" : ". Is the address right, and the network connected?");
+}
+void checkWeb(int code, const std::string& what, const std::string& address, bool connecting) {
+    if (code >= 0) return;
+    if (const std::string why = isStream(address) ? networkProblem(code, address, connecting) : ""; !why.empty()) throw Error(what + ": " + why);
+    check(code, what);
 }
 
 std::string lower(std::string s) {
@@ -113,9 +165,12 @@ int openPartToo(AVFormatContext* s, AVIOContext** to, const char* address, int f
     return result;
 }
 
-// FFmpeg only says "Input/output error". If the server can be reached without a check, that was the reason.
+// If the server can be reached without a check of its certificate, that was the reason, which FFmpeg does not say.
 void checkConnected(int code, const std::string& address, const AVIOInterruptCB& interrupt) {
-    if (code < 0 && code != AVERROR_EXIT && address.rfind("https://", 0) == 0 && networkNow().checkCertificates) {
+    if (code >= 0) return;
+    const std::string what = "cannot open " + address;
+    if (const std::string why = networkProblem(code, address, true); !why.empty()) throw Error(what + ": " + why);
+    if (code != AVERROR_EXIT && address.rfind("https://", 0) == 0 && networkNow().checkCertificates) {
         char host[256];
         int port = -1;
         av_url_split(nullptr, 0, nullptr, 0, host, sizeof host, &port, nullptr, 0, address.c_str());
@@ -129,9 +184,10 @@ void checkConnected(int code, const std::string& address, const AVIOInterruptCB&
             avio_closep(&c);
             return result >= 0;
         };
-        if (!reached(false) && reached(true)) throw Error("cannot open " + address + ": the server's certificate is not trusted (see Networking in the preferences)");
+        if (!reached(false) && reached(true)) throw Error(what + ": the server's certificate is not trusted (see Networking in the preferences)");
     }
-    check(code, "cannot open " + address);
+    if (code == AVERROR(EIO)) throw Error(what + ": the connection failed");
+    check(code, what);
 }
 
 } // namespace
@@ -342,7 +398,7 @@ class NativeSource : public Connection {
                 check(avcodec_send_packet(codec_.get(), nullptr), "cannot decode " + path_);
                 continue;
             }
-            check(read, "cannot read " + path_);
+            checkWeb(read, "cannot read " + path_, path_, false);
             if (packet_->stream_index != stream_->index) continue;
             if (tap_ && codec_->codec_id == AV_CODEC_ID_FLAC && packet_->size && packet_->data[0] != 0xFF) continue; // some versions pass on the headers of the next song
             if (live_) readSong();
@@ -362,7 +418,7 @@ class NativeSource : public Connection {
                 if (bytes.empty()) return false;
                 bytes.insert(bytes.end(), channels, 0x69); // silence
             } else {
-                check(got, "cannot read " + path_);
+                checkWeb(got, "cannot read " + path_, path_, false);
                 if (packet_->stream_index != stream_->index) { dsd_.left = std::move(bytes); continue; }
                 const size_t each = size_t(packet_->size) / channels;
                 if (packet_->pts != AV_NOPTS_VALUE) {
@@ -429,10 +485,10 @@ public:
         }
         const int opened = avformat_open_input(&raw, afar_ ? path_.c_str() : ("file:" + path_).c_str(), nullptr, &options); // frees raw if it fails
         av_dict_free(&options);
-        check(opened, "cannot open " + path_);
+        checkWeb(opened, "cannot open " + path_, path_, true);
         file_.reset(raw);
         if (web_.io && !option(web_.io.get(), "icy_metadata_headers").empty()) raw->max_analyze_duration = AV_TIME_BASE; // a station is to start soon
-        check(avformat_find_stream_info(raw, nullptr), "cannot read " + path_);
+        checkWeb(avformat_find_stream_info(raw, nullptr), "cannot read " + path_, path_, false);
         const AVCodec* decoder = nullptr;
         int index = av_find_best_stream(raw, AVMEDIA_TYPE_AUDIO, -1, -1, &decoder, 0);
         check(index, "no playable audio in " + path_);
@@ -578,7 +634,7 @@ std::string textAt(const std::string& address, Stop stop) {
     while ((n = avio_read(web.get(), reinterpret_cast<unsigned char*>(part), sizeof part)) > 0)
         if (text.append(part, size_t(n)).size() > 16 << 20) throw Error("too much at " + address);
     // FFmpeg also calls it an error if a server that did not say how much there is just ends
-    if (n < 0 && n != AVERROR_EOF && (text.empty() || avio_size(web.get()) >= 0 || stop())) check(n, "cannot read " + address);
+    if (n < 0 && n != AVERROR_EOF && (text.empty() || avio_size(web.get()) >= 0 || stop())) checkWeb(n, "cannot read " + address, address, false);
     return text;
 }
 

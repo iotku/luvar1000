@@ -183,6 +183,7 @@ void Controller::logPlayback(const audio::Player::Status& before) {
         if (std::exchange(sound_, sound) != sound) log(sound);
     }
     if (status_.underruns > before.underruns) log(QString("The output ran out of sound, %1 times so far. Read ahead: %2 s").arg(status_.underruns).arg(status_.buffered, 0, 'f', 1));
+    if (status_.lost != before.lost) log(status_.lost.empty() ? QString("Connected again") : "The connection was lost, trying again: " + qt(status_.lost));
     if (std::exchange(buffering_, status_.buffering) != status_.buffering) {
         if (buffering_) { waited_.start(); log("Waiting for the server"); }
         else log(QString("The server goes on, after %1 s").arg(double(waited_.elapsed()) / 1000, 0, 'f', 1));

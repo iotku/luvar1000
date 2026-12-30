@@ -1,4 +1,5 @@
 #include "stream.h"
+#include "core/text.h"
 
 #include <algorithm>
 #include <atomic>
@@ -61,6 +62,7 @@ template <class T> T apart(std::function<T(const LimitsRef&)> work, const std::f
 class StreamSource : public Source {
     const Track track_;
     const std::function<bool()> cancelled_;
+    const std::function<void(const std::string&)> lost_;
     LimitsRef limits_;
     std::unique_ptr<Connection> connection_;
     TrackInfo info_;
@@ -87,23 +89,32 @@ class StreamSource : public Source {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
     }
+    std::string plain(std::string what) const { // without the address, which whoever shows it has said
+        for (const char* begins : {"cannot open ", "cannot read "})
+            for (const std::string& address : {track_.path, core::normalAddress(track_.path)})
+                if (const std::string all = begins + address + ": "; what.starts_with(all)) return what.substr(all.size());
+        return what;
+    }
     void reconnect(std::string why) {
         const bool resume = !live_;
+        why = plain(std::move(why));
         if (track_.onlyKept) throw Error(why);
         while (failures_ < networkNow().attempts) {
+            if (lost_) lost_(why);
             pause(std::min(10, failures_ ? 1 << std::min(failures_ - 1, 4) : 0)); // the first time at once
             ++failures_;
             try {
                 connect();
                 if (resume) connection_->seek(position_);
+                if (lost_) lost_("");
                 return;
-            } catch (const Cancelled&) { throw; } catch (const Error& e) { why = e.what(); }
+            } catch (const Cancelled&) { throw; } catch (const Error& e) { why = plain(e.what()); }
         }
         throw Error("the connection was lost: " + why);
     }
 
 public:
-    explicit StreamSource(const Track& track) : track_{track.path, 0, 0, 0, {}, {}, track.headers, track.onlyKept, track.stream, track.dsd}, cancelled_(track.cancelled) {
+    explicit StreamSource(const Track& track) : track_{track.path, 0, 0, 0, {}, {}, track.headers, track.onlyKept, track.stream, track.dsd}, cancelled_(track.cancelled), lost_(track.lost) {
         connect();
         info_ = connection_->info();
         song_ = connection_->song();
@@ -123,7 +134,7 @@ public:
                     if (auto now = connection_->song()) song_ = std::move(now);
                     return true;
                 }
-            } catch (const Error& e) { cut = true; why = e.what(); }
+            } catch (const Error& e) { cut = true; why = limits_->late() ? "the server does not answer" : plain(e.what()); }
             if (cancelled_ && cancelled_()) throw Cancelled();
             if (!connection_->live() && !cut) return false;
             if (!connection_->live() && !info_.canSeek) throw Error("the connection was lost: " + why);
