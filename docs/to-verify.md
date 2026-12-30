@@ -13,7 +13,7 @@ fails. Columns UI, scripted panels, DSD and JACK are not part of this release.
 
 Changes to files (on a copied album):
 
-- [ ] Properties: change a title and the cover, *Apply*. Another program shows both. *Library > Undo file changes...* brings the old ones back
+- [x] Properties: change a title and the cover, *Apply*. Another program shows both. *Library > Undo file changes...* brings the old ones back (2026-12-30)
 - [ ] *File Operations > Rename and Move*: the names are as in the preview, and the files still play from their playlist
 - [ ] *ReplayGain > Scan selection as albums*, *Update file tags*: with ReplayGain on, a loud and a quiet album are about equally loud
 - [ ] *Convert* to MP3 V0: tags and cover are right, and the tracks join without a gap
@@ -314,7 +314,7 @@ Still to be done for it, not to be checked: the remaining submenus and the list 
 - [x] Making the window as narrow as it goes, or tiling it: all playback buttons stay (2026-12-24)
 - [ ] Dragging tracks, dropping files from your file manager, dragging from the album list
 - [ ] After quitting and starting again, playlists and window size are as before
-- [ ] Editing tags in Properties (on a copy)
+- [x] Editing tags in Properties (on a copy) (2026-12-30)
 
 ## Panels of components
 
