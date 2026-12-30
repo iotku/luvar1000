@@ -396,7 +396,9 @@ private:
 
     std::unique_ptr<QSettings> settings_;
     library::Library library_;
-    library::PlaylistStore store_;
+    library::PlaylistStore store_; // once it was read: only in storePool_, or while that rests
+    QString store(const std::vector<core::Playlist>& lists); // what went wrong
+    void saveSettings();
     std::unique_ptr<library::StatisticsStore> statistics_; // null if it cannot be used
     QTimer counted_; // until statisticsChanged()
     double listened_ = 0; // seconds of the track
@@ -494,7 +496,7 @@ private:
     QThreadPool pool_, chainPool_, componentPool_; // what waits for Wine has its own
     QThreadPool windowPool_;           // and each window that is open
     QThreadPool tellPool_;             // one at a time, so in order
-    QThreadPool statisticsPool_;       // saves one after the other
+    QThreadPool statisticsPool_, storePool_; // save one after the other
     QThreadPool webPool_;              // for fetch()
     QThreadPool readPool_;             // and what waits for disks and networks
     QTimer fill_;

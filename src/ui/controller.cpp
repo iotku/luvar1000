@@ -56,6 +56,7 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
         core::statistics().load({});
         report("Playback statistics are not kept: " + qt(e.what()));
     }
+    storePool_.setMaxThreadCount(1);
     statisticsPool_.setMaxThreadCount(1);
     counted_.setSingleShot(true);
     counted_.setInterval(200);
@@ -119,7 +120,13 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     connect(&moved_, &QTimer::timeout, this, &Controller::chooseNext);
     save_.setSingleShot(true);
     save_.setInterval(3000);
-    connect(&save_, &QTimer::timeout, this, &Controller::save);
+    connect(&save_, &QTimer::timeout, this, [this] {
+        saveSettings();
+        // A large playlist takes a third of a second or more to write, for which nothing here may wait
+        storePool_.start([this, lists = lists_.all()] {
+            if (const QString problem = store(lists); !problem.isEmpty()) QMetaObject::invokeMethod(this, [this, problem] { report(problem); });
+        });
+    });
     loadLibrary();
     fill_.setSingleShot(true);
     connect(&fill_, &QTimer::timeout, this, &Controller::fill);
@@ -197,13 +204,20 @@ void Controller::logPlayback(const audio::Player::Status& before) {
         if (const QString e = qt(chain_->lastError()); std::exchange(chainError_, e) != e && !e.isEmpty()) log("DSPs: " + e);
 }
 
+QString Controller::store(const std::vector<core::Playlist>& lists) {
+    try { store_.save(lists); return ""; }
+    catch (const std::exception& e) { return "Cannot save the playlists: " + qt(e.what()); }
+}
 void Controller::save() {
     save_.stop();
+    saveSettings();
+    storePool_.waitForDone();
+    if (const QString problem = store(lists_.all()); !problem.isEmpty()) report(problem);
+}
+void Controller::saveSettings() {
     settings_->setValue("playlist", qulonglong(active_));
     settings_->setValue("order", int(lists_.order));
     settings_->setValue("volume", volume_);
-    try { store_.save(lists_.all()); }
-    catch (const std::exception& e) { report("Cannot save the playlists: " + qt(e.what())); }
 }
 
 // Playlists

@@ -239,6 +239,14 @@ static void playlists() {
     }
     auto c = open(); // after a restart
     CHECK(c->lists().all().size() == 2 && count(*c) == 2 && c->lists().all()[0].name == "New playlist");
+    { // Changes are written a moment later, without anybody asking
+        c->lists().rename(c->active(), "Kept meanwhile");
+        c->edited();
+        CHECK(until([&] {
+            try { for (auto& p : library::PlaylistStore(path("playlists.db")).load()) if (p.name == "Kept meanwhile") return true; } catch (const std::exception&) {} // it may be at it
+            return false;
+        }, 10000));
+    }
 }
 
 // Files are listed before their tags are read.

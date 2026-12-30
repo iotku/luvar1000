@@ -76,7 +76,7 @@ public:
     ~Request() override { if (stop) *stop = true; }
     QString address, text;
     Function changed;
-    int state = 0, status = 0;
+    int state = 0, status = 0, id = 0; // id: in asked_
     std::shared_ptr<std::atomic<bool>> stop;
 };
 } // namespace
@@ -361,12 +361,13 @@ void Host::addFiles(Members m) {
 
     // XMLHttpRequest: only GET, and only in the background
     using R = Request;
-    m.method<R>("open", [](R& r, const Args& a) {
+    m.method<R>("open", [this](R& r, const Args& a) {
         if (a.text(0).toUpper() != "GET") throw Error("only GET is supported");
         if (!a.flag(2, true)) throw Error("waiting for an answer would freeze the player: the third argument of open() has to be true");
         const QUrl url(a.text(1));
         if (url.scheme() != "http" && url.scheme() != "https") throw Error("only http and https are supported");
         if (r.stop) *r.stop = true;
+        asked_.erase(r.id); // no answer comes any more
         r.address = a.text(1);
         r.state = 1;
         return Value();
@@ -375,7 +376,7 @@ void Host::addFiles(Members m) {
         if (r.state != 1) throw Error("open() comes first");
         if (!setup_.rights.network) throw Error("this panel may not use the network");
         r.stop = std::make_shared<std::atomic<bool>>(false);
-        const int id = nextCookie_++;
+        const int id = r.id = nextCookie_++;
         asked_[id] = r.shared_from_this(); // it lives until the answer is there. Only the number goes to other threads
         r.state = 2;
         c_->fetch({r.address}, "", r.stop, [host = weak_from_this(), id, stop = r.stop](const QByteArray& bytes, const QString& problem) {
@@ -391,7 +392,7 @@ void Host::addFiles(Members m) {
         });
         return Value();
     });
-    m.method<R>("abort", [](R& r, const Args&) { if (r.stop) *r.stop = true; r.state = 0; return Value(); });
+    m.method<R>("abort", [this](R& r, const Args&) { if (r.stop) *r.stop = true; asked_.erase(r.id); r.state = 0; return Value(); });
     m.method<R>("setRequestHeader", [this](R&, const Args& a) { log("XMLHttpRequest: the header " + a.text(0).left(100) + " is not sent"); return Value(); });
     m.set<R>("onreadystatechange", [](R& r, const Args& a) { r.changed = a.has(0) ? a.function(0) : Function(); return Value(); });
     m.get<R>("onreadystatechange", [](R& r) { return r.changed ? Value(r.changed) : Value(nullptr); });

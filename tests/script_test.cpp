@@ -491,6 +491,20 @@ static void objects() {
     const auto trusted = hostOf(c.get(), &panel, {true, true});
     trusted->use(M::Method, "WScriptShell", "Run", {"touch " + path("ran")}, trusted->use(M::Method, "__host", "activeX", {"WScript.Shell"}).object<HostObject>());
     CHECK(until([&] { return QFileInfo::exists(path("ran")); }) && !refusal([&] { trusted->use(M::Method, "gdi", "Image", {"/etc/passwd"}); }).isEmpty());
+    { // One that is given up, or asks for something else, is not kept
+        std::weak_ptr<HostObject> gone;
+        {
+            const Value r = trusted->use(M::Method, "__host", "activeX", {"Microsoft.XMLHTTP"});
+            const auto o = r.object<HostObject>();
+            gone = *r.get<Object>();
+            for (int i = 0; i < 2; ++i) {
+                trusted->use(M::Method, "XMLHttpRequest", "open", {"GET", "http://127.0.0.1:1/", true}, o);
+                trusted->use(M::Method, "XMLHttpRequest", "send", {}, o);
+            }
+            trusted->use(M::Method, "XMLHttpRequest", "abort", {}, o);
+        }
+        CHECK(gone.expired());
+    }
     const Value request = trusted->use(M::Method, "__host", "activeX", {"Microsoft.XMLHTTP"});
     CHECK(refusal([&] { trusted->use(M::Method, "XMLHttpRequest", "open", {"GET", "https://example.org", false}, request.object<HostObject>()); }).contains("freeze") && refusal([&] { trusted->use(M::Method, "XMLHttpRequest", "open", {"GET", "file:///etc/passwd", true}, request.object<HostObject>()); }).contains("only http"));
 }
@@ -517,6 +531,10 @@ static void playlists() {
     call("Undo", {0});
     call("Undo", {0});
     CHECK(names() == "abcde");
+    call("ClearPlaylistSelection", {0});
+    call("SetPlaylistSelection", {0, List{4, 1, 0, 1, 99, -1, NAN}, true}); // in any order, and only what there is
+    call("SetPlaylistSelection", {0, List{1}, false});
+    CHECK(yes(call("IsPlaylistItemSelected", {0, 0})) && yes(call("IsPlaylistItemSelected", {0, 4})) && call("GetPlaylistSelectedItems", {0}).object<HandleList>()->items.size() == 2);
     call("ClearPlaylistSelection", {0});
     call("SetPlaylistSelectionSingle", {0, 3, true});
     CHECK(w.playlist()->selection() == std::vector<size_t>{3} && !yes(call("MovePlaylistSelection", {0, -4})) && yes(call("MovePlaylistSelection", {0, -3})) && names() == "dabce");

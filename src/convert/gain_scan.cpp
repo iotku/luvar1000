@@ -75,6 +75,7 @@ bool scanGain(std::vector<ScannedTrack>& tracks, const Open& open, size_t thread
                         t.gain.trackPeak = measured[n].peak();
                     }
                 } catch (const std::exception& e) { t.error = e.what(); }
+                measured[n].finish(); // for the album
                 std::lock_guard lock(mutex);
                 ++done;
                 if (progress) progress(done, t);

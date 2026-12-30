@@ -4,10 +4,30 @@
 
 #include <QItemSelectionModel>
 
+#include <algorithm>
+#include <numeric>
+#include <optional>
+#include <unordered_set>
+
 namespace lv::ui::script {
 
 static void check(bool worked) { if (!worked) throw Error("this playlist fills itself, so its contents cannot be changed"); }
 static size_t place(const Args& a, size_t i, size_t most) { const double n = a.number(i); return n >= 0 && n < double(most) ? size_t(n) : most; } // most: at the end
+
+// All in one go, as each step takes longer the more ranges are selected already
+static void choose(TrackView* v, std::vector<size_t> items, bool on) {
+    std::vector<int> rows;
+    for (const size_t i : items) if (i < v->model()->items().size()) rows.push_back(v->model()->row(i));
+    std::sort(rows.begin(), rows.end());
+    rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
+    QItemSelection all;
+    for (size_t from = 0, to; from < rows.size(); from = to) {
+        for (to = from + 1; to < rows.size() && rows[to] == rows[to - 1] + 1;) ++to;
+        all.append(QItemSelectionRange(v->model()->index(rows[from], 0), v->model()->index(rows[to - 1], 0)));
+    }
+    v->selectionModel()->select(all, (on ? QItemSelectionModel::Select : QItemSelectionModel::Deselect) | QItemSelectionModel::Rows);
+}
+static size_t entry(double n) { return n >= 0 && n < 1e9 ? size_t(n) : SIZE_MAX; }
 
 void Host::addPlaylists(Members m) {
     const auto lists = [this]() -> core::Playlists& { return c_->lists(); };
@@ -105,7 +125,9 @@ void Host::addPlaylists(Members m) {
         if (a.flag(3) && id == c_->active() && !t.empty()) {
             auto* v = playlistView();
             v->selectionModel()->clearSelection();
-            for (size_t i = at; i < at + t.size() && i < v->model()->items().size(); ++i) v->selectionModel()->select(v->model()->index(v->model()->row(i), 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+            std::vector<size_t> all(t.size());
+            std::iota(all.begin(), all.end(), at);
+            choose(v, std::move(all), true);
         }
         return Value();
     };
@@ -114,14 +136,18 @@ void Host::addPlaylists(Members m) {
     m.method("plman", "AddLocations", [this](const Args& a) {
         const uint64_t id = listAt(a).id;
         QStringList paths;
+        std::optional<std::unordered_set<std::string>> all;
+        const auto known = [&](const std::string& path) {
+            if (!all) { all.emplace(); for (auto& t : *c_->library().tracks()) all->insert(t.path); }
+            return all->count(path) > 0;
+        };
         for (auto& p : a.list(1)) {
             const QString path = toText(p);
             const std::string plain = std8(path.startsWith("file://") ? path.mid(7) : path);
-            const auto in = [&](auto& tracks) { return std::any_of(tracks.begin(), tracks.end(), [&](auto& t) { return t.path == plain; }); };
             if (audio::isAddress(core::Path(plain))) {
-                if (!setup_.rights.network && !in(*c_->library().tracks())) throw Error("this panel may not use the network, so it cannot add " + path.left(200));
+                if (!setup_.rights.network && !known(plain)) throw Error("this panel may not use the network, so it cannot add " + path.left(200));
                 paths.append(qt(plain));
-            } else if (in(*c_->library().tracks())) paths.append(qt(plain));
+            } else if (known(plain)) paths.append(qt(plain));
             else paths.append(files_.find(path)); // no looking around in other folders
         }
         c_->addFiles(paths, id, SIZE_MAX);
@@ -154,13 +180,9 @@ void Host::addPlaylists(Members m) {
         if (!v) throw Error("only the active playlist has a selection here. Set plman.ActivePlaylist first");
         return v;
     };
-    const auto choose = [](TrackView* v, double item, bool on) {
-        const double count = double(v->model()->items().size());
-        if (item >= 0 && item < count) v->selectionModel()->select(v->model()->index(v->model()->row(size_t(item)), 0), (on ? QItemSelectionModel::Select : QItemSelectionModel::Deselect) | QItemSelectionModel::Rows);
-    };
     m.method("plman", "ClearPlaylistSelection", [shown](const Args& a) { if (auto* v = shown(a)) v->selectionModel()->clearSelection(); return Value(); });
-    m.method("plman", "SetPlaylistSelection", [wanted, choose](const Args& a) { auto* v = wanted(a); for (auto& i : a.list(1)) if (const auto* n = i.get<double>()) choose(v, *n, a.flag(2)); return Value(); });
-    m.method("plman", "SetPlaylistSelectionSingle", [wanted, choose](const Args& a) { choose(wanted(a), a.number(1), a.flag(2)); return Value(); });
+    m.method("plman", "SetPlaylistSelection", [wanted](const Args& a) { auto* v = wanted(a); std::vector<size_t> all; for (auto& i : a.list(1)) if (const auto* n = i.get<double>()) all.push_back(entry(*n)); choose(v, std::move(all), a.flag(2)); return Value(); });
+    m.method("plman", "SetPlaylistSelectionSingle", [wanted](const Args& a) { choose(wanted(a), {entry(a.number(1))}, a.flag(2)); return Value(); });
     m.method("plman", "IsPlaylistItemSelected", [shown](const Args& a) { auto* v = shown(a); const auto s = v ? v->selection() : std::vector<size_t>{}; return Value(std::find(s.begin(), s.end(), size_t(std::max(0.0, a.number(1)))) != s.end()); });
     m.method("plman", "GetPlaylistSelectedItems", [this, shown](const Args& a) { auto* v = shown(a); return Value(tracks_->list(v ? v->selectedTracks() : std::vector<core::TrackRef>{})); });
     m.method("plman", "RemovePlaylistSelection", [wanted, lists, done](const Args& a) {

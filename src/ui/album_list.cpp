@@ -357,10 +357,13 @@ void AlbumList::show(BuiltRef all, BuiltRef built) {
 QTreeWidgetItem* AlbumList::item(uint32_t n) const {
     const Node& node = built_->nodes[n];
     const QString name = qt(&(*built_->names)[node.name]);
-    std::vector<uint32_t> inside; // counts files, of which a cue sheet makes several tracks
-    for (uint32_t i = node.track; i < node.track + node.tracks; ++i) inside.push_back((*built_->files)[built_->tracks[i]]);
-    std::sort(inside.begin(), inside.end());
-    const auto count = std::unique(inside.begin(), inside.end()) - inside.begin();
+    ptrdiff_t count = 0;
+    if (counts_) { // files, of which a cue sheet makes several tracks
+        std::vector<uint32_t> inside;
+        for (uint32_t i = node.track; i < node.track + node.tracks; ++i) inside.push_back((*built_->files)[built_->tracks[i]]);
+        std::sort(inside.begin(), inside.end());
+        count = std::unique(inside.begin(), inside.end()) - inside.begin();
+    }
     auto* i = new QTreeWidgetItem({counts_ && (node.children || count > 1) ? name + QString(" (%1)").arg(count) : name});
     i->setData(0, Qt::UserRole, n);
     i->setData(0, Qt::UserRole + 1, name);

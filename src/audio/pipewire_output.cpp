@@ -360,7 +360,9 @@ public:
     PipewireOutput(std::string target, int buffer, bool exclusive) : sink_(std::move(target)), target_(sink_), buffer_(std::min(buffer, 8192)), wanted_(exclusive) {
         initialise();
         loop_ = pw_thread_loop_new(APP_NAME, nullptr);
-        if (!loop_ || pw_thread_loop_start(loop_) < 0) throw Error("cannot start PipeWire");
+        if (loop_ && pw_thread_loop_start(loop_) >= 0) return;
+        if (loop_) pw_thread_loop_destroy(loop_);
+        throw Error("cannot start PipeWire");
     }
     ~PipewireOutput() override {
         close();

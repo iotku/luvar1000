@@ -725,6 +725,7 @@ static void loudness() {
     // Together, tracks measure as if they were one
     const Loudness quiet = measure({stereo(-26, 20)}, 44100), loud = measure({stereo(-20, 20.1)}, 96000);
     CHECK(is(Loudness::of({&quiet, &loud, &quiet}), -23));
+    { Loudness done = loud; done.finish(); CHECK(Loudness::of({&quiet, &done}) == Loudness::of({&quiet, &loud}) && done.peak() == loud.peak() && !done.empty()); }
     // Silence, nothing at all, and less than one window
     const Loudness silent = measure({stereo(-200, 2)}, 44100), brief = measure({stereo(-20, 0.2)}, 48000);
     CHECK(std::isnan(Loudness::of({&silent})) && std::isnan(Loudness::of({})) && replayGain(NAN) == 0 && replayGain(-23) == 5);

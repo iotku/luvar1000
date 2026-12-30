@@ -189,6 +189,10 @@ int main() {
         const core::Track t = s.tracks()->at(1);
         CHECK(t.path == root + "/s/disc.flac" && t.sheet == root + "/s/disc.cue" && t.size == 77 && t.modified == 88);
         CHECK(s.scan(reader).unchanged == 2);
+        for (auto& [from, to] : {std::pair{"/s/disc.flac", "/s/other.flac"}, std::pair{"/s/other.flac", "/s/disc.flac"}}) { // the file, but not its sheet
+            s.moved({{root + from, root + to}, {root + "/none", root + "/s/none"}});
+            CHECK(s.tracks()->size() == 2 && s.tracks()->at(0).path == root + to && s.tracks()->at(1).path == root + to && s.tracks()->at(1).sheet == root + "/s/disc.cue");
+        }
         fs::remove(root + "/s/disc.cue");
         CHECK(s.scan(reader).removed == 1 && s.tracks()->size() == 1 && s.tracks()->at(0).sheet.empty()); // which is back now
     }

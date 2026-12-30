@@ -578,7 +578,7 @@ menus, button order, default columns, window title and status bar. A user of the
 File, Edit, View, Playback and Library menus. Submenus and most shortcuts are **not** confirmed yet. `parity/default-ui.md`
 lists what else the original has.
 
-Missing: some visualisations, and in the preferences UPnP and a page of our own under Tools.
+Missing: some visualisations, and in the preferences a page of our own under Tools. UPnP is left out unless somebody asks for it.
 
 ## Structure
 

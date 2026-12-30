@@ -112,6 +112,13 @@ void Loudness::add(const Block& b) {
     }
 }
 
+void Loudness::finish() {
+    between_ = {};
+    wave_ = line_ = {};
+    channels_ = {};
+    steps_.shrink_to_fit();
+}
+
 std::vector<double> Loudness::windows() const {
     if (steps_.size() < 4) return frames_ ? std::vector{(total_ + sum_) / double(frames_)} : std::vector<double>{}; // too short for one
     std::vector<double> out;

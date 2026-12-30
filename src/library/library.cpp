@@ -598,8 +598,12 @@ size_t countFiles(const std::vector<Track>& tracks) {
 void Library::moved(const std::map<std::string, std::string>& paths) {
     std::lock_guard lock(database_);
     Transaction t(db_);
-    Statement file(db_, "UPDATE OR REPLACE tracks SET path = ? WHERE path = ?"), audio(db_, "UPDATE tracks SET audio = ? WHERE audio = ?");
-    for (auto& [from, to] : paths) { file.run(to, from); audio.run(to, from); }
+    Statement(db_, "CREATE INDEX moving ON tracks (audio)").run(); // or each file would mean looking at all tracks
+    {
+        Statement file(db_, "UPDATE OR REPLACE tracks SET path = ? WHERE path = ?"), audio(db_, "UPDATE tracks SET audio = ? WHERE audio = ?");
+        for (auto& [from, to] : paths) { file.run(to, from); audio.run(to, from); }
+    }
+    Statement(db_, "DROP INDEX moving").run();
     t.commit();
     read();
 }

@@ -9,6 +9,7 @@ public:
     // truePeak: also of the wave between the samples, which a device or a lossy encoder may bring out. Takes longer
     explicit Loudness(bool truePeak = false) : truePeak_(truePeak) {}
     void add(const Block& block);        // the next of a track; throws Error if the format changes, or is DoP
+    void finish();                       // nothing follows: gives back the memory that only add() needs, which is most of it
     double peak() const { return peak_; } // 1 is full scale
     bool empty() const { return !frames_; }
     // Of one or several tracks together, in LUFS; NAN if they are silent.
