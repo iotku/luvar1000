@@ -600,8 +600,8 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
       What is wanted: these lines from a real freeze, whether it went on by itself, and the preset
 - [ ] MilkDrop, Geiss, Matrix and AVS in panels and full screen look right and move at least as evenly as before 2026-12-29, also while
       their size changes
-- [ ] In a tab that is not shown, or with the window minimised for some seconds, their workers use next to no CPU, and the
-      picture goes on at once when they are seen again. The same on another virtual desktop
+- [x] With the window minimised for some seconds, their workers use little of the CPU and the graphics card (2026-12-29)
+- [ ] The same in a tab that is not shown, and on another virtual desktop. The picture goes on at once when they are seen again
 - [ ] The preview in that window: MilkDrop, Geiss and Matrix move in it with the music, their right-click menus and keys work, and the
       video begins with the preset that was shown. With *Lock Preset*, MilkDrop keeps it to the end. The same with two tracks at once
 - [ ] Shpeck with a plugin: the video shows it
