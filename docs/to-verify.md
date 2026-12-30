@@ -207,6 +207,8 @@ bypasses the desktop volume.
 - [ ] Right-click on the toolbar > "Customize buttons...": buttons can be added, removed and dragged into another order
 - [ ] DSP Manager > Parametric equalizer (Native): "Load file..." reads a `ParametricEQ.txt` from AutoEq, and it sounds
       as that headphone's correction does elsewhere
+- [ ] With a component's DSP active, such as MathAudio Headphone EQ: checking, unchecking and moving any DSPs while something plays
+      gives no errors, and takes effect at once. The window of a component's DSP stays open meanwhile, unless that DSP itself changes
 - [ ] Equalizer, "Drag across bands": holding the mouse button and moving sideways sets each band it passes. Off, one at a time
 - [ ] View > DSP > Equalizer: moving a band is heard within half a second, without clicks. "Load preset..." reads a
       `.feq` file saved by the original (written from what is known of the format, not tried with a real one)

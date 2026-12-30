@@ -301,7 +301,36 @@ const bridge::DspInfo& builtIn(const std::string& guid) {
 const bridge::DspInfo& equalizer() { return builtIn("equalizer"); }
 const bridge::DspInfo& resampler() { return builtIn("resampler"); }
 
-Chain::Chain(const std::vector<Dsp>& dsps, bool strict, const std::function<void(size_t, bool)>& onSwitched) {
+namespace {
+struct Shared : bridge::Processor { // of a worker that another chain may have, too
+    explicit Shared(std::shared_ptr<bridge::ChainHost> h) : host(std::move(h)) {}
+    bridge::ProcessResult process(const std::vector<bridge::Chunk>& in, uint32_t flags) override { return host->process(in, flags); }
+    void reset() override { host->reset(); }
+    std::shared_ptr<bridge::ChainHost> host;
+};
+} // namespace
+static fs::file_time_type ageOf(const std::string& path) { std::error_code none; return fs::last_write_time(path, none); }
+
+Chain::Chain(const std::vector<Dsp>& dsps, bool strict, const std::function<void(size_t, bool)>& onSwitched, const Chain* before, const std::set<std::string>& changed) {
+    // Which of the workers there are can go on: each for the first group that has a component of it
+    std::map<size_t, Worker> goOn; // by where the group begins
+    if (before && !strict) {
+        std::map<size_t, std::set<std::string>> groups;
+        for (size_t i = 0, from = 0; i < dsps.size(); ++i) {
+            if (isBuiltIn(dsps[i].component)) continue;
+            if (!i || isBuiltIn(dsps[i - 1].component) || dsps[i - 1].component.wide != dsps[i].component.wide) from = i;
+            groups[from].insert(dsps[i].component.path);
+        }
+        for (auto& w : before->workers_) {
+            std::vector<size_t> with;
+            bool old = false;
+            for (auto& [from, paths] : groups)
+                if (dsps[from].component.wide == w.wide && std::any_of(paths.begin(), paths.end(), [&](auto& p) { return w.loaded.count(p) > 0; })) with.push_back(from);
+            for (auto& [path, age] : w.loaded) old |= changed.count(path) || ageOf(path) != age;
+            if (with.size() == 1 && !old && !goOn.count(with[0])) goOn.emplace(with[0], w);
+            else if (!with.empty()) w.host->end();
+        }
+    }
     for (size_t from = 0, to; from < dsps.size(); from = to) {
         if (isBuiltIn(dsps[from].component)) {
             auto& [host, index, set] = where_.emplace_back();
@@ -325,10 +354,17 @@ Chain::Chain(const std::vector<Dsp>& dsps, bool strict, const std::function<void
             where_.resize(to);
             continue;
         }
-        auto host = std::make_unique<bridge::ChainHost>(workerOptions(wide), stages, [from, onSwitched](uint32_t stage, bool off) { if (onSwitched) onSwitched(from + stage, off); });
-        for (size_t i = 0; i < stages.size(); ++i) where_.push_back({host.get(), uint32_t(i), {}});
-        hosts_.push_back(host.get());
-        parts_.push_back(std::move(host));
+        const auto tell = [from, onSwitched](uint32_t stage, bool off) { if (onSwitched) onSwitched(from + stage, off); };
+        Worker worker{nullptr, wide, {}};
+        if (const auto had = goOn.find(from); had != goOn.end()) {
+            if (had->second.host->use(stages, tell)) worker = had->second;
+            else had->second.host->end();
+        }
+        for (size_t i = from; i < to; ++i) worker.loaded.emplace(dsps[i].component.path, ageOf(dsps[i].component.path));
+        if (!worker.host) worker.host = std::make_shared<bridge::ChainHost>(workerOptions(wide), stages, tell);
+        for (size_t i = 0; i < stages.size(); ++i) where_.push_back({worker.host.get(), uint32_t(i), {}});
+        parts_.push_back(std::make_unique<Shared>(worker.host));
+        workers_.push_back(std::move(worker));
     }
 }
 bridge::ProcessResult Chain::process(const std::vector<bridge::Chunk>& in, uint32_t flags) {
@@ -357,9 +393,18 @@ void Chain::raiseWindow(size_t dsp) {
     at.host->raiseWindow(at.index);
 }
 void Chain::set(size_t dsp, const bridge::Bytes& preset) { if (auto& set = where_.at(dsp).set) set(preset); }
-void Chain::kill() { for (auto* h : hosts_) h->kill(); }
+void Chain::kill() { for (auto& w : workers_) w.host->kill(); }
+std::optional<size_t> Chain::find(const Chain& other, size_t dsp) const {
+    const auto& at = other.where_.at(dsp);
+    for (size_t i = 0; at.host && i < where_.size(); ++i) if (where_[i].host == at.host && where_[i].index == at.index) return i;
+    return {};
+}
+void Chain::closeAllBut(const Chain* next) {
+    for (auto& w : workers_)
+        if (w.host->open() && (!next || std::none_of(next->workers_.begin(), next->workers_.end(), [&](auto& n) { return n.host == w.host; }))) w.host->end();
+}
 std::string Chain::lastError() const {
-    for (auto* h : hosts_) if (h->state() != bridge::ChainHost::State::Running) return h->lastError();
+    for (auto& w : workers_) if (w.host->state() != bridge::ChainHost::State::Running) return w.host->lastError();
     return "";
 }
 

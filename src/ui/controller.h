@@ -308,7 +308,7 @@ private:
     void fill();
     void loadComponents();
     void useOffers(std::vector<components::Offer> offers);
-    void startChain();
+    void startChain(const std::string& changed = ""); // changed: the path of a component, which has to be loaded again
     std::shared_ptr<components::Chain> audible() const; // chain_, or null if it is not to be used or all in it are off
     void switched(size_t dsp, bool off); // by its component, in chain_
     // Windows of components, and those that listen to playback: component_windows.cpp
@@ -430,8 +430,11 @@ private:
     std::vector<components::Dsp> dsps_;
     std::shared_ptr<components::Chain> chain_; // null while there is none
     std::vector<size_t> inChain_;              // its DSPs, as indexes of dsps_
-    uint64_t chainVersion_ = 0;
+    std::atomic<uint64_t> chainVersion_{0};
+    std::shared_ptr<components::Chain> built_; // the last one that was made, for the next. Only in chainPool_
+    std::vector<std::function<void()>> closed_; // windows, while chainStarting_
     bool chainStarting_ = false;
+    std::set<std::string> chainChanged_; // for startChain(), until one is ready
     int configuring_ = 0; // windows of chain_ that are open
     int equalizing_ = 0; // how many want that
     void adjust() { if (player_) player_->setAdjusting(configuring_ > 0 || equalizing_ > 0); }
@@ -488,7 +491,7 @@ private:
     std::vector<core::TrackRef> readFrom_;                                     // keeps those keys alive
     QStringList readProblems_;
     size_t unread_ = 0;
-    QThreadPool pool_, componentPool_; // what waits for Wine has its own
+    QThreadPool pool_, chainPool_, componentPool_; // what waits for Wine has its own
     QThreadPool windowPool_;           // and each window that is open
     QThreadPool tellPool_;             // one at a time, so in order
     QThreadPool statisticsPool_;       // saves one after the other

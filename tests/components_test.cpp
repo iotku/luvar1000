@@ -177,6 +177,22 @@ static void chain() {
     c.kill();
     stuck.join();
 
+    // One that replaces another has its workers, but for those with a component that changed
+    const auto swap = builtIn("swap-stereo");
+    const Dsp ours{builtIn().component, swap.guid, swap.name, false, {}};
+    auto quiet = dsp(0);
+    quiet.off = true;
+    auto one = std::make_unique<Chain>(std::vector{dsp(0), dsp(1)});
+    auto two = std::make_unique<Chain>(std::vector{ours, dsp(0), dsp(1)}, false, nullptr, one.get());
+    CHECK(two->find(*one, 0) == 1u && two->find(*one, 1) == 2u && !one->find(*two, 0));
+    one.reset();
+    CHECK(two->process(in).chunks[0].samples[0] == 0.2);
+    auto three = std::make_unique<Chain>(std::vector{quiet, ours}, false, nullptr, two.get());
+    CHECK(three->find(*two, 1) == 0u && !three->find(*two, 2) && three->process(in).chunks[0].samples == in[0].samples);
+    two.reset();
+    auto four = std::make_unique<Chain>(std::vector{dsp(0), ours}, false, nullptr, three.get(), std::set<std::string>{wide.path});
+    CHECK(!four->find(*three, 0) && four->process(in).chunks[0].samples[0] == 0.4 && three->process(in).chunks[0].samples == in[0].samples);
+
     Chain strict({dsp(0)}, true);
     CHECK(strict.process(in).chunks[0].samples[0] == 0.4);
     bridge::setEnvironment("LUVAR_WORKER", (std::string(getenv("FAKE")) + " crash").c_str());

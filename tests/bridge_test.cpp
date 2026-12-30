@@ -236,6 +236,32 @@ static void recovery() {
     CHECK(odd.process(in).chunks[0].samples == in[0].samples);
 }
 
+static void otherChain() { // for the same worker
+    const std::vector<Stage> on{{"a.dll", Bytes(20, 5)}}, off{{"a.dll", Bytes(20, 5), true}};
+    const auto in = block();
+    ChainHost h(options("gain"), on);
+    const pid_t pid = h.pid();
+    CHECK(h.use(on, {}) && h.use(off, {}) && h.stages()[0].off && h.process(in).chunks[0].samples == in[0].samples);
+    CHECK(h.use(on, {}) && h.process(in).chunks[0].samples[1] == in[0].samples[1] * 0.5 && h.pid() == pid);
+    // While a window is open, nothing may change under it. It keeps what was changed there
+    std::thread dialog([&] { CHECK(h.configure(0) == Bytes(20, 42)); });
+    while (!h.open() || h.stages()[0].preset != Bytes(20, 42)) std::this_thread::sleep_for(1ms);
+    CHECK(h.use(on, {}) && h.stages()[0].preset == Bytes(20, 42) && !h.use(off, {}) && h.pid() == pid);
+    h.process(in);
+    h.process(in);
+    dialog.join();
+    CHECK(!h.open() && h.use(off, {}) && h.pid() == pid);
+    // One that died is there again first; one that was ended stays so, and its window closes
+    ::kill(pid, SIGKILL);
+    for (int i = 0; i < 1000 && h.state() == ChainHost::State::Running; ++i) h.process(in);
+    CHECK(h.use(on, {}) && h.pid() != pid && h.process(in).chunks[0].samples[1] == in[0].samples[1] * 0.5);
+    std::thread stuck([&] { CHECK_THROWS(h.configure(0), WorkerGone); });
+    while (!h.open()) std::this_thread::sleep_for(1ms);
+    h.end();
+    stuck.join();
+    CHECK(h.pid() == -1 && !h.use(on, {}) && h.process(in).chunks[0].samples == in[0].samples);
+}
+
 static void decoding() {
     WorkerClient c(options("gain"));
     auto list = c.listInputs("x.dll");
@@ -295,6 +321,7 @@ int main(int argc, char** argv) {
     else if (t == "audio_during_dialog") audioDuringDialog();
     else if (t == "failures") failures();
     else if (t == "recovery") recovery();
+    else if (t == "other_chain") otherChain();
     else if (t == "decoding") decoding();
     else if (t == "wine_prefix") winePrefix();
     else return 2;

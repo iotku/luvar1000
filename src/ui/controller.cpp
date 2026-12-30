@@ -75,6 +75,7 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     volume_ = std::clamp(settings_->value("volume", 0).toDouble(), -100.0, 0.0);
     pool_.setMaxThreadCount(4);
     componentPool_.setMaxThreadCount(4);
+    chainPool_.setMaxThreadCount(1); // each chain takes over what the one before has
     windowPool_.setMaxThreadCount(1000);
     resting_.setSingleShot(true);
     resting_.setInterval(60000);
@@ -135,7 +136,11 @@ Controller::~Controller() {
     quit_ = true;
     watcher_.reset();
     player_.reset();
-    if (configuring_ && chain_) chain_->kill(); // its windows would be waited for
+    ++chainVersion_;
+    chainPool_.clear();
+    chainPool_.waitForDone();
+    if (chain_) chain_->closeAllBut(nullptr); // its windows would be waited for
+    if (built_) built_->closeAllBut(nullptr);
     closeWindows();
     readPool_.clear();
     windowPool_.waitForDone();
@@ -941,7 +946,8 @@ void Controller::useOffers(std::vector<components::Offer> offers) {
     const auto& now = componentTypes_;
     library::setMoreAudioFiles(now);
     dsps_ = readDsps(writeDsps(dsps_)); // finds the components again
-    if (const std::string changed = std::exchange(reload_, {}); !changed.empty())
+    const std::string changed = std::exchange(reload_, {});
+    if (!changed.empty())
         for (auto& o : offers_) {
             if (o.component.path != changed || o.decoders.empty()) continue;
             for (auto& e : o.extensions) refused_.removeAll(qt(e)); // it may play them now
@@ -964,7 +970,7 @@ void Controller::useOffers(std::vector<components::Offer> offers) {
             }
         if (!waiting.empty()) read(waiting);
     }
-    startChain();
+    startChain(changed);
     listenAll();
     dropCommanders();
     closeVisuals([this](auto& path) { return std::none_of(offers_.begin(), offers_.end(), [&](auto& o) { return o.component.path == path; }); }, false);
@@ -1256,21 +1262,20 @@ std::vector<components::Offer> Controller::dspOffers() const {
 }
 void Controller::setEqualizing(bool on) { equalizing_ += on ? 1 : -1; adjust(); }
 
-void Controller::startChain() {
+void Controller::startChain(const std::string& changed) {
     const uint64_t version = ++chainVersion_;
     std::vector<components::Dsp> usable;
     std::vector<size_t> where;
     for (size_t i = 0; i < dsps_.size(); ++i) if (!dsps_[i].component.path.empty()) { usable.push_back(dsps_[i]); where.push_back(i); }
-    if (configuring_ && chain_) chain_->kill(); // its windows belong to what is replaced
-    configuring_ = 0;
-    adjust();
     const auto use = [this, where](std::shared_ptr<components::Chain> chain) {
         chainStarting_ = false;
         inChain_ = where;
         std::swap(chain_, chain);
         for (size_t i = 0; chain_ && i < where.size(); ++i) chain_->set(i, dsps_[where[i]].preset); // may have changed while it started
         if (player_ && !bitPerfect()) player_->setChain(audible());
-        if (chain) componentPool_.start([old = std::move(chain)]() mutable { old.reset(); }); // waits for its worker
+        if (chain) chain->closeAllBut(chain_.get()); // they belong to what is not there any more
+        chainPool_.start([this, old = std::move(chain), none = !chain_]() mutable { if (none) built_.reset(); old.reset(); }); // waits for its worker, before the next chain starts one with the same component
+        for (auto& w : std::exchange(closed_, {})) w();
         if (pending_ && !pending_->given) {
             const TrackRef track = pending_->track;
             start(track, pending_->position, pending_->paused);
@@ -1286,13 +1291,17 @@ void Controller::startChain() {
     const auto onSwitched = [this, version, where](size_t dsp, bool off) {
         QMetaObject::invokeMethod(this, [this, version, index = where[dsp], off] { if (version == chainVersion_) switched(index, off); });
     };
-    componentPool_.start([this, usable, version, use, clock, onSwitched] {
+    if (!changed.empty()) chainChanged_.insert(changed);
+    chainPool_.start([this, usable, version, use, clock, onSwitched, changed = chainChanged_] {
+        if (version != chainVersion_) return; // the next one waits already
         std::shared_ptr<components::Chain> chain;
         QString problem;
-        try { chain = std::make_shared<components::Chain>(usable, false, onSwitched); }
+        try { chain = std::make_shared<components::Chain>(usable, false, onSwitched, built_.get(), changed); }
         catch (const std::exception& e) { problem = qt(e.what()); }
+        built_ = chain;
         QMetaObject::invokeMethod(this, [this, chain = std::move(chain), problem, version, use, clock]() mutable {
-            if (version != chainVersion_) { componentPool_.start([old = std::move(chain)]() mutable { old.reset(); }); return; }
+            if (version != chainVersion_) { chainPool_.start([old = std::move(chain)]() mutable { old.reset(); }); return; }
+            chainChanged_.clear();
             if (!problem.isEmpty()) report("The DSPs are off: " + problem);
             else log(QString("The DSPs are ready, after %1 s").arg(double(clock.elapsed()) / 1000, 0, 'f', 1));
             use(std::move(chain));
@@ -1319,23 +1328,28 @@ void Controller::configureDsp(size_t index) {
     const size_t n = size_t(at - inChain_.begin());
     ++configuring_;
     adjust();
-    windowPool_.start([this, chain = chain_, version = chainVersion_, index, n]() mutable {
+    windowPool_.start([this, chain = chain_, n]() mutable {
         std::optional<bridge::Bytes> preset;
         QString problem;
         bool raised = false;
         try { chain->raiseWindow(n); raised = true; } catch (const std::exception&) {} // it may be open, but hidden behind others
         if (!raised) try { preset = chain->configure(n); }
         catch (const std::exception& e) { problem = qt(e.what()); }
-        chain.reset();
-        QMetaObject::invokeMethod(this, [this, version, index, raised, preset, problem] {
-            if (version != chainVersion_) return; // the list may be another by now, though its chain is not ready yet
+        QMetaObject::invokeMethod(this, [this, chain = std::move(chain), n, raised, preset, problem]() mutable {
             --configuring_;
             adjust();
-            if (raised) return;
-            if (!preset) return report("Cannot configure the DSP: " + problem);
-            dsps_[index].preset = *preset; // the chain has it already
-            settings_->setValue("dsps", QJsonDocument(writeDsps(dsps_)).toJson(QJsonDocument::Compact));
-            emit dspsChanged();
+            auto done = [this, chain = std::move(chain), n, raised, preset, problem](bool late) mutable {
+                const auto now = chain_ ? chain_->find(*chain, n) : std::nullopt; // the list may be another by now
+                chainPool_.start([old = std::move(chain)]() mutable { old.reset(); });
+                if (raised || !now) return;
+                if (!preset) return report("Cannot configure the DSP: " + problem);
+                dsps_[inChain_[*now]].preset = *preset; // the chain has it already, unless it was replaced meanwhile
+                settings_->setValue("dsps", QJsonDocument(writeDsps(dsps_)).toJson(QJsonDocument::Compact));
+                if (late) startChain();
+                emit dspsChanged();
+            };
+            if (chainStarting_) closed_.push_back([done = std::move(done)]() mutable { done(true); });
+            else done(false);
         });
     });
 }

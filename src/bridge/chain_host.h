@@ -14,6 +14,13 @@ public:
     ChainHost(WorkerOptions options, std::vector<Stage> stages, WorkerClient::SwitchCallback onSwitched = {}); // of a DSP, in any thread
     ~ChainHost() override;
 
+    // The same worker with another chain, so that no two of them have the same component, which not each of them can stand.
+    // It waits for the worker, and is for one thread at a time. False if a new one is needed: a window is open for what
+    // changes, or the worker is gone or refuses. Then end() this one first
+    bool use(const std::vector<Stage>& stages, WorkerClient::SwitchCallback onSwitched);
+    void end();                              // for good: its windows are closed, and sound passes through from now on
+    bool open() const { return open_ > 0; }  // a window
+
     // Call from the audio-ahead thread, never from a real-time callback.
     ProcessResult process(const std::vector<Chunk>& in, uint32_t flags = 0) override;
     void reset() override; // forgets audio the chain is holding; same thread as process
@@ -35,9 +42,11 @@ private:
     static constexpr std::chrono::seconds kWindow{60};
 
     const WorkerOptions opt_;
-    const WorkerClient::SwitchCallback onSwitched_;
     mutable std::mutex mutex_;
-    std::vector<Stage> stages_;
+    WorkerClient::SwitchCallback onSwitched_;
+    std::vector<Stage> stages_, given_; // given_: before its windows changed something
+    std::atomic<int> open_{0};
+    bool ended_ = false;
     std::shared_ptr<WorkerClient> worker_;
     std::string error_;
     std::vector<std::chrono::steady_clock::time_point> restarts_;

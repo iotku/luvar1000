@@ -12,6 +12,8 @@
 #include <atomic>
 #include <optional>
 #include <map>
+#include <set>
+#include <filesystem>
 
 namespace lv::bridge { class ChainHost; }
 
@@ -128,7 +130,9 @@ public:
     // strict: a worker that dies throws from process(), as a file must not silently lack an effect.
     // Otherwise audio passes unchanged while it restarts.
     // onSwitched: a component switched one of these, in any thread; not if strict
-    explicit Chain(const std::vector<Dsp>& dsps, bool strict = false, const std::function<void(size_t dsp, bool off)>& onSwitched = {});
+    // before: what this replaces. Its workers go on in this one, so it sounds like this one from now on. Some components refuse to
+    // run twice at a time. Those that have one of the components changed, which are paths, are replaced. One of these at a time; not if strict
+    explicit Chain(const std::vector<Dsp>& dsps, bool strict = false, const std::function<void(size_t dsp, bool off)>& onSwitched = {}, const Chain* before = nullptr, const std::set<std::string>& changed = {});
     bridge::ProcessResult process(const std::vector<bridge::Chunk>& in, uint32_t flags = 0) override;
     void reset() override;
     bool redirect(uint32_t from, uint32_t to) override;
@@ -137,10 +141,13 @@ public:
     void set(size_t dsp, const bridge::Bytes& preset); // at once, for those built in
     void kill();                         // ends the workers at once, and so configure()
     std::string lastError() const;       // of the workers
+    std::optional<size_t> find(const Chain& other, size_t dsp) const; // where a component's DSP of another one is here, in the same worker
+    void closeAllBut(const Chain* next); // the windows of workers that next does not have
 
 private:
+    struct Worker { std::shared_ptr<bridge::ChainHost> host; bool wide; std::map<std::string, std::filesystem::file_time_type> loaded; }; // loaded: components it has had, and how old their files were
     std::vector<std::unique_ptr<bridge::Processor>> parts_;
-    std::vector<bridge::ChainHost*> hosts_;                    // the same, unless strict
+    std::vector<Worker> workers_; // the same, unless strict
     struct Place { bridge::ChainHost* host = nullptr; uint32_t index = 0; std::function<void(const bridge::Bytes&)> set{}; }; // set: of our own
     std::vector<Place> where_; // of each DSP
 };

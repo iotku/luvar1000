@@ -5,7 +5,7 @@
 namespace lv::bridge {
 
 ChainHost::ChainHost(WorkerOptions options, std::vector<Stage> stages, WorkerClient::SwitchCallback onSwitched)
-    : opt_(std::move(options)), onSwitched_(std::move(onSwitched)), stages_(std::move(stages)) {
+    : opt_(std::move(options)), onSwitched_(std::move(onSwitched)), stages_(std::move(stages)), given_(stages_) {
     worker_ = start(opt_);
 }
 
@@ -18,15 +18,50 @@ std::shared_ptr<WorkerClient> ChainHost::start(const WorkerOptions& options) {
         std::lock_guard lock(mutex_);
         if (stage < stages_.size()) stages_[stage].preset = preset;
     }, WorkerClient::CommandCallback{}, PageCallbacks{}, [this](uint32_t stage, bool off) {
+        WorkerClient::SwitchCallback tell;
         {
             std::lock_guard lock(mutex_);
             if (stage >= stages_.size()) return;
             stages_[stage].off = off;
+            tell = onSwitched_;
         }
-        if (onSwitched_) onSwitched_(stage, off);
+        if (tell) tell(stage, off);
     });
     w->setChain(stages());
     return w;
+}
+
+static bool same(const std::vector<Stage>& a, const std::vector<Stage>& b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](auto& x, auto& y) { return x.path == y.path && x.preset == y.preset && x.off == y.off; });
+}
+bool ChainHost::use(const std::vector<Stage>& stages, WorkerClient::SwitchCallback onSwitched) {
+    while (state_ == State::Restarting) std::this_thread::sleep_for(std::chrono::milliseconds(10)); // which has a limit
+    std::shared_ptr<WorkerClient> w;
+    {
+        std::lock_guard lock(mutex_);
+        onSwitched_ = std::move(onSwitched);
+        w = worker_;
+        if (!w || !w->alive()) return false;
+        if (same(stages, stages_) || (open_ && same(stages, given_))) return true; // an open window goes on, with what was changed there
+    }
+    if (open_) return false;
+    try { w->setChain(stages); }
+    catch (const std::exception&) { return false; }
+    std::lock_guard lock(mutex_);
+    stages_ = given_ = stages;
+    return worker_ == w;
+}
+void ChainHost::end() {
+    std::shared_ptr<WorkerClient> dying; // destroyed after the lock is released
+    {
+        std::lock_guard lock(mutex_);
+        ended_ = true;
+        dying = std::move(worker_);
+        worker_.reset();
+        state_ = State::GaveUp;
+        error_.clear();
+    }
+    if (dying) dying->kill(); // another thread may be waiting for it
 }
 
 std::vector<Stage> ChainHost::stages() const { std::lock_guard l(mutex_); return stages_; }
@@ -64,9 +99,10 @@ void ChainHost::reset() {
 Bytes ChainHost::configure(uint32_t stage) {
     auto w = current();
     if (!w) throw WorkerGone("the component worker is restarting");
+    struct Open { std::atomic<int>& n; explicit Open(std::atomic<int>& all) : n(all) { ++n; } ~Open() { --n; } } open(open_);
     Bytes b = w->configure(stage);
     std::lock_guard lock(mutex_);
-    if (stage < stages_.size()) stages_[stage].preset = b;
+    if (stage < stages_.size()) { stages_[stage].preset = b; given_ = stages_; }
     return b;
 }
 
@@ -97,7 +133,8 @@ void ChainHost::lost(const std::shared_ptr<WorkerClient>& which, const std::stri
             WorkerOptions again = opt_;
             again.startTimeout = std::min<std::chrono::milliseconds>(again.startTimeout, std::chrono::seconds(30)); // the Wine prefix is there, and whoever ends this waits for it
             auto w = start(again);
-            std::lock_guard lock(mutex_);
+            std::lock_guard lock(mutex_); // before w goes
+            if (ended_) return;
             worker_ = std::move(w);
             state_ = State::Running;
         } catch (const std::exception& e) {
