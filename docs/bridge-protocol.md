@@ -14,7 +14,7 @@ version 12 the player's screen, version 13 commands on tracks, version 14 covers
 version 16 requests to servers, version 17 entries of playlists only on request,
 version 18 what became of changed tags, version 19 help on title formatting, version 20 what is selected and whether a panel takes text. Version 23 lets
 both have a file in memory for the pictures of a video, see `FilmPicture` in `src/bridge/protocol.h`, version 24 room for more of them, and version 25 a file for
-those of a panel, see `PagePicture` there.
+those of a panel, see `PagePicture` there. Version 26 tells workers whether the player is being used, see SetScreen.
 
 ## Frame
 
@@ -57,7 +57,7 @@ payload gets an `Error` reply and the stream carries on.
 | ApplyPages | | SettingsClosed: u32 1 if something changed. Applies all pages shown so far |
 | ResetPage | | Ok. Sets the page shown to its defaults, not applied yet |
 | SetColours | u32 1 if dark, u32 count, count times: u32 number of a Windows colour (COLOR_...), u32 0xRRGGBB | none. For all windows of components, also those that are open |
-| SetScreen | u32 x, u32 y: the middle of the screen that the player is on, in 65536ths of all screens together | none. Where windows of components open |
+| SetScreen | u32 x, u32 y: the middle of the screen that the player is on, in 65536ths of all screens together; u32 used: 1 while a window of the player has the focus | none. Where windows of components open, and whether they stay above others |
 | ListCommands | string component | CommandList: u32 n, n × (string id, string name, string description, u32 k, k × string: the menus that it is in, from the outside, u32 1 if it is to be shown at first, u32 1 if it is a menu that depends on the tracks, or may be one) |
 | ListEntries | string component, string id, u32 n, n × track (`TrackData`) | EntryList: what is in that menu for these tracks, as in Menu; nothing if it is not offered. Entries with the flag Hidden only count |
 | RunCommand | string component, string id, u32 n, n × track (`TrackData`), u32 k, k × (u32 number, string name): the way to an entry of a menu, from the outside; 0 for a command | Ok, once its windows are closed and its work in the background is done. Others may run meanwhile |

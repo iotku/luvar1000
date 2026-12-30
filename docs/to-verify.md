@@ -371,8 +371,11 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
   - [x] Geiss and foo_vis_matrix: the right-click menu opens where you clicked, not at the right edge of the player (2026-12-30)
   - [x] A double-click fills the monitor that the player is on (2026-12-26)
   - [ ] It is in front of the player, and Escape or another double-click ends it
-  - [ ] Geiss: right-click > Configure, and foo_vis_matrix: right-click > Tuning... (which stopped it before) open on that monitor,
-        in front of the player. So do the settings of components in a window, and library windows
+  - [x] Geiss: right-click > Configure, and foo_vis_matrix: right-click > Tuning... (which stopped it before) open on that monitor,
+        in front of the player. So do the settings of components in a window, and library windows (2026-12-30)
+  - [ ] After `tools/build-worker.sh`: they stay in front of the player after a click on it, and go behind another program as
+        soon as that is used. The same for the editor of AVS in Shpeck, with *AVS Editor* and *Dock in AVS Editor*
+  - [ ] With *Always on top* they are not lost behind the player either
   - [ ] The same after moving the player to the other monitor
   - [ ] Geiss can save a preset, and still has it after a restart
 - [ ] After `tools/build-worker.sh`:

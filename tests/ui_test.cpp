@@ -4460,6 +4460,12 @@ static void componentPages() {
         picture("component-page");
         CHECK(!pagesOpened().contains("dark"));
         CHECK(until([&] { return noted("screen32768,32768 "); })); // ours is the only one
+        CHECK(!noted("away"));
+        emit qApp->focusWindowChanged(nullptr); // as with another program in front, on which windows of components go behind it, too
+        CHECK(until([&] { return noted("away32768,32768 "); }));
+        p.activateWindow(); // the menu had it
+        emit qApp->focusWindowChanged(QGuiApplication::focusWindow());
+        CHECK(until([&] { return pagesOpened().count("screen32768,32768 ") > 1; }));
         applyLook({"dark", {}, {}}); // which its window follows at once
         CHECK(until([&] { return noted("dark2105376 "); })); // 0x202020
         applyLook({"", {}, {}});

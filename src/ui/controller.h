@@ -289,7 +289,10 @@ private:
     void hear(); // brings heard_ up to date
     void showColours(); // to components
     void showScreen();  // the same for which one we are on
+    void tellScreen();
     QMetaObject::Connection screenChanges_;
+    bridge::Screen screen_;
+    QTimer away_; // since none of our windows has the focus
     void chooseNext();
     void listen(double heard, double sure = 0); // counts the track as played once enough was heard. sure: seconds that will be, too
     void keep(const core::Statistics::Entries& changed) const;

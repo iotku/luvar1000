@@ -579,15 +579,17 @@ void Controller::showColours() {
 
 void Controller::showScreen() { // the one that the user works on
     const QWindow* window = QGuiApplication::focusWindow();
-    if (!window || !window->screen()) return; // they keep to the last one
+    if (!window || !window->screen()) return away_.start(); // they keep to the last one
+    away_.stop();
     disconnect(screenChanges_);
     screenChanges_ = connect(window, &QWindow::screenChanged, this, &Controller::showScreen);
     const QRect all = window->screen()->virtualGeometry(), one = window->screen()->geometry();
     if (all.isEmpty()) return;
     const auto part = [](double at, double of) { return uint32_t(std::clamp(at / of, 0.0, 1.0) * 65536); };
-    const bridge::Screen s{part(one.x() + one.width() / 2.0 - all.x(), all.width()), part(one.y() + one.height() / 2.0 - all.y(), all.height())};
-    tellPool_.start([s] { bridge::setScreen(s); });
+    screen_ = {part(one.x() + one.width() / 2.0 - all.x(), all.width()), part(one.y() + one.height() / 2.0 - all.y(), all.height()), true};
+    tellScreen();
 }
+void Controller::tellScreen() { tellPool_.start([s = screen_] { bridge::setScreen(s); }); }
 
 // What the workers know of us
 

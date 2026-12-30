@@ -539,6 +539,19 @@ public:
     void get_name(t_uint32 n, pfc::string_base& out) override { out = n ? "Fixture switch" : "Fixture window"; }
     bool get_description(t_uint32, pfc::string_base&) override { return false; }
     GUID get_parent() override { return mainmenu_groups::view_visualisations; }
+    static DWORD WINAPI besides(void*) { // a window of a thread of its own, which tells whether it is kept above others
+        char to[MAX_PATH] = {};
+        GetEnvironmentVariableA("LUVAR_FIXTURE_FRONT", to, MAX_PATH);
+        const HWND w = CreateWindowExW(0, WC_STATICW, L"Fixture besides", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 200, 100, nullptr, nullptr, nullptr, nullptr);
+        SetTimer(w, 1, 100, nullptr);
+        MSG m;
+        while (GetMessageW(&m, nullptr, 0, 0) > 0) {
+            if (m.message != WM_TIMER || !(GetWindowLongPtrW(w, GWL_EXSTYLE) & WS_EX_TOPMOST)) { DispatchMessageW(&m); continue; }
+            if (FILE* f = fopen(to, "w")) { fputs("above", f); fclose(f); }
+            break;
+        }
+        return 0;
+    }
     void execute(t_uint32 n, ctx_t) override {
         if (n) { // the first DSP goes and comes back
             static dsp_preset_impl was;
@@ -551,6 +564,7 @@ public:
             off = !off;
             return;
         }
+        if (GetEnvironmentVariableA("LUVAR_FIXTURE_FRONT", nullptr, 0)) CloseHandle(CreateThread(nullptr, 0, besides, nullptr, 0, nullptr));
         CreateWindowExW(0, WC_STATICW, L"Fixture window", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 200, 100, nullptr, nullptr, nullptr, nullptr);
     }
 };

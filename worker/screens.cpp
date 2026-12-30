@@ -4,6 +4,9 @@
 
 #include <windows.h>
 
+#include <set>
+#include <vector>
+
 namespace {
 
 POINT g_at = {-1, -1}; // the middle of the player's screen, in 65536ths of all screens together; -1 until it is known
@@ -38,6 +41,43 @@ void useScreen(uint32_t x, uint32_t y, HWND owner) {
     g_at = {LONG(x), LONG(y)};
     const RECT r = playerScreen();
     SetWindowPos(owner, nullptr, (r.left + r.right) / 2, (r.top + r.bottom) / 2, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+// The desktop does not know that these windows belong to the player, and under Wayland it cannot be told. So they would be
+// lost behind it with a click on the player. While that or a window of any component is used they are above all others, and
+// among them again as soon as the user goes to another program.
+namespace {
+bool g_used = false;
+std::set<HWND> g_front; // made so by us
+
+void setFront(HWND w, bool on) { SetWindowPos(w, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS); }
+BOOL CALLBACK addFloating(HWND w, LPARAM p) { // of any thread, as components have their own. One as large as the screen would leave no way to the player
+    DWORD process = 0;
+    GetWindowThreadProcessId(w, &process);
+    if (process == GetCurrentProcessId() && IsWindowVisible(w) && (GetWindowLongPtrW(w, GWL_STYLE) & WS_CAPTION) == WS_CAPTION && !IsZoomed(w)) reinterpret_cast<std::vector<HWND>*>(p)->push_back(w);
+    return TRUE;
+}
+void CALLBACK lookAtWindows(HWND, UINT, UINT_PTR, DWORD) {
+    std::vector<HWND> windows; // from the top
+    EnumWindows(addFloating, LPARAM(&windows));
+    const HWND front = GetForegroundWindow(); // none, or the desktop, while the focus is outside of Wine
+    const bool on = g_used || (front && front != GetDesktopWindow());
+    const std::set<HWND> now(windows.begin(), windows.end());
+    for (auto i = g_front.begin(); i != g_front.end();) {
+        if (now.count(*i)) { ++i; continue; }
+        if (IsWindow(*i)) setFront(*i, false);
+        i = g_front.erase(i);
+    }
+    for (auto i = windows.rbegin(); i != windows.rend(); ++i) { // so that they stay in order
+        if (on && !g_front.count(*i) && !(GetWindowLongPtrW(*i, GWL_EXSTYLE) & WS_EX_TOPMOST)) { setFront(*i, true); g_front.insert(*i); }
+        else if (!on && g_front.erase(*i)) setFront(*i, false);
+    }
+}
+} // namespace
+void keepInFront(bool used) {
+    static const UINT_PTR timer = SetTimer(nullptr, 0, 300, lookAtWindows);
+    g_used = used;
+    if (timer) lookAtWindows(nullptr, 0, 0, 0);
 }
 
 // For the component in place of those of Windows

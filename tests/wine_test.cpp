@@ -493,12 +493,21 @@ static void visualising(const WorkerOptions& opt, const std::string& dll) {
     unsetenv("LUVAR_FIXTURE_END");
     CHECK(std::filesystem::file_size(finished) == 8); // what it did in the background was not cut off as its worker ended
     std::remove(finished);
+    const char* const front = "/tmp/luvar-front.txt";
+    std::remove(front);
+    setenv("LUVAR_FIXTURE_FRONT", "Z:\\tmp\\luvar-front.txt", 1);
+    setScreen({49152, 32768, true}); // the player is being used, so windows are kept above it
     WorkerClient w(opt);
+    unsetenv("LUVAR_FIXTURE_FRONT");
     CHECK_THROWS(w.showPanel(dll, named("Fixture window").id, {}, 100, 100), WorkerError);
     std::thread window([&] { w.openVisual(dll, named("Fixture window").id); });
     for (int i = 0; i < 50; ++i) try { w.raiseWindow(); break; } catch (const WorkerError&) { std::this_thread::sleep_for(100ms); }
+    for (int i = 0; i < 100 && !std::filesystem::exists(front); ++i) std::this_thread::sleep_for(100ms);
+    CHECK(std::filesystem::exists(front)); // also that of another thread
+    std::remove(front);
     w.closeWindow();
     window.join();
+    setScreen({49152, 32768});
 }
 
 // One that stands still is told on the console, with what MilkDrop had opened and where it is

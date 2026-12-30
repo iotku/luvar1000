@@ -19,7 +19,7 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 25;
+constexpr uint32_t kVersion = 26;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
@@ -234,10 +234,11 @@ inline void get(Reader& r, Colours& c) {
 // Which screen the player is on: where the middle of it is, in 65536ths of the width and height of all screens together
 struct Screen {
     uint32_t x = 0, y = 0;
-    bool operator==(const Screen& o) const { return x == o.x && y == o.y; }
+    bool used = false; // one of its windows has the focus, so those of components are to be above them
+    bool operator==(const Screen& o) const { return x == o.x && y == o.y && used == o.used; }
 };
-inline void put(Writer& w, const Screen& s) { w.u32(s.x); w.u32(s.y); }
-inline void get(Reader& r, Screen& s) { s.x = std::min(r.u32(), 65536u); s.y = std::min(r.u32(), 65536u); }
+inline void put(Writer& w, const Screen& s) { w.u32(s.x); w.u32(s.y); w.u32(s.used); }
+inline void get(Reader& r, Screen& s) { s.x = std::min(r.u32(), 65536u); s.y = std::min(r.u32(), 65536u); s.used = r.u32() != 0; }
 
 // What a component's window and the player tell each other. The worker keeps a copy of the playlists,
 // as components expect answers at once. Playlists go by keys: the player chooses small ones, the

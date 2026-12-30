@@ -129,7 +129,10 @@ Not tried: SACD images, DST compression, WavPack DSD, multichannel, rates above 
 - A component that gives up calls `abort`. Its process then waited forever for its threads instead of ending, so the
   player did not notice. The worker now ends at once.
 - A window that a component opens can stay behind the player, as desktops may ignore a window that asks to be in front. The
-  worker minimises and restores it, which they do not ignore.
+  worker minimises and restores it, which they do not ignore. A click on the player put it behind again, and the desktop cannot
+  be told that it belongs to the player, as one is a window of X11 and the other of Wayland. So the worker makes such windows
+  topmost while the player or one of them has the focus, and takes that back when the user goes to another program. KWin
+  keeps to both, and the other program is then above them.
 - A mirrored panel is far outside of all screens, so components took the first screen for theirs, and the mouse for being
   elsewhere: full screen was on the wrong monitor, and menus at the edge of the player. The worker now answers for Windows
   (`worker/screens.cpp`). The player says which screen it is on as a place among all of them, as Wine may count pixels

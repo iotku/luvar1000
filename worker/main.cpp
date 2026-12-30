@@ -822,6 +822,7 @@ void handleOnMain(const Request& q) {
         get(r, screen);
         r.end();
         useScreen(screen.x, screen.y, g_window);
+        keepInFront(screen.used);
         return; // no reply
     }
     case Msg::ListViewers: {

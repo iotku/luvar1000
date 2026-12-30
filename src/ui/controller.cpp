@@ -114,6 +114,9 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     qApp->installEventFilter(this);
     showColours();
     connect(qApp, &QGuiApplication::focusWindowChanged, this, &Controller::showScreen);
+    away_.setSingleShot(true);
+    away_.setInterval(200); // between two of ours there may be none for a moment
+    connect(&away_, &QTimer::timeout, this, [this] { screen_.used = false; tellScreen(); });
     loadComponents();
     connect(&tick_, &QTimer::timeout, this, &Controller::tick);
     moved_.setSingleShot(true);
