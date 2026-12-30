@@ -70,6 +70,9 @@ const std::map<QString, void (*)(const Pen&)>& pictures() {
         {"File / New playlist", [](P d) { d.rows(13.5, 2); d.line({{2, 9.6}, {8, 9.6}}); d.line({{2, 12.9}, {8, 12.9}}); d.plus(); }},
         {"File / Load playlist", [](P d) { d.rows(13.5, 2); d.line({{2, 9.6}, {7, 9.6}}); d.line({{2, 12.9}, {7, 12.9}}); d.line({{12, 14.5}, {12, 9.5}}, 1.6); d.full({{8.8, 11}, {15.2, 11}, {12, 7.2}}); }},
         {"File / Save playlist", [](P d) { d.rows(13.5, 2); d.line({{2, 9.6}, {7, 9.6}}); d.line({{2, 12.9}, {7, 12.9}}); d.line({{12, 7.5}, {12, 12}}, 1.6); d.full({{8.8, 11}, {15.2, 11}, {12, 14.8}}); }},
+        {"File / Remove playlist", [](P d) { d.rows(13.5, 2); d.line({{2, 9.6}, {7, 9.6}}); d.line({{2, 12.9}, {7, 12.9}}); d.line({{8.8, 11.2}, {15, 11.2}}, 1.8); }},
+        {"File / Restore removed playlist", [](P d) { d.rows(13.5, 2); d.line({{2, 9.6}, {7, 9.6}}); d.line({{2, 12.9}, {7, 12.9}}); d.arc(12, 11.8, 2.6, -60, 210, 1.5); d.full({{7.8, 11.4}, {11.6, 11.4}, {9.6, 14.8}}); }},
+        {"File / Rename playlist", [](P d) { d.rows(13.5, 2); d.line({{2, 9.6}, {7, 9.6}}); d.line({{2, 12.9}, {7, 12.9}}); d.line({{9.5, 14}, {14, 8}}, 2.2); }},
         {"File / Preferences", [](P d) { // a cogwheel
             for (int i = 0; i < 8; ++i) { const double a = i * M_PI / 4; d.line({{8 + 4.8 * std::cos(a), 8 + 4.8 * std::sin(a)}, {8 + 6.2 * std::cos(a), 8 + 6.2 * std::sin(a)}}, 2.4); }
             d.ring(8, 8, 4.4, 1.6);
@@ -86,6 +89,13 @@ const std::map<QString, void (*)(const Pen&)>& pictures() {
         {"Edit / Sort / Sort by", [](P d) { d.line({{2, 3}, {4, 3}}); d.line({{2, 6.3}, {5.5, 6.3}}); d.line({{2, 9.6}, {7, 9.6}}); d.line({{2, 12.9}, {8.5, 12.9}}); d.line({{12, 2.5}, {12, 11}}, 1.6); d.full({{9, 9.8}, {15, 9.8}, {12, 14}}); }},
         {"Edit / Sort / Reverse", [](P d) { d.line({{4.5, 14}, {4.5, 5}}, 1.6); d.full({{1.5, 6}, {7.5, 6}, {4.5, 1.8}}); d.line({{11.5, 2}, {11.5, 11}}, 1.6); d.full({{8.5, 10}, {14.5, 10}, {11.5, 14.2}}); }},
         {"Edit / Sort / Randomize", [](P d) { d.box(2.5, 2.5, 11, 11); for (const double x : {5.3, 10.7}) for (const double y : {5.3, 10.7}) d.dot(x, y, 1.1); d.dot(8, 8, 1.1); }}, // a die
+        {"Selection / Remove", [](P d) { d.bar(1.5, 2, 13, 3.2); d.line({{2, 9.6}, {7, 9.6}}); d.line({{2, 12.9}, {7, 12.9}}); d.cross(12, 11.4, 2.4); }},
+        {"Selection / Crop", [](P d) { d.line({{4.5, 1.5}, {4.5, 11.5}, {14.5, 11.5}}, 1.5); d.line({{1.5, 4.5}, {11.5, 4.5}, {11.5, 14.5}}, 1.5); }},
+        {"Selection / Send to new playlist", [](P d) { d.bar(1.5, 2, 13, 3.2); d.line({{2, 9.6}, {7, 9.6}}); d.line({{2, 12.9}, {7, 12.9}}); d.plus(); }},
+        {"Selection / Add to playback queue", [](P d) { d.right(1.5, 1.5, 5, 6); d.line({{9, 4.5}, {14, 4.5}}); d.line({{2, 9.6}, {7, 9.6}}); d.line({{2, 12.9}, {7, 12.9}}); d.plus(); }},
+        {"Selection / Open containing folder", [](P d) { d.folder(8.5, 13); d.full({{10, 9.5}, {15, 9.5}, {15, 14.5}}); d.line({{9.5, 15}, {13.5, 11}}, 1.5); }},
+        {"Selection / Properties", [](P d) { d.page(); d.ring(11.8, 11.8, 3); d.dot(11.8, 11.8, 1); }},
+        {"Playback / Clear playback queue", [](P d) { d.right(1.5, 1.5, 5, 6); d.line({{9, 4.5}, {14, 4.5}}); d.line({{2, 9.6}, {7, 9.6}}); d.line({{2, 12.9}, {7, 12.9}}); d.cross(12, 12, 2.4); }},
         {"View / Always on top", [](P d) { d.line({{8, 10}, {8, 14.5}}); d.line({{3.5, 10}, {12.5, 10}}, 1.6); d.full({{5.5, 2}, {10.5, 2}, {10.2, 6}, {11.8, 9.5}, {4.2, 9.5}, {5.8, 6}}); }},
         {"View / Show or hide the window", [](P d) { d.box(2, 3, 12, 10); d.bar(2, 3, 12, 2.6); }},
         {"View / Console", [](P d) { d.box(1.8, 2.5, 12.4, 11); d.line({{4.5, 5.8}, {7, 8}, {4.5, 10.2}}); d.line({{8.5, 10.6}, {11.5, 10.6}}); }},

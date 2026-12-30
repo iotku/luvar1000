@@ -872,11 +872,27 @@ void TrackView::paste() { // after what is selected
     for (auto& u : m->urls()) paths.append(u.isLocalFile() ? u.toLocalFile() : u.toString(QUrl::FullyEncoded));
     c_->addFiles(paths, model_->list(), at);
 }
-void TrackView::sortSelected() {
-    const auto rows = selection();
-    const uint64_t list = model_->list();
-    const QString format = QInputDialog::getText(this, "Sort", "Pattern", QLineEdit::Normal, "%album artist%|%date%|%album%|%discnumber%|%tracknumber%");
-    if (!format.isEmpty() && rows == selection() && c_->lists().sort(list, core::TitleFormat(std8(format)), false, rows)) c_->edited();
+void TrackView::addSortActions(QMenu* menu, bool all) {
+    const auto rows = [this, all] { return all ? std::vector<size_t>{} : selection(); };
+    const auto add = [&](const char* name, auto change) { // change: of the entries of a list, whether it did
+        menu->addAction(name, this, [=, this] {
+            const uint64_t list = c_->active();
+            const auto which = rows();
+            if ((all || which.size() > 1) && change(list, which)) c_->edited();
+        });
+    };
+    add("Sort by...", [=, this](uint64_t list, const std::vector<size_t>& which) {
+        const QString format = QInputDialog::getText(window(), "Sort by", "Pattern", QLineEdit::Normal, "%album artist%|%date%|%album%|%discnumber%|%tracknumber%");
+        return !format.isEmpty() && list == c_->active() && which == rows() && c_->lists().sort(list, core::TitleFormat(std8(format)), false, which);
+    });
+    add("Randomize", [this](uint64_t list, const std::vector<size_t>& which) { return c_->lists().shuffle(list, which); });
+    add("Reverse", [this](uint64_t list, const std::vector<size_t>& which) { return c_->lists().reverse(list, which); });
+    for (auto [name, format] : {std::pair{"Sort by album", "%album%|%discnumber%|%tracknumber%|%title%"}, {"Sort by artist", "%artist%|%album%|%discnumber%|%tracknumber%|%title%"},
+                                {"Sort by file path", "%path%|%subsong%"}, {"Sort by title", "%title%"}, {"Sort by track number", "%discnumber%|%tracknumber%"}})
+        add(name, [this, format](uint64_t list, const std::vector<size_t>& which) { return c_->lists().sort(list, core::TitleFormat(format), false, which); });
+}
+void TrackView::openFolder() {
+    if (const auto rows = selection(); !rows.empty()) if (const auto t = model_->items()[rows[0]].track; !audio::isAddress(t->path)) openFolderOf(*t);
 }
 
 // Entries of the queue that are these tracks
@@ -911,7 +927,9 @@ void TrackView::addTrackActions(QMenu* menu, bool all) {
         const bool ours = any && p && !p->automatic();
         add("Remove", &TrackView::removeSelected, Qt::Key_Delete, ours);
         add("Crop", &TrackView::cropToSelected, {}, ours);
-        add("Sort...", &TrackView::sortSelected, {}, ours && rows.size() > 1);
+        QMenu* sort = menu->addMenu("Sort");
+        addSortActions(sort, false);
+        sort->setEnabled(ours && rows.size() > 1);
         menu->addSeparator();
         add("Cut", &TrackView::cutSelected, QKeySequence::Cut, ours);
     }

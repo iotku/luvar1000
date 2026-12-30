@@ -615,3 +615,6 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [ ] The new options in the right-click menus of the spectrum (style, falling, detail, frequencies, lowest one, scales) and the spectrogram (range, detail,
       frequencies, lowest one) do what they say with music, and are kept after a restart. *Fastest* follows drums better, *Finest* shows bass notes apart
 - [ ] In layout editing, *Split left/right*, *Split top/bottom* and *Put into tabs* are in the right-click menu itself, and keep the panel
+- [ ] Ctrl+W removes the playlist, and *Restore removed playlist* in the right-click menu of the tabs brings it back. Alt+A keeps the window on top
+- [ ] Preferences > Keyboard Shortcuts: a key given to one of the *Selection* commands, such as Properties, works in the playlist
+- [ ] Right-click on several tracks > *Sort* sorts only those, *Edit > Sort* the whole playlist

@@ -561,9 +561,12 @@ and keys in addresses are left out. The names of files are not.
 
 ## Keyboard shortcuts
 
+The standard keys are those of the original: Ctrl+O, U, N, S, W, P and F, Alt+A (always on top) and Alt+Enter
+(properties). Ctrl+W removes the playlist; *Restore removed playlist* in the menu of its tab brings it back.
 *Preferences > Keyboard Shortcuts* changes the key of anything in the main menu. A key that is
 already taken moves to the new action. Keys inside the playlist (Enter, Delete, Q) are fixed.
-The list also has some without a menu entry: play or pause, volume, mute, and showing or hiding the window.
+The list also has some without a menu entry: play or pause, volume, mute, showing or
+hiding the window, removing, restoring and renaming the playlist, and what can be done with the selected tracks.
 
 What is ticked under *In all programs* also works while another program has the focus. The player asks
 the desktop for this (the GlobalShortcuts portal), as programs cannot see each other's keys under Wayland. The
@@ -575,7 +578,7 @@ own keys to [commands](#the-command-line), such as `luvar1000 --next`. Tried wit
 
 Menus are compared with `parity/menus.yaml` by a test. Published screenshots confirm the top-level
 menus, button order, default columns, window title and status bar. A user of the original compared the entries of the
-File, Edit, View, Playback and Library menus. Submenus and most shortcuts are **not** confirmed yet. `parity/default-ui.md`
+File, Edit, View, Playback and Library menus. The standard shortcuts and *Edit > Sort* follow public documentation. The other submenus are **not** confirmed yet. `parity/default-ui.md`
 lists what else the original has.
 
 Missing: some visualisations, and in the preferences a page of our own under Tools. UPnP is left out unless somebody asks for it.

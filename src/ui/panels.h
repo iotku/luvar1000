@@ -26,6 +26,8 @@ namespace lv::ui {
 // For one playlist (0: none), where playlists are listed
 void fillPlaylistMenu(QMenu* menu, Controller* controller, uint64_t list, QWidget* parent);
 void renamePlaylist(Controller* controller, uint64_t list, QWidget* parent);
+void removePlaylist(Controller* controller, uint64_t list);
+void restorePlaylist(Controller* controller); // the one removed last
 void savePlaylist(Controller* controller, uint64_t list, QWidget* parent);
 
 class AutoplaylistDialog : public QDialog { // what an autoplaylist looks for, or makes one of a playlist

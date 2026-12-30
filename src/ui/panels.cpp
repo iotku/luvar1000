@@ -67,7 +67,7 @@ static void dropOnto(Controller* c, uint64_t list, const QMimeData* data) {
     dropOn(c, list, SIZE_MAX, data, Qt::CopyAction);
 }
 
-static void removePlaylist(Controller* c, uint64_t list) {
+void removePlaylist(Controller* c, uint64_t list) {
     // The neighbour becomes active rather than the first.
     const auto& all = c->lists().all();
     for (size_t i = 0; i < all.size(); ++i)
@@ -76,13 +76,15 @@ static void removePlaylist(Controller* c, uint64_t list) {
     c->edited();
 }
 
+void restorePlaylist(Controller* c) { if (const uint64_t n = c->lists().restore()) { c->edited(); c->setActive(n); } }
+
 void fillPlaylistMenu(QMenu* menu, Controller* c, uint64_t list, QWidget* parent) {
     if (list) {
         menu->addAction("Rename playlist", c, [=] { renamePlaylist(c, list, parent); });
         menu->addAction("Remove playlist", c, [=] { removePlaylist(c, list); });
     }
     menu->addAction("Add new playlist", c, [c] { const uint64_t n = c->lists().create("New playlist"); c->edited(); c->setActive(n); });
-    menu->addAction("Restore removed playlist", c, [c] { if (const uint64_t n = c->lists().restore()) { c->edited(); c->setActive(n); } });
+    menu->addAction("Restore removed playlist", c, [c] { restorePlaylist(c); });
     if (!list) return;
     menu->addAction("Save playlist...", c, [=] { savePlaylist(c, list, parent); });
     menu->addSeparator();

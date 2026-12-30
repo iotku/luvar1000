@@ -316,17 +316,7 @@ void MainWindow::makeMenus() {
     QMenu* selection = edit->addMenu("&Selection");
     connect(selection, &QMenu::aboutToShow, this, [this, selection] { selection->clear(); playlist()->addTrackActions(selection, true); });
     QMenu* sort = edit->addMenu("S&ort");
-    add(sort, "Sort by...", "", [this] {
-        const QString format = QInputDialog::getText(this, "Sort by", "Pattern", QLineEdit::Normal, "%album artist%|%date%|%album%|%discnumber%|%tracknumber%");
-        if (!format.isEmpty()) sortBy(std8(format));
-    });
-    add(sort, "Randomize", "", [this, active] { if (c_->lists().shuffle(active())) c_->edited(); });
-    add(sort, "Reverse", "", [this, active] { if (c_->lists().reverse(active())) c_->edited(); });
-    add(sort, "Sort by album", "", [this] { sortBy("%album%|%discnumber%|%tracknumber%|%title%"); });
-    add(sort, "Sort by artist", "", [this] { sortBy("%artist%|%album%|%discnumber%|%tracknumber%|%title%"); });
-    add(sort, "Sort by file path", "", [this] { sortBy("%path%|%subsong%"); });
-    add(sort, "Sort by title", "", [this] { sortBy("%title%"); });
-    add(sort, "Sort by track number", "", [this] { sortBy("%discnumber%|%tracknumber%"); });
+    hidden_->addSortActions(sort, true); // all, whatever is selected: that has the same in its own menu
     add(edit, "S&earch", "Ctrl+F", [this] { (new SearchDialog(c_, true, this))->show(); });
     edit->addSeparator();
     add(edit, "Remove &duplicates", "", [this] {
@@ -336,7 +326,7 @@ void MainWindow::makeMenus() {
     add(edit, "Remove dea&d items", "", [this] { removeWhere([](const core::Track& t) { return !audio::isAddress(t.path) && !QFileInfo::exists(qt(t.path)); }); });
 
     QMenu* view = menus_->addMenu("&View");
-    alwaysOnTop_ = add(view, "Always on &top", "", [this] { keepOnTop(alwaysOnTop_->isChecked(), true); });
+    alwaysOnTop_ = add(view, "Always on &top", "Alt+A", [this] { keepOnTop(alwaysOnTop_->isChecked(), true); });
     alwaysOnTop_->setCheckable(true);
     alwaysOnTop_->setChecked(c_->settings().value("always_on_top", false).toBool());
     view->addSeparator();
@@ -468,7 +458,22 @@ void MainWindow::makeMenus() {
     key("Media Next", [this] { c_->next(); });
     key("Media Previous", [this] { c_->previous(); });
     // Only in the list of keyboard shortcuts
-    const auto command = [this](const char* name, auto action) { auto* a = new QAction(name, this); a->setProperty("command", name); connect(a, &QAction::triggered, this, action); };
+    const auto command = [this](const char* name, auto action, const char* key = "") {
+        auto* a = new QAction(name, this);
+        a->setProperty("command", name);
+        a->setProperty("standard_key", key);
+        connect(a, &QAction::triggered, this, action);
+    };
+    command("File / Remove playlist", [this] { removePlaylist(c_, c_->active()); }, "Ctrl+W");
+    command("File / Restore removed playlist", [this] { restorePlaylist(c_); });
+    command("File / Rename playlist", [this] { renamePlaylist(c_, c_->active(), this); });
+    command("Selection / Remove", [this] { playlist()->removeSelected(); });
+    command("Selection / Crop", [this] { playlist()->cropToSelected(); });
+    command("Selection / Send to new playlist", [this] { playlist()->copyToNewPlaylist(); });
+    command("Selection / Add to playback queue", [this] { playlist()->enqueueSelected(); });
+    command("Selection / Open containing folder", [this] { playlist()->openFolder(); });
+    command("Selection / Properties", [this] { playlist()->showProperties(); });
+    command("Playback / Clear playback queue", [this] { c_->lists().clearQueue(); c_->edited(); });
     command("Playback / Play or pause", [this] { c_->playOrPause(); });
     command("Playback / Volume up", [this] { c_->setVolume(toDecibels(std::min(fromDecibels(c_->volume()) + 50, 1000))); });
     command("Playback / Volume down", [this] { c_->setVolume(toDecibels(std::max(fromDecibels(c_->volume()) - 50, 0))); });
@@ -833,12 +838,6 @@ void MainWindow::exportLayout() {
     if (path.isEmpty()) return;
     QSaveFile f(path); // replaces an old one only when complete
     if (!f.open(QIODevice::WriteOnly) || f.write(writeLayout(layout_->layout(), toolbarNow())) < 0 || !f.commit()) QMessageBox::warning(this, "Export layout", f.errorString());
-}
-
-void MainWindow::sortBy(const std::string& format) {
-    auto which = playlist()->selection(); // two or more: only these
-    if (which.size() < 2) which.clear();
-    if (c_->lists().sort(c_->active(), core::TitleFormat(format), false, which)) c_->edited();
 }
 
 void MainWindow::removeWhere(const std::function<bool(const core::Track&)>& test) {

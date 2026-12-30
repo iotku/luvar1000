@@ -124,6 +124,8 @@ public:
     std::vector<core::TrackRef> selectedTracks() const;
     void fillHeaderMenu(QMenu& menu, int column = -1); // of the columns, as for a right-click on this one
     void showPlaying();
+    void addSortActions(QMenu* menu, bool all); // of the whole playlist, or of what is selected
+    void openFolder(); // of the first one selected
     void addTrackActions(QMenu* menu, bool all); // what applies to the selection, here and in the main menu. all: also what the preferences hide
     void fillMenu(QMenu* menu, bool all); // as at a right-click
     bool canPaste() const;
@@ -139,7 +141,6 @@ public slots:
     void copySelected();
     void cutSelected();
     void paste();
-    void sortSelected();
 
 protected:
     void contextMenuEvent(QContextMenuEvent* e) override;

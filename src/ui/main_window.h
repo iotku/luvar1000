@@ -85,7 +85,6 @@ private:
     void showOutputFailure(const QString& why);
     void askAboutTags(const QString& component);
     void showConsole();
-    void sortBy(const std::string& format);
     void showNowPlaying(); // in its playlist
     void statusMenu(const QPoint& at);
     void showSums();

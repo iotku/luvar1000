@@ -4958,8 +4958,8 @@ static void contextMenu() {
     QApplication::clipboard()->clear();
 
     select({0});
-    CHECK(entries() == QStringList({"Play", "-", "Remove", "Crop", "Sort... (off)", "-", "Cut", "Copy", "-", "Add to playback queue", "Open containing folder", "Tagging (off)", "File Operations", "Convert", "ReplayGain", "Playback Statistics", "-", "Properties"}) ||
-          entries() == QStringList({"Play", "-", "Remove", "Crop", "Sort... (off)", "-", "Cut", "Copy", "-", "Add to playback queue", "Open containing folder", "Tagging", "File Operations", "Convert", "ReplayGain", "Playback Statistics", "-", "Properties"}));
+    CHECK(entries() == QStringList({"Play", "-", "Remove", "Crop", "Sort (off)", "-", "Cut", "Copy", "-", "Add to playback queue", "Open containing folder", "Tagging (off)", "File Operations", "Convert", "ReplayGain", "Playback Statistics", "-", "Properties"}) ||
+          entries() == QStringList({"Play", "-", "Remove", "Crop", "Sort (off)", "-", "Cut", "Copy", "-", "Add to playback queue", "Open containing folder", "Tagging", "File Operations", "Convert", "ReplayGain", "Playback Statistics", "-", "Properties"}));
     CHECK(entries(true).contains("Copy names") && entries(true).contains("Send to new playlist"));
     {
         QMenu m;
@@ -5008,8 +5008,16 @@ static void contextMenu() {
     // Sorting only what is selected
     select({0, 1, 2});
     QTimer::singleShot(100, [&] { auto* d = w.findChild<QInputDialog*>(); CHECK(d); d->setTextValue("%filename%"); d->accept(); });
-    run("Sort...");
+    {
+        QMenu m;
+        view->fillMenu(&m, false);
+        for (auto* a : m.actions()) if (a->text() == "Sort") a->menu()->actions()[0]->trigger();
+    }
     CHECK(titles() == "abca");
+    action(w, "Edit", "Sort")->menu()->actions()[2]->trigger(); // all, though three are selected
+    CHECK(titles() == "acba");
+    CHECK(c->lists().undo(first));
+    c->edited();
 
     // The page
     {
@@ -6653,6 +6661,29 @@ static void shortcuts() {
     MainWindow w(c.get());
     CHECK(action(w, "View", "Console")->shortcut() == QKeySequence("Ctrl+O") && action(w, "File", "Open...")->shortcut().isEmpty());
     CHECK(action(w, "Edit", "Search")->shortcut() == QKeySequence("Ctrl+F"));
+    // Those without an entry in a menu
+    w.show();
+    w.activateWindow();
+    CHECK(QTest::qWaitForWindowActive(&w));
+    c->addFiles({wav("a.wav", 1), wav("b.wav", 1)}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 2 && !c->unread(); }));
+    const uint64_t list = c->active();
+    ShortcutsPage p(c.get(), &w);
+    p.assign("File / Restore removed playlist", QKeySequence("Ctrl+Shift+W"));
+    p.assign("Selection / Crop", QKeySequence("Ctrl+K"));
+    p.assign("Playback / Mute", QKeySequence("Ctrl+M"));
+    p.apply();
+    w.playlist()->setFocus();
+    w.playlist()->setCurrentIndex(w.playlist()->model()->index(1, 0));
+    QTest::keyClick(&w, Qt::Key_K, Qt::ControlModifier);
+    CHECK(count(*c) == 1);
+    QTest::keyClick(&w, Qt::Key_M, Qt::ControlModifier);
+    CHECK(c->volume() <= -100);
+    QTest::keyClick(&w, Qt::Key_W, Qt::ControlModifier);
+    CHECK(!c->lists().find(list));
+    QTest::keyClick(&w, Qt::Key_W, Qt::ControlModifier | Qt::ShiftModifier);
+    CHECK(c->active() == list && count(*c) == 1);
+    CHECK(action(w, "View", "Always on top")->shortcut() == QKeySequence("Alt+A"));
 }
 
 // Colours and fonts of one's own
