@@ -24,7 +24,7 @@ State: *done*, *partly*, or *missing* with the reason.
 | Themes: import and export, choosing parts | done | A format of our own. Reading `.fth`: structure, tabs, columns, toolbars, colours, fonts and panels of installed components, but not group patterns and most options of panels |
 | Preferences page with Quick setup, themes and layout editing | done | |
 | Splitters: locked sizes | done | |
-| Spectrum, oscilloscope, spectrogram: options | done | The most used: bars, range, peaks, duration, speed. The original has more, such as the kind of transform |
+| Spectrum, oscilloscope, spectrogram: options | done | Bars, range, style, peaks, fall, detail, spacing of frequencies, lowest one, scales, duration, speed. Not: one picture for each channel, and other kinds of windows |
 | Properties: ReplayGain on a page of its own | done | The values of each track, which can be changed and removed. Scanning is in the ReplayGain menu |
 | Selection properties and Properties: more sections | done | Metadata, Location, General, ReplayGain, Playback Statistics |
 | Playlist manager: columns of one's choice | done | Tracks, duration and size, off at first, and patterns of one's own |

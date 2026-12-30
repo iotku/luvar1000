@@ -608,6 +608,8 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [ ] With the network switched off during a radio station: the status bar says "Connection lost, trying again", *View > Console* says why in
       words instead of "Input/output error", and the station goes on once the network is back within about a minute. The same with a track of
       a component, such as from Navidrome
-- [ ] Buttons of the toolbar, such as *Preferences* or *Volume up* from *Customize buttons*, show an icon that is clear at that size, and their
-      name as a tip. Buttons that you had there before with their names show icons now, too
+- [x] Buttons of the toolbar, such as *Preferences* or *Volume up* from *Customize buttons*, show an icon that is clear at that size, and their
+      name as a tip. Buttons that you had there before with their names show icons now, too (2026-12-29)
+- [ ] The new options in the right-click menus of the spectrum (style, falling, detail, frequencies, lowest one, scales) and the spectrogram (range, detail,
+      frequencies, lowest one) do what they say with music, and are kept after a restart. *Fastest* follows drums better, *Finest* shows bass notes apart
 - [ ] In layout editing, *Split left/right*, *Split top/bottom* and *Put into tabs* are in the right-click menu itself, and keep the panel

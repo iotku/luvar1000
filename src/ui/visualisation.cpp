@@ -40,6 +40,7 @@ void Visualisation::restart() { if (isVisible() && !covered_) timer_.start(); }
 
 void Visualisation::beSmall() {
     little_ = true;
+    values_.clear();
     setMinimumSize(20, 22);
     setMaximumSize(92, 22);
 }
@@ -96,11 +97,13 @@ void Visualisation::keyPressEvent(QKeyEvent* e) {
 }
 
 int Visualisation::option(const char* key) const {
-    for (auto& c : choices()) if (c.key == std::string_view(key)) return options_[key].toInt(c.usual);
+    if (values_.empty()) for (auto& c : choices()) values_.push_back({c.key, options_[c.key].toInt(c.usual)});
+    for (auto& [name, value] : values_) if (name == key) return value;
     return 0;
 }
 void Visualisation::setOptions(const QJsonObject& options) {
     options_ = {};
+    values_.clear();
     for (auto& c : choices()) // only what there is
         for (auto& [name, value] : c.values) if (value != c.usual && options[c.key].toInt(c.usual) == value) options_[c.key] = value;
     restart();

@@ -979,6 +979,13 @@ static void visuals() {
     press(1, {"Peaks", "Hidden"});
     const auto kept = [&](int i) { return l->element({i})["options"].toObject(); };
     CHECK(kept(2) == (QJsonObject{{"ms", 100}}) && kept(3) == (QJsonObject{{"speed", 100}}) && kept(1) == (QJsonObject{{"range", 100}, {"peaks", 0}}) && !l->element({0}).contains("options"));
+    press(1, {"Style", "Line"}); // more points than there would be bars
+    CHECK(until([&] { return int(second->levels().size()) > second->width() / 16 + 5; }));
+    press(1, {"Scales", "Hidden"});
+    CHECK(second->area() == QRectF(second->rect()));
+    press(1, {"Scales", "Shown"});
+    press(1, {"Style", "Bars"});
+    CHECK(kept(1) == (QJsonObject{{"range", 100}, {"peaks", 0}}));
     { QMenu m; all[1]->fillMenu(&m); CHECK(entry(m, {"Range", "100 dB"})->isChecked() && entry(m, {"Peaks", "Hidden"})->isChecked()); }
     // The one on the whole screen is the same
     auto* full = all[2]->showFullScreen();

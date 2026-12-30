@@ -8,6 +8,10 @@
 #include <QJsonObject>
 #include <QWidget>
 
+#include <string_view>
+#include <utility>
+#include <vector>
+
 class QMenu;
 
 namespace lv::ui {
@@ -60,6 +64,7 @@ protected:
 private:
     void restart();
     QJsonObject options_;
+    mutable std::vector<std::pair<std::string_view, int>> values_; // all of them as they are now, once one was asked for
     QTimer timer_, resting_;
     bool covered_ = false; // by the one on the whole screen
     QPointF mouse_; // where it was last, on the screen

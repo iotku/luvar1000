@@ -3983,6 +3983,14 @@ static void visualisation() {
     CHECK(bands[loudest - 3] < -60 && bands[loudest + 3] < -60);
     CHECK(spectrum(tone, 8000, 40).back() == -200); // more than that rate can hold
     CHECK(spectrum({}, 44100, 3) == std::vector<double>(3, -200));
+    for (const size_t frames : {size_t(2048), size_t(4096), size_t(16384), kMostFrames}) for (const Notes& notes : {Notes{}, Notes{20, false}, Notes{50, true}}) { // as loud, and at its place
+        std::vector<float> t(frames);
+        for (size_t i = 0; i < frames; ++i) t[i] = float(0.5 * std::sin(2 * M_PI * 3000 * double(i) / 44100));
+        const auto all = spectrum(t, 44100, 40, notes);
+        const size_t at = size_t(std::max_element(all.begin(), all.end()) - all.begin());
+        CHECK(at == size_t(40 * notes.at(3000)) && std::fabs(all[at] + 6) < 1.5 && all[at + 3] < -50 && all[at - 3] < -50 && std::fabs(notes.hertz(notes.at(3000)) - 3000) < 1e-6);
+    }
+    CHECK(spectrum(std::vector<float>(3000), 44100, 2) == std::vector<double>(2, -200));
     { // The scale is beside the bars, and all gaps are the same
         auto c = open();
         for (const bool small : {false, true}) for (int width = 60; width < 1400; width += 37) {
@@ -4072,6 +4080,13 @@ static void visualisation() {
         const int at = int(std::lround(p.height() * (1 - std::log(1000 / kLowest) / std::log(kHighest / kLowest))));
         for (const int x : {p.width() - 1, p.width() - 30}) CHECK(p.pixel(x, at) != quiet && p.pixel(x, at + 40) == quiet && p.pixel(x, at - 40) == quiet);
         CHECK(p.pixel(0, at) == quiet); // not there yet
+        v.setOptions({{"even", 1}}); // begins anew, with the tone where it is then
+        CHECK(until([&] { return columns() > 20; }) && columns() < 200);
+        const QImage even = v.picture();
+        const int there = int(std::lround(even.height() * (1 - Notes{50, true}.at(1000))));
+        CHECK(even.pixel(even.width() - 1, there) != quiet && even.pixel(even.width() - 1, at) == quiet);
+        v.setOptions({});
+        CHECK(until([&] { return columns() > 120; }));
         other->playOrPause();
         until([] { return false; }, 150);
         const QImage still = v.picture();
@@ -4085,6 +4100,25 @@ static void visualisation() {
         v.setPalette(dark);
         v.grab();
         CHECK(v.picture().pixel(0, 0) == QColor(Qt::black).rgb());
+        if (const QString to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) { // every option of both
+            other->playItem(other->active(), 0);
+            auto pictures = [&](const QJsonObject& o, const char* kind) {
+                std::unique_ptr<Visualisation> one(Visualisation::make(kind, other.get()));
+                one->setOptions(o);
+                one->resize(420, 200);
+                one->show();
+                until([] { return false; }, 700);
+                return one->grab().toImage();
+            };
+            const std::vector<std::pair<const char*, QJsonObject>> all{{"spectrum", {}}, {"spectrum", {{"style", 1}}}, {"spectrum", {{"style", 2}, {"detail", 2048}}}, {"spectrum", {{"even", 1}, {"detail", 32768}}}, {"spectrum", {{"scales", 0}, {"bars", 40}}},
+                {"spectrum", {{"style", 1}, {"scales", 0}, {"from", 20}}}, {"spectrogram", {}}, {"spectrogram", {{"even", 1}}}, {"spectrogram", {{"detail", 2048}, {"range", 120}, {"from", 20}}}};
+            QImage sheet(3 * 430, 3 * 210, QImage::Format_RGB32);
+            sheet.fill(Qt::darkGreen);
+            QPainter p(&sheet);
+            for (size_t i = 0; i < all.size(); ++i) p.drawImage(int(i % 3) * 430, int(i / 3) * 210, pictures(all[i].second, all[i].first));
+            p.end();
+            CHECK(sheet.save(to + "/spectrums.png"));
+        }
         other->stop();
     }
 

@@ -1,4 +1,5 @@
 #include "render.h"
+#include "spectrum.h"
 
 #include "controller.h"
 #include "file_dialogs.h"
@@ -45,7 +46,6 @@ using Clock = std::chrono::steady_clock;
 static double since(Clock::time_point from) { return std::chrono::duration<double>(Clock::now() - from).count(); }
 
 class FileHearing : public Hearing { // the sound up to a moment of our choice
-    static constexpr double kKept = 1; // seconds, more than any of them looks back
     audio::Format format_;
     std::vector<float> samples_; // interleaved
     size_t first_ = 0, end_ = 0; // frames of the file: the first one in samples_, and the one after the last heard
@@ -59,7 +59,7 @@ public:
     void add(const audio::Block& b) { samples_.insert(samples_.end(), b.samples.begin(), b.samples.end()); }
     void hear(size_t end) {
         end_ = end;
-        const size_t kept = size_t(kKept * format_.rate);
+        const size_t kept = std::max(size_t(format_.rate), kMostFrames); // more than any of them looks back
         if (end_ < first_ + 4 * kept) return; // not each time
         const size_t gone = std::min(have(), end_ - kept) - first_;
         samples_.erase(samples_.begin(), samples_.begin() + long(gone * format_.channels));

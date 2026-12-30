@@ -248,8 +248,10 @@ Own columns of the playlist manager are [title formatting](titleformat.md) with 
 `%duration_seconds%`, `%size%`, `%size_bytes%`, `%index%`, `%is_active%`, `%is_playing%` and `%is_automatic%`. For example,
 `$if(%is_automatic%,auto,)` marks autoplaylists.
 
-A right-click on the spectrum chooses the number of bars, the range and whether peaks are shown; on the oscilloscope how long a piece it shows, and on
-the spectrogram its speed. Each panel remembers its own.
+A right-click on the spectrum chooses the number of bars, the range, bars, an area or a line, whether peaks and scales are shown, and how fast
+it falls; on the spectrum and the spectrogram how finely notes are told apart (less detail follows the music faster), whether frequencies are spaced by
+octaves or evenly, and the lowest one; on the oscilloscope how long a piece it shows, and on
+the spectrogram its speed and range. Each panel remembers its own.
 
 A double-click shows a visualisation on the whole screen, until another double-click or Escape. The cursor hides there after three seconds without a move. That
 also works in the toolbar and in the windows from *View > Visualisations*. All show the sound
