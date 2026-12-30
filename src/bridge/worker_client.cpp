@@ -455,6 +455,7 @@ static std::string readGuid(Reader& r) {
 std::vector<DspInfo> WorkerClient::listDsps(const std::string& path) {
     Writer w;
     w.str(path);
+    const auto alone = freeFiles(); // some start for their default preset
     Bytes b = call(Msg::ListDsps, w.data, Msg::DspList, opt_.callTimeout);
     Reader r(b);
     std::vector<DspInfo> list(r.count(kGuidSize + 12));
@@ -472,6 +473,7 @@ void WorkerClient::setChain(const std::vector<Stage>& stages) {
     Writer w;
     w.u32(uint32_t(stages.size()));
     for (const auto& s : stages) { w.str(s.path); w.blob(s.preset); w.u32(s.off); }
+    const auto alone = freeFiles(); // it loads the components
     call(Msg::SetChain, w.data, Msg::Ok, opt_.callTimeout);
     startsDsps_ = true;
 }

@@ -93,9 +93,10 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 - Converting has a worker of its own, which up to 0.1.9 failed while this one was active for playback: it writes a DLL into the Wine
   prefix each time it starts, which the other worker has loaded. Now the player puts a copy in its place first. Automated testing: two
   conversions at once during playback give exactly the sound that one alone does, and playback is not disturbed. Desktop: converting works.
-- Desktop: "AppData Error!" also came after a setting of MilkDrop was changed. This was not reproduced. Automated testing: the same error came
-  when its window opened in a worker that had not played anything yet while another worker had it, which is fixed. A change of another
-  component also no longer restarts its worker when a component is in the list of DSPs twice with one of the player's own between.
+- Desktop: "AppData Error!" also came whenever a setting of another component, such as MilkDrop, was changed, and the DSP was gone. The
+  player then asks all components again what they offer, and some versions of this one write their DLL for that, too. Automated testing,
+  with a copy that was changed to do so: the error came, and does not any more. The same goes for opening its window in a worker that
+  has not played anything yet.
 
 ### Amplify
 

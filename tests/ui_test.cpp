@@ -5509,6 +5509,16 @@ static void dspSwitches() {
         QApplication::sendEvent(rows, &space);
         CHECK(until([&] { return !c->dsps()[0].off && level(*c) == 128.5; }) && row(0)->checkState(0) == Qt::Checked);
 
+        // What cannot be looked at again, as another component changed, is as it was
+        const QByteArray worker = qgetenv("LUVAR_WORKER");
+        bridge::setEnvironment("LUVAR_WORKER", QByteArray(worker).replace(" gain", " exit"));
+        c->settingsApplied("/other.dll", true, "");
+        CHECK(until([&] { return !c->examining(); }) && !c->console().filter("Component foo_fake: ").isEmpty());
+        CHECK(c->offers().size() == 1 && c->offers()[0].problem.empty() && c->offers()[0].dsps.size() == 1);
+        until([] { return false; }, 300);
+        CHECK(c->dsps()[0].component.path == fake.component.path && level(*c) == 128.5);
+        bridge::setEnvironment("LUVAR_WORKER", worker);
+
         // In its window, which stays open; the fake one closes after two blocks of audio
         c->setDsps({ours, fake});
         const auto starts = [&] { return c->console().filter("Starting DSPs").size(); };

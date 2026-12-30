@@ -814,11 +814,18 @@ void Controller::examineComponents() {
     log("Asking the components what they offer");
     componentPool_.start([this] {
         auto offers = components::examine(componentStore_.list());
-        QMetaObject::invokeMethod(this, [this, offers = std::move(offers)] {
+        QMetaObject::invokeMethod(this, [this, offers = std::move(offers)]() mutable {
             if (--examining_) return; // another look is under way, at what is newer
             QJsonArray all;
+            const QJsonArray saved = QJsonDocument::fromJson(settings_->value("components").toByteArray()).array();
             for (auto& o : offers) {
-                if (!o.problem.empty()) { report("Component " + qt(o.component.name) + ": " + qt(o.problem)); continue; } // tried again next time
+                if (!o.problem.empty()) {
+                    report("Component " + qt(o.component.name) + ": " + qt(o.problem));
+                    // What it offered before stays of use if it is still the same file, so that a DSP that is heard goes on
+                    const auto before = std::find_if(offers_.begin(), offers_.end(), [&](auto& b) { return b.component.path == o.component.path && b.problem.empty(); });
+                    if (before == offers_.end() || std::none_of(saved.begin(), saved.end(), [&](const auto& s) { const QJsonObject b = s.toObject(); return b["path"].toString() == qt(o.component.path) && qint64(b["changed"].toDouble()) == stamp(o.component); })) continue; // tried again next time
+                    o = *before;
+                }
                 log(QString("Component %1 (%2-bit): %3 DSPs, %4 decoders, %5 pages of settings, %6 library viewers, %7 visualisations and other panels, %8 commands for tracks").arg(qt(o.component.name)).arg(o.component.wide ? 64 : 32).arg(o.dsps.size()).arg(o.decoders.size()).arg(o.settings.size()).arg(o.viewers.size()).arg(o.visuals.size()).arg(o.commands.size()));
                 QJsonArray dsps;
                 for (auto& d : o.dsps) dsps.append(QJsonObject{{"guid", qt(d.guid)}, {"name", qt(d.name)}, {"config", d.hasConfig}, {"preset", QString(base64(d.defaultPreset))}});

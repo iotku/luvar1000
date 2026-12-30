@@ -1,5 +1,5 @@
-// Some components write a DLL of their own into the Wine prefix, then load it, when the first of their DSPs in a process starts or
-// shows its window. Windows allows no writing to a DLL that is loaded, so they fail as soon as another process has it, such as the
+// Some components write a DLL of their own into the Wine prefix, then load it, when the first of their DSPs in a process starts,
+// shows its window, or is asked for its default preset. Windows allows no writing to a DLL that is loaded, so they fail as soon as another process has it, such as the
 // one of playback during a conversion.
 // With a copy in its place, the other process keeps the file that it has, and there is one that can be written.
 #pragma once
