@@ -368,7 +368,7 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [x] Geiss and foo_vis_matrix draw and work well (2026-12-26)
 - [x] Geiss and foo_vis_matrix: a double-click fills a screen (2026-12-26)
 - [ ] After building the player and `tools/build-worker.sh`, with two monitors and the player on the one that is not the first:
-  - [ ] Geiss and foo_vis_matrix: the right-click menu opens where you clicked, not at the right edge of the player
+  - [x] Geiss and foo_vis_matrix: the right-click menu opens where you clicked, not at the right edge of the player (2026-12-30)
   - [x] A double-click fills the monitor that the player is on (2026-12-26)
   - [ ] It is in front of the player, and Escape or another double-click ends it
   - [ ] Geiss: right-click > Configure, and foo_vis_matrix: right-click > Tuning... (which stopped it before) open on that monitor,
@@ -569,7 +569,7 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 
 ## Scripted panels
 
-- [ ] In the Flatpak, a scripted panel shows one of the samples. Automated testing in a VM: all three do in 0.1.3 (2026-12-27)
+- [x] In the Flatpak, a scripted panel shows one of the samples. Automated testing in a VM: all three do in 0.1.3 (2026-12-27). Confirmed (2026-12-30)
 - [ ] With QuickJS installed (Debian and Ubuntu: `libquickjs`), the player builds on your system and CMake says "with QuickJS".
       Checked in a VM, with QuickJS 2025-04-26
 - [ ] The three samples work with it: cover and text, dragging in the seekbar, buttons with tooltips and the menu for the order
@@ -583,11 +583,11 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [x] `build/luvar-render song.flac song.mp4`: says that it used the graphics card's encoder (`h264_nvenc`, `h264_vaapi` or `h264_qsv`), how
       many times faster than playing it was, and the video looks and sounds right, with both in step (2026-12-28, `h264_vaapi`)
 - [x] The same with `--codec av1`, which should say `av1_nvenc`, `av1_vaapi` or `av1_qsv` (2026-12-28, `av1_vaapi`)
-- [ ] *Convert > Video of a visualisation...* in the menu of a track: makes the video, the player stays usable meanwhile, and playback
-      has no gaps. *Cancel* leaves no file behind
+- [x] *Convert > Video of a visualisation...* in the menu of a track: makes the video, the player stays usable meanwhile, and playback
+      has no gaps. *Cancel* leaves no file behind (2026-12-30)
 - [ ] The same with MilkDrop, Geiss and Matrix: the video moves evenly, fits the music, and has the settings they have in the player.
       How many times faster than playing is it, at 1920x1080?
-- [ ] While videos are made: the time that is left is about right, also with several tracks and with MilkDrop
+- [x] While videos are made: the time that is left is about right, also with several tracks and with MilkDrop (2026-12-30)
 - [x] AVS at 1080p and 60 pictures a second is made fast enough (2026-12-29)
 - [x] MilkDrop at 1080p and 60 pictures a second is made fast enough: about 6.7 times realtime, with the encoder of the graphics card nearly fully used (2026-12-29)
 - [ ] With MilkDrop the pictures of the video move evenly, none is torn or out of order, and with *Max. frame rate* at 60
@@ -614,7 +614,7 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [x] Adding, removing and moving tracks in a playlist of nearly 200,000: still a little hitch, but acceptable for now (2026-12-30)
 - [ ] The new options in the right-click menus of the spectrum (style, falling, detail, frequencies, lowest one, scales) and the spectrogram (range, detail,
       frequencies, lowest one) do what they say with music, and are kept after a restart. *Fastest* follows drums better, *Finest* shows bass notes apart
-- [ ] In layout editing, *Split left/right*, *Split top/bottom* and *Put into tabs* are in the right-click menu itself, and keep the panel
+- [x] In layout editing, *Split left/right*, *Split top/bottom* and *Put into tabs* are in the right-click menu itself, and keep the panel (2026-12-30)
 - [ ] Ctrl+W removes the playlist, and *Restore removed playlist* in the right-click menu of the tabs brings it back. Alt+A keeps the window on top
 - [ ] Preferences > Keyboard Shortcuts: a key given to one of the *Selection* commands, such as Properties, works in the playlist
 - [ ] Right-click on several tracks > *Sort* sorts only those, *Edit > Sort* the whole playlist
