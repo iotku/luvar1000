@@ -3066,10 +3066,29 @@ static int onTopClient(const char* passed) {
     MainWindow w(c.get());
     w.show();
     CHECK(action(w, "View", "Always on top")->isChecked() && until([&] { return above() == w.windowTitle() + "=true"; }));
+    // As a Flatpak, by name
+    action(w, "View", "Always on top")->trigger();
+    CHECK(until([&] { return above() == w.windowTitle() + "=false"; }));
+    for (const bool ours : {false, true}) {
+        QGuiApplication::setDesktopFileName(ours ? "test.player" : "test.other");
+        KWinOnTop sandboxed(nullptr, true);
+        w.hide();
+        QGuiApplication::setDesktopFileName("test.player");
+        w.show();
+        if (!ours) QGuiApplication::setDesktopFileName("test.other"); // the script is for this one
+        bool worked = false;
+        sandboxed.set(true, [&](bool did) { worked = did; });
+        CHECK(until([&] { return worked; }));
+        until([] { return false; }, 300);
+        CHECK(until([&] { return above() == w.windowTitle() + (ours ? "=true" : "=false"); }));
+    }
     CHECK(QFile(passed).open(QIODevice::WriteOnly));
     return 0;
 }
 static int onTop() {
+    QGuiApplication::setDesktopFileName("test.player");
+    CHECK(OnTop::permission(true, "KDE") == "flatpak override --user --talk-name=org.kde.KWin test.player");
+    CHECK(OnTop::permission(false, "KDE").isEmpty() && OnTop::permission(true, "GNOME").isEmpty() && OnTop::permission(true, "").isEmpty());
     {
         auto c = open();
         MainWindow w(c.get());

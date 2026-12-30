@@ -540,8 +540,16 @@ the desktop, which KDE Plasma and GNOME understand; the console says if yours do
 ## Always on top
 
 *View > Always on top* keeps the window above others, also after a restart. Under Wayland only the desktop can do that. KDE
-Plasma does it for the player (through a script for KWin); a test does this with a real KWin 6. The Flatpak may not ask for
-it, as such a script could do anything. There, and on other Wayland desktops, the entry says where the desktop has it.
+Plasma does it for the player (through a script for KWin); a test does this with a real KWin 6. On other Wayland
+desktops, the entry says where the desktop has it.
+
+The Flatpak may not ask KWin for it, as such a script could do anything. If you want it anyway, allow it and restart the player:
+
+```bash
+flatpak override --user --talk-name=org.kde.KWin io.github.iotku.luvar1000
+```
+
+The same with `--no-talk-name` takes it back. Without it, Alt+F3 > *More Actions > Keep Above Others* does the same for the window.
 
 ## Console
 

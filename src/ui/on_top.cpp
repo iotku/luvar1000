@@ -5,8 +5,11 @@
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
+#include <QStandardPaths>
 #include <QWidget>
 #include <QWindow>
 
@@ -23,13 +26,17 @@ void ask(QObject* parent, const QDBusMessage& m, const std::function<void(const 
     auto* w = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(m, 3000), parent);
     QObject::connect(w, &QDBusPendingCallWatcher::finished, parent, [w, then] { w->deleteLater(); then(w->reply()); });
 }
+bool isFlatpak() { return QFileInfo::exists("/.flatpak-info"); }
 } // namespace
 
+KWinOnTop::KWinOnTop(QObject* parent, bool sandboxed) : QObject(parent), sandboxed_(sandboxed) {}
+
 // For Plasma 5 and 6, which name some things differently. Dialogs stay above the window that they belong to by themselves.
-QString KWinOnTop::script(qint64 pid, bool on) {
-    QString s = QString(R"(function set(w) { if (w && w.pid === %1 && w.normalWindow && !w.transient) w.keepAbove = %2; }
+QString KWinOnTop::script(bool on) const {
+    const QString ours = sandboxed_ ? QString("String(w.desktopFileName) === '%1'").arg(QGuiApplication::desktopFileName()) : QString("w.pid === %1").arg(QCoreApplication::applicationPid());
+    QString s = QString(R"(function set(w) { if (w && %1 && w.normalWindow && !w.transient) w.keepAbove = %2; }
 (workspace.windowList ? workspace.windowList() : workspace.clientList()).forEach(set);
-)").arg(pid).arg(on ? "true" : "false");
+)").arg(ours, QString(on ? "true" : "false"));
     if (on) s += "(workspace.windowAdded || workspace.clientAdded).connect(set);\n";
     return s;
 }
@@ -42,10 +49,14 @@ void KWinOnTop::set(bool on, Done done) {
     ask(this, message("unloadScript", {name()}), [this, on, done](const QDBusMessage& r) { r.type() == QDBusMessage::ReplyMessage ? run(on, done) : done(false); });
 }
 void KWinOnTop::run(bool on, const Done& done) {
-    if (!folder_) folder_ = std::make_unique<QTemporaryDir>();
+    if (!folder_) { // not in /tmp, as that of a Flatpak is its own, and KWin has to find the file
+        const QString cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+        QDir().mkpath(cache);
+        folder_ = std::make_unique<QTemporaryDir>(cache + "/on-top-XXXXXX");
+    }
     const QString path = folder_->filePath(on ? "on.js" : "off.js");
     QFile f(path);
-    if (!f.open(QIODevice::WriteOnly) || f.write(script(QCoreApplication::applicationPid(), on).toUtf8()) < 0) return done(false);
+    if (!f.open(QIODevice::WriteOnly) || f.write(script(on).toUtf8()) < 0) return done(false);
     f.close();
     ask(this, message("loadScript", {path, name()}), [this, on, done](const QDBusMessage& r) {
         if (r.type() != QDBusMessage::ReplyMessage || r.arguments().value(0, -1).toInt() < 0) return done(false);
@@ -57,7 +68,12 @@ void KWinOnTop::run(bool on, const Done& done) {
     });
 }
 
-OnTop::OnTop(QWidget* window) : QObject(window), window_(window), kwin_(this) {}
+OnTop::OnTop(QWidget* window) : QObject(window), window_(window), kwin_(this, isFlatpak()) {}
+QString OnTop::permission(bool flatpak, const QString& desktop) {
+    if (!flatpak || !desktop.split(':').contains("KDE", Qt::CaseInsensitive)) return {};
+    return "flatpak override --user --talk-name=org.kde.KWin " + QGuiApplication::desktopFileName();
+}
+QString OnTop::permission() { return permission(isFlatpak(), qEnvironmentVariable("XDG_CURRENT_DESKTOP")); }
 void OnTop::set(bool on, KWinOnTop::Done done) {
     if (QGuiApplication::platformName().startsWith("wayland")) return kwin_.set(on, std::move(done));
     window_->windowHandle()->setFlag(Qt::WindowStaysOnTopHint, on);

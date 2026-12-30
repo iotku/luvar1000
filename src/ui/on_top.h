@@ -17,13 +17,15 @@ class KWinOnTop : public QObject {
 
 public:
     using Done = std::function<void(bool worked)>;
-    using QObject::QObject;
+    // sandboxed: as a Flatpak, where our process has another number than KWin sees. Then the windows are known by the program's name
+    explicit KWinOnTop(QObject* parent, bool sandboxed);
     ~KWinOnTop() override;
     void set(bool on, Done done);
-    static QString script(qint64 pid, bool on);
 
 private:
     void run(bool on, const Done& done);
+    QString script(bool on) const;
+    const bool sandboxed_;
     std::unique_ptr<QTemporaryDir> folder_;
     bool on_ = false;
 };
@@ -34,6 +36,9 @@ class OnTop : public QObject {
 public:
     explicit OnTop(QWidget* window);
     void set(bool on, KWinOnTop::Done done); // of a window that was shown
+    // What lets a Flatpak do it, for a terminal. Empty where nothing does
+    static QString permission(bool flatpak, const QString& desktop);
+    static QString permission();
 
 private:
     QWidget* window_;

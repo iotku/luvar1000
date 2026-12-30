@@ -24,6 +24,7 @@
 #include "toolbar_parts.h"
 #include "tray.h"
 
+#include <QClipboard>
 #include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
@@ -746,8 +747,18 @@ void MainWindow::keepOnTop(bool on, bool asked) {
         if (worked) return c_->settings().setValue("always_on_top", on);
         c_->log("The desktop does not keep the window on top for the player");
         alwaysOnTop_->setChecked(false);
-        if (asked) QMessageBox::information(this, "Always on top", "Under Wayland, only the desktop can keep a window on top, and this one does not do it for programs.\n\n"
-            "Its own menu for windows may have it: right-click the title bar, or press Alt+F3 in KDE Plasma or Alt+Space in GNOME.");
+        if (!asked) return;
+        const QString menu = "Its own menu for windows may have it: right-click the title bar, or press Alt+F3 in KDE Plasma or Alt+Space in GNOME.";
+        const QString command = OnTop::permission();
+        if (command.isEmpty()) return void(QMessageBox::information(this, "Always on top", "Under Wayland, only the desktop can keep a window on top, and this one does not do it for programs.\n\n" + menu));
+        QMessageBox box(QMessageBox::Information, "Always on top", "KDE Plasma can keep the window on top for the player, but a Flatpak may not ask it to.\n\n"
+            "To allow it, run this command in a terminal, then restart the player:\n\n" + command + "\n\n"
+            "It lets the player control the window manager, which weakens the sandbox. Without it, press Alt+F3 and choose More Actions > Keep Above Others.", QMessageBox::Close, this);
+        box.setTextFormat(Qt::PlainText);
+        box.setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        auto* copy = box.addButton("Copy command", QMessageBox::ActionRole);
+        box.exec();
+        if (box.clickedButton() == copy) QGuiApplication::clipboard()->setText(command);
     });
 }
 
