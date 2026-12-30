@@ -193,6 +193,11 @@ static void chain() {
     auto four = std::make_unique<Chain>(std::vector{dsp(0), ours}, false, nullptr, three.get(), std::set<std::string>{wide.path});
     CHECK(!four->find(*three, 0) && four->process(in).chunks[0].samples[0] == 0.4 && three->process(in).chunks[0].samples == in[0].samples);
 
+    // Also with the same component in two of them, when another one changed
+    const std::vector twice{dsp(0), ours, dsp(0)};
+    const Chain apart(twice), again(twice, false, nullptr, &apart, std::set<std::string>{"/c/foo_other.dll"});
+    CHECK(again.find(apart, 0) == 0u && again.find(apart, 2) == 2u);
+
     Chain strict({dsp(0)}, true);
     CHECK(strict.process(in).chunks[0].samples[0] == 0.4);
     bridge::setEnvironment("LUVAR_WORKER", (std::string(getenv("FAKE")) + " crash").c_str());

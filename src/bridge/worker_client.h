@@ -193,6 +193,7 @@ private:
     void readLoop();
     void fail(const std::string& why);
     void shutdown();
+    std::unique_lock<std::mutex> freeFiles(); // see loaded_files.h
     std::string write(Msg type, uint32_t id, const Bytes& payload); // what went wrong, if so
     Bytes call(Msg type, const Bytes& payload, Msg expected, std::chrono::milliseconds timeout, const std::function<bool()>& unwanted = {});
 

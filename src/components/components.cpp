@@ -312,7 +312,7 @@ struct Shared : bridge::Processor { // of a worker that another chain may have, 
 static fs::file_time_type ageOf(const std::string& path) { std::error_code none; return fs::last_write_time(path, none); }
 
 Chain::Chain(const std::vector<Dsp>& dsps, bool strict, const std::function<void(size_t, bool)>& onSwitched, const Chain* before, const std::set<std::string>& changed) {
-    // Which of the workers there are can go on: each for the first group that has a component of it
+    // Which of the workers there are can go on: each for the group that has most of its components, of those that no other goes on for
     std::map<size_t, Worker> goOn; // by where the group begins
     if (before && !strict) {
         std::map<size_t, std::set<std::string>> groups;
@@ -322,13 +322,17 @@ Chain::Chain(const std::vector<Dsp>& dsps, bool strict, const std::function<void
             groups[from].insert(dsps[i].component.path);
         }
         for (auto& w : before->workers_) {
-            std::vector<size_t> with;
-            bool old = false;
-            for (auto& [from, paths] : groups)
-                if (dsps[from].component.wide == w.wide && std::any_of(paths.begin(), paths.end(), [&](auto& p) { return w.loaded.count(p) > 0; })) with.push_back(from);
+            size_t most = 0, best = 0;
+            bool old = false, wanted = false;
+            for (auto& [from, paths] : groups) {
+                const auto n = size_t(std::count_if(paths.begin(), paths.end(), [&](auto& p) { return w.loaded.count(p) > 0; }));
+                if (!n || dsps[from].component.wide != w.wide) continue;
+                wanted = true;
+                if (n > most && !goOn.count(from)) { most = n; best = from; }
+            }
             for (auto& [path, age] : w.loaded) old |= changed.count(path) || ageOf(path) != age;
-            if (with.size() == 1 && !old && !goOn.count(with[0])) goOn.emplace(with[0], w);
-            else if (!with.empty()) w.host->end();
+            if (most && !old) goOn.emplace(best, w);
+            else if (wanted) w.host->end();
         }
     }
     for (size_t from = 0, to; from < dsps.size(); from = to) {

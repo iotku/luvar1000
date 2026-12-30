@@ -490,11 +490,7 @@ ProcessResult WorkerClient::process(const std::vector<Chunk>& in, uint32_t flags
     w.u32(flags);
     w.chunks(in);
     std::unique_lock<std::mutex> alone;
-    if (startsDsps_.exchange(false)) { // with this block: one worker at a time, so that each finds its files free
-        static std::mutex starting;
-        alone = std::unique_lock(starting);
-        freeLoadedFiles(opt_.winePrefix.empty() ? defaultWinePrefix() : opt_.winePrefix, pid_);
-    }
+    if (startsDsps_.exchange(false)) alone = freeFiles(); // with this block
     return parseAudio(call(Msg::Process, w.data, Msg::Audio, opt_.callTimeout));
 }
 
@@ -523,7 +519,16 @@ void WorkerClient::setPreset(uint32_t stage, const Bytes& preset) {
     startsDsps_ = true;
 }
 
+// One worker at a time, as long as the caller has the lock, so that each finds its files free
+std::unique_lock<std::mutex> WorkerClient::freeFiles() {
+    static std::mutex starting;
+    std::unique_lock lock(starting);
+    freeLoadedFiles(opt_.winePrefix.empty() ? defaultWinePrefix() : opt_.winePrefix, pid_);
+    return lock;
+}
+
 Bytes WorkerClient::configure(uint32_t stage) {
+    freeFiles(); // the window may be what starts the DSP, if nothing has played yet
     Writer w;
     w.u32(stage);
     return parsePreset(call(Msg::Configure, w.data, Msg::Preset, kNoTimeout));

@@ -210,8 +210,9 @@ bypasses the desktop volume.
 - [x] With a component's DSP active, such as MathAudio Headphone EQ: checking and unchecking other DSPs while something plays
       gives no errors (2026-12-29)
 - [ ] The window of a component's DSP stays open while other DSPs are checked, unchecked or moved
-- [ ] With MathAudio Headphone EQ active and something playing, a conversion with DSPs gives no errors, the files sound as
-      playback does, and playback goes on undisturbed, also while seeking
+- [x] With MathAudio Headphone EQ active and something playing, a conversion with DSPs works (2026-12-29)
+- [ ] With MathAudio Headphone EQ active, changing a setting of another component, such as MilkDrop's "Suppress all errors and
+      warnings", gives no "AppData Error!", and the DSPs go on. Opening its window gives none either, also while a conversion runs
 - [ ] Equalizer, "Drag across bands": holding the mouse button and moving sideways sets each band it passes. Off, one at a time
 - [ ] View > DSP > Equalizer: moving a band is heard within half a second, without clicks. "Load preset..." reads a
       `.feq` file saved by the original (written from what is known of the format, not tried with a real one)

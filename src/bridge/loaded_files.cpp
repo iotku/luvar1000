@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -22,6 +23,7 @@ static bool replace(const std::string& file) {
     if (!error) fs::last_write_time(copy, time, error);
     if (!error) fs::rename(copy, file, error);
     if (!error) return true;
+    std::fprintf(stderr, "a DLL that another worker has loaded cannot be replaced: %s: %s\n", file.c_str(), error.message().c_str());
     std::error_code ignored;
     fs::remove(copy, ignored);
     return false;
