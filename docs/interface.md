@@ -209,6 +209,10 @@ Everything between the toolbar and the status bar can be rearranged. With *View 
 layout editing mode* on, a right-click on any part offers to replace, add, cut, copy, paste, remove
 or move it, and *Parent* does the same for what is around it. *Undo layout change* takes back any of it.
 
+*Split left/right* and *Split top/bottom* make room beside or below any part: it stays as the first half, and the other half is empty until
+an element is chosen there with *Replace UI element*. *Put into tabs* does the same with tabs. *Change to*, on a splitter or tabs, turns it
+into another kind with the same parts.
+
 Toolbars and playlist tabs are attached to a panel: *Toolbar above* and *Playlist tabs above*, in the menu of the panel and in theirs, put
 them there and take them away. The panel stays. *Remove Toolbar, keep Playlist view* does the same, and *Remove this toolbar* in the
 toolbar's own menu works without the editing mode. The frame around what was clicked leaves out the panel below.
@@ -218,7 +222,7 @@ splitters and tabs do. *Done* in the bar or Escape ends it.
 
 | Element | |
 |---|---|
-| Splitter, left/right or top/bottom | Holds any number of others. Replacing a panel with one keeps the panel as its first part. *Lock width* or *Lock height*, for a part of it, keeps that size when the window changes, and its edge from being dragged. |
+| Splitter, left/right or top/bottom | Holds any number of others. *Lock width* or *Lock height*, for a part of it, keeps that size when the window changes, and its edge from being dragged. |
 | Tabs | Holds any number of others, one shown at a time. |
 | Playlist tabs | One tab per playlist, above one other element. |
 | Toolbar | A toolbar above one other element, such as a playlist switcher over the playlist, as wide as that. A right-click chooses its parts, which are those of the main toolbar but for the menus; they can be dragged, and are locked together with the main one. Its buttons are its own: *Customize buttons* starts with none, and shows those that are added. Without any part it stays as an empty strip. |

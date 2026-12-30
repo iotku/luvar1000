@@ -462,6 +462,7 @@ void LayoutView::replace(const Path& at, const QString& type) {
         return fresh(type, old["type"] == "empty" ? QJsonObject{} : old);
     });
 }
+void LayoutView::wrap(const Path& at, const QString& type) { change(at, [&](const QJsonObject& old) { return fresh(type, old); }); }
 void LayoutView::paste(const Path& at, const QJsonObject& element) { if (!element.isEmpty()) change(at, [&](const QJsonObject&) { return element; }); }
 void LayoutView::add(const Path& container, const QString& type) { add(container, fresh(type)); }
 void LayoutView::add(const Path& container, const QJsonObject& element) {
@@ -597,23 +598,29 @@ void LayoutView::fillMenu(QMenu* menu, const Path& at) {
     menu->addSeparator();
     const bool above = type && type->kind == Type::Single; // it is attached to another one, which is not meant here
     const QJsonObject below = above ? node["children"].toArray()[0].toObject() : QJsonObject{};
-    const auto types = [&](const QString& name, auto action, auto theirs) {
+    const bool container = type && type->kind == Type::Container;
+    const auto types = [&](const QString& name, bool containers, auto action, auto theirs) {
         QMenu* m = menu->addMenu(name);
         const auto ofComponents = [&](bool visual) {
             for (auto& o : c_->offers())
                 for (auto& v : o.visuals) if (v.panel && v.visual == visual && o.lists(v)) m->addAction(qt(v.name).replace('&', "&&"), this, [theirs, node = panelOf(o, v)] { theirs(node); });
         };
         for (auto& t : kTypes) {
+            if (t.kind == Type::Container && !containers) continue;
             m->addAction(t.name, this, [action, id = QString(t.id)] { action(id); });
             if (QString(t.id) == Visualisation::kinds().back().id) ofComponents(true); // they come after ours
         }
         ofComponents(false);
     };
-    if (above) {
-        QMenu* m = menu->addMenu("Put into"); // together with what is below
-        for (auto& t : kTypes) if (t.kind == Type::Container) m->addAction(t.name, this, [this, at, id = QString(t.id)] { replace(at, id); });
-    } else types("Replace UI element", [this, at](const QString& id) { replace(at, id); }, [this, at](const QJsonObject& node) { paste(at, node); });
-    if (type && type->kind == Type::Container) types("Add UI element", [this, at](const QString& id) { add(at, id); }, [this, at](const QJsonObject& node) { add(at, node); });
+    if (!above) types("Replace UI element", false, [this, at](const QString& id) { replace(at, id); }, [this, at](const QJsonObject& node) { paste(at, node); });
+    if (container) types("Add UI element", true, [this, at](const QString& id) { add(at, id); }, [this, at](const QJsonObject& node) { add(at, node); });
+    // What is there stays, with what is below it, as the first part
+    for (auto& [id, name] : {std::pair{"horizontal", "Split left/right"}, {"vertical", "Split top/bottom"}, {"tabs", "Put into tabs"}})
+        menu->addAction(name, this, [this, at, id = QString(id)] { wrap(at, id); });
+    if (container) {
+        QMenu* m = menu->addMenu("Change to"); // with the same parts
+        for (auto& t : kTypes) if (t.kind == Type::Container && t.id != node["type"].toString()) m->addAction(t.name, this, [this, at, id = QString(t.id)] { replace(at, id); });
+    }
     if (auto* h = qobject_cast<ToolbarHeader*>(widgets_.at(at))) {
         QMenu* m = h->createPopupMenu();
         m->setTitle("Toolbars");

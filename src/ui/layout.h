@@ -38,6 +38,7 @@ public:
 
     // Edits. All can be undone.
     void replace(const Path& at, const QString& type); // a container takes in what was there
+    void wrap(const Path& at, const QString& type); // puts it into a new container, as the first part
     void paste(const Path& at, const QJsonObject& element);
     void add(const Path& container, const QString& type);
     void add(const Path& container, const QJsonObject& element);

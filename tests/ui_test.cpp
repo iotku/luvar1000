@@ -1284,7 +1284,7 @@ static void attached() { // toolbars and playlist tabs come and go, and the pane
     {
         QMenu m;
         l->fillMenu(&m, panel);
-        CHECK(entry(m, "Cut with Playlist view") && entry(m, "Copy with Playlist view") && !entry(m, "Remove") && !entry(m, "Replace UI element") && entry(m, "Put into")->menu()->actions().size() == 3);
+        CHECK(entry(m, "Cut with Playlist view") && entry(m, "Copy with Playlist view") && !entry(m, "Remove") && !entry(m, "Replace UI element") && !entry(m, "Change to"));
     }
     press(panel, "Remove Toolbar, keep Playlist view");
     CHECK(now() == "horizontal(album_list,playlist)" && l->element(panel)["title"] == "Mine" && l->element(panel)["caption"].toBool());
@@ -1295,6 +1295,27 @@ static void attached() { // toolbars and playlist tabs come and go, and the pane
         entry(*m, "Remove this toolbar")->trigger();
     }
     CHECK(until([&] { return now() == "horizontal(album_list,playlist)"; }));
+    // Splitting keeps what is there, also with a toolbar above or if it is a splitter itself. It is no matter of replacing
+    {
+        QMenu m, around;
+        l->fillMenu(&m, panel);
+        l->fillMenu(&around, {});
+        for (auto* menu : {&m, &around}) for (auto* a : entry(*menu, "Replace UI element")->menu()->actions()) CHECK(!a->text().startsWith("Splitter") && a->text() != "Tabs");
+        CHECK(!entry(m, "Change to") && entry(around, "Change to")->menu()->actions().size() == 2 && entry(*entry(around, "Add UI element")->menu(), "Tabs"));
+        entry(*entry(around, "Change to")->menu(), "Splitter (top/bottom)")->trigger();
+        CHECK(now() == "vertical(album_list,playlist)" && l->undo());
+    }
+    const auto splits = [&](const LayoutView::Path& at, const QString& name, const QString& then) { press(at, name); CHECK(now() == then && l->undo()); };
+    splits(panel, "Split left/right", "horizontal(album_list,horizontal(playlist,empty))");
+    splits(panel, "Split top/bottom", "horizontal(album_list,vertical(playlist,empty))");
+    splits(panel, "Put into tabs", "horizontal(album_list,tabs(playlist,empty))");
+    splits({}, "Split top/bottom", "vertical(horizontal(album_list,playlist),empty)");
+    splits({}, "Split left/right", "horizontal(horizontal(album_list,playlist),empty)");
+    press(panel, "Toolbar above");
+    splits(panel, "Split top/bottom", "horizontal(album_list,vertical(toolbar(playlist),empty))");
+    splits({1, 0}, "Split top/bottom", "horizontal(album_list,toolbar(vertical(playlist,empty)))");
+    press(panel, "Toolbar above");
+    CHECK(now() == "horizontal(album_list,playlist)");
     // Both together can still go
     press(panel, "Toolbar above");
     press({1, 0}, "Remove");
