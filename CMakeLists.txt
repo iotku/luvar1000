@@ -316,6 +316,13 @@ foreach(t codec round_trip panels switching format_change audio_during_dialog fa
   set_tests_properties(bridge.${t} PROPERTIES TIMEOUT 30)
 endforeach()
 
+# A made-up music server, and what drives components against it. The comparison itself needs a component, see tests/navidrome_test.py
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+  add_test(NAME navidrome.server COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/navidrome_server_test.py)
+  set_tests_properties(navidrome.server PROPERTIES TIMEOUT 60)
+endif()
+
 add_executable(tags-test tests/tags_test.cpp src/tags/tags.cpp)
 target_include_directories(tags-test PRIVATE src)
 add_test(NAME tags COMMAND tags-test)
