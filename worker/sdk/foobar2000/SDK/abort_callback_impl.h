@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <unordered_set>
 #include <optional>
 
@@ -23,7 +24,7 @@ namespace foobar2000_io {
 		void remove_notify(_abort_notify* n) noexcept override;
 
 
-		volatile bool m_aborting = false;
+		std::atomic<bool> m_aborting = false; // luvar: it was volatile, though several threads use it
 		mutable std::optional<pfc::event> m_event;
 		mutable pfc::mutex m_mutex;
 		std::unordered_set<_abort_notify*> m_notify;

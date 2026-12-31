@@ -17,6 +17,9 @@ target_compile_definitions(component_sdk PUBLIC NDEBUG)
 # Several components share a process, and each has the SDK and its list of services in itself: nothing but the entry
 # point may be seen from outside. The SDK reads memory as other types, which MSVC and Apple's clang bear with
 target_compile_options(component_sdk PUBLIC -fvisibility=hidden -fvisibility-inlines-hidden -fno-strict-aliasing PRIVATE -w)
+if(SANITIZE) # the SDK copies nothing from nowhere in many places, as memcpy(p, nullptr, 0)
+  target_compile_options(component_sdk PUBLIC -fno-sanitize=nonnull-attribute)
+endif()
 set_target_properties(component_sdk PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(component_sdk PUBLIC Threads::Threads)
 
