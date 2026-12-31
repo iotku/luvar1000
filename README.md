@@ -1,4 +1,4 @@
-<img src="packaging/icon.svg" width="112" align="right" alt="A teal fish with headphones">
+<img src="packaging/icon.svg" width="64" align="right" alt="A teal fish with headphones">
 
 # luvar1000
 
