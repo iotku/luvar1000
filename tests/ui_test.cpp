@@ -14,6 +14,7 @@
 #include "ui/facets.h"
 #include "ui/library_actions.h"
 #include "ui/covers.h"
+#include "ui/described_page.h"
 #include "ui/dialogs.h"
 #include "ui/remote.h"
 #include "ui/layout.h"
@@ -72,6 +73,7 @@
 #include <QDBusVariant>
 #include <QDBusVirtualObject>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
@@ -93,6 +95,7 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSlider>
 #include <QSpinBox>
@@ -105,6 +108,7 @@
 #include <QTemporaryDir>
 #include <QToolBar>
 #include <QToolButton>
+#include <QTreeView>
 #include <QUrl>
 #include <QWindow>
 
@@ -8493,6 +8497,230 @@ static void realBpm() {
     std::printf("%s\n", said());
 }
 
+// Windows that a component describes. The component is tests/fake_worker.cpp
+struct Describing {
+    DescribedLink link;
+    std::shared_ptr<bridge::WorkerClient> worker;
+    QStringList seen;
+    explicit Describing(const std::string& program, bool wait = false) {
+        QFile::remove(log());
+        bridge::setEnvironment("LUVAR_FAKE_PAGE", log().toUtf8());
+        bridge::WorkerOptions o;
+        o.command = {program, "gain"};
+        o.native = true;
+        worker = std::make_shared<bridge::WorkerClient>(o, nullptr, nullptr, bridge::PageCallbacks{}, nullptr, nullptr, link.handler());
+        if (!wait) start();
+    }
+    void start() {
+        link.start({[w = worker](const std::string& id) { return w->openDescribed("/x/foo_described.so", id); }, [w = worker](const bridge::ViewInput& i) { w->send(i); }});
+    }
+    static QString log() { return qt(path("described.log")); }
+    static QStringList told() { QFile f(log()); return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()).split(' ', Qt::SkipEmptyParts) : QStringList(); }
+    static bool heard(const QString& what, int ms = 10000) { return until([&] { return told().contains(what); }, ms); }
+};
+static void click(const QWidget* w, const QPoint& at, Qt::MouseButton button = Qt::LeftButton, Qt::KeyboardModifiers keys = {}) { QTest::mouseClick(w->window()->windowHandle(), button, keys, w->mapTo(w->window(), at)); }
+static void click(const QWidget* w) { click(w, w->rect().center()); }
+static void keys(QWidget* w, const QString& text) { for (const QChar c : text) QTest::keyClick(w->window()->windowHandle(), c.toLatin1()); }
+static void key(QWidget* w, Qt::Key k, Qt::KeyboardModifiers m = {}) { QTest::keyClick(w->window()->windowHandle(), k, m); }
+template <class W> static W* field(const QWidget& in, const char* id) { auto* w = in.findChild<W*>(QString("described_") + id); CHECK(w); return w; }
+static void inBothColours(QWidget& w, const char* name) { // if pictures are wanted
+    const QString to = qEnvironmentVariable("LUVAR_PICTURES");
+    if (to.isEmpty()) return;
+    const QPalette before = QApplication::palette();
+    for (const char* theme : {"light", "dark"}) {
+        applyLook({theme, {}, {}});
+        until([] { return false; }, 100);
+        CHECK(w.grab().save(to + "/" + name + "-" + theme + ".png"));
+    }
+    applyLook({});
+    until([] { return false; }, 50);
+}
+
+static void describedPage(const std::string& program) {
+    { // Typing, while answers to what was typed before come
+        Describing d(program, true);
+        DescribedPage p(d.link.open("a1"));
+        p.resize(640, 640);
+        p.show();
+        CHECK(p.findChild<QLabel*>("described_text")->isVisible() && !p.filled());
+        d.start();
+        CHECK(until([&] { return p.filled(); }) && !p.changed());
+        auto* server = field<QLineEdit>(p, "server");
+        CHECK(server->text() == "music.example" && field<QLineEdit>(p, "word")->echoMode() == QLineEdit::Password && field<QCheckBox>(p, "https")->isChecked());
+        CHECK(field<QDoubleSpinBox>(p, "number")->text() == "320 kbit/s" && field<QComboBox>(p, "format")->currentText() == "Opus");
+        inBothColours(p, "page");
+        click(server);
+        CHECK(server->hasFocus());
+        key(server, Qt::Key_Home);
+        for (int i = 0; i < 25; ++i) {
+            keys(server, QString(QChar('a' + i)));
+            until([] { return false; }, 25);
+            CHECK(server->text() == QString("abcdefghijklmnopqrstuvwxy").left(i + 1) + "music.example" && server->cursorPosition() == i + 1);
+        }
+        CHECK(d.heard("server=abcdefghijklmnopqrstuvwxymusic.example") && until([&] { return p.changed(); }));
+        const auto sent = d.told().filter("server=").size();
+        CHECK(sent >= 3 && sent < 12); // not each key
+        // A selection stays, too, and so does what is in between as others change
+        server->setSelection(2, 5);
+        until([] { return false; }, 200);
+        field<QCheckBox>(p, "https")->toggle();
+        CHECK(d.heard("https=0"));
+        until([] { return false; }, 100);
+        CHECK(!field<QCheckBox>(p, "https")->isChecked() && server->selectedText() == "cdefg");
+        click(field<QCheckBox>(p, "https"), {8, field<QCheckBox>(p, "https")->height() / 2});
+        CHECK(d.heard("https=1") && field<QCheckBox>(p, "https")->isChecked());
+        // What was typed goes before a button, in this order, and the button brings a field that was not there
+        click(server);
+        key(server, Qt::Key_End);
+        keys(server, "z");
+        CHECK(!p.findChild<QWidget*>("described_extra"));
+        click(field<QPushButton>(p, "test"));
+        CHECK(d.heard("pressed-test") && d.told().indexOf("server=abcdefghijklmnopqrstuvwxymusic.examplez") == d.told().indexOf("pressed-test") - 1);
+        CHECK(until([&] { return p.findChild<QWidget*>("described_extra"); }) && field<QLabel>(p, "status")->text() == "The server does not know this password");
+        CHECK(field<QLineEdit>(p, "server") == server && server->text().endsWith("examplez"));
+        inBothColours(p, "page-problem");
+        // The same while its focus is in a field, which the keyboard does
+        click(server);
+        key(server, Qt::Key_End);
+        QTest::keyClick(server->window()->windowHandle(), Qt::Key_Left);
+        field<QPushButton>(p, "test")->click();
+        CHECK(until([&] { return !p.findChild<QWidget*>("described_extra"); }) && server->hasFocus() && server->cursorPosition() == server->text().size() - 1);
+        // Several lines
+        auto* tags = field<QPlainTextEdit>(p, "tags");
+        click(tags->viewport());
+        key(tags, Qt::Key_End, Qt::ControlModifier);
+        key(tags, Qt::Key_Return);
+        keys(tags, "Folk");
+        CHECK(until([&] { return d.told().join(' ').contains("tags=Rock\nJazz\nFolk"); }) && tags->toPlainText() == "Rock\nJazz\nFolk" && tags->textCursor().position() == 14);
+        // A number, by keys, and not by the wheel on the way through the page
+        auto* number = field<QDoubleSpinBox>(p, "number");
+        QWheelEvent wheel(QPointF(5, 5), number->mapToGlobal(QPointF(5, 5)), {}, {0, -120}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(number, &wheel);
+        CHECK(number->value() == 320);
+        number->setFocus();
+        key(number, Qt::Key_Up);
+        CHECK(d.heard("number=328"));
+        auto* format = field<QComboBox>(p, "format");
+        format->setFocus();
+        key(format, Qt::Key_Up);
+        CHECK(d.heard("format=0") && until([&] { return !number->isEnabled(); }));
+        // Defaults, also of the field that has the focus
+        server->setFocus();
+        keys(server, "more");
+        p.reset();
+        CHECK(d.heard("defaults") && until([&] { return server->text() == "music.example"; }) && number->isEnabled() && number->value() == 320 && tags->toPlainText() == "Rock\nJazz");
+        // Apply has what was typed just before, and says why it does not work
+        QString problem = "none";
+        server->selectAll();
+        key(server, Qt::Key_Delete);
+        p.apply([&](const QString& s) { problem = s; });
+        CHECK(until([&] { return problem != "none"; }) && problem == "It needs an address" && p.findChild<QLabel*>("described_problem")->isVisible() && p.changed());
+        keys(server, "now");
+        p.apply([&](const QString& s) { problem = s; });
+        CHECK(until([&] { return problem.isEmpty(); }) && d.told().last() == "applied-now" && until([&] { return !p.changed(); }) && !p.findChild<QLabel*>("described_problem")->isVisible());
+        const auto before = d.told().filter("applied").size();
+        p.apply(); // there is nothing to
+        until([] { return false; }, 50);
+        CHECK(d.told().filter("applied").size() == before && !d.told().join(' ').contains("secret"));
+    }
+    { // The table: checks, editing while something changes, selection
+        Describing d(program);
+        DescribedPage p(d.link.open("a1"));
+        p.resize(640, 700);
+        p.show();
+        CHECK(until([&] { return p.filled(); }));
+        auto* table = field<QTreeView>(p, "table");
+        const auto* m = table->model();
+        const auto cell = [&](int row, int column) { return table->visualRect(m->index(row, column)); };
+        CHECK(m->rowCount() == 3 && m->index(1, 0).data(Qt::CheckStateRole) == Qt::Unchecked && !field<QPushButton>(p, "remove")->isEnabled());
+        p.findChild<QScrollArea*>()->ensureWidgetVisible(table);
+        click(table->viewport(), cell(1, 0).center());
+        CHECK(d.heard("table=1") && until([&] { return field<QPushButton>(p, "remove")->isEnabled(); }));
+        click(table->viewport(), {cell(1, 0).left() + 9, cell(1, 0).center().y()});
+        CHECK(d.heard("checked-table1:1") && until([&] { return m->index(1, 0).data(Qt::CheckStateRole) == Qt::Checked; }));
+        QTest::mouseDClick(p.windowHandle(), Qt::LeftButton, {}, table->viewport()->mapTo(&p, cell(2, 1).center()));
+        QPointer<QLineEdit> editor;
+        CHECK(until([&] { return (editor = table->viewport()->findChild<QLineEdit*>()); }));
+        keys(editor, "10.1");
+        field<QPushButton>(p, "add")->click(); // a row comes above it
+        CHECK(until([&] { return m->rowCount() == 4; }) && editor && editor->text() == "10.1" && editor->hasFocus());
+        keys(editor, ".1.1");
+        key(editor, Qt::Key_Return);
+        CHECK(d.heard("edited-table3,1:10.1.1.1") && until([&] { return m->index(3, 1).data() == "10.1.1.1"; }) && m->index(3, 0).data() == "Garden");
+        CHECK(table->selectionModel()->selectedRows().size() == 1 && table->selectionModel()->isRowSelected(3, {}));
+        // Apply takes what is still in the editor
+        table->edit(m->index(0, 0));
+        editor = table->viewport()->findChild<QLineEdit*>();
+        CHECK(editor);
+        editor->setText("Cellar");
+        bool done = false;
+        p.apply([&](const QString&) { done = true; });
+        CHECK(until([&] { return done; }) && d.told().indexOf("edited-table0,0:Cellar") > 0 && d.told().indexOf("edited-table0,0:Cellar") < d.told().indexOf("applied-music.example"));
+    }
+    { // A dialog, which stays open until it works
+        Describing d(program);
+        QPointer<DescribedDialog> dialog;
+        d.link.onDialog = [&](std::unique_ptr<DescribedView> view, const QString& title) { dialog = new DescribedDialog(std::move(view), title); };
+        DescribedPage p(d.link.open("a1"));
+        p.resize(640, 640);
+        p.show();
+        CHECK(until([&] { return p.filled(); }));
+        const auto open = [&] {
+            field<QPushButton>(p, "dialog")->click();
+            CHECK(until([&] { return dialog && dialog->isVisible(); }) && dialog->windowTitle() == "New playlist");
+        };
+        open();
+        auto* name = field<QLineEdit>(*dialog, "server");
+        auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        CHECK(name->hasFocus());
+        click(buttons->button(QDialogButtonBox::Ok));
+        CHECK(until([&] { return dialog->findChild<QLabel*>("described_problem")->isVisible(); }) && buttons->button(QDialogButtonBox::Ok)->isEnabled());
+        inBothColours(*dialog, "dialog");
+        name->setFocus();
+        keys(name, "Mine");
+        key(name, Qt::Key_Return);
+        CHECK(until([&] { return !dialog; }) && d.told().contains("applied-Mine"));
+        open();
+        click(dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Cancel));
+        CHECK(until([&] { return !dialog; }) && until([&] { return d.told().filter("close").size() >= 1; }));
+        // The worker ends while both are open
+        open();
+        name = field<QLineEdit>(p, "server");
+        QString why;
+        QObject::connect(&p, &DescribedPage::closed, [&](const QString& s) { why = s; });
+        name->setText("die");
+        CHECK(until([&] { return !why.isEmpty(); }) && p.findChild<QPushButton*>("described_again")->isVisible() && p.findChild<QLabel*>("described_text")->text().contains(why));
+        CHECK(dialog && dialog->isVisible() && !dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->isEnabled());
+        inBothColours(p, "page-ended");
+        QString late;
+        p.apply([&](const QString& s) { late = s; }, true);
+        CHECK(!late.isEmpty());
+        dialog->reject();
+        CHECK(until([&] { return !dialog; }));
+    }
+    { // It goes at once after OK: what is applied still arrives, and who asked hears of it
+        Describing d(program);
+        auto p = std::make_unique<DescribedPage>(d.link.open("a1"));
+        CHECK(until([&] { return p->filled(); }));
+        field<QLineEdit>(*p, "server")->setText("");
+        QString problem;
+        p->apply([&](const QString& s) { problem = s; });
+        p.reset();
+        CHECK(!d.link.idle() && until([&] { return !problem.isEmpty(); }) && problem == "It needs an address" && d.link.idle() && d.heard("close1"));
+        // One that never opened
+        p = std::make_unique<DescribedPage>(d.link.open("nothing"));
+        CHECK(until([&] { return p->findChild<QLabel*>("described_text")->text().contains("there is no such window"); }));
+    }
+    { // The link first, and then what is left of the page
+        auto d = std::make_unique<Describing>(program);
+        DescribedPage p(d->link.open("a1"));
+        CHECK(until([&] { return p.filled(); }));
+        d.reset();
+        field<QLineEdit>(p, "server")->setText("x");
+        until([] { return false; }, 200);
+    }
+}
+
 int main(int argc, char** argv) {
     CHECK(argc >= 3);
     // The same on every desktop: its plugins would bring its looks, and connect to its bus before a test has one of its own
@@ -8512,6 +8740,7 @@ int main(int argc, char** argv) {
     else if (t == "network") network();
     else if (t == "ask_servers") askServers();
     else if (t == "web_parts") webParts();
+    else if (t == "described_page") describedPage(argv[3]);
     else if (t == "secrets") return secrets();
     else if (t == "real_visuals") realVisuals();
     else if (t == "real_bpm") realBpm();
