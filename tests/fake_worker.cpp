@@ -556,6 +556,14 @@ int main(int argc, char** argv) {
                 r.u32();
                 if (Msg(h.type) == Msg::RaiseWindow) notePage(r.u32());
                 r.end();
+                if (const char* now = std::getenv("LUVAR_FAKE_DROP"); viewerId && now && access(now, F_OK) == 0) { // as if the user had dragged something out of it
+                    PlayerCommand c;
+                    c.kind = PlayerCommand::Dropped;
+                    c.tracks.resize(1);
+                    c.tracks[0].path = "fake://song?1";
+                    c.tracks[0].known = true; c.tracks[0].length = 7; c.tracks[0].tags = {{"TITLE", "Dragged"}};
+                    command(c);
+                }
                 if (visualId) { send(Msg::Ok, h.id, {}); send(Msg::Ok, std::exchange(visualId, 0), {}); break; }
                 if (viewerId) { send(Msg::Ok, h.id, {}); send(Msg::Ok, std::exchange(viewerId, 0), {}); break; }
                 if (!heldId) { sendError(h.id, "no settings are open"); break; }

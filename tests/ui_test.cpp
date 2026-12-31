@@ -4447,6 +4447,7 @@ static void visualisation() {
 static void componentPages() {
     bridge::setEnvironment("LUVAR_FAKE_EARLY", path("early").c_str());
     bridge::setEnvironment("LUVAR_FAKE_LOG", path("heard").c_str());
+    bridge::setEnvironment("LUVAR_FAKE_DROP", path("drop").c_str()); // whether something is dragged out of a library
     bridge::setEnvironment("LUVAR_FAKE_FILE", path("tone.wav").c_str());
     QImage green(700, 600, QImage::Format_RGB32);
     green.fill(Qt::green);
@@ -4785,8 +4786,40 @@ static void componentPages() {
         CHECK(until([&] { return made().name == "Told"; }) && c->openWindows() == 1);
         c->playItem(c->active(), 2);
         CHECK(until([&] { return level(*c) == 257 && decoder->text() == "FFmpeg"; }));
-        viewer->trigger(); // comes to the front, on which the fake one closes
-        CHECK(until([&] { return !c->openWindows(); }) && c->messages().size() == 1);
+        // Comes to the front, on which the fake one closes. Before that, a track is dragged out of it, to the first of the playlist
+        const auto letGo = [&](std::function<void()> then) {
+            bool came = false;
+            const auto once = QObject::connect(c.get(), &Controller::tracksDropped, c.get(), [&] { came = true; then(); });
+            viewer->trigger();
+            CHECK(until([&] { return came && !c->openWindows(); }));
+            QObject::disconnect(once);
+            until([] { return false; }, 400);
+        };
+        QFile now(qt(path("drop")));
+        CHECK(now.open(QIODevice::WriteOnly));
+        w.show();
+        CHECK(until([&] { return w.playlist()->isVisible(); }));
+        w.setAttribute(Qt::WA_UnderMouse, false);
+        const auto comeIn = [&] {
+            const QPoint at = w.playlist()->viewport()->mapTo(&w, w.playlist()->viewport()->rect().center());
+            QEnterEvent e(at, at, w.mapToGlobal(at));
+            QCoreApplication::sendEvent(&w, &e);
+        };
+        letGo(comeIn);
+        const auto withDragged = [&] { return std::count_if(made().items.begin(), made().items.end(), [](auto& i) { return i.track->values("title").size() && i.track->values("title")[0] == "Dragged"; }); };
+        CHECK(made().items.size() == 4 && withDragged() == 1 && c->messages().size() == 1);
+        // Let go elsewhere, and the mouse comes here later
+        viewer->trigger();
+        CHECK(until([&] { return c->lists().all().size() == listsBefore + 2 && made().name == "Told"; }));
+        w.setAttribute(Qt::WA_UnderMouse, false);
+        letGo([] {});
+        comeIn();
+        until([] { return false; }, 100);
+        CHECK(made().items.size() == 3);
+        c->lists().remove(made().id);
+        c->edited();
+        w.setAttribute(Qt::WA_UnderMouse, false);
+        QFile::remove(qt(path("drop")));
         // It opens anew if the settings of its component change
         viewer->trigger();
         CHECK(until([&] { return c->lists().all().size() == listsBefore + 2 && made().name == "Told"; }));

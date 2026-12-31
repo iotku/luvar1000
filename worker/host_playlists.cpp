@@ -44,6 +44,13 @@ void tell(PlayerCommand::Kind kind, uint32_t list = 0, uint32_t index = kEnd, do
     c.kind = kind; c.list = list; c.index = index; c.seconds = seconds;
     tell(c);
 }
+TrackData asTold(const metadb_handle_ptr& track) {
+    TrackData t;
+    t.path = playerPath(track->get_path());
+    t.subsong = track->get_subsong_index();
+    if (const auto info = track->get_info_ref(); info.is_valid()) describe(t, info->info());
+    return t;
+}
 size_t indexOf(uint32_t key) {
     for (size_t i = 0; i < g_lists.size(); ++i) if (g_lists[i].key == key) return i;
     return SIZE_MAX;
@@ -246,13 +253,8 @@ public:
         c.index = uint32_t(base);
         std::vector<metadb_handle_ptr> fresh;
         for (size_t n = 0; n < tracks.get_count(); ++n) {
-            const metadb_handle_ptr track = tracks[n];
-            TrackData t;
-            t.path = playerPath(track->get_path());
-            t.subsong = track->get_subsong_index();
-            if (const auto info = track->get_info_ref(); info.is_valid()) describe(t, info->info());
-            c.tracks.push_back(std::move(t));
-            fresh.push_back(track);
+            c.tracks.push_back(asTold(tracks[n]));
+            fresh.push_back(tracks[n]);
         }
         items.insert(items.begin() + ptrdiff_t(base), fresh.begin(), fresh.end());
         if (i == g_active) g_chosen.clear();
@@ -456,6 +458,12 @@ struct {
 
 } // namespace
 void tellPlayer(const PlayerCommand& c) { tell(c); }
+void dropOnPlayer(metadb_handle_list_cref tracks) {
+    PlayerCommand c;
+    c.kind = PlayerCommand::Dropped;
+    for (size_t i = 0; i < tracks.get_count(); ++i) c.tracks.push_back(asTold(tracks[i]));
+    tell(c);
+}
 void fill(file_info& info, const TrackData& t) {
     info.set_length(t.length);
     for (auto& [name, value] : t.tech) info.info_set(name.c_str(), value.c_str());

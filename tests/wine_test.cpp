@@ -825,9 +825,10 @@ static void viewing(const WorkerOptions& opt, const std::string& dll) {
     w.setPlayer(s);
     const auto all = wait(9);
     CHECK(all[8].kind == Kind::Seek && all[8].seconds == 3);
-    const auto last = wait(12); // after its question and its work
+    const auto last = wait(13); // after its question and its work
     CHECK(last[9].kind == Kind::Help && last[10].kind == Kind::Preferences && last[10].name == "Playback\nDecoding\nFixture page\nFixture below");
-    CHECK(last[11].kind == Kind::Rename && last[11].name == "Worked");
+    CHECK(last[11].kind == Kind::Dropped && last[11].tracks.size() == 2 && last[11].tracks[0].path == "fixture://web/a" && last[11].tracks[0].length == 7 && last[11].tracks[1].path == "/tmp/b.lvt");
+    CHECK(last[12].kind == Kind::Rename && last[12].name == "Worked");
     window.join();
     CHECK(closed && w.alive());
 

@@ -15,6 +15,7 @@
 #include <SDK/ui_element.h>
 
 #include <windows.h>
+#include <ole2.h>
 
 #include <functional>
 #include <optional>
@@ -42,6 +43,9 @@ void answered(lv::bridge::SourceAnswer answer);       // of the player. Any thre
 // runtime.cpp
 void fillRuntime(HMODULE component); // once it is loaded, and before anything in it is called
 void* replaceImport(HMODULE module, const char* from, const char* function, void* ours); // what it called until now, or null if it does not call that
+
+// For components in place of DoDragDrop(). drag.cpp
+HRESULT WINAPI dragDrop(IDataObject* data, IDropSource* source, DWORD allowed, DWORD* effect);
 
 // shaders.cpp
 bool compilesShaders(); // whether this process was started for only that
@@ -84,6 +88,7 @@ void fill(file_info& out, const lv::bridge::TrackData& track); // the other way 
 
 // The player's playlists and playback, as components see them. host_playlists.cpp, main thread only
 void sendCommand(const lv::bridge::PlayerCommand& command); // to the player; main.cpp. Only for tellPlayer()
+void dropOnPlayer(metadb_handle_list_cref tracks);          // the user let them go somewhere outside of all windows here
 void tellPlayer(const lv::bridge::PlayerCommand& command);  // the same, and counts it
 void usePlayer(lv::bridge::PlayerState state);              // what the player says of itself. Tells components what is new
 bool takeEntries(lv::bridge::Bytes& state);                // a SetPlayer, in the reader's thread: whether a component waits for just that

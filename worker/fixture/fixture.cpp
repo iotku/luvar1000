@@ -34,7 +34,9 @@
 #include <SDK/ui_element.h>
 #include <SDK/output.h>
 #include <SDK/tag_processor.h>
+#include <SDK/ole_interaction.h>
 #include <windows.h>
+#include <ole2.h>
 #include <commctrl.h>
 #include <cstdio>
 #include <vector>
@@ -575,10 +577,47 @@ class Library : public ui_element_instance {
             // Commands of menus by their ids: the player's own, one of ours, and one that nobody has
             if (!standard_commands::main_titleformat_help() || !menu_helpers::test_command_context(id(111)) || standard_commands::run_main(id(250)) || menu_helpers::test_command_context(id(250))) return;
             ui_control::get()->show_preferences(id(115));
+            if (!drags()) return;
             if (ran && !aborted) lists->playlist_rename(lists->get_active_playlist(), "Worked", SIZE_MAX);
             PostMessageW(GetAncestor(current()->window_, GA_ROOT), WM_CLOSE, 0, 0);
         }
     };
+    struct Letting : IDropSource { // go at the second look, or giving up
+        const bool gives_up;
+        int looks = 0;
+        explicit Letting(bool up) : gives_up(up) {}
+        HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override {
+            *out = id == IID_IUnknown || id == IID_IDropSource ? this : nullptr;
+            return *out ? S_OK : E_NOINTERFACE;
+        }
+        ULONG STDMETHODCALLTYPE AddRef() override { return 2; }
+        ULONG STDMETHODCALLTYPE Release() override { return 1; }
+        HRESULT STDMETHODCALLTYPE QueryContinueDrag(BOOL, DWORD) override { return ++looks < 2 ? S_OK : gives_up ? DRAGDROP_S_CANCEL : DRAGDROP_S_DROP; }
+        HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD) override { return DRAGDROP_S_USEDEFAULTCURSORS; }
+    };
+    // Tracks are dragged to where no window of Windows takes them, once until that is given up
+    static bool drags() {
+        metadb_handle_list tracks, back;
+        tracks += metadb::get()->handle_create("fixture://web/a", 0);
+        tracks += metadb::get()->handle_create("file://Z:\\tmp\\b.lvt", 0);
+        const auto ole = ole_interaction_v2::get();
+        const auto data = ole_interaction::get()->create_dataobject(tracks); // which the newer one hides
+        DWORD effect = 0;
+        bool native = false;
+        if (ole->check_dataobject(data, effect, native) != S_OK || !native || ole->parse_dataobject_immediate(data, back) != S_OK || back.get_count() != 2 || back[1] != tracks[1]) return false;
+        if (ole->check_dataobject_playlists(data) == S_OK) return false;
+        playlist_dataobject_desc_impl lists, again;
+        lists.set_entry_count(1);
+        lists.set_entry_name(0, "Named");
+        lists.set_entry_content(0, tracks);
+        pfc::string8 name;
+        if (ole->parse_dataobject_playlists(ole->create_dataobject(static_cast<const playlist_dataobject_desc_v2&>(lists)), static_cast<playlist_dataobject_desc_v2&>(again)) != S_OK) return false;
+        again.get_entry_name(0, name);
+        if (again.get_entry_count() != 1 || name != "Named") return false;
+        Letting never(true), go(false);
+        if (DoDragDrop(data.get_ptr(), &never, DROPEFFECT_COPY, &effect) != DRAGDROP_S_CANCEL) return false;
+        return DoDragDrop(data.get_ptr(), &go, DROPEFFECT_COPY | DROPEFFECT_MOVE, &effect) == DRAGDROP_S_DROP && effect == DROPEFFECT_COPY;
+    }
     // Japanese is no box where the system has a font for it
     static bool writes() {
         const HDC dc = CreateCompatibleDC(nullptr);
