@@ -459,6 +459,27 @@ int main() {
         s.save(q.all());
         CHECK(s.load().size() == 3);
     }
+    { // A track that is in several playlists is there once, unless something about it differs or it was not read yet
+        core::Track one, unread;
+        one.path = "fake://server/a.flac";
+        one.tags = {{"title", "A"}, {"artist", "Someone"}};
+        one.info = {{"codec", "FLAC"}};
+        core::Track other = one, part = one;
+        other.tags = {{"title", "B"}, {"artist", "Someone"}};
+        part.length = 3;
+        unread.path = "/new.flac";
+        const auto ref = [](const core::Track& t) { return std::make_shared<const core::Track>(t); };
+        core::Playlists p(1);
+        const auto a = p.create("A"), b = p.create("B");
+        p.insert(a, 0, {ref(one), ref(unread), ref(other)});
+        p.insert(b, 0, {ref(part), ref(other), ref(unread), ref(one)});
+        PlaylistStore s(root + "/shared.db");
+        s.save(p.all());
+        const auto got = s.load();
+        const auto &x = got[0].items, &y = got[1].items;
+        CHECK(x.size() == 3 && y.size() == 4 && x[0].track == y[3].track && x[2].track == y[1].track && x[0].id != y[3].id);
+        CHECK(x[1].track != y[2].track && y[0].track != x[0].track && y[0].track->length == 3 && x[2].track->values("title")[0] == "B" && x[0].track->tags == one.tags);
+    }
     { // Many at once: each is another one, and as the umask wants it, which stays as it is
         const std::string folder = root + "/temporary";
         fs::create_directories(folder);

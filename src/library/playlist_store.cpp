@@ -1,6 +1,8 @@
 #include "playlist_store.h"
 #include "database.h"
 
+#include <unordered_map>
+
 namespace lv::library {
 
 using core::Item;
@@ -24,6 +26,10 @@ std::vector<Playlist> PlaylistStore::load() {
     std::vector<Playlist> out;
     core::Packer packer;
     saved_.clear();
+    // A track that is in several playlists is kept once
+    bool several = false;
+    { Statement s(db_, "SELECT count(*) FROM playlists WHERE EXISTS (SELECT 1 FROM items WHERE playlist = playlists.id)"); several = s.step() && s.integer(0) > 1; }
+    std::unordered_map<size_t, core::TrackRef> known; // by a hash of what tells them apart
     Statement lists(db_, "SELECT id, name, query, sorted FROM playlists ORDER BY place");
     Statement items(db_, "SELECT id, path, subsong, start, finish, length, size, modified, added, tags, info, sheet FROM items WHERE playlist = ? ORDER BY place");
     while (lists.step()) {
@@ -36,7 +42,7 @@ std::vector<Playlist> PlaylistStore::load() {
         items.bind(1, int64_t(p.id));
         while (items.step()) {
             Track t;
-            t.path = packer.path(items.text(1));
+            const std::string path = items.text(1), tags = items.text(9), info = items.text(10), sheet = items.text(11);
             t.subsong = uint32_t(items.integer(2));
             t.start = items.real(3);
             t.end = items.real(4);
@@ -44,10 +50,25 @@ std::vector<Playlist> PlaylistStore::load() {
             t.size = items.integer(6);
             t.modified = items.integer(7);
             t.added = items.integer(8);
-            t.tags = packer.fields(items.text(9));
-            t.info = packer.fields(items.text(10));
-            t.sheet = packer.path(items.text(11));
-            p.items.push_back({uint64_t(items.integer(0)), std::make_shared<const Track>(std::move(t))});
+            const uint64_t id = uint64_t(items.integer(0));
+            const bool read = !info.empty() || t.modified; // the others are still to be filled in, each for itself
+            size_t key = std::hash<std::string>()(path);
+            for (const size_t part : {std::hash<std::string>()(tags), size_t(t.subsong), std::hash<double>()(t.start)}) key = key * 1099511628211u + part;
+            if (several && read)
+                if (const auto k = known.find(key); k != known.end()) {
+                    const Track& o = *k->second;
+                    if (o.subsong == t.subsong && o.start == t.start && o.end == t.end && o.length == t.length && o.size == t.size && o.modified == t.modified && o.added == t.added
+                        && o.path == path && o.sheet == sheet && o.tags.pack() == tags && o.info.pack() == info) {
+                        p.items.push_back({id, k->second});
+                        continue;
+                    }
+                }
+            t.path = packer.path(path);
+            t.tags = packer.fields(tags);
+            t.info = packer.fields(info);
+            t.sheet = packer.path(sheet);
+            p.items.push_back({id, std::make_shared<const Track>(std::move(t))});
+            if (several && read) known.try_emplace(key, p.items.back().track);
         }
         items.reset();
         saved_[p.id] = p.revision;

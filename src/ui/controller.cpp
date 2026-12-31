@@ -73,6 +73,12 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
         emit statisticsChanged();
     });
     lists_.load(store_.load());
+    unusedFolder_ = (fs::path(playlistsPath).parent_path() / "removed-entries").string();
+    clearUnused(); // if the program was not ended properly
+    lists_.fetch = [this](uint64_t key, std::vector<core::Item>& items) { return fetchUnused(key, items); };
+    unusedTimer_.setInterval(15000);
+    connect(&unusedTimer_, &QTimer::timeout, this, [this] { storeUnused(std::chrono::seconds(60)); });
+    unusedTimer_.start();
     if (lists_.all().empty()) lists_.create("Default");
     active_ = settings_->value("playlist").toULongLong();
     if (!lists_.find(active_)) active_ = lists_.all()[0].id;
@@ -164,6 +170,7 @@ Controller::~Controller() {
     webPool_.waitForDone();
     statisticsPool_.waitForDone();
     save();
+    clearUnused();
 }
 
 void Controller::later(std::function<void()> work) { pool_.start(std::move(work)); }
@@ -215,6 +222,59 @@ QString Controller::store(const std::vector<core::Playlist>& lists) {
     try { store_.save(lists); return ""; }
     catch (const std::exception& e) { return "Cannot save the playlists: " + qt(e.what()); }
 }
+
+// Removed playlists and what can be undone in others go to disk after a while if they are large, as they may take a lot of memory.
+// They are gone with the program
+static constexpr size_t kLargeUnused = 5000; // entries
+std::string Controller::unusedFile(uint64_t key) const { return (fs::path(unusedFolder_) / (std::to_string(key) + ".db")).string(); }
+void Controller::clearUnused() {
+    std::error_code error;
+    for (fs::directory_iterator i(unusedFolder_, error), end; !error && i != end; i.increment(error))
+        if (const std::string name = i->path().filename().string(); name.find(".db") != name.npos) { std::error_code one; fs::remove(i->path(), one); }
+    fs::remove(unusedFolder_, error); // if there is nothing else in it
+}
+void Controller::forgetUnused(uint64_t key) {
+    storePool_.start([file = unusedFile(key)] { std::error_code error; for (const char* end : {"", "-wal", "-shm"}) fs::remove(file + end, error); });
+}
+void Controller::storeUnused(std::chrono::seconds age) {
+    const auto away = lists_.away();
+    for (const uint64_t key : std::exchange(unusedFiles_, away)) if (!away.count(key)) forgetUnused(key); // needed again, or too long ago
+    if (unread()) return;
+    for (const uint64_t key : lists_.unused(kLargeUnused, age)) {
+        auto list = lists_.leave(key);
+        if (!list) continue;
+        unusedFiles_.insert(key);
+        storePool_.start([this, key, file = unusedFile(key), list = std::move(list)]() mutable {
+            QString problem;
+            try { library::PlaylistStore(file).save(*list); }
+            catch (const std::exception& e) { problem = qt(e.what()); }
+            list.reset();
+            QMetaObject::invokeMethod(this, [this, key, problem] {
+                if (!problem.isEmpty()) {
+                    log("Removed entries stay in memory: " + problem);
+                    unusedTimer_.stop(); // it would go wrong again
+                    forgetUnused(key);
+                }
+                later([this, old = lists_.left(key, problem.isEmpty())]() mutable {
+                    old.reset();
+                    QMetaObject::invokeMethod(this, &Controller::giveBackMemory);
+                });
+            });
+        });
+    }
+}
+bool Controller::fetchUnused(uint64_t key, std::vector<core::Item>& items) {
+    try {
+        auto stored = library::PlaylistStore(unusedFile(key)).load();
+        if (stored.empty()) throw std::runtime_error("it is not in " + unusedFile(key));
+        items = std::move(stored[0].items);
+        return true;
+    } catch (const std::exception& e) {
+        report("Cannot bring the entries back: " + qt(e.what()));
+        return false;
+    }
+}
+
 void Controller::save() {
     save_.stop();
     saveSettings();
@@ -255,6 +315,7 @@ core::Playlists::Choice Controller::choose(bool byUser) {
 }
 
 void Controller::edited() {
+    if (lists_.cameBack() && loaded_ && !scanning()) refreshLists(); // the library may have changed. Otherwise that is still to come
     if (lists_.all().empty()) lists_.create("Default");
     const bool gone = !lists_.find(active_);
     if (gone) active_ = lists_.all()[0].id;

@@ -2,9 +2,13 @@
 #pragma once
 #include "query.h"
 
+#include <chrono>
 #include <deque>
+#include <functional>
 #include <random>
+#include <set>
 #include <unordered_map>
+#include <utility>
 
 namespace lv::core {
 
@@ -50,6 +54,16 @@ public:
     bool undo(uint64_t list);
     bool redo(uint64_t list);
 
+    // What only restore(), undo() and redo() need can be kept elsewhere, such as on disk: removed playlists, and the entries of a step.
+    // Each has a key. Those of at least so many entries that waited for so long, and hold tracks that would go from memory with them:
+    std::vector<uint64_t> unused(size_t least, std::chrono::steady_clock::duration age);
+    // To be stored: a single one, which is not copied, as that can be seen. Not while entries of it are still to be filled in
+    std::shared_ptr<const std::vector<Playlist>> leave(uint64_t key);
+    std::shared_ptr<void> left(uint64_t key, bool stored); // it was, or could not be. What it returns may take a while to delete
+    std::set<uint64_t> away() const;                       // that left, or are about to
+    std::function<bool(uint64_t key, std::vector<Item>& items)> fetch; // reads one again. If it cannot, nothing is restored or undone
+    bool cameBack() { return std::exchange(cameBack_, false); } // since the last call: their tracks should be refreshed
+
     // An empty query makes it an ordinary playlist again, keeping its contents. Throws QueryError.
     void setQuery(uint64_t list, const std::string& query, bool keepSorted);
     // Updates tracks from the library, and the contents of autoplaylists.
@@ -84,23 +98,39 @@ public:
     Position playingItem() const { return {list_, item_}; } // without the index, for what is asked for each row
 
 private:
-    struct Step { size_t at, count; std::vector<Item> items; }; // an edit: these take the place of `count` entries from `at`
+    struct Apart { // about entries that can leave
+        uint64_t key = 0;
+        std::chrono::steady_clock::time_point when{};
+        enum { Here, Leaving, Away } state = Here;
+        size_t count = 0;  // of the entries, once they are not here
+        size_t since = 0;  // what they missed, in missed_
+        std::shared_ptr<const std::vector<Playlist>> leaving{}; // has them until they are stored
+    };
+    struct Removed { Playlist list; size_t at = 0; Apart apart{}; }; // at: where it was
+    struct Step { size_t at, count; std::vector<Item> items; Apart apart{}; }; // an edit: these take the place of `count` entries from `at`
     struct History { std::vector<Step> undo, redo; };
+    Apart waiting() { Apart a; a.key = nextKey_++; a.when = std::chrono::steady_clock::now(); return a; }
+    template <class F> void eachApart(F f); // of the entries and what is known about them, until it returns true
+    void returned(std::vector<Item>& to, Apart& a, std::vector<Item> items);
+    bool bring(std::vector<Item>& to, Apart& a); // whether they are here now
+    bool step(uint64_t list, bool back);
     Playlist* get(uint64_t id);
     bool change(uint64_t list, Step step); // can be undone
     Step apply(Playlist& p, Step step);    // returns what takes it back
     void replace(Playlist& p, std::vector<Item> items) { apply(p, {0, p.items.size(), std::move(items)}); }
     template <class F> bool rearrange(uint64_t list, std::vector<size_t> which, F order);
     std::vector<size_t> playOrder(const Playlist& p) const;
-    template <class F> void eachTrack(F change); // wherever one is kept; change returns whether it did
+    template <class F> void eachTrack(F change); // wherever one is kept, now or later; change returns whether it did
     TrackRef go(const Playlist& p, size_t index, bool remember = true);
 
     std::vector<Playlist> lists_;
-    std::vector<std::pair<Playlist, size_t>> removed_;
+    std::vector<Removed> removed_;
     std::map<uint64_t, History> history_;
+    std::vector<std::function<void(TrackRef&)>> missed_; // what happened to tracks since the first of those that are not here left
+    bool cameBack_ = false;
     std::deque<Queued> queue_;
     std::vector<std::pair<uint64_t, uint64_t>> played_; // list and item, for going back in random order
-    uint64_t nextId_ = 1, nextRevision_ = 1;
+    uint64_t nextId_ = 1, nextRevision_ = 1, nextKey_ = 1;
     uint64_t list_ = 0, item_ = 0; // playing
     long after_ = -1; // if the playing entry is gone: the index it would follow
     std::mt19937_64 random_;
