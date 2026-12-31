@@ -305,6 +305,7 @@ void readVulkan(int which, uint32_t* to) {
 FARPROC WINAPI findFunction(HMODULE module, LPCSTR name) {
     const FARPROC theirs = GetProcAddress(module, name);
     if (theirs && !IS_INTRESOURCE(name)) if (void* const ours = filmFunction(name)) return reinterpret_cast<FARPROC>(ours);
+    if (void* const ours = theirs ? subclassFunction(reinterpret_cast<const void*>(theirs)) : nullptr) return reinterpret_cast<FARPROC>(ours);
     if (!theirs || IS_INTRESOURCE(name) || strncmp(name, "vk", 2) || module != GetModuleHandleW(L"vulkan-1.dll")) return theirs;
     if (!g_ofInstance) g_ofInstance = reinterpret_cast<GetFunction>(GetProcAddress(module, "vkGetInstanceProcAddr"));
     if (!g_ofDevice) g_ofDevice = reinterpret_cast<GetFunction>(GetProcAddress(module, "vkGetDeviceProcAddr"));

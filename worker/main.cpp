@@ -512,17 +512,22 @@ void waitForWindows(const std::set<HWND>& before, bool work = false) {
 
 // Windows describes the channel of a vertical slider as if it were horizontal. Wine does not, so
 // components that place the thumb themselves would put it at one end whatever the user clicks.
-LRESULT CALLBACK fixSliders(int code, WPARAM w, LPARAM l) {
-    auto& m = *reinterpret_cast<const CWPRETSTRUCT*>(l);
-    if (code == HC_ACTION && m.message == TBM_GETCHANNELRECT && m.lParam) {
-        wchar_t name[64] = {};
-        GetClassNameW(m.hwnd, name, 64);
-        if (!lstrcmpiW(name, TRACKBAR_CLASSW) && (GetWindowLongPtrW(m.hwnd, GWL_STYLE) & TBS_VERT)) {
-            RECT& r = *reinterpret_cast<RECT*>(m.lParam);
-            if (r.bottom - r.top > r.right - r.left) r = {r.top, r.left, r.bottom, r.right};
-        }
+// All sliders of the process are made with this. A hook would do as well, but under Wine it makes every message to any window slow.
+WNDPROC g_slider = nullptr;
+LRESULT CALLBACK sliderProc(HWND window, UINT m, WPARAM w, LPARAM l) {
+    const LRESULT result = CallWindowProcW(g_slider, window, m, w, l);
+    if (m == TBM_GETCHANNELRECT && l && (GetWindowLongPtrW(window, GWL_STYLE) & TBS_VERT)) {
+        RECT& r = *reinterpret_cast<RECT*>(l);
+        if (r.bottom - r.top > r.right - r.left) r = {r.top, r.left, r.bottom, r.right};
     }
-    return CallNextHookEx(nullptr, code, w, l);
+    return result;
+}
+void fixSliders() {
+    const HWND one = CreateWindowExW(0, TRACKBAR_CLASSW, L"", 0, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr);
+    if (!one) return;
+    g_slider = reinterpret_cast<WNDPROC>(GetClassLongPtrW(one, GCLP_WNDPROC));
+    if (g_slider) SetClassLongPtrW(one, GCLP_WNDPROC, reinterpret_cast<LONG_PTR>(&sliderProc));
+    DestroyWindow(one);
 }
 
 bool isSlider(HWND w) {
@@ -1531,12 +1536,13 @@ int main() {
     }
 
     g_mainThread = GetCurrentThreadId();
+    fasterTrees();
     OleInitialize(nullptr);
     // Components count on the player for these: without them, dialogs with a slider do not open
     INITCOMMONCONTROLSEX controls = {sizeof controls, ICC_WIN95_CLASSES | ICC_STANDARD_CLASSES | ICC_BAR_CLASSES | ICC_COOL_CLASSES | ICC_DATE_CLASSES | ICC_USEREX_CLASSES | ICC_LINK_CLASS};
     InitCommonControlsEx(&controls);
     LoadLibraryW(L"riched20.dll");
-    SetWindowsHookExW(WH_CALLWNDPROCRET, fixSliders, nullptr, GetCurrentThreadId());
+    fixSliders();
     SetWindowsHookExW(WH_GETMESSAGE, shareKeys, nullptr, GetCurrentThreadId());
     SetWindowsHookExW(WH_GETMESSAGE, easeSliders, nullptr, GetCurrentThreadId());
     WNDCLASSW wc = {};

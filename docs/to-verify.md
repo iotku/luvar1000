@@ -530,6 +530,11 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
   - [ ] Playing or adding an album puts it into a playlist with titles and lengths, and it plays
   - [ ] After `tools/build-worker.sh`, with foo_navidrome 1.53 or newer, on Wayland: drag a track, and then an album, from its window into a
         playlist, and onto a playlist's tab. They land where the mouse was let go, and play. Let go elsewhere, nothing is added
+        (2026-12-31: did not work. Perhaps as each click took seconds then; try again with the worker built after that)
+  - [ ] After `tools/build-worker.sh`: a click on something in its window selects it at once, instead of after 2 to 3 seconds
+  - [ ] The album list has *Starred*, *Recently Added*, *Most Played*, *Recently Played* and *Random Albums* above *All Music*. *Starred* is
+        there after a scan and has what is starred on the server. The number at *All Music* is as before, and adding it adds each
+        track once. With the whole server, the list is still quick
   - [ ] Seeking, the next track without a gap, and the playlist after a restart
   - [ ] With scrobbling on in the component's settings: the server shows a song as now playing, and counts
         it once after about half of it, also with the library's window closed. With last.fm or ListenBrainz

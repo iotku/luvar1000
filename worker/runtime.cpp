@@ -129,8 +129,8 @@ void* replaceImport(HMODULE module, const char* from, const char* function, void
     return nullptr;
 }
 
-// By name only, as newer programs find them in libraries that stand for others
-static void replaceTime(HMODULE module) {
+// Each function that a module imports, by name or, without one, by number
+template <class F> static void replaceEach(HMODULE module, F ours) { // ours(name or null, theirs): null to leave it
     const auto base = reinterpret_cast<uint8_t*>(module);
     const auto* headers = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
     const auto& imports = headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
@@ -140,15 +140,18 @@ static void replaceTime(HMODULE module) {
         const auto* wanted = reinterpret_cast<const IMAGE_THUNK_DATA*>(base + i->OriginalFirstThunk);
         auto* used = reinterpret_cast<IMAGE_THUNK_DATA*>(base + i->FirstThunk);
         for (; wanted->u1.AddressOfData; ++wanted, ++used) {
-            void* const ours = IMAGE_SNAP_BY_ORDINAL(wanted->u1.Ordinal) ? nullptr : filmFunction(reinterpret_cast<const IMAGE_IMPORT_BY_NAME*>(base + wanted->u1.AddressOfData)->Name);
+            const char* const name = IMAGE_SNAP_BY_ORDINAL(wanted->u1.Ordinal) ? nullptr : reinterpret_cast<const char*>(reinterpret_cast<const IMAGE_IMPORT_BY_NAME*>(base + wanted->u1.AddressOfData)->Name);
+            void* const by = ours(name, reinterpret_cast<const void*>(used->u1.Function));
             DWORD before = 0;
-            if (!ours || !VirtualProtect(&used->u1.Function, sizeof used->u1.Function, PAGE_READWRITE, &before)) continue;
-            used->u1.Function = reinterpret_cast<ULONG_PTR>(ours);
+            if (!by || !VirtualProtect(&used->u1.Function, sizeof used->u1.Function, PAGE_READWRITE, &before)) continue;
+            used->u1.Function = reinterpret_cast<ULONG_PTR>(by);
             VirtualProtect(&used->u1.Function, sizeof used->u1.Function, before, &before);
         }
     }
 }
 void fillRuntime(HMODULE component) {
     for (auto& ours : kOurs) replaceImport(component, ours.library, ours.name, ours.function);
-    if (filming()) replaceTime(component);
+    replaceEach(component, [](const char*, const void* theirs) { return subclassFunction(theirs); });
+    // By name only, as newer programs find them in libraries that stand for others
+    if (filming()) replaceEach(component, [](const char* name, const void*) { return name ? filmFunction(name) : nullptr; });
 }

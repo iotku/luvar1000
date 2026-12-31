@@ -249,6 +249,19 @@ LibraryViewPage::LibraryViewPage(Controller* controller, Kind kind, QWidget* par
         counts_->setObjectName("album_counts");
         counts_->setChecked(s.value(key("counts"), true).toBool());
         in->addWidget(counts_);
+        auto* above = new QHBoxLayout;
+        above->addWidget(new QLabel("Above All Music:"));
+        const QStringList shown = AlbumList::sections(c_);
+        for (auto& one : AlbumList::usualSections()) {
+            auto* b = new QCheckBox(one.title);
+            b->setObjectName(QString("album_section_") + one.id);
+            b->setToolTip(one.note);
+            b->setChecked(shown.contains(one.id));
+            above->addWidget(b);
+            sections_.push_back({one.id, b});
+        }
+        above->addStretch();
+        in->addLayout(above);
     }
     auto* clicks = new QGroupBox("Actions");
     auto* form = new QFormLayout(clicks);
@@ -293,6 +306,7 @@ void LibraryViewPage::reset() {
     list_->clear();
     activate_->setChecked(true);
     if (counts_) counts_->setChecked(true);
+    for (auto& [id, b] : sections_) b->setChecked(AlbumList::shownAtFirst(c_).contains(id));
 }
 void LibraryViewPage::apply() {
     QSettings& s = c_->settings();
@@ -306,6 +320,12 @@ void LibraryViewPage::apply() {
     store(s, key("playlist_name"), list_->text().trimmed(), "");
     store(s, key("playlist_show"), activate_->isChecked(), true);
     if (counts_) store(s, key("counts"), counts_->isChecked(), true);
+    QStringList shown;
+    for (auto& [id, b] : sections_) if (b->isChecked()) shown.append(id);
+    if (counts_ && shown != AlbumList::sections(c_)) {
+        if (shown == AlbumList::shownAtFirst(c_)) s.remove(key("sections"));
+        else s.setValue(key("sections"), shown.isEmpty() ? "none" : shown.join(' '));
+    }
 }
 
 // Shell Integration

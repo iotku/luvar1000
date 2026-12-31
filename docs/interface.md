@@ -149,6 +149,11 @@ The *ReplayGain* tab has the gains and peaks of each track. A double-click chang
 
 - The views of the album list, and the columns of Facets, as names with patterns. In a view, `|` separates the levels of
   the tree, and `%folder_structure%` as the whole pattern stands for the folders on the disk.
+- Lists of albums above *All Music*: *Starred*, *Recently Added*, *Most Played*, *Recently Played* and *Random Albums*, each with up
+  to 100 albums, except *Starred*, which has all. They are on at first if the library has a server among its folders. Their tracks are
+  not counted again in *All Music*, and adding *All Music* adds each track once. A list with nothing in it is not shown. *Starred*
+  has the songs that are starred on a Navidrome server, as of the last scan. The others go by what this player knows: when a track came
+  into the library, and what was played here, not in other programs. A right-click on *Random Albums* chooses others.
 - What a double-click (or *Enter*) and a middle click do: add to the current playlist, replace it, replace and play it, or make a new one.
 - A playlist that always holds what is selected, *Library selection* for Facets. The album list has one too, off at first.
 

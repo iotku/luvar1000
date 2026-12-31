@@ -78,6 +78,7 @@ private:
     PatternTable* patterns_;
     QComboBox *double_, *middle_;
     QCheckBox *send_, *activate_, *counts_ = nullptr;
+    std::vector<std::pair<QString, QCheckBox*>> sections_; // above All Music
     QLineEdit* list_;
 };
 

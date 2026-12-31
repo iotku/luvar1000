@@ -164,6 +164,7 @@ static QAction* action(MainWindow& w, const QString& menu, const QString& name) 
 }
 
 static AlbumList* albums(MainWindow& w) { return w.layout()->findChild<AlbumList*>(); }
+static QTreeWidgetItem* allMusic(const AlbumList* a) { return a->tree()->topLevelItem(a->tree()->topLevelItemCount() - 1); } // below the sections
 
 static void menus(const char* file) {
     auto c = open();
@@ -1946,7 +1947,7 @@ static void filtering() {
             item->setExpanded(true);
             for (int i = 0; i < item->childCount(); ++i) visit(item->child(i), depth + 1);
         };
-        visit(list->tree()->topLevelItem(0), 0);
+        visit(allMusic(list), 0);
         return out;
     };
     std::vector<QStringList> filtered;
@@ -1956,7 +1957,7 @@ static void filtering() {
         filtered.push_back(text());
         CHECK(filtered.back()[0] == "All Music (4500)");
     }
-    list->tree()->topLevelItem(0)->child(0)->setSelected(true);
+    allMusic(list)->child(0)->setSelected(true);
     CHECK(!list->selectedTracks().empty() && list->selectedTracks()[0]->path.str().starts_with("fake://wanted/"));
     // While something else is typed; what is half typed matches nothing
     for (const char* t : {"c", "comment IS", "comment IS no", "nothing like it"}) { filter->setText(t); until([] { return false; }, 105); }
@@ -6228,6 +6229,109 @@ static void statisticsKept() { // a program of its own would be the same
     CHECK(n >= 1);
 }
 
+static void albumSections() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.resize(900, 600);
+    w.show();
+    const auto fill = [&](const std::string& folder, int albums, int64_t from) { // two tracks each; from: which album is starred
+        library::ScanOptions options;
+        options.list = [&](const std::string&, const auto&) {
+            std::vector<core::Track> tracks;
+            for (int i = 0; i < albums * 2; ++i) {
+                core::Track t;
+                t.tags = core::Fields{{"artist", "Artist"}, {"album", "Album " + std::to_string(i / 2)}, {"title", i % 2 ? "b" : "a"}, {"tracknumber", std::to_string(i % 2 + 1)}};
+                if (i == from * 2 + 1) t.tags = core::Fields{{"artist", "Artist"}, {"album", "Album " + std::to_string(i / 2)}, {"title", "b"}, {"tracknumber", "2"}, {"navidrome_starred", "1"}};
+                t.path = folder + "/" + std::to_string(i) + ".flac";
+                t.modified = 1;
+                t.length = 1;
+                tracks.push_back(t);
+            }
+            return tracks;
+        };
+        c->library().addFolder(folder);
+        c->library().scan([](const std::string&) { return std::vector<core::Track>{}; }, {}, nullptr, options);
+        emit c->libraryChanged();
+    };
+    AlbumList* a = albums(w);
+    CHECK(a);
+    const auto top = [&] {
+        CHECK(until([&] { return !a->busy(); }));
+        QStringList out;
+        for (int i = 0; i < a->tree()->topLevelItemCount(); ++i) out.append(a->tree()->topLevelItem(i)->text(0));
+        return out.join('|');
+    };
+    const auto row = [&](const QString& name) -> QTreeWidgetItem* { for (int i = 0; i < a->tree()->topLevelItemCount(); ++i) if (auto* t = a->tree()->topLevelItem(i); t->text(0).startsWith(name)) return t; return nullptr; };
+    const auto inside = [&](QTreeWidgetItem* i) { CHECK(i); i->setExpanded(true); QStringList out; for (int n = 0; n < i->childCount(); ++n) out.append(i->child(n)->text(0)); return out; };
+    CHECK(top() == "All Music (0)" || top().startsWith("All Music")); // without a server, as ever
+    CHECK(AlbumList::sections(c.get()).isEmpty());
+
+    fill("fake://server", 120, 3);
+    // Nothing was played yet. The albums are not counted again below
+    CHECK(top() == "Starred (1)|Recently Added (200)|Random Albums (200)|All Music (240)");
+    CHECK(inside(row("Starred")) == QStringList{"Artist - Album 3 (1)"} && inside(row("Starred")->child(0)) == QStringList{"02. b"});
+    CHECK(row("Random")->childIndicatorPolicy() == QTreeWidgetItem::ShowIndicator && inside(row("Random")).size() == 100);
+    const QStringList random = inside(row("Random"));
+    CHECK(QSet<QString>(random.begin(), random.end()).size() == 100);
+
+    const auto track = [&](int album, int n) { for (auto& t : *c->library().tracks()) if (t.path == "fake://server/" + std::to_string(album * 2 + n) + ".flac") return core::TrackRef(c->library().tracks(), &t); CHECK(!"there"); return core::TrackRef(); };
+    const auto play = [&](int album, int64_t plays, int64_t last) { c->changeStatistics({track(album, 0)}, [=](core::Statistic& s, auto&) { s.plays = plays; s.last = last; }); };
+    inside(row("Random"))[0];
+    row("Random")->child(0)->setSelected(true);
+    const QString chosen = row("Random")->child(0)->text(0);
+    play(5, 3, 1000);
+    play(7, 9, 500);
+    CHECK(until([&] { return top() == "Starred (1)|Recently Added (200)|Most Played (4)|Recently Played (4)|Random Albums (200)|All Music (240)"; }));
+    CHECK((inside(row("Most")) == QStringList{"Artist - Album 7 (2)", "Artist - Album 5 (2)"}));
+    CHECK((inside(row("Recently Played")) == QStringList{"Artist - Album 5 (2)", "Artist - Album 7 (2)"}));
+    CHECK((inside(row("Most")->child(0)) == QStringList{"01. a", "02. b"}));
+    // The rest stayed as it was
+    CHECK(inside(row("Random")) == random && a->tree()->selectedItems().size() == 1 && a->tree()->selectedItems()[0]->text(0) == chosen && row("Starred")->isExpanded());
+    CHECK(a->selectedTracks().size() == 2);
+    play(5, 10, 1000);
+    CHECK(until([&] { return inside(row("Most"))[0] == "Artist - Album 5 (2)"; }) && row("Most")->isExpanded());
+
+    // All Music is each track once, also along with a section
+    a->tree()->clearSelection();
+    row("All Music")->setSelected(true);
+    CHECK(a->selectedTracks().size() == 240);
+    row("Most")->setSelected(true);
+    CHECK(a->selectedTracks().size() == 240);
+    a->tree()->clearSelection();
+    row("Most")->child(0)->setSelected(true);
+    CHECK(a->selectedTracks().size() == 2 && a->selectedTracks()[0]->path == "fake://server/10.flac");
+
+    // The filter is for them, too
+    auto* filter = a->findChild<QLineEdit*>("album_filter");
+    filter->setText("album IS \"Album 7\"");
+    CHECK(until([&] { return top() == "Recently Added (2)|Most Played (2)|Recently Played (2)|Random Albums (2)|All Music (2)"; }));
+    filter->clear();
+    CHECK(until([&] { return top().endsWith("Random Albums (200)|All Music (240)"); }) && inside(row("Random")) == random);
+    if (const QString s = qEnvironmentVariable("LUVAR_PICTURES"); !s.isEmpty()) w.grab().save(s + "/sections.png");
+
+    // Which are shown
+    PreferencesDialog p(c.get(), &w);
+    p.setAttribute(Qt::WA_DeleteOnClose, false);
+    QObject::connect(&p, &PreferencesDialog::displayChanged, [&] { emit c->styleChanged(); });
+    p.resize(960, 700);
+    p.show();
+    p.showPage("Album List");
+    if (const QString s = qEnvironmentVariable("LUVAR_PICTURES"); !s.isEmpty()) p.grab().save(s + "/sections_page.png");
+    const auto box = [&](const char* id) { auto* b = p.findChild<QCheckBox*>(QString("album_section_") + id); CHECK(b); return b; };
+    const auto apply = [&] { p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click(); };
+    apply();
+    CHECK(!c->settings().contains("album_list/sections"));
+    for (auto* id : {"starred", "added", "most", "random"}) { CHECK(box(id)->isChecked()); box(id)->setChecked(false); }
+    apply();
+    CHECK(until([&] { return top() == "Recently Played (4)|All Music (240)"; }));
+    box("recent")->setChecked(false);
+    apply();
+    CHECK(until([&] { return top() == "All Music (240)"; }) && AlbumList::sections(c.get()).isEmpty());
+    p.findChild<QPushButton*>("reset_page")->click();
+    apply();
+    CHECK(until([&] { return top().startsWith("Starred (1)|"); }) && !c->settings().contains("album_list/sections"));
+}
+
 static void preferences() {
     const auto write = [](const QString& file, const QByteArray& text) { CHECK(QDir().mkpath(QFileInfo(file).path())); QFile f(file); CHECK(f.open(QIODevice::WriteOnly) && f.write(text) == text.size()); };
     const auto read = [](const QString& file) { QFile f(file); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
@@ -6264,7 +6368,7 @@ static void preferences() {
     const auto entries = [&] {
         CHECK(until([&] { return !a->busy(); }));
         QStringList out;
-        auto* top = a->tree()->topLevelItem(0);
+        auto* top = allMusic(a);
         for (int i = 0; i < top->childCount(); ++i) out.append(top->child(i)->text(0));
         return top->text(0) + ": " + out.join("|");
     };
@@ -6313,8 +6417,8 @@ static void preferences() {
     view->setCurrentIndex(0);
     CHECK(entries() == "All Music: A|Z");
     // Clicks
-    const auto select = [&](int i) { a->tree()->setCurrentItem(a->tree()->topLevelItem(0)->child(i)); };
-    const auto at = [&](int i) { return a->tree()->visualItemRect(a->tree()->topLevelItem(0)->child(i)).center(); };
+    const auto select = [&](int i) { a->tree()->setCurrentItem(allMusic(a)->child(i)); };
+    const auto at = [&](int i) { return a->tree()->visualItemRect(allMusic(a)->child(i)).center(); };
     pick("album_list/double_click", "send");
     pick("album_list/middle_click", "new");
     apply();
@@ -8283,6 +8387,7 @@ int main(int argc, char** argv) {
     else if (t == "own_buttons") ownButtons();
     else if (t == "counts") counts();
     else if (t == "same_album_list") sameAlbumList();
+    else if (t == "album_sections") albumSections();
     else if (t == "facets") facets();
     else if (t == "more_panels") morePanels();
     else if (t == "library") media();

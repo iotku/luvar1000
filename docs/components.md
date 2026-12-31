@@ -251,6 +251,9 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 - Checked one by one only with a test component that makes the same calls: covers, scrobbling, and playing from its window.
 - From 1.53 on, its window lets tracks be dragged out. They go where the mouse is let go: into a playlist, or onto its tab. The component only
   fetches them once the drag has begun, so it asks to drag again if that was too quick.
+- A click in its window took seconds with a large library, as the component goes through all rows of its tree each time and Wine was slow
+  at that. With 15,000 made-up artists a click now takes 0.2 instead of more than 8 seconds.
+- Its sections for starred and recent music are in the album list, too: see [Album list](interface.md#album-list-and-facets).
 
 ## Other components
 

@@ -44,6 +44,12 @@ void answered(lv::bridge::SourceAnswer answer);       // of the player. Any thre
 void fillRuntime(HMODULE component); // once it is loaded, and before anything in it is called
 void* replaceImport(HMODULE module, const char* from, const char* function, void* ours); // what it called until now, or null if it does not call that
 
+// Trees with many rows, under Wine. trees.cpp
+void fasterTrees();
+
+// For components in place of a function of comctl32.dll, which most import by number; null for any other. subclass.cpp
+void* subclassFunction(const void* theirs);
+
 // For components in place of DoDragDrop(). drag.cpp
 HRESULT WINAPI dragDrop(IDataObject* data, IDropSource* source, DWORD allowed, DWORD* effect);
 

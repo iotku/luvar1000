@@ -8,6 +8,7 @@
 #include <QWidget>
 
 #include <atomic>
+#include <span>
 
 class QLineEdit;
 
@@ -27,6 +28,11 @@ public:
     void setView(const QString& name); // if there is one of this name
     void loadView(); // the one in the settings, after an import was undone
     static void storeViews(QSettings& s, const std::vector<Pattern>& views); // the chosen one stays so
+    // Lists of albums above All Music, such as those played most. They count for nothing there
+    struct Section { const char *id, *title, *note; };
+    static std::span<const Section> usualSections();
+    static QStringList shownAtFirst(Controller* c); // all, but only if there is a server in the library
+    static QStringList sections(Controller* c);     // the ids of those that are shown
     bool busy() const { return shown_ != version_ || wait_.isActive(); } // what is shown is not what was asked for last
 
 private:
@@ -51,12 +57,19 @@ private:
         std::vector<uint32_t> tracks; // sorted as in the tree
         std::shared_ptr<const std::vector<char>> names; // each once, ended by a zero byte
         std::shared_ptr<const std::vector<uint32_t>> files; // the number of each track's file
+        std::shared_ptr<const std::vector<uint32_t>> albums; // the number of each track's album, from 0 on; null if nobody needs it
     };
     using BuiltRef = std::shared_ptr<const Built>;
     using Stop = std::shared_ptr<std::atomic<bool>>;
     static BuiltRef build(std::shared_ptr<const std::vector<core::Track>> library, const std::string& format, const std::vector<std::string>& folders); // of everything
     static BuiltRef filtered(const Built& all, const std::string& filter, const std::atomic<bool>& stop);
-    void show(BuiltRef all, BuiltRef built);
+    static BuiltRef numbered(const BuiltRef& all); // the same with the albums
+    static BuiltRef sectionsOf(const Built& built, const QStringList& which, uint32_t seed); // each is a node without a parent, from the first on
+    void show(BuiltRef all, BuiltRef built, BuiltRef sections);
+    void refreshSections(); // only these, as something was played
+    void showSections(BuiltRef sections);
+    const Built& of(uint32_t node) const { return node & kInSection ? *sections_ : *built_; }
+    static constexpr uint32_t kInSection = 0x80000000; // of an item's node: it is one of sections_
 
     Controller* c_;
     std::vector<Pattern> views_;
@@ -64,9 +77,14 @@ private:
     QComboBox* view_;
     QLineEdit* filter_;
     QTreeWidget* tree_;
+    QStringList wanted_;   // sections
+    uint32_t seed_;        // which albums are the random ones
+    BuiltRef sections_;    // null if there are none
     BuiltRef all_, built_; // without the filter, which only takes away from it, and what is shown
     Stop stop_;            // of the work under way
     QTimer wait_, send_;   // while something is typed, or the selection changes
+    uint64_t sectionsVersion_ = 0;
+    bool same_ = false;    // items are only made anew
     uint64_t version_ = 0, shown_ = 0; // of what was asked for last, and of what is there
     QThreadPool pool_;     // last, so that it is waited for first
 };

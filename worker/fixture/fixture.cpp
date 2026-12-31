@@ -577,7 +577,7 @@ class Library : public ui_element_instance {
             // Commands of menus by their ids: the player's own, one of ours, and one that nobody has
             if (!standard_commands::main_titleformat_help() || !menu_helpers::test_command_context(id(111)) || standard_commands::run_main(id(250)) || menu_helpers::test_command_context(id(250))) return;
             ui_control::get()->show_preferences(id(115));
-            if (!drags()) return;
+            if (!drags() || !walks()) return;
             if (ran && !aborted) lists->playlist_rename(lists->get_active_playlist(), "Worked", SIZE_MAX);
             PostMessageW(GetAncestor(current()->window_, GA_ROOT), WM_CLOSE, 0, 0);
         }
@@ -595,6 +595,28 @@ class Library : public ui_element_instance {
         HRESULT STDMETHODCALLTYPE QueryContinueDrag(BOOL, DWORD) override { return ++looks < 2 ? S_OK : gives_up ? DRAGDROP_S_CANCEL : DRAGDROP_S_DROP; }
         HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD) override { return DRAGDROP_S_USEDEFAULTCURSORS; }
     };
+    // Asks a large tree about each of its rows, as some do at every click
+    static bool walks() {
+        constexpr int kRows = 20000;
+        const HWND tree = CreateWindowExW(0, WC_TREEVIEWW, L"", 0, 0, 0, 100, 100, nullptr, nullptr, nullptr, nullptr);
+        SendMessageW(tree, WM_SETREDRAW, FALSE, 0);
+        TVINSERTSTRUCTW row = {TVI_ROOT, TVI_LAST};
+        row.item.mask = TVIF_PARAM;
+        for (; row.item.lParam < kRows; ++row.item.lParam) if (!TreeView_InsertItem(tree, &row)) return false;
+        const HTREEITEM first = TreeView_GetRoot(tree);
+        TreeView_DeleteItem(tree, TreeView_GetNextSibling(tree, first));
+        const ULONGLONG begun = GetTickCount64();
+        int rows = 0;
+        for (HTREEITEM i = first; i; i = TreeView_GetNextVisible(tree, i)) {
+            TVITEMW about = {TVIF_PARAM, i};
+            if (!TreeView_GetItem(tree, &about) || about.lParam != (rows ? rows + 1 : 0)) return false;
+            ++rows;
+        }
+        const ULONGLONG took = GetTickCount64() - begun;
+        printf("fixture walked %d rows in %d ms\n", rows, int(took));
+        DestroyWindow(tree);
+        return rows == kRows - 1 && took < 3000;
+    }
     // Tracks are dragged to where no window of Windows takes them, once until that is given up
     static bool drags() {
         metadb_handle_list tracks, back;
