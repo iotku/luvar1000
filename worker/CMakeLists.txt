@@ -6,7 +6,7 @@ project(worker LANGUAGES CXX)
 if(NOT MSVC)
   message(FATAL_ERROR "Components use the MSVC C++ ABI, so this needs cl or clang-cl")
 endif()
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20) # as the SDK
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreadedDLL)

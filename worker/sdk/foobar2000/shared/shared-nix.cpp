@@ -152,7 +152,7 @@ void fb2kDebugSelfTest() {
 
 bool uGetTempPath(pfc::string_base & out) {
     auto var = getenv("TMPDIR");
-    if ( var == nullptr ) uBugCheck();
+    if ( var == nullptr || *var == 0 ) var = "/tmp"; // luvar: seldom set on Linux, and no reason to crash
     out = var;
     return true;
 }

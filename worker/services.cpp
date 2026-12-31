@@ -163,14 +163,14 @@ class Tasks : public async_task_manager {
         explicit Task(Tasks& t) : all(t) { ++all.count_; }
         ~Task() { --all.count_; }
     };
-    abort_callback_impl ending_;
+    static abort_callback_impl& ending() { static abort_callback_impl e; return e; } // it asks for a service, which there is none yet when this object is made
     std::atomic<int> count_{0};
 
 public:
-    abort_callback& get_aborter() override { return ending_; }
+    abort_callback& get_aborter() override { return ending(); }
     service_ptr acquire() override { return fb2k::service_new<Task>(*this); }
     void end() {
-        ending_.abort();
+        ending().abort();
         for (const ULONGLONG until = GetTickCount64() + 1000; count_ && GetTickCount64() < until;) Sleep(5); // the reader thread does not wait much longer
     }
 };

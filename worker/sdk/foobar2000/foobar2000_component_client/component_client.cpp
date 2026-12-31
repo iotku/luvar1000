@@ -127,7 +127,7 @@ extern "C"
 }
 #endif
 
-#ifdef __APPLE__
+#if defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__)) // luvar: Linux
 extern "C" {
     __attribute__ ((visibility ("default"))) foobar2000_client * foobar2000_get_interface(foobar2000_api * p_api, void * /*reserved*/) {
         g_foobar2000_api = p_api;
