@@ -19,7 +19,7 @@ Changes to files (on a copied album):
 - [ ] *ReplayGain > Scan selection as albums*, *Update file tags*: with ReplayGain on, a loud and a quiet album are about equally loud
 - [x] *Convert* to MP3 works (2026-12-30)
 - [x] There: tags and cover are right (2026-12-30)
-- [ ] There: the tracks join without a gap
+- [x] There: the tracks join without a gap (2026-12-30)
 - [x] *Convert* with *Apply the active DSPs*: several files at once, up to 8 with a component among the DSPs, without errors from it (2026-12-30)
 - [x] *Move to...* and *Copy to...* list all selected files, also before a folder is chosen (2026-12-30)
 - [x] After copying, moving, renaming or converting: *Open folder* shows the new files in the file manager (2026-12-30)
