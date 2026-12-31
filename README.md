@@ -3,7 +3,7 @@
 # luvar1000
 
 A native Linux music player for people who miss foobar2000: the same things in the same places,
-bit-perfect output, and your existing Windows DSP and decoder components.
+bit-perfect output, and your existing Windows DSP and decoder components. [Website](https://iotku.pw/luvar1000/)
 
 <p>
   <a href="docs/images/main-window.png"><img src="docs/images/main-window.png" width="49%" alt="The main window in light colours: library tree, playlist with ratings, spectrum and waveform seekbar"></a>

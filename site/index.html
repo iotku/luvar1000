@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>luvar1000: a native Linux music player</title>
+<meta name="description" content="A native Linux music player, made with Qt 6, that runs your foobar2000 components. Bit-perfect output, Navidrome, and layouts you can rearrange.">
+<meta name="theme-color" content="#d5f4ec">
+<meta property="og:title" content="luvar1000: foobar2000 at home">
+<meta property="og:description" content="A native Linux music player, made with Qt 6, that runs your foobar2000 components.">
+<meta property="og:image" content="https://iotku.pw/luvar1000/components.webp">
+<meta property="og:url" content="https://iotku.pw/luvar1000/">
+<link rel="canonical" href="https://iotku.pw/luvar1000/">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@700;800&family=Nunito+Sans:wght@400;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="air">
+  <nav class="wide" aria-label="Main">
+    <a class="name" href="#top">luvar1000</a>
+    <a href="#components">Components</a>
+    <a href="#install">Install</a>
+    <a href="https://github.com/iotku/luvar1000">GitHub</a>
+  </nav>
+  <div class="wide opening" id="top">
+    <div>
+      <h1>foobar2000 at home</h1>
+      <p class="lead">luvar1000 is a native Linux music player, made with Qt 6, that runs your foobar2000 components.</p>
+      <p class="buttons">
+        <a class="button main" href="https://github.com/iotku/luvar1000/releases/latest/download/io.github.iotku.luvar1000.flatpak">Download the Flatpak</a>
+        <a class="button" href="https://github.com/iotku/luvar1000">View the source</a>
+      </p>
+      <p class="small">For x86-64 Linux. An independent project, not affiliated with foobar2000.</p>
+    </div>
+    <img class="fish" src="icon.svg" width="128" height="128" alt="The logo: a teal fish with coral headphones">
+  </div>
+  <svg class="wave" viewBox="0 0 1700 100" preserveAspectRatio="none" aria-hidden="true">
+    <path class="played" d="M1 31h7V100h-7zM11 32h7V100h-7zM21 47h7V100h-7zM31 38h7V100h-7zM41 34h7V100h-7zM51 31h7V100h-7zM61 18h7V100h-7zM71 44h7V100h-7zM81 29h7V100h-7zM91 40h7V100h-7zM101 37h7V100h-7zM111 48h7V100h-7zM121 36h7V100h-7zM131 51h7V100h-7zM141 46h7V100h-7zM151 60h7V100h-7zM161 33h7V100h-7zM171 48h7V100h-7zM181 50h7V100h-7zM191 42h7V100h-7zM201 51h7V100h-7zM211 36h7V100h-7zM221 61h7V100h-7zM231 36h7V100h-7zM241 45h7V100h-7zM251 32h7V100h-7zM261 26h7V100h-7zM271 23h7V100h-7zM281 45h7V100h-7zM291 27h7V100h-7zM301 42h7V100h-7zM311 39h7V100h-7zM321 39h7V100h-7zM331 32h7V100h-7zM341 40h7V100h-7zM351 15h7V100h-7zM361 32h7V100h-7zM371 18h7V100h-7zM381 27h7V100h-7zM391 40h7V100h-7zM401 39h7V100h-7zM411 42h7V100h-7zM421 35h7V100h-7zM431 51h7V100h-7zM441 43h7V100h-7zM451 39h7V100h-7zM461 44h7V100h-7zM471 65h7V100h-7zM481 64h7V100h-7zM491 66h7V100h-7zM501 76h7V100h-7zM511 77h7V100h-7zM521 59h7V100h-7zM531 90h7V100h-7zM541 88h7V100h-7zM551 73h7V100h-7zM561 91h7V100h-7zM571 84h7V100h-7zM581 68h7V100h-7zM591 64h7V100h-7zM601 79h7V100h-7zM611 83h7V100h-7zM621 61h7V100h-7zM631 67h7V100h-7z"/>
+    <path class="rest" d="M641 70h7V100h-7zM651 74h7V100h-7zM661 73h7V100h-7zM671 74h7V100h-7zM681 60h7V100h-7zM691 69h7V100h-7zM701 79h7V100h-7zM711 60h7V100h-7zM721 65h7V100h-7zM731 64h7V100h-7zM741 64h7V100h-7zM751 88h7V100h-7zM761 71h7V100h-7zM771 76h7V100h-7zM781 84h7V100h-7zM791 84h7V100h-7zM801 74h7V100h-7zM811 70h7V100h-7zM821 81h7V100h-7zM831 70h7V100h-7zM841 55h7V100h-7zM851 68h7V100h-7zM861 70h7V100h-7zM871 55h7V100h-7zM881 54h7V100h-7zM891 57h7V100h-7zM901 86h7V100h-7zM911 64h7V100h-7zM921 86h7V100h-7zM931 85h7V100h-7zM941 72h7V100h-7zM951 94h7V100h-7zM961 90h7V100h-7zM971 83h7V100h-7zM981 81h7V100h-7zM991 74h7V100h-7zM1001 60h7V100h-7zM1011 61h7V100h-7zM1021 73h7V100h-7zM1031 53h7V100h-7zM1041 48h7V100h-7zM1051 57h7V100h-7zM1061 70h7V100h-7zM1071 61h7V100h-7zM1081 55h7V100h-7zM1091 71h7V100h-7zM1101 60h7V100h-7zM1111 62h7V100h-7zM1121 75h7V100h-7zM1131 79h7V100h-7zM1141 61h7V100h-7zM1151 69h7V100h-7zM1161 73h7V100h-7zM1171 72h7V100h-7zM1181 63h7V100h-7zM1191 61h7V100h-7zM1201 73h7V100h-7zM1211 60h7V100h-7zM1221 82h7V100h-7zM1231 53h7V100h-7zM1241 76h7V100h-7zM1251 45h7V100h-7zM1261 41h7V100h-7zM1271 50h7V100h-7zM1281 38h7V100h-7zM1291 42h7V100h-7zM1301 57h7V100h-7zM1311 35h7V100h-7zM1321 24h7V100h-7zM1331 31h7V100h-7zM1341 44h7V100h-7zM1351 37h7V100h-7zM1361 23h7V100h-7zM1371 26h7V100h-7zM1381 44h7V100h-7zM1391 27h7V100h-7zM1401 43h7V100h-7zM1411 55h7V100h-7zM1421 30h7V100h-7zM1431 44h7V100h-7zM1441 42h7V100h-7zM1451 63h7V100h-7zM1461 54h7V100h-7zM1471 46h7V100h-7zM1481 72h7V100h-7zM1491 50h7V100h-7zM1501 63h7V100h-7zM1511 62h7V100h-7zM1521 65h7V100h-7zM1531 63h7V100h-7zM1541 81h7V100h-7zM1551 69h7V100h-7zM1561 80h7V100h-7zM1571 83h7V100h-7zM1581 76h7V100h-7zM1591 56h7V100h-7zM1601 54h7V100h-7zM1611 66h7V100h-7zM1621 61h7V100h-7zM1631 72h7V100h-7zM1641 67h7V100h-7zM1651 55h7V100h-7zM1661 65h7V100h-7zM1671 50h7V100h-7zM1681 49h7V100h-7zM1691 60h7V100h-7z"/>
+  </svg>
+</header>
+
+<main>
+<section class="shallow" id="components">
+  <div class="wide">
+    <figure>
+      <a href="components.webp"><img src="components.webp" width="1919" height="1050" alt="The player in dark colours, with OpenLyrics beside the playlist, MilkDrop and AVS below it, and songs starred on a Navidrome server at the left"></a>
+      <figcaption>OpenLyrics, MilkDrop and AVS as panels of the main window, with a Navidrome server's starred songs in the album list.</figcaption>
+    </figure>
+    <div class="facts">
+      <div>
+        <h2>Bring your components</h2>
+        <p>Install the same <code>.fb2k-component</code> file you would on Windows, and use its own settings. DSPs, decoders and visualisations run in Wine, in processes of their own. If one crashes, the music goes on.</p>
+      </div>
+      <div>
+        <h2>Bit-perfect, and it says so</h2>
+        <p>Sound goes untouched to your DAC when nothing alters it. The status bar tells whether the output is bit-perfect, and if not, why.</p>
+      </div>
+      <div>
+        <h2>Your Navidrome server, too</h2>
+        <p>With <a href="https://github.com/santiagorod92/foo_navidrome">foo_navidrome</a>, the server's songs are in the library beside your own files, with covers and scrobbling.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="middle">
+  <div class="wide pair">
+    <div>
+      <h2>Built from the ground up</h2>
+      <p>luvar1000 is its own player, written from scratch. Windows components connect to it through the public foobar2000 SDK. None of foobar2000's own code was copied or reverse-engineered.</p>
+      <p>Playback, library, equalizers, resampler and crossfader are native. Wine is only there for components, and is not even started without them.</p>
+    </div>
+    <div>
+      <h2>At home on a modern Linux desktop</h2>
+      <ul>
+        <li><b>Qt 6 and Wayland.</b> The player's own window needs no XWayland.</li>
+        <li><b>PipeWire, JACK or ALSA.</b> The device can follow each file's sample rate.</li>
+        <li><b>Desktop controls.</b> Media keys, the player widget and the lock screen work through MPRIS, with title, cover and seeking.</li>
+        <li><b>Native parts.</b> Tray icon, notifications and file dialogs are those of your desktop.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="wide">
+    <h2>Arrange it as you like</h2>
+    <p>Menus, preferences and shortcuts are meant to be where you remember them. Panels can go anywhere, in light or dark colours.</p>
+    <div class="pair pictures">
+      <a href="main-window.png"><img src="main-window.png" width="1100" height="680" loading="lazy" alt="Light colours: library tree, playlist with ratings, spectrum and waveform seekbar"></a>
+      <a href="albums-dark.png"><img src="albums-dark.png" width="1300" height="800" loading="lazy" alt="Dark colours: albums grouped with their covers, ratings, and a larger spectrum"></a>
+    </div>
+    <p class="small">The music and covers in these two pictures are made up.</p>
+  </div>
+</section>
+
+<section class="deep" id="install">
+  <div class="wide pair">
+    <div>
+      <h2>Install it</h2>
+      <p>On x86-64 Linux with <a href="https://flatpak.org/setup/">Flatpak</a>, which many distributions already have:</p>
+      <div class="code">
+        <pre id="commands" tabindex="0">curl -LO https://github.com/iotku/luvar1000/releases/latest/download/io.github.iotku.luvar1000.flatpak
+flatpak install --user ./io.github.iotku.luvar1000.flatpak</pre>
+        <button type="button" id="copy">Copy commands</button>
+      </div>
+      <p>Then start it from the menu. Wine and everything else is included.</p>
+      <p>To update, run the same commands again. Your settings stay.</p>
+    </div>
+    <div>
+      <h2>Before you switch</h2>
+      <p>It is young and developed quickly, so expect rough edges. Keep backups of files you move or convert with it.</p>
+      <p>Not every component works. The <a href="https://github.com/iotku/luvar1000/blob/main/docs/components.md">list of tested components</a> says which were tried, and how far. If one you rely on fails, <a href="https://github.com/iotku/luvar1000/issues">open an issue</a>.</p>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="floor">
+  <div class="wide">
+    <p class="links">
+      <a href="https://github.com/iotku/luvar1000/tree/main/docs">Documentation</a>
+      <a href="https://github.com/iotku/luvar1000/releases">Releases</a>
+      <a href="https://github.com/iotku/luvar1000/blob/main/LICENSE">MIT licence</a>
+      <a href="https://ko-fi.com/iotku">Ko-fi (optional)</a>
+      <a href="https://iotku.pw/">iotku.pw</a>
+    </p>
+    <p class="small">This project is independent. It is not affiliated with, endorsed by, or derived from foobar2000 or its author.</p>
+  </div>
+</footer>
+<script>
+const button = document.getElementById('copy'), commands = document.getElementById('commands');
+button.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(commands.textContent);
+    button.textContent = 'Copied';
+  } catch { // not allowed: ready for Ctrl+C
+    getSelection().selectAllChildren(commands);
+    button.textContent = 'Selected, press Ctrl+C';
+  }
+  setTimeout(() => { button.textContent = 'Copy commands'; }, 2500);
+});
+</script>
+</body>
+</html>
