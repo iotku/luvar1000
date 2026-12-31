@@ -1,5 +1,8 @@
 # Installable native plugins (design, not built)
 
+**Since 2026-12-31 there is another way: components compiled for Linux with the foobar2000 SDK itself, see
+[Native components](native-components.md).** It asks less of authors than what follows, which stays here until that has proved itself.
+
 Status: an idea for later, written on 2026-12-27. Nothing here exists yet, and no decision has been made to build more than
 the proof of concept at the end.
 

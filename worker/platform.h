@@ -27,6 +27,7 @@ void postToMain(std::function<void()> what);                        // later, in
 bool postAndWait(std::function<void()> what, int milliseconds);     // whether it was done in time
 bool pumpUntil(const std::function<bool()>& done);                  // goes on with everything else meanwhile. False: this process ends
 fb2k::hwnd_t mainWindow();
+void tidyMemory(); // after something large, so that what is free goes back to the system
 [[noreturn]] void endProcess(int code); // at once: ending is a common source of crashes in components
 
 // Pipes to the player. One thread reads, and what writes is locked

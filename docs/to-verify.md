@@ -6,6 +6,22 @@ until someone has tried it on a real system. Tick an item, or note what happened
 Replace `hw:CARD=X,DEV=0` with a name from `build/luvar-play -l`. Start with the volume low: `hw:`
 bypasses the desktop volume.
 
+## foo_navidrome without Wine (branch `native-components`)
+
+Build the branch, and also `tools/build-worker.sh`, as the protocol has changed. Then *Preferences > Components*, right-click
+foo_navidrome, *Version to use > Native, without Wine*. The same place leads back to the version for Windows, whose settings stay.
+
+- [ ] The server, user name and other settings are there without typing them again, and *Test Connection* says "Connected!"
+- [ ] The library has all songs after *Rescan*, and playlists with songs from Navidrome play as before. Note the time and the memory of `luvar-host`
+- [ ] An album plays without gaps, with covers and seeking
+- [ ] Each song is counted once on the server, also after the server could not be reached for a while
+- [ ] Ratings and stars from the context menu arrive on the server
+- [ ] *Library > Navidrome Browser*: sections open quickly, search, double-click, and dragging songs into a playlist
+- [ ] The lyrics panel, from *View* and in the layout: the line that is due is marked, and a click goes there
+- [ ] Offline copies, if you use them: a song plays without the server
+- [ ] A day of use: `luvar-host` keeps running, and nothing appears in the console that worries you
+- [ ] The other components still work with the new worker (OpenLyrics, MilkDrop, AVS)
+
 ## For 0.2.0
 
 The ones that decide whether the Default User Interface counts as finished. What is further below can wait, unless something

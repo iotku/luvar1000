@@ -6,6 +6,7 @@
 #include <dlfcn.h>
 #include <execinfo.h>
 #include <fcntl.h>
+#include <malloc.h>
 #include <link.h>
 #include <poll.h>
 #include <sys/eventfd.h>
@@ -211,6 +212,7 @@ bool writeSettings(const std::string& name, const Bytes& data) {
     if (fd >= 0) close(fd);
     return ok;
 }
+void tidyMemory() { malloc_trim(0); }
 SettingsLock::SettingsLock() {
     makeFolder(settingsFolder().substr(0, settingsFolder().size() - 1));
     const int fd = open(settingsPath("lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
@@ -366,6 +368,8 @@ void useStackForCrashes() { // of its own, as the usual one may be what is full
 void beginThread() { useStackForCrashes(); }
 
 int main() {
+    mallopt(M_ARENA_MAX, 2); // as in the player: each thread would get its own store of memory, most of it unused
+    mallopt(M_MMAP_THRESHOLD, 128 * 1024);
     // Keep the pipes of the protocol private, so a component that prints or reads cannot corrupt them
     g_in = fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 3);
     g_out = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 3);

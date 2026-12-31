@@ -19,3 +19,33 @@ Win32 do not. A component describes them instead, and the player draws them.
 - **The network** is the player's: `http_client` of the SDK asks it, so proxy, certificates and passwords are the same.
 
 Components that come with the player are in `native/components/`, each in its folder with a `CMakeLists.txt`.
+
+## Those that come with the player
+
+- They are in the list of components as "(Native)", and **rest** until their settings are applied for the first time: nothing is started
+  for them, and menus do not have them.
+- If the version for Windows is installed, that one stays in use. *Preferences > Components*, right-click, *Version to use* changes
+  it. Only one of the two runs, or each song would be counted twice.
+- The first time the native one is used, it **takes over the settings** of the version for Windows (`src/components/take_over.cpp`):
+  they are copied into `component-settings/native.config`, and folders of Wine's drives become those of Linux. The version for
+  Windows keeps its own, so changing back loses nothing; what is set in one afterwards does not reach the other.
+- Addresses such as `navidrome://...` are the same in both, so playlists and the library stay as they are.
+
+## In the player
+
+| Described | Where it is |
+|---|---|
+| Page | *Preferences*, at its place in the tree. *Apply* saves, and other workers of the component start anew with it |
+| Tree | *Library* menu, and as a panel in the layout |
+| Text | *View* menu, and as a panel in the layout. It follows the position of what plays, and a click goes there |
+| Dialog | In front of the window that is in use. Its worker stays until it is closed |
+
+`src/ui/described_panel.cpp` and `ComponentPage` have the worker, `src/ui/described_*.cpp` the widgets. A tree and a text share the
+worker that is told what is played; a page has one of its own, as under Wine.
+
+## Tests
+
+- `native.*`: the component in `worker/fixture`, unchanged, with the checks of the Wine worker.
+- `ui.described_*`: the windows, with a made-up component.
+- `navidrome.player`: the player with the real foo_navidrome and a made-up server.
+- `tests/navidrome_test.py run` and `compare`: the same component natively and under Wine, compared. Needs the version for Windows.

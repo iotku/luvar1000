@@ -679,6 +679,7 @@ public:
         return true;
     }
     const std::string& address() const { return address_; }
+    void forget() { address_.clear(); files_ = {}; }
     size_t size() const { return files_.size(); }
     TrackData read(size_t n, const std::vector<input_entry::ptr>& inputs) const {
         TrackData t;
@@ -718,6 +719,7 @@ void decodeThread() {
                 w.u32(uint32_t(end > from ? end - from : 0));
                 for (size_t i = from; i < end; ++i) put(w, folder.read(i, job.inputs));
                 send(Msg::FolderList, q.id, w.data);
+                if (known && end == folder.size()) { folder.forget(); tidyMemory(); } // there may have been hundreds of thousands
                 return;
             }
             if (q.type == Msg::OpenInput) {

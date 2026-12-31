@@ -93,6 +93,7 @@ bool writeSettings(const std::string& name, const Bytes& data) {
     fprintf(stderr, "cannot save component settings (Windows error %lu)\n", GetLastError());
     return false;
 }
+void tidyMemory() {} // Windows does that itself
 SettingsLock::SettingsLock() : held_(CreateMutexW(nullptr, FALSE, L"LuvarComponentSettings")) { WaitForSingleObject(held_, 5000); }
 SettingsLock::~SettingsLock() { ReleaseMutex(held_); CloseHandle(held_); }
 std::string profileFolder() {

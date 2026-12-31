@@ -28,6 +28,9 @@ Each is small. None but the first changes anything for Windows or the Mac.
 Seen in passing, and of no concern for Linux: *Album Info* in `src/platform/win/BrowserWindow.cpp` opens a fixed Last.fm address, the
 one of "Back in Black", in place of `info.lastFmUrl`. Our browser shows the album's own.
 
+Also seen, the same on all systems: since 1.56 the list of songs is only fetched again after the server has scanned its files. So a
+rating or star that was just set shows in playlists at once, but in the library not before the next scan.
+
 ## What to follow when a new version comes
 
 `tools/update-navidrome.sh VERSION` fetches a version and replaces `upstream/`. Then:
