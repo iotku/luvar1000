@@ -329,6 +329,17 @@ if(Python3_FOUND)
   set_tests_properties(navidrome.server navidrome.driver PROPERTIES TIMEOUT 60)
 endif()
 
+# Components compiled for Linux, in the program that runs them
+if(NATIVE_COMPONENTS)
+  add_executable(native-test tests/native_test.cpp)
+  target_link_libraries(native-test PRIVATE bridge)
+  add_dependencies(native-test luvar-host foo_dsp_fixture)
+  foreach(t dsps decoding tracks switching folders covers listening configuring pages library crashes ending)
+    add_test(NAME native.${t} COMMAND native-test $<TARGET_FILE:luvar-host> $<TARGET_FILE:foo_dsp_fixture> ${t})
+    set_tests_properties(native.${t} PROPERTIES TIMEOUT 120)
+  endforeach()
+endif()
+
 add_executable(tags-test tests/tags_test.cpp src/tags/tags.cpp)
 target_include_directories(tags-test PRIVATE src)
 add_test(NAME tags COMMAND tags-test)

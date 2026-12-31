@@ -22,9 +22,7 @@
 #include <SDK/file_info_filter.h>
 #include <SDK/http_client.h>
 #include <SDK/initquit.h>
-#include <SDK/message_loop.h>
 #include <SDK/metadb.h>
-#include <SDK/modeless_dialog.h>
 #include <SDK/metadb_index.h>
 #include <SDK/play_callback.h>
 #include <SDK/playback_control.h>
@@ -34,11 +32,22 @@
 #include <SDK/ui_element.h>
 #include <SDK/output.h>
 #include <SDK/tag_processor.h>
+#ifdef _WIN32
+#include <SDK/message_loop.h>
+#include <SDK/modeless_dialog.h>
 #include <SDK/ole_interaction.h>
 #include <windows.h>
 #include <ole2.h>
 #include <commctrl.h>
+#else
+#include <SDK/timer.h>
+#include <SDK/ui.h>
+#include <luvar_ui.h>
+#endif
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <thread>
 #include <vector>
 
 DECLARE_COMPONENT_VERSION("Bridge test fixture", "1", "Test DSPs for the component bridge.");
@@ -46,6 +55,21 @@ DECLARE_COMPONENT_VERSION("Bridge test fixture", "1", "Test DSPs for the compone
 namespace {
 
 GUID id(unsigned char n) { return {0x9f1c02ad, 0x51b7, 0x4c0e, {0x8d, 0x33, 0x6a, 0x10, 0x5e, 0xc4, 0x77, n}}; }
+
+// What is called differently on Linux, where the same source is compiled, too
+#ifdef _WIN32
+#define FILES "Z:\\tmp\\"
+#define SLASH "\\"
+#define PAGE_SHOWN 115
+bool asked(const char* name) { return GetEnvironmentVariableA(name, nullptr, 0) != 0; }
+#else
+#define FILES "/tmp/"
+#define SLASH "/"
+#define PAGE_SHOWN 113
+bool asked(const char* name) { return std::getenv(name) != nullptr; }
+#endif
+
+void sleepFor(int milliseconds) { std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds)); }
 
 struct Base : dsp_impl_base {
     void on_endoftrack(abort_callback&) override {}
@@ -117,11 +141,13 @@ struct Crashes : Base {
     static GUID g_get_guid() { return id(5); }
     static void g_get_name(pfc::string_base& o) { o = "Fixture: Crashes"; }
     bool on_chunk(audio_chunk*, abort_callback&) override {
-        if (GetEnvironmentVariableW(L"LUVAR_FIXTURE_LONG", nullptr, 0)) { // a text for which there is no room
+#ifdef _WIN32
+        if (asked("LUVAR_FIXTURE_LONG")) { // a text for which there is no room
             wchar_t room[4] = L"abc";
             return wcscpy_s(room, 4, L"longer") != 0 && !room[0];
         }
-        if (GetEnvironmentVariableW(L"LUVAR_FIXTURE_ABORT", nullptr, 0)) std::terminate();
+#endif
+        if (asked("LUVAR_FIXTURE_ABORT")) std::terminate();
         *(volatile int*)nullptr = 1;
         return true;
     }
@@ -136,6 +162,9 @@ struct PresetGain : Base {
     static void make(dsp_preset& p, float g) { p.set_owner(g_get_guid()); p.set_data(&g, 4); }
     static bool g_get_default_preset(dsp_preset& p) { make(p, 1); return true; }
     static bool g_have_config_popup() { return true; }
+#ifndef _WIN32
+    static service_ptr g_show_config_popup(fb2k::hwnd_t, dsp_preset_edit_callback_v2::ptr cb); // see below
+#else
     static void g_show_config_popup(const dsp_preset&, HWND parent, dsp_preset_edit_callback& cb) {
         dsp_preset_impl p;
         if (!dsp_config_manager::get()->core_query_dsp(g_get_guid(), p)) throw exception_io_data("not among the active DSPs");
@@ -153,6 +182,7 @@ struct PresetGain : Base {
         cb.on_preset_changed(p);
         MessageBoxW(parent, L"Press OK", L"Fixture settings", MB_OK);
     }
+#endif
     bool on_chunk(audio_chunk* c, abort_callback&) override {
         audio_sample* d = c->get_data();
         for (size_t i = 0, n = c->get_sample_count() * c->get_channels(); i < n; ++i) d[i] *= gain;
@@ -162,13 +192,23 @@ struct PresetGain : Base {
 
 // Settings of each kind. The page presses OK the first time and Cancel from then on.
 cfg_var_modern::cfg_int g_setting(id(110), 0);
-cfg_var_legacy::cfg_int_t<int> g_older(id(111), 0), g_olderToo(id(117), 0); // files with these names change them: older3.lvt, too5.lvt
+#ifdef _WIN32
+cfg_var_legacy::cfg_int_t<int> g_older(id(111), 0), g_olderToo(id(117), 0);
+#else // where there never were any
+cfg_var_modern::cfg_int g_older(id(111), 0), g_olderToo(id(117), 0);
+#endif // files with these names change them: older3.lvt, too5.lvt
 advconfig_checkbox_factory g_advanced("Fixture: Check", id(112), advconfig_entry::guid_branch_decoding, 0, true);
 advconfig_string_factory g_text("Fixture: Text", id(114), advconfig_entry::guid_branch_decoding, 1, "some text");
+#ifndef _WIN32
+advconfig_branch_factory g_branch("Fixture: Branch", id(122), advconfig_entry::guid_branch_decoding, 2);
+advconfig_signed_integer_factory g_number("Fixture: Number", "fixture.number", id(123), id(122), 0, 5, -3, 12);
+advconfig_radio_factory g_firstChoice("First", id(124), id(122), 1, false), g_secondChoice("Second", id(125), id(122), 2, true);
+#endif
 
 bool g_started = false; // the player says so before anything is seen of a component, and some only then know what to show
-void needStart() { if (!g_started) throw pfc::exception("the player has not started yet"); }
+void needStart() { if (!g_started) throw exception_io_data("the player has not started yet"); }
 
+#ifdef _WIN32
 struct Page : preferences_page_v3 {
     struct Instance : preferences_page_instance {
         HWND window;
@@ -209,9 +249,13 @@ struct PageBelow : preferences_page_v3 {
     preferences_page_instance::ptr instantiate(fb2k::hwnd_t parent, preferences_page_callback::ptr) override { needStart(); return new service_impl_t<Instance>(HWND(parent)); }
 };
 preferences_page_factory_t<PageBelow> g_pageBelow;
+#else
+int g_belowSeen = 0;
+#endif
 
 // Has one of each common control. Applying writes down what they hold
 pfc::string8 g_controls = "nothing";
+#ifdef _WIN32
 struct PageControls : preferences_page_v3 {
     struct Instance : preferences_page_instance {
         HWND window, check, edit, list, slider, upright;
@@ -249,6 +293,7 @@ struct PageControls : preferences_page_v3 {
     }
 };
 preferences_page_factory_t<PageControls> g_pageControls;
+#endif
 
 // "LVT1", then u32 rate, channels, frames, subsongs, then s32 interleaved samples per subsong.
 class Decoder : public input_stubs {
@@ -355,7 +400,7 @@ input_factory_t<Decoder> g_decoder;
 DECLARE_FILE_TYPE("Bridge test files", "*.LVT");
 
 // Tracks that are elsewhere, as those of music servers are. "fixture://web/x": on the web, with a header;
-// "fixture://local/x": the file Z:\x if it is there, otherwise plainly on the web.
+// "fixture://local/x": the file Z:\x (or /x) if it is there, otherwise plainly on the web.
 class Redirect : public input_stubs {
     pfc::string8 rest_;
     input_decoder::ptr there_;
@@ -377,7 +422,7 @@ public:
     }
     void decode_initialize(unsigned flags, abort_callback& a) {
         if (rest_.startsWith("local/")) {
-            try { return start(nullptr, pfc::format("file://Z:\\", rest_.c_str() + 6), flags, a); } catch (exception_io const&) {}
+            try { return start(nullptr, pfc::format(pfc::string8("file://" FILES).subString(0, strlen("file://" FILES) - 4), rest_.c_str() + 6), flags, a); } catch (exception_io const&) {}
             return start(nullptr, "http://host/plain", flags, a);
         }
         auto request = http_client::get()->create_request("GET");
@@ -418,11 +463,10 @@ service_factory_single_t<Covers> g_covers;
 class Init : public initquit {
     void on_init() override {
         g_started = true;
-        char to[MAX_PATH] = {}; // a file that a task writes after it was asked to stop
-        if (!GetEnvironmentVariableA("LUVAR_FIXTURE_END", to, MAX_PATH)) return;
-        fb2k::splitTask([to = std::string(to)] {
-            while (!fb2k::mainAborter().is_aborting()) Sleep(5);
-            Sleep(200);
+        if (!asked("LUVAR_FIXTURE_END")) return; // a file that a task writes after it was asked to stop
+        fb2k::splitTask([to = std::string(std::getenv("LUVAR_FIXTURE_END"))] {
+            while (!fb2k::mainAborter().is_aborting()) sleepFor(5);
+            sleepFor(asked("LUVAR_FIXTURE_HANG") ? 1000000 : 200);
             std::ofstream(to) << "finished";
         });
     }
@@ -472,9 +516,7 @@ service_factory_single_t<Shelf> g_shelf;
 class Listener : public play_callback_static {
     double last_ = -1;
     static void note(const char* what) {
-        FILE* f = nullptr;
-        fopen_s(&f, filesystem::g_get_native_path(core_api::pathInProfile("heard.txt")), "a");
-        if (f) { fprintf(f, "%s\n", what); fclose(f); }
+        std::ofstream(filesystem::g_get_native_path(core_api::pathInProfile("heard.txt")).c_str(), std::ios::app) << what << "\n";
     }
 public:
     unsigned get_flags() override { return flag_on_playback_all; }
@@ -524,8 +566,10 @@ bool asks() {
     if (!config_object::g_get_data_bool_simple(Settings::bool_ui_always_on_top, false)) return false;
     config_object::g_set_data_bool(Settings::bool_ui_always_on_top, false);
     if (now_playing_album_art_notify_manager::get()->current().is_valid()) return false;
+#ifdef _WIN32
     modeless_dialog_manager::g_add(GetDesktopWindow());
     modeless_dialog_manager::g_remove(GetDesktopWindow());
+#endif
     if (!ui_control::get()->is_visible()) return false;
     metadb_handle_list none;
     pfc::list_t<GUID> kinds;
@@ -538,15 +582,19 @@ bool keepsFiles() {
     try {
         auto& a = fb2k::noAbort;
         const pfc::string8 folder = core_api::pathInProfile("own"), plain = filesystem::g_get_native_path(folder);
-        if (plain[1] != ':' || !filesystem::g_is_valid_directory("Z:\\tmp", a)) return false;
+#ifdef _WIN32
+        if (plain[1] != ':') return false;
+#endif
+        if (!filesystem::g_is_valid_directory(FILES, a)) return false;
         auto fs = filesystem::get(plain);
         fs->make_directory(core_api::get_profile_path(), a); // which is there
         if (!fs->directory_exists(plain, a)) fs->make_directory(plain, a);
-        const pfc::string8 one = pfc::format(plain, "\\one.txt"), two = pfc::format(folder, "\\two.txt");
+        const pfc::string8 one = pfc::format(plain, SLASH "one.txt"), two = pfc::format(folder, SLASH "two.txt");
         { file::ptr f; filesystem::g_open_write_new(f, one, a); f->write("12345", 5, a); f->resize(3, a); }
         fs->move_overwrite(one, two, a);
-        char passing[MAX_PATH + 1] = {}; // some write there first
-        GetTempPathA(MAX_PATH, passing);
+        pfc::string8 passing; // some write there first
+        uGetTempPath(passing);
+        passing.add_filename("");
         const pfc::string8 three = pfc::format(passing, "luvar-three.txt");
         { file::ptr f; filesystem::g_open_write_new(f, three, a); f->write("123", 3, a); }
         fs->move_overwrite(three, two, a);
@@ -556,32 +604,51 @@ bool keepsFiles() {
         fs->remove(two, a);
         fs->remove(folder, a);
         if (filesystem::g_exists(folder, a)) return false;
+        #ifdef _WIN32 // where the temporary folder is another one
         for (const char* other : {"Z:\\tmp\\luvar-not-allowed", "file://Z:\\tmp\\luvar-not-allowed"}) {
+#else
+        for (const char* other : {"/luvar-not-allowed", "file:///luvar-not-allowed"}) {
+#endif
             try { file::ptr f; filesystem::g_open_write_new(f, other, a); return false; } catch (const exception_io_denied&) {}
         }
-        try { file::ptr f; filesystem::g_open_write_new(f, pfc::format(core_api::get_profile_path(), "\\..\\luvar-not-allowed"), a); return false; } catch (const exception_io_denied&) {}
+        try { file::ptr f; filesystem::g_open_write_new(f, pfc::format(core_api::get_profile_path(), SLASH ".." SLASH "luvar-not-allowed"), a); return false; } catch (const exception_io_denied&) {}
         return true;
     } catch (const std::exception& e) { console::error(e.what()); return false; }
 }
 
+#ifdef _WIN32
 class Library : public ui_element_instance {
     HWND window_;
+#else
+class Library : public luvar::tree_instance {
+    const luvar::tree_host::ptr window_;
+    fb2k::objRef timer_;
+    std::string selected_;
+    static bool drags() { return true; }
+    static bool walks() { return true; }
+    static bool writes() { return true; }
+#endif
     int step_ = 0;
     static Library*& current() { static Library* l = nullptr; return l; }
 
     struct Work : threaded_process_callback {
         int ran = 0;
-        void run(threaded_process_status& status, abort_callback&) override { status.set_item("something"); status.set_progress(1, 2); Sleep(50); ran = 1; }
+        void run(threaded_process_status& status, abort_callback&) override { status.set_item("something"); status.set_progress(1, 2); sleepFor(50); ran = 1; }
         void on_done(ctx_t, bool aborted) override {
             auto lists = playlist_manager::get();
             // Commands of menus by their ids: the player's own, one of ours, and one that nobody has
             if (!standard_commands::main_titleformat_help() || !menu_helpers::test_command_context(id(111)) || standard_commands::run_main(id(250)) || menu_helpers::test_command_context(id(250))) return;
-            ui_control::get()->show_preferences(id(115));
+            ui_control::get()->show_preferences(id(PAGE_SHOWN));
             if (!drags() || !walks()) return;
             if (ran && !aborted) lists->playlist_rename(lists->get_active_playlist(), "Worked", SIZE_MAX);
+#ifdef _WIN32
             PostMessageW(GetAncestor(current()->window_, GA_ROOT), WM_CLOSE, 0, 0);
+#else
+            current()->window_->close();
+#endif
         }
     };
+#ifdef _WIN32
     struct Letting : IDropSource { // go at the second look, or giving up
         const bool gives_up;
         int looks = 0;
@@ -668,6 +735,7 @@ class Library : public ui_element_instance {
         DeleteObject(font);
         return good;
     }
+#endif
     void next() {
         auto lists = playlist_manager::get();
         auto player = playback_control::get();
@@ -682,7 +750,7 @@ class Library : public ui_element_instance {
             if (!*core_version_info::g_get_version_string()) return;
             metadb_handle_list tracks;
             auto hints = metadb_io_v2::get()->create_hint_list();
-            for (const char* path : {"fixture://web/a", "file://Z:\\tmp\\b.lvt"}) {
+            for (const char* path : {"fixture://web/a", "file://" FILES "b.lvt"}) {
                 tracks += metadb::get()->handle_create(path, 0);
                 file_info_impl info;
                 info.set_length(7);
@@ -717,14 +785,17 @@ class Library : public ui_element_instance {
             popup_message_v3::query_t question;
             question.title = "Fixture question"; question.msg = "Sure?"; question.buttons = popup_message_v3::buttonOK;
             question.reply = fb2k::makeCompletionNotify([](unsigned) { threaded_process::g_run_modeless(new service_impl_t<Work>(), threaded_process::flag_show_progress | threaded_process::flag_show_abort, core_api::get_main_window(), "Fixture work"); });
+#ifdef _WIN32
             SetTimer(window_, 2, 300, [](HWND w, UINT, UINT_PTR, DWORD) {
                 if (HWND box = FindWindowW(nullptr, L"Fixture question")) { KillTimer(w, 2); PostMessageW(box, WM_COMMAND, IDOK, 0); }
             });
+#endif
             popup_message_v3::get()->show_query(question);
         } else return;
         ++step_;
     }
 
+#ifdef _WIN32
 public:
     explicit Library(HWND parent) : window_(CreateWindowExW(0, WC_STATICW, L"A library", WS_CHILD, 0, 0, 300, 150, parent, nullptr, nullptr, nullptr)) {
         current() = this;
@@ -748,6 +819,152 @@ public:
     ui_element_children_enumerator_ptr enumerate_children(ui_element_config::ptr) override { return nullptr; }
 };
 service_factory_single_t<LibraryElement> g_library;
+#else
+public: // What is in it says who asks: "abort" waits until it is given up, "throw" is not there, and "tracks" has two
+    explicit Library(luvar::tree_host::ptr host) : window_(host) {
+        current() = this;
+        timer_ = fb2k::timerManager::get()->addTimer(0.05, fb2k::makeCompletionNotify([](unsigned) { if (current()) current()->next(); }));
+    }
+    ~Library() { current() = nullptr; if (!core_api::is_main_thread()) std::terminate(); }
+    void get_rows(const char* below, const char* search, luvar::row_sink& to, abort_callback& abort) override {
+        if (core_api::is_main_thread()) std::terminate();
+        const std::string at = below;
+        if (at == "abort") { abort.sleep(60); return; }
+        if (at == "throw") throw exception_io_data("the server is closed");
+        for (const char* name : {"abort", "throw", "tracks"}) {
+            if (!at.empty() || !strstr(name, search)) continue;
+            luvar::row r;
+            r.id = r.text = name;
+            r.detail = "detail";
+            r.picture = name;
+            r.flags = luvar::row_opens | (strcmp(name, "tracks") ? 0u : uint32_t(luvar::row_plays));
+            to.add(r);
+        }
+    }
+    void get_tracks(const char* const* ids, size_t count, metadb_handle_list_ref out, abort_callback& abort) override {
+        for (size_t i = 0; i < count; ++i) {
+            if (!strcmp(ids[i], "abort")) abort.sleep(60);
+            out += metadb::get()->handle_create("fixture://web/a", 0);
+            out += metadb::get()->handle_create("file://" FILES "b.lvt", 0);
+        }
+    }
+    album_art_data::ptr get_picture(const char* picture, uint32_t pixels, abort_callback&) override {
+        if (!strcmp(picture, "throw")) return nullptr;
+        const std::string data = std::string(picture) + std::to_string(pixels);
+        return album_art_data_impl::g_create(data.data(), data.size());
+    }
+    void get_menu(const char* const* ids, size_t count, luvar::menu_sink& to) override {
+        to.add("first", count ? ids[0] : "nothing", luvar::menu_checked);
+        to.begin("More");
+        to.add("second", selected_.c_str());
+        to.end();
+        to.add("", "", luvar::menu_separator);
+        to.add("fails", "Fails", 0);
+    }
+    void menu_command(const char* command, const char* const*, size_t) override {
+        if (!strcmp(command, "fails")) throw exception_io_data("this fails");
+        window_->refresh_row(command);
+    }
+    void selected(const char* const* ids, size_t count) override { selected_ = count ? ids[count - 1] : ""; }
+};
+struct LibraryTree : luvar::tree {
+    const char* get_name() override { return "Fixture library"; }
+    GUID get_guid() override { return id(102); }
+    luvar::tree_instance::ptr open(luvar::tree_host::ptr host) override { return fb2k::service_new<Library>(host); }
+};
+service_factory_single_t<LibraryTree> g_library;
+
+// A page with one of each kind of control. It says what it was told of
+struct Page : luvar::page {
+    struct Instance : luvar::page_instance {
+        const luvar::window_host::ptr host;
+        pfc::string8 heard = "nothing";
+        bool changes = false;
+        explicit Instance(luvar::window_host::ptr h) : host(h) {}
+        void describe(luvar::control_sink& to) override {
+            static const char* const options[] = {"One", "Two"};
+            static const char* const cells[] = {"a", "b", "c", "d", "e", "f"};
+            static const bool checks[] = {true, false, true};
+            for (uint32_t kind = uint32_t(luvar::control_kind::group); kind <= uint32_t(luvar::control_kind::table); ++kind) {
+                luvar::control c;
+                const std::string name = "control " + std::to_string(kind);
+                c.kind = luvar::control_kind(kind);
+                c.id = c.label = name.c_str();
+                c.value = c.kind == luvar::control_kind::status ? heard.c_str() : "1";
+                c.help = "help";
+                c.suffix = "MB";
+                c.most = 10;
+                if (c.kind == luvar::control_kind::choice || c.kind == luvar::control_kind::table) { c.options = options; c.option_count = 2; }
+                if (c.kind == luvar::control_kind::table) { c.cells = cells; c.row_count = 3; c.checked_rows = checks; c.flags = luvar::control_checks | luvar::control_edits; }
+                to.add(c);
+            }
+        }
+        void hear(const pfc::string8& what) { heard = what; changes = true; }
+        void changed(const char* id, const char* value) override { hear(pfc::format("changed ", id, " ", value)); }
+        void pressed(const char* id) override {
+            hear(pfc::format("pressed ", id));
+            luvar::player_windows::get()->show(::id(102));
+            fb2k::splitTask([h = host] { for (int i = 0; i < 100; ++i) h->refresh(); }); // once for several
+        }
+        void checked(const char* id, size_t row, bool on) override { hear(pfc::format("checked ", id, " ", row, on ? " on" : " off")); }
+        void edited(const char* id, size_t row, size_t column, const char* value) override { hear(pfc::format("edited ", id, " ", row, " ", column, " ", value)); }
+        bool has_changes() override { return changes; }
+        void apply() override {
+            if (heard.contains("refuse")) throw exception_io_data("not like this");
+            changes = false;
+            g_setting = g_setting.get() + 7;
+            g_older = 9;
+            g_advanced.set(false);
+        }
+        void reset() override { hear("reset"); }
+    };
+    const char* get_name() override { return "Fixture page"; }
+    GUID get_guid() override { return id(113); }
+    GUID get_parent_guid() override { return preferences_page::guid_input; }
+    luvar::page_instance::ptr open(luvar::window_host::ptr host) override { needStart(); return fb2k::service_new<Instance>(host); }
+};
+service_factory_single_t<Page> g_page;
+
+// Says what plays
+struct Lyrics : luvar::text_panel {
+    struct Instance : luvar::text_instance, play_callback_impl_base {
+        const luvar::window_host::ptr host;
+        std::string title = "nothing";
+        explicit Instance(luvar::window_host::ptr h) : play_callback_impl_base(flag_on_playback_new_track), host(h) {}
+        void on_playback_new_track(metadb_handle_ptr t) override { title = t->get_path(); host->refresh(); }
+        void describe(luvar::text_sink& to) override {
+            to.title(title.c_str());
+            for (int i = 0; i < 2; ++i) { luvar::text_line l; l.from = i - 1; l.text = i ? "second" : "first"; l.below = "below"; to.add(l); }
+        }
+        void get_menu(luvar::menu_sink& to) override { to.add("close", "Close"); }
+        void menu_command(const char*) override { host->close(); }
+    };
+    const char* get_name() override { return "Fixture lyrics"; }
+    GUID get_guid() override { return id(120); }
+    luvar::text_instance::ptr open(luvar::window_host::ptr host) override { return fb2k::service_new<Instance>(host); }
+};
+service_factory_single_t<Lyrics> g_lyrics;
+
+// Opens a window as visualisations do, and switches the first DSP off, or on again
+struct Switch : mainmenu_commands {
+    dsp_chain_config_impl before;
+    t_uint32 get_command_count() override { return 1; }
+    GUID get_command(t_uint32) override { return id(121); }
+    void get_name(t_uint32, pfc::string_base& out) override { out = "Fixture switch"; }
+    bool get_description(t_uint32, pfc::string_base&) override { return false; }
+    GUID get_parent() override { return mainmenu_groups::view_visualisations; }
+    void execute(t_uint32, service_ptr_t<service_base>) override {
+        const auto manager = dsp_config_manager::get();
+        dsp_chain_config_impl now;
+        manager->get_core_settings(now);
+        if (now.get_count() < 2) return manager->set_core_settings(before);
+        before.copy(now);
+        now.remove_item(0);
+        manager->set_core_settings(now);
+    }
+};
+mainmenu_commands_factory_t<Switch> g_switch;
+#endif
 
 // Asks a server in each way there is, and says what came of it
 std::string askServer(abort_callback& abort) {
@@ -828,6 +1045,7 @@ struct Measure : threaded_process_callback {
             return true;
         }
     };
+#ifdef _WIN32
     struct Window : message_filter_impl_base {
         HWND window = CreateWindowExW(0, L"STATIC", L"Fixture result", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 200, 60, nullptr, nullptr, nullptr, nullptr);
         Window() : message_filter_impl_base(WM_APP + 7, WM_APP + 7) { PostMessageW(window, WM_APP + 7, 0, 0); }
@@ -838,6 +1056,9 @@ struct Measure : threaded_process_callback {
             return true;
         }
     };
+#else
+    struct Window {}; // a dialog would wait for the user
+#endif
     void on_done(ctx_t, bool aborted) override {
         if (aborted) return;
         auto filter = fb2k::service_new<Filter>();
@@ -887,8 +1108,10 @@ struct Entry : contextmenu_item_node_root {
         std::vector<file_info_impl> infos(tracks.get_count()); // and the old way, which waits
         pfc::list_t<file_info*> all;
         for (size_t i = 0; i < infos.size(); ++i) { tracks[i]->get_info(infos[i]); infos[i].meta_set("chosen", name.c_str()); all.add_item(&infos[i]); }
-#ifdef __clang__
-#pragma clang diagnostic ignored "-Wdeprecated-declarations" // older components do this
+#ifndef _MSC_VER
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations" // older components do this
+#elif defined(__clang__)
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #else
 #pragma warning(suppress : 4996)
 #endif
@@ -906,8 +1129,12 @@ struct TrackMenus : contextmenu_item_v2 {
     contextmenu_item_node_root* instantiate_item(unsigned i, metadb_handle_list_cref tracks, const GUID&) override {
         if (i) { // expects tracks, and is no menu
             if (!tracks.get_count()) {
-                if (GetEnvironmentVariableW(L"LUVAR_NO_FAULTS", nullptr, 0)) throw pfc::exception_invalid_params(); // some emulators end at the other
+#ifdef _WIN32
+                if (asked("LUVAR_NO_FAULTS")) throw pfc::exception_invalid_params(); // some emulators end at the other
                 *static_cast<volatile int*>(nullptr) = 1;
+#else
+                throw pfc::exception_invalid_params(); // the other ends the program here
+#endif
             }
             return new Entry("Careless");
         }
@@ -926,6 +1153,30 @@ struct TrackMenus : contextmenu_item_v2 {
     }
 };
 contextmenu_item_factory_t<TrackMenus> g_trackMenus;
+
+#ifndef _WIN32
+// The same dialog: x0.25 at once, and OK or Cancel
+service_ptr PresetGain::g_show_config_popup(fb2k::hwnd_t, dsp_preset_edit_callback_v2::ptr cb) {
+    struct Dialog : luvar::page_instance {
+        const dsp_preset_edit_callback_v2::ptr cb;
+        bool ok = false;
+        explicit Dialog(dsp_preset_edit_callback_v2::ptr c) : cb(c) {}
+        ~Dialog() { cb->dsp_dialog_done(ok); }
+        void describe(luvar::control_sink& to) override { luvar::control c; c.label = "Press OK"; to.add(c); }
+        void changed(const char*, const char*) override {}
+        void pressed(const char*) override {}
+        bool has_changes() override { return true; }
+        void apply() override { ok = true; }
+        void reset() override {}
+    };
+    dsp_preset_impl p;
+    if (!dsp_config_manager::get()->core_query_dsp(g_get_guid(), p)) throw exception_io_data("not among the active DSPs");
+    make(p, 0.25f);
+    cb->set_preset(p);
+    luvar::player_windows::get()->show_dialog("Fixture settings", [cb](luvar::window_host::ptr) { return fb2k::service_new<Dialog>(cb); });
+    return nullptr;
+}
+#endif
 
 dsp_factory_nopreset_t<Gain> f1;
 dsp_factory_nopreset_t<HalfRate> f2;

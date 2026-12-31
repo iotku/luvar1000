@@ -5,14 +5,14 @@
 #include "host.h"
 
 #include <SDK/play_callback.h>
+#include <SDK/output.h>
 #include <SDK/playback_control.h>
 #include <SDK/playlist.h>
 #include <SDK/ui.h>
 
-#include <windows.h>
-
 #include <algorithm>
 #include <cstring>
+#include <mutex>
 #include <utility>
 
 using lv::bridge::kEnd;
@@ -36,7 +36,7 @@ std::vector<List> g_lists;
 size_t g_active = SIZE_MAX, g_start = SIZE_MAX; // start: where Play begins, if a component chose
 uint32_t g_sent = 0, g_nextKey = lv::bridge::kWorkerKeys;
 PlayerState g_now;       // its lists are not used
-ULONGLONG g_nowTime = 0; // when it was told
+uint64_t g_nowTime = 0; // when it was told
 
 void tell(const PlayerCommand& c) { ++g_sent; sendCommand(c); }
 void tell(PlayerCommand::Kind kind, uint32_t list = 0, uint32_t index = kEnd, double seconds = 0) {
@@ -44,6 +44,7 @@ void tell(PlayerCommand::Kind kind, uint32_t list = 0, uint32_t index = kEnd, do
     c.kind = kind; c.list = list; c.index = index; c.seconds = seconds;
     tell(c);
 }
+} // namespace
 TrackData asTold(const metadb_handle_ptr& track) {
     TrackData t;
     t.path = playerPath(track->get_path());
@@ -51,6 +52,7 @@ TrackData asTold(const metadb_handle_ptr& track) {
     if (const auto info = track->get_info_ref(); info.is_valid()) describe(t, info->info());
     return t;
 }
+namespace {
 size_t indexOf(uint32_t key) {
     for (size_t i = 0; i < g_lists.size(); ++i) if (g_lists[i].key == key) return i;
     return SIZE_MAX;
@@ -58,12 +60,10 @@ size_t indexOf(uint32_t key) {
 List* at(size_t i) { return i < g_lists.size() ? &g_lists[i] : nullptr; }
 
 // What is in the playlists can be much, and few components care. The player sends it once one does, which waits meanwhile
-// Not std::condition_variable: with the C++ runtime of Wine 10, its wait_until() keeps the mutex
-SRWLOCK g_entriesLock = SRWLOCK_INIT; // for these two
-CONDITION_VARIABLE g_arrival = CONDITION_VARIABLE_INIT;
+Monitor g_arrival; // for these two
 bool g_waiting = false;
 std::vector<lv::bridge::Bytes> g_arrived;
-struct EntriesLock { EntriesLock() { AcquireSRWLockExclusive(&g_entriesLock); } ~EntriesLock() { ReleaseSRWLockExclusive(&g_entriesLock); } };
+using EntriesLock = std::lock_guard<Monitor>;
 uint32_t g_number = 0; // of the player's state that was used last
 void fillItems(List& to, const PlayerState::List& from) {
     for (auto& [i, t] : from.addresses) if (i < to.items.size()) to.items[i] = trackAt(t.path.c_str(), t.subsong);
@@ -71,14 +71,14 @@ void fillItems(List& to, const PlayerState::List& from) {
 void needEntries(size_t list) {
     static bool given_up = false;
     if (!at(list) || !at(list)->partial || given_up || !core_api::is_main_thread()) return;
-    { const EntriesLock lock; g_arrived.clear(); g_waiting = true; }
+    { const EntriesLock lock(g_arrival); g_arrived.clear(); g_waiting = true; }
     PlayerCommand c;
     c.kind = PlayerCommand::Entries;
     sendCommand(c); // which is not counted
-    const EntriesLock lock;
-    const ULONGLONG begun = GetTickCount64();
+    const EntriesLock lock(g_arrival);
+    const uint64_t begun = ticks();
     for (bool done = false; !done;) {
-        for (ULONGLONG gone; g_arrived.empty() && (gone = GetTickCount64() - begun) < 10000;) SleepConditionVariableSRW(&g_arrival, &g_entriesLock, DWORD(10000 - gone), 0);
+        for (uint64_t gone; g_arrived.empty() && (gone = ticks() - begun) < 10000;) g_arrival.wait(10000 - gone);
         if (g_arrived.empty()) {
             fprintf(stderr, "worker: the player did not say what is in its playlists\n");
             given_up = true; // it will, whenever something changes
@@ -196,7 +196,7 @@ public:
         c.list = g_nextKey++;
         c.index = uint32_t(index);
         c.name.assign(name, pfc::strlen_max(name, length));
-        g_lists.insert(g_lists.begin() + ptrdiff_t(index), List{c.list, c.name, {}, false, SIZE_MAX});
+        g_lists.insert(g_lists.begin() + ptrdiff_t(index), List{c.list, c.name, {}, false, SIZE_MAX, {}, {}});
         for (size_t* i : {&g_active, &g_start}) if (*i != SIZE_MAX && *i >= index) ++*i;
         tell(c);
         return index;
@@ -370,7 +370,7 @@ public:
     void set_callback_merit(playlist_callback_single*, fb2k::callback_merit_t) override {}
 };
 
-class Playback : public playback_control_v3 {
+class Playback : public playback_control_v4 {
 public:
     bool get_now_playing(metadb_handle_ptr& out) override {
         if (g_now.on) out = trackAt(g_now.track.path.c_str(), g_now.track.subsong);
@@ -403,7 +403,7 @@ public:
     void playback_seek(double seconds) override { tell(PlayerCommand::Seek, 0, kEnd, seconds); }
     void playback_seek_delta(double by) override { playback_seek(std::max(0.0, playback_get_position() + by)); }
     bool playback_can_seek() override { return g_now.on && g_now.canSeek; }
-    double playback_get_position() override { return g_now.on ? g_now.position + (g_now.paused ? 0 : double(GetTickCount64() - g_nowTime) / 1000) : 0; }
+    double playback_get_position() override { return g_now.on ? g_now.position + (g_now.paused ? 0 : double(ticks() - g_nowTime) / 1000) : 0; }
     bool playback_format_title(titleformat_hook* hook, pfc::string_base& out, const service_ptr_t<titleformat_object>& script, titleformat_text_filter* filter, t_display_level) override {
         out.reset();
         metadb_handle_ptr track;
@@ -419,6 +419,7 @@ public:
     int custom_volume_min() override { return 0; }
     int custom_volume_max() override { return 0; }
     void restart() override {}
+    service_ptr_t<volume_control> get_volume_interface() override { return nullptr; }
 };
 
 // Who wants to know what is played: what components registered, and their static ones once they listen
@@ -434,8 +435,9 @@ template <class F> void tellEach(unsigned flag, F f) {
     }
 }
 
-class PlaybackCallbacks : public play_callback_manager {
+class PlaybackCallbacks : public play_callback_manager_v2 {
 public:
+    void set_callback_merit(play_callback*, fb2k::callback_merit_t) override {}
     void register_callback(play_callback* c, unsigned flags, bool now) override {
         unregister_callback(c);
         g_listeners.push_back({c, flags});
@@ -471,7 +473,7 @@ void fill(file_info& info, const TrackData& t) {
 }
 namespace {
 
-void CALLBACK everySecond(HWND, UINT, UINT_PTR, DWORD) {
+void tellTime() {
     if (!g_told.on || g_told.reported || !g_now.on || g_now.paused) return;
     const double at = playback_control::get()->playback_get_position();
     tellEach(play_callback::flag_on_playback_time, [&](play_callback& c) { c.on_playback_time(at); });
@@ -511,7 +513,7 @@ void report(double expected) {
 }
 
 // The same for panels that show whatever is selected. Without that it is the track that plays
-class Selection : public ui_selection_manager_v2 {
+class Selection : public ui_selection_manager_v3 {
     class Holder : public ui_selection_holder { // of a component that selects something itself, which the player does not take up
         void set_selection(metadb_handle_list_cref) override {}
         void set_playlist_selection_tracking() override {}
@@ -536,6 +538,8 @@ public:
     void register_callback(ui_selection_callback* c, t_uint32 flags) override { wantSelection(); g_ofSelection.add(c, flags & flag_no_now_playing ? 2 : 1); }
     void unregister_callback(ui_selection_callback* c) override { g_ofSelection.remove(c); }
     ui_selection_holder::ptr acquire() override { return fb2k::service_new<Holder>(); }
+    void add_callback_scope(ui_selection_callback*, const GUID&) override {}
+    bool is_scope_watched(const GUID&) override { return false; }
 };
 service_factory_single_t<Selection> g_selection;
 
@@ -611,19 +615,19 @@ void usePlayer(PlayerState state) {
     const bool chooses = std::exchange(state.chooses, false), switched = wasActive != state.active;
     auto chosen = std::exchange(state.chosen, {});
     g_now = std::move(state);
-    g_nowTime = GetTickCount64();
-    static const UINT_PTR timer = SetTimer(nullptr, 0, 1000, everySecond);
-    (void)timer;
+    g_nowTime = ticks();
+    static std::once_flag timer;
+    std::call_once(timer, everySecond, tellTime);
     report(expected);
     const bool told = (chooses || switched) && choose(std::move(chosen), switched ? indexOf(wasActive) : g_active);
     if (!told && g_chosen.empty() && wasStarted != (g_now.on ? g_now.started : 0)) tellSelection(true);
 }
 
 bool takeEntries(lv::bridge::Bytes& state) {
-    const EntriesLock lock;
+    const EntriesLock lock(g_arrival);
     if (!g_waiting || state.size() < 4 || !lv::bridge::Reader(state).u32()) return false; // the first number in it: whether they are there
     g_arrived.push_back(std::move(state));
-    WakeAllConditionVariable(&g_arrival);
+    g_arrival.wakeAll();
     return true;
 }
 void listenToPlayer(const std::vector<play_callback_static::ptr>& listeners) {
