@@ -29,6 +29,7 @@
 #include <ctime>
 #include <filesystem>
 #include <random>
+#include <fstream>
 #include <set>
 #include <thread>
 
@@ -1080,6 +1081,18 @@ std::function<std::unique_ptr<audio::Source>(const audio::Track&)> Controller::o
         if (audio::isAddress(t.path)) awaitProxy(t.cancelled);
         return open(t, false, *d, *own, [](auto&) {});
     };
+}
+std::string Controller::fetch(const std::string& address, const std::string& to, const std::function<bool()>& cancelled, const audio::Tell& tell) const {
+    awaitProxy(cancelled);
+    decoders()->fetch(address, to, cancelled, tell);
+    std::ifstream in(to, std::ios::binary);
+    std::string head(64, 0);
+    in.read(head.data(), std::streamsize(head.size()));
+    head.resize(size_t(in.gcount()));
+    const std::string ending = audio::endingOf(head);
+    const size_t text = head.find_first_not_of(" \t\r\n");
+    if (ending.empty() && (text == head.npos || head[text] == '<' || head[text] == '{')) throw audio::Error("the server sent no audio"); // but what is wrong
+    return ending;
 }
 void Controller::applyDop() {
     const bool now = settings_->value("dop", false).toBool();

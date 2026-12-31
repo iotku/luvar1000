@@ -18,6 +18,9 @@ struct Web { // a connection; the order is that of closing
     std::unique_ptr<AVIOContext, CloseWeb> io;
 };
 void setStop(Web& web, Stop stop);
+int64_t sizeOf(Web& web);                          // 0 if the server does not say
+bool goTo(Web& web, int64_t at);                   // false if it cannot
+int readSome(Web& web, uint8_t* out, int size);    // how much; 0 at the end. Throws Error
 Web openWeb(const std::string& address, const std::string& headers, const Stop& stop); // throws Error
 
 class Download {

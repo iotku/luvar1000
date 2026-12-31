@@ -113,6 +113,9 @@ public:
     void setFfmpegOptions(const std::map<std::string, bool>& now); // by id. The track that plays is opened again if that changes it
     std::shared_ptr<components::Decoders> decoders() const { std::lock_guard lock(decodersMutex_); return decoders_; } // null until componentsChanged()
     std::function<std::unique_ptr<audio::Source>(const audio::Track&)> opener() const; // for converting; usable from any thread while this exists
+    // Writes the file that a component plays from a server to one that is there, as the server sends it, and returns how its name ends, such as
+    // "flac", or an empty string. Not in the main thread. Throws std::exception
+    std::string fetch(const std::string& address, const std::string& to, const std::function<bool()>& cancelled, const audio::Tell& tell) const;
 
     // DSPs, in order. One whose component is gone stays, without a path.
     const std::vector<components::Dsp>& dsps() const { return dsps_; }

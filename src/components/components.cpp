@@ -486,6 +486,8 @@ audio::ComponentDecoders* Decoders::find(const std::string& path) const {
 }
 std::unique_ptr<audio::Source> Decoders::open(const audio::Track& track, bool dsd) { return find(track.path)->open(track, dsd); }
 
+void Decoders::fetch(const std::string& address, const std::string& to, const std::function<bool()>& cancelled, const audio::Tell& tell) { find(address)->fetch(address, to, cancelled, tell); }
+
 bridge::Bytes Decoders::artwork(const std::string& address, const std::function<bool()>& unwanted) const {
     if (!audio::isAddress(address) || audio::isStream(address)) return {};
     try { return find(address)->artwork(address, unwanted); }

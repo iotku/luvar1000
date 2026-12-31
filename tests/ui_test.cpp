@@ -5013,6 +5013,57 @@ static void convertAfar() {
     delete p;
     CHECK(QDir(qt(path("fetched/sub"))).entryList(QDir::Files | QDir::Hidden).size() == 1);
     CHECK_THROWS(convert::plan({*both[0]}, "", "%title%", {}, false), audio::Error);
+
+    // Copying them saves what the server has. What is there stays on it
+    {
+        QMenu files;
+        addFileActions(&files, c.get(), both, &w);
+        std::map<QString, bool> can;
+        for (auto* a : files.actions()) can[a->text()] = a->isEnabled();
+        CHECK(can.at("Copy to...") && !can.at("Move to...") && !can.at("Rename to..."));
+        const auto allowed = [&](const std::vector<core::TrackRef>& tracks) { QMenu m; addContextPart(&m, c.get(), tracks, "files", &w); return m.actions().at(0)->isEnabled(); };
+        CHECK(allowed(both) && allowed(mixed) && !allowed({std::make_shared<const core::Track>(radio)}));
+    }
+    const auto read = [](const std::string& file) { QFile in(qt(file)); CHECK(in.open(QIODevice::ReadOnly)); return in.readAll(); };
+    const auto names = [](const std::string& folder) { return QDir(qt(folder)).entryList(QDir::Files | QDir::Hidden, QDir::Name); };
+    const auto copy = [&](const std::vector<core::TrackRef>& tracks, const char* to, bool flat) {
+        FileOperationsDialog f(c.get(), tracks, FileOperationsDialog::Kind::Copy, &w);
+        f.setAttribute(Qt::WA_DeleteOnClose, false);
+        f.show(QJsonObject{{"folder", qt(path(to))}, {"pattern", "%album%/%title%"}, {"flat", flat}});
+        CHECK(f.findChild<QTreeWidget*>("preview")->topLevelItem(0)->text(1).startsWith("From the server: "));
+        return f.start();
+    };
+    CHECK(finish(copy(both, "saved", false)).isEmpty());
+    CHECK(names(path("saved/Shelf")) == QStringList({"Song 2.wav", "Song-1.wav"}) && read(path("saved/Shelf/Song-1.wav")) == all && read(path("saved/Shelf/Song 2.wav")) == all);
+    CHECK(finish(copy({both[1], mixed[0]}, "flat", true)).isEmpty());
+    CHECK(names(path("flat")) == QStringList({"2. Song 2.wav", "own.wav"}) || names(path("flat")) == QStringList({"02. Song 2.wav", "own.wav"}));
+    CHECK(finish(copy(both, "saved", false)).contains("already exists") && names(path("saved/Shelf")).size() == 2 && read(path("saved/Shelf/Song-1.wav")) == all); // the kind was not known before
+
+    // Cancelled while the server is silent
+    FileServer silent(all, all.size() / 2);
+    ProgressDialog* stopped = copy({track(silent, "Silent", "4")}, "stopped", true);
+    CHECK(stopped && until([&] { return !silent.asked().empty(); }));
+    until([] { return false; }, 300);
+    CHECK(names(path("stopped")).size() == 1); // so far under another name
+    taken.start();
+    stopped->setAttribute(Qt::WA_DeleteOnClose, false);
+    stopped->findChild<QPushButton*>("cancel")->click();
+    CHECK(until([&] { return stopped->finished(); }) && taken.elapsed() < 3000 && stopped->problems().isEmpty() && names(path("stopped")).isEmpty());
+    delete stopped;
+
+    // A connection that is lost goes on where it was
+    audio::Network quick;
+    quick.patience = 1;
+    audio::setNetwork(quick);
+    FileServer lost(all, all.size() / 2);
+    CHECK(finish(copy({track(lost, "Lost", "5")}, "lost", true)).isEmpty());
+    CHECK(names(path("lost")).size() == 1 && read(path("lost") + "/" + std8(names(path("lost"))[0])) == all && lost.asked().size() > 1 && lost.asked().back() > 0);
+
+    // A server that says what is wrong instead of sending the file
+    const QByteArray error = "<?xml version=\"1.0\"?><subsonic-response status=\"failed\"/>";
+    FileServer refusing(error, error.size());
+    CHECK(finish(copy({track(refusing, "Refused", "6")}, "refused", true)).contains("the server sent no audio") && names(path("refused")).isEmpty());
+    audio::setNetwork({});
 }
 
 // Changes of music files, taken back

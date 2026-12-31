@@ -165,6 +165,7 @@ public:
     bool plays(const std::string& path) const;   // asks the components, which may take a while
     std::unique_ptr<audio::Source> open(const audio::Track& track, bool dsd);
     std::vector<core::Track> read(const std::string& path); // for the library
+    void fetch(const std::string& address, const std::string& to, const std::function<bool()>& cancelled, const audio::Tell& tell); // see audio::ComponentDecoders
     std::vector<std::string> extensions() const;
     // The cover of an address that only a component knows, as the bytes of a picture; empty if there is none or
     // unwanted() says that it is not needed any more. This may wait for a server

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <filesystem>
 
 namespace lv::audio {
 namespace {
@@ -30,21 +31,23 @@ TrackInfo describe(const bridge::OpenedInput& o) {
     return i;
 }
 
+// Addresses may contain keys, which are not to be shown
+template <class F> auto unnamed(const std::string& where, F f) {
+    try { return f(); }
+    catch (const std::exception& e) {
+        std::string what = e.what();
+        for (size_t at; (at = what.find(where)) != what.npos;) what.replace(at, where.size(), isStream(where) ? "the stream" : "the file");
+        throw Error(what);
+    }
+}
+
 // What a component only knows the way to: it told where, and what is there is played like any other file.
 class ElsewhereSource : public Source {
     const std::string where_;
     std::unique_ptr<Source> source_;
     TrackInfo info_;
 
-    // Addresses may contain keys, which are not to be shown
-    template <class F> auto named(F f) const {
-        try { return f(); }
-        catch (const std::exception& e) {
-            std::string what = e.what();
-            for (size_t at; (at = what.find(where_)) != what.npos;) what.replace(at, where_.size(), isStream(where_) ? "the stream" : "the file");
-            throw Error(what);
-        }
-    }
+    template <class F> auto named(F f) const { return unnamed(where_, f); }
 
 public:
     ElsewhereSource(const bridge::OpenedInput& o, const Track& track, bool dsd) : where_(o.elsewhere) {
@@ -224,6 +227,19 @@ std::unique_ptr<Source> ComponentDecoders::open(const Track& track, bool dsd) {
         if (known_.size() > 8) known_.pop_back();
     }
     return source;
+}
+
+void ComponentDecoders::fetch(const std::string& address, const std::string& to, const std::function<bool()>& cancelled, const Tell& tell) {
+    bridge::OpenedInput opened;
+    if (tryOpen({address}, false, opened)) throw Error("its component does not say where the file is");
+    const std::string& where = opened.elsewhere;
+    unnamed(where, [&] {
+        if (isStream(where)) return fetchFile(where, opened.headers, to, cancelled, tell);
+        if (where[0] != '/') throw Error("the component points to something that is no file");
+        std::error_code error;
+        std::filesystem::copy_file(where, to, std::filesystem::copy_options::overwrite_existing, error);
+        if (error) throw Error("cannot copy " + where + ": " + error.message());
+    });
 }
 
 TrackInfo ComponentDecoders::about(const Track& track) {

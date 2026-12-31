@@ -39,13 +39,15 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+#include <chrono>
 #include <set>
 
 namespace lv::ui {
 
 namespace {
 constexpr char kPattern[] = "%album artist%/[%date% - ]%album%/[%discnumber%-]%tracknumber%. %title%",
-    kJoinedPattern[] = "$if2(%album artist%,Various artists)/$if2(%album%,Joined tracks)", kName[] = "[%tracknumber%. ][%artist% - ]%title%";
+    kJoinedPattern[] = "$if2(%album artist%,Various artists)/$if2(%album%,Joined tracks)", kName[] = "[%tracknumber%. ][%artist% - ]%title%",
+    kAfar[] = "[%tracknumber%. ]%title%"; // of a track from a server, which has no name of its own
 
 QString formatName(const std::string& f) {
     static const std::map<std::string, const char*> names{{"flac", "FLAC"}, {"alac", "Apple Lossless"}, {"wavpack", "WavPack"}, {"wav", "WAV"}, {"mp3", "MP3"}, {"opus", "Opus"}, {"vorbis", "Ogg Vorbis"}, {"aac", "AAC"}};
@@ -884,6 +886,7 @@ FileOperationsDialog::FileOperationsDialog(Controller* controller, Tracks tracks
     connect(wait_, &QTimer::timeout, this, &FileOperationsDialog::preview);
     for (auto* e : {folder_, pattern_}) connect(e, &QLineEdit::textChanged, this, [this] { run_->setEnabled(false); wait_->start(); }); // what runs is what was shown
     for (auto* b : {flat_, others_, portable_}) connect(b, &QCheckBox::toggled, this, &FileOperationsDialog::preview);
+    if (std::all_of(tracks_.begin(), tracks_.end(), [](auto& t) { return audio::isAddress(t->path); })) others_->setEnabled(false); // there is no folder
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(buttons, &QDialogButtonBox::accepted, this, [this, key] {
         const QJsonObject o = current();
@@ -923,6 +926,7 @@ void FileOperationsDialog::preview() {
     list_->clear();
     const auto sheets = c_->library().sheets();
     const core::TitleFormat pattern(kind_ != Kind::Rename && flat_->isChecked() ? "%filename%" : std8(pattern_->text()));
+    const core::TitleFormat afar(flat_->isChecked() ? kAfar : std8(pattern_->text()));
     const std::string folder = std8(folder_->text().trimmed());
     QString missing; // what has to be set first. The files are listed all the same
     try {
@@ -935,15 +939,19 @@ void FileOperationsDialog::preview() {
                 plan_.insert(plan_.end(), part.begin(), part.end());
             }
         } else if (folder.empty() || folder[0] != '/') throw std::runtime_error("Choose a destination folder.");
-        else plan_ = library::planMoves(copies(tracks_), *sheets, folder, pattern, others_->isChecked(), portable_->isChecked());
+        else plan_ = library::planMoves(copies(tracks_), *sheets, folder, pattern, others_->isChecked(), portable_->isChecked(), &afar);
     } catch (const std::exception& e) {
         plan_.clear();
         missing = qt(e.what());
     }
     size_t good = 0;
     QList<QTreeWidgetItem*> rows;
+    std::map<std::string, QString> titles; // instead of addresses, which say nothing
+    const core::TitleFormat title(kName);
+    for (auto& t : tracks_) if (audio::isAddress(t->path)) titles.emplace(t->path, "From the server: " + qt(title(*t)));
     const auto add = [&](const QString& what, const std::string& from, const QString& to) {
-        auto* i = new QTreeWidgetItem({what, qt(from), to});
+        const auto named = titles.find(from);
+        auto* i = new QTreeWidgetItem({what, named == titles.end() ? qt(from) : named->second, to});
         for (int column : {1, 2}) i->setToolTip(column, i->text(column));
         rows.append(i);
     };
@@ -967,14 +975,26 @@ ProgressDialog* FileOperationsDialog::start() {
     auto* p = new ProgressDialog(windowTitle(), parentWidget());
     const bool copy = kind_ == Kind::Copy;
     const auto done = std::make_shared<std::map<std::string, std::string>>();
-    p->run([p, copy, done, plan = plan_, keep = c_->library().folders(), record = copy ? nullptr : c_->fileHistory().begin(windowTitle())]() mutable {
+    p->run([p, c = c_, copy, done, plan = plan_, keep = c_->library().folders(), record = copy ? nullptr : c_->fileHistory().begin(windowTitle())]() mutable {
         const auto recorded = std::move(record);
         if (recorded) { // first all of it, in case the player is stopped meanwhile
             std::map<std::string, std::string> all;
             for (auto& m : plan) if (m.problem.empty()) all[m.from] = m.to;
             recorded->moved(all);
         }
-        auto r = library::runMoves(plan, copy, keep, [p](size_t n, size_t total) { p->step(n, total, QString("%1 of %2 files").arg(n).arg(total)); }, p->cancelled());
+        size_t finished = 0;
+        const size_t total = plan.size();
+        const auto files = [&] { return QString("%1 of %2 files").arg(finished).arg(total); };
+        const auto fetch = [&](const std::string& address, const std::string& to) {
+            std::chrono::steady_clock::time_point told{};
+            return c->fetch(address, to, [p] { return bool(*p->cancelled()); }, [&](int64_t now, int64_t size) {
+                if (const auto time = std::chrono::steady_clock::now(); time - told < std::chrono::milliseconds(100)) return;
+                else told = time;
+                const auto mb = [](int64_t bytes) { return QString::number(double(bytes) / 1e6, 'f', 1); };
+                p->step(finished * 1000 + (size > 0 ? size_t(double(now) / double(size) * 1000) : 0), total * 1000, files() + ", " + (size > 0 ? QString("%1 of %2 MB").arg(mb(now), mb(size)) : mb(now) + " MB"));
+            });
+        };
+        auto r = library::runMoves(plan, copy, keep, [&](size_t n, size_t) { finished = n; p->step(n * 1000, total * 1000, files()); }, p->cancelled(), fetch);
         if (recorded) {
             recorded->moved(r.done);
             if (!recorded->problem().empty()) p->problem(qt(recorded->problem()));
@@ -990,7 +1010,8 @@ ProgressDialog* FileOperationsDialog::start() {
 void addFileActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent) {
     using Kind = FileOperationsDialog::Kind;
     const auto kinds = {Kind::Copy, Kind::Move, Kind::Rename};
-    for (const Kind kind : kinds) menu->addAction(QString(kKinds[int(kind)]) + " to...", c, [=] { (new FileOperationsDialog(c, tracks, kind, parent))->QDialog::show(); });
+    const bool afar = std::any_of(tracks.begin(), tracks.end(), [](auto& t) { return audio::isAddress(t->path); }); // what is on a server stays there
+    for (const Kind kind : kinds) menu->addAction(QString(kKinds[int(kind)]) + " to...", c, [=] { (new FileOperationsDialog(c, tracks, kind, parent))->QDialog::show(); })->setEnabled(kind == Kind::Copy || !afar);
     menu->addSeparator();
     for (const Kind kind : kinds) { // these show what they would do first, too
         const QJsonObject presets = readObject(c, presetsOf(kind));
@@ -999,7 +1020,7 @@ void addFileActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* p
                 auto* d = new FileOperationsDialog(c, tracks, kind, parent);
                 d->show(o);
                 d->QDialog::show();
-            });
+            })->setEnabled(kind == Kind::Copy || !afar);
     }
 }
 

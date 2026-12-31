@@ -1,15 +1,20 @@
 #include "stream.h"
+#include "download.h"
 #include "core/text.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <cmath>
 #include <condition_variable>
+#include <cstring>
+#include <fcntl.h>
 #include <mutex>
 #include <optional>
 #include <strings.h>
 #include <thread>
+#include <unistd.h>
 
 namespace lv::audio {
 namespace {
@@ -175,6 +180,47 @@ bool isAddress(const std::string& path) {
 
 std::string fetchPlaylist(const std::string& address, std::function<bool()> cancelled) {
     return apart<std::string>([address](const LimitsRef& limits) { return playlistAt(address, [limits] { return limits->over(); }); }, cancelled);
+}
+void fetchFile(const std::string& address, const std::string& headers, const std::string& to, const std::function<bool()>& cancelled, const Tell& tell) {
+    struct File {
+        const int fd;
+        ~File() { if (fd >= 0) close(fd); }
+    } file{open(to.c_str(), O_WRONLY | O_TRUNC | O_CLOEXEC)};
+    if (file.fd < 0) throw Error("cannot write " + to + ": " + std::strerror(errno));
+    int64_t done = 0, size = 0;
+    std::vector<uint8_t> some(256 << 10);
+    for (int failures = 0;;) {
+        std::string why = "the server ended it";
+        try {
+            auto [web, limits] = apart<std::pair<Web, LimitsRef>>([address, headers](const LimitsRef& l) { return std::pair{openWeb(address, headers, [l] { return l->over(); }), l}; }, cancelled);
+            limits->cancelled = cancelled;
+            const int64_t now = sizeOf(web);
+            if (done && (now != size || !goTo(web, done))) { failures = networkNow().attempts; throw Error("the connection was lost"); }
+            size = now;
+            for (;;) {
+                limits->again();
+                int n = 0;
+                try { n = readSome(web, some.data(), int(some.size())); }
+                catch (const Error&) { if (limits->late()) throw Error("the server does not answer"); throw; }
+                if (!n) break;
+                for (int at = 0; at < n;) {
+                    const ssize_t written = write(file.fd, some.data() + at, size_t(n - at));
+                    if (written < 0 && errno == EINTR) continue;
+                    if (written <= 0) { failures = networkNow().attempts; throw Error("cannot write " + to + ": " + std::strerror(errno)); }
+                    at += int(written);
+                }
+                done += n;
+                if (tell) tell(done, size);
+            }
+            if (!size || done == size) return;
+        } catch (const Cancelled&) { throw; } catch (const Error& e) { why = e.what(); }
+        if (cancelled && cancelled()) throw Cancelled();
+        if (!done || !size || ++failures > networkNow().attempts) throw Error(why);
+        for (int i = 0; i < 20; ++i) { // before the next attempt
+            if (cancelled && cancelled()) throw Cancelled();
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+    }
 }
 std::string fetchText(const std::string& address, std::function<bool()> cancelled) {
     return apart<std::string>([address](const LimitsRef& limits) { return textAt(address, [limits] { return limits->over(); }); }, cancelled);

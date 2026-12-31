@@ -105,6 +105,11 @@ bool isAddress(const std::string& path); // that, or one that only a component u
 std::string fetchPlaylist(const std::string& address, std::function<bool()> cancelled = {});
 std::string fetchText(const std::string& address, std::function<bool()> cancelled = {}); // whatever is there, up to 16 MB. Throws Error
 
+// Writes what is at an address on the web to a file that is there, as it is. Connects again where it broke off. Throws Error, and then the
+// file is incomplete. tell: bytes so far and of all, or 0
+using Tell = std::function<void(int64_t done, int64_t size)>;
+void fetchFile(const std::string& address, const std::string& headers, const std::string& to, const std::function<bool()>& cancelled, const Tell& tell);
+
 // Decoder components, tried in order for the file types they claim. Thread-safe.
 class ComponentDecoders {
 public:
@@ -115,6 +120,7 @@ public:
     std::unique_ptr<Source> open(const Track& track, bool dsd); // dsd: keep DSD as DoP
     // The cover of an address, as the bytes of a picture, or empty; see WorkerClient. Does not hold up open()
     bridge::Bytes artwork(const std::string& address, const std::function<bool()>& unwanted);
+    void fetch(const std::string& address, const std::string& to, const std::function<bool()>& cancelled, const Tell& tell); // the file that is played for it; see fetchFile()
     TrackInfo about(const Track& track); // without connecting to what the component leaves to the player
 
 private:

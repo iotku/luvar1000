@@ -9,18 +9,22 @@ std::string makeTemporary(const std::string& target, const char* kind);
 // Gives a file its final name, never replacing another unless told to. Throws Error.
 void moveInto(const std::string& temporary, const std::string& target, bool replace = false);
 
-struct FileMove { std::string from, to, problem; }; // problem: why it will not be done; empty if it will
+// problem: why it will not be done; empty if it will. ending: of a track on a server, how the name ends as far as that is known before, such as
+// ".flac", or empty. What is fetched decides
+struct FileMove { std::string from, to, problem; std::string ending{}; };
 
 // What would happen, without doing it. Files already in place are left out.
 // sheets: those of the library, as the files that they name are needed where they are.
 // others: when all music in a folder goes to one new folder, its other files, such as covers, go too.
 std::vector<FileMove> planMoves(const std::vector<core::Track>& tracks, const Sheets& sheets, const std::string& folder,
-                                const core::TitleFormat& pattern, bool others, bool portable = false);
+                                const core::TitleFormat& pattern, bool others, bool portable = false, const core::TitleFormat* afar = nullptr); // afar: the pattern for tracks on a server, if theirs is another
 
 struct MoveResult { std::map<std::string, std::string> done; std::vector<std::string> errors; }; // old and new paths
-// Skips those with problems. After a move, source folders that became empty are removed, except keep
+// Writes what is at an address to a file that is there. Returns how the name ends, or an empty string to leave that. Throws std::exception.
+using Fetch = std::function<std::string(const std::string& address, const std::string& to)>;
+// Skips those with problems. Tracks on servers can only be copied, with fetch. After a move, source folders that became empty are removed, except keep
 // and what is above them.
 MoveResult runMoves(const std::vector<FileMove>& moves, bool copy, const std::vector<std::string>& keep = {},
-                    const std::function<void(size_t, size_t)>& progress = {}, const std::atomic<bool>* cancel = nullptr);
+                    const std::function<void(size_t, size_t)>& progress = {}, const std::atomic<bool>* cancel = nullptr, const Fetch& fetch = {});
 
 } // namespace lv::library

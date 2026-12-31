@@ -1,4 +1,5 @@
 #include "file_operations.h"
+#include "audio/file_formats.h"
 #include "core/file_names.h"
 
 #include <algorithm>
@@ -90,14 +91,19 @@ void moveInto(const std::string& temporary, const std::string& target, bool repl
 }
 
 std::vector<FileMove> planMoves(const std::vector<core::Track>& tracks, const Sheets& sheets, const std::string& folder,
-                                const core::TitleFormat& pattern, bool others, bool portable) {
+                                const core::TitleFormat& pattern, bool others, bool portable, const core::TitleFormat* afar) {
     const std::string root = fs::absolute(folder).lexically_normal().string();
     std::vector<FileMove> plan;
     std::map<std::string, size_t> planned; // by path
     for (auto& t : tracks) {
         FileMove m{t.path, "", ""};
+        const bool away = isAddress(t.path);
+        if (away) {
+            for (auto& [name, value] : t.info) if (name == "codec") m.ending = audio::endingFor(std::string(value));
+            if (!m.ending.empty()) m.ending.insert(0, 1, '.');
+        }
         try {
-            m.to = (fs::path(root) / (core::fileName(pattern, t, portable) + fs::path(t.path).extension().string())).lexically_normal().string();
+            m.to = (fs::path(root) / (core::fileName(away && afar ? *afar : pattern, t, portable) + (away ? m.ending : fs::path(t.path).extension().string()))).lexically_normal().string();
         } catch (const std::exception& e) { m.problem = e.what(); }
         if (const auto sheet = sheets.find(t.path); sheet != sheets.end()) m.problem = "it belongs to " + sheet->second;
         const auto [at, first] = planned.emplace(t.path, plan.size());
@@ -109,6 +115,7 @@ std::vector<FileMove> planMoves(const std::vector<core::Track>& tracks, const Sh
         struct Folder { std::set<std::string> to; bool whole = true; };
         std::map<std::string, Folder> folders;
         for (auto& m : plan) {
+            if (isAddress(m.from)) continue;
             Folder& f = folders[parentOf(m.from)];
             if (m.problem.empty()) f.to.insert(parentOf(m.to));
             else f.whole = false;
@@ -133,13 +140,13 @@ std::vector<FileMove> planMoves(const std::vector<core::Track>& tracks, const Sh
         if (!m.problem.empty()) continue;
         const auto [other, free] = taken.emplace(m.to, m.from);
         if (!free) m.problem = "it would get the same name as " + other->second;
-        else if (!exists(m.from)) m.problem = "it is missing";
+        else if (!isAddress(m.from) && !exists(m.from)) m.problem = "it is missing";
         else if (exists(m.to)) m.problem = "already exists: " + m.to;
     }
     return plan;
 }
 
-MoveResult runMoves(const std::vector<FileMove>& moves, bool copy, const std::vector<std::string>& keep, const std::function<void(size_t, size_t)>& progress, const std::atomic<bool>* cancel) {
+MoveResult runMoves(const std::vector<FileMove>& moves, bool copy, const std::vector<std::string>& keep, const std::function<void(size_t, size_t)>& progress, const std::atomic<bool>* cancel, const Fetch& fetch) {
     MoveResult result;
     std::set<std::string> left;
     size_t at = 0;
@@ -151,13 +158,31 @@ MoveResult runMoves(const std::vector<FileMove>& moves, bool copy, const std::ve
             std::error_code error;
             fs::create_directories(parentOf(m.to), error);
             if (error) throw Error("cannot create " + parentOf(m.to) + ": " + error.message());
+            if (isAddress(m.from)) {
+                if (!copy || !fetch) throw Error("it is on a server: " + m.from);
+                const std::string temporary = makeTemporary(m.to, "copying");
+                try {
+                    const std::string ending = fetch(m.from, temporary);
+                    const std::string to = ending.empty() ? m.to : m.to.substr(0, m.to.size() - m.ending.size()) + "." + ending;
+                    moveInto(temporary, to);
+                    result.done[m.from] = to;
+                } catch (...) {
+                    unlink(temporary.c_str());
+                    throw;
+                }
+                if (progress) progress(at, moves.size());
+                continue;
+            }
             const int failed = copy ? EXDEV : renameNew(m.from, m.to);
             if (failed && failed != EXDEV) throw Error(describe(m.to, failed));
             if (failed) copyTo(m.from, m.to);
             result.done[m.from] = m.to;
             if (failed && !copy && unlink(m.from.c_str())) throw Error("copied, but cannot remove " + m.from + ": " + std::strerror(errno));
             left.insert(parentOf(m.from));
-        } catch (const std::exception& e) { result.errors.push_back(e.what()); }
+        } catch (const std::exception& e) {
+            if (cancel && *cancel) break;
+            result.errors.push_back(isAddress(m.from) ? fs::path(m.to).filename().string() + ": " + e.what() : e.what());
+        }
         if (progress) progress(at, moves.size());
     }
     if (!copy)

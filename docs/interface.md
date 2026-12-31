@@ -372,8 +372,8 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
   window of its own, in the colours of the player. What is chosen there goes into ordinary playlists. The
   component finds the track, and the built-in decoder plays it from the server, so DSPs, ReplayGain
   and seeking work as usual. If the component's settings change, its open library opens anew.
-- Such tracks are not files: converting, moving and editing tags are not available for them. Pictures
-  from their server are not shown.
+- Such tracks are not files here: moving, renaming and editing tags are not available for them. They can be converted, and
+  *File Operations > Copy to...* saves the original files, see [below](#converting-and-moving-files).
 - Components that want to know what is played are told, for example to report it to a music server.
   *Preferences > Components* says which do. Such a component has a worker from the first track until the
   player is closed. Whether and when it reports something is up to its own settings; after they
@@ -454,6 +454,15 @@ A right-click on tracks offers both; the album list and Facets only converting a
   straight into the folder under their own names. Settings can be saved under a name here, too. Those are in the menu
   then, and open the window with them. The preview shows every file first. Nothing is
   overwritten. Playlists and the library follow files that move.
+
+*Copy to...* also works for tracks that a component plays from a server, such as those of `foo_navidrome`:
+
+- What is saved is what the server sends, byte for byte, with the tags and pictures that are in it. If the component is set to have the
+  server transcode, that is the result of it.
+- The names are made from the tags that the component gives. With *Only the files* they are track number and title. What kind of file it is
+  shows when it arrives, so the name may end differently from what the preview says.
+- If the connection breaks, it goes on where it was. If that fails, or when cancelled, no incomplete file is left.
+- They stay on the server, so *Move to...* and *Rename to...* are not available. Radio stations cannot be copied.
 
 Name patterns are described in [converter.md](converter.md). Closing the progress window cancels.
 

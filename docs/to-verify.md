@@ -22,6 +22,7 @@ Changes to files (on a copied album):
 - [x] There: the tracks join without a gap (2026-12-30)
 - [x] *Convert* with *Apply the active DSPs*: several files at once, up to 8 with a component among the DSPs, without errors from it (2026-12-30)
 - [x] *Move to...* and *Copy to...* list all selected files, also before a folder is chosen (2026-12-30)
+- [ ] *Copy to...* with tracks from Navidrome: the files are the originals, with their tags and covers, and play
 - [x] After copying, moving, renaming or converting: *Open folder* shows the new files in the file manager (2026-12-30)
 - [x] A component that changes tags asks first, and after *Don't allow* the file is as it was (2026-12-30)
 

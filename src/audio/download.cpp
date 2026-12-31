@@ -38,6 +38,17 @@ int makeFile() { // without a name, so that it is gone with us
 
 } // namespace
 
+int64_t sizeOf(Web& web) { return std::max<int64_t>(0, avio_size(web.io.get())); }
+bool goTo(Web& web, int64_t at) { return (web.io->seekable & AVIO_SEEKABLE_NORMAL) && avio_seek(web.io.get(), at, SEEK_SET) == at; }
+int readSome(Web& web, uint8_t* out, int size) {
+    const int n = avio_read_partial(web.io.get(), out, size);
+    if (n == AVERROR_EOF || n == 0) return 0;
+    if (n > 0) return n;
+    char why[AV_ERROR_MAX_STRING_SIZE] = "";
+    av_strerror(n, why, sizeof why);
+    throw Error(why);
+}
+
 struct Download::State {
     const std::string address, headers;
     const int64_t size;
