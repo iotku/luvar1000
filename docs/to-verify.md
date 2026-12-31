@@ -686,5 +686,7 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
       frequencies, lowest one) do what they say with music, and are kept after a restart. *Fastest* follows drums better, *Finest* shows bass notes apart
 - [x] In layout editing, *Split left/right*, *Split top/bottom* and *Put into tabs* are in the right-click menu itself, and keep the panel (2026-12-30)
 - [ ] Ctrl+W removes the playlist, and *Restore removed playlist* in the right-click menu of the tabs brings it back. Alt+A keeps the window on top
+- [ ] Removing a very large playlist frees its memory after about a minute (the player's figure in btop falls), and *Restore removed playlist* still brings
+      all of it back, perhaps after a moment. If the same tracks are in another playlist, little is freed
 - [ ] Preferences > Keyboard Shortcuts: a key given to one of the *Selection* commands, such as Properties, works in the playlist
 - [ ] Right-click on several tracks > *Sort* sorts only those, *Edit > Sort* the whole playlist

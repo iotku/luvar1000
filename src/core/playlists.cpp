@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <map>
 #include <numeric>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -64,18 +65,63 @@ void Playlists::remove(uint64_t id) {
     Playlist* p = get(id);
     if (!p) return;
     const size_t at = size_t(p - lists_.data());
-    removed_.emplace_back(std::move(*p), at);
-    if (removed_.size() > kRemoved) { history_.erase(removed_.front().first.id); removed_.erase(removed_.begin()); }
+    removed_.push_back({std::move(*p), at, nextRemoval_++, std::chrono::steady_clock::now()});
+    if (removed_.size() > kRemoved) { history_.erase(removed_.front().list.id); removed_.erase(removed_.begin()); }
     lists_.erase(lists_.begin() + long(at));
 }
 uint64_t Playlists::restore() {
-    if (removed_.empty()) return 0;
-    auto [p, at] = std::move(removed_.back());
+    if (removed_.empty() || removed_.back().state == Removed::Away) return 0;
+    if (removed_.back().leaving) returned(removed_.back(), removed_.back().leaving->front().items);
+    Playlist p = std::move(removed_.back().list);
+    const size_t at = removed_.back().at;
     removed_.pop_back();
     const uint64_t id = p.id;
     p.revision = nextRevision_++;
     lists_.insert(lists_.begin() + long(std::min(at, lists_.size())), std::move(p));
     return id;
+}
+size_t Playlists::removedSize(const Removed& r) const {
+    size_t out = r.list.items.size();
+    if (const auto h = history_.find(r.list.id); h != history_.end()) for (auto* steps : {&h->second.undo, &h->second.redo}) for (auto& s : *steps) out += s.items.size();
+    return out;
+}
+static auto byKey(uint64_t key) { return [key](const Playlists::Removed& r) { return r.key == key; }; }
+void Playlists::returned(Removed& r, std::vector<Item> items) {
+    for (auto& change : r.missed) for (auto& i : items) change(i.track);
+    r.list.items = std::move(items);
+    r.missed.clear();
+    r.leaving.reset();
+    r.state = Removed::Here;
+}
+std::shared_ptr<const std::vector<Playlist>> Playlists::leave(uint64_t key) {
+    const auto r = std::find_if(removed_.begin(), removed_.end(), byKey(key));
+    if (r == removed_.end() || r->state != Removed::Here) return {};
+    auto all = std::make_shared<std::vector<Playlist>>(1);
+    std::swap(all->front().items, r->list.items);
+    Playlist& p = all->front(); // the rest of it is little
+    std::tie(p.id, p.name, p.query, p.keepSorted, p.revision) = std::tie(r->list.id, r->list.name, r->list.query, r->list.keepSorted, r->list.revision);
+    r->state = Removed::Leaving;
+    return r->leaving = all;
+}
+std::shared_ptr<void> Playlists::left(uint64_t key, bool stored) {
+    const auto r = std::find_if(removed_.begin(), removed_.end(), byKey(key));
+    if (r == removed_.end() || r->state != Removed::Leaving) return nullptr; // it was brought back meanwhile
+    if (!stored) {
+        returned(*r, r->leaving->front().items);
+        r->when = std::chrono::steady_clock::now();
+        return nullptr;
+    }
+    r->state = Removed::Away;
+    auto out = std::make_shared<std::pair<std::shared_ptr<const std::vector<Playlist>>, History>>();
+    out->first.swap(r->leaving);
+    if (const auto h = history_.find(r->list.id); h != history_.end()) { out->second = std::move(h->second); history_.erase(h); }
+    return out;
+}
+bool Playlists::comeBack(uint64_t key, std::vector<Item> items) {
+    const auto r = std::find_if(removed_.begin(), removed_.end(), byKey(key));
+    if (r == removed_.end() || r->state != Removed::Away) return false;
+    returned(*r, std::move(items));
+    return true;
 }
 void Playlists::load(std::vector<Playlist> lists) {
     lists_ = std::move(lists);
@@ -275,7 +321,7 @@ void Playlists::refresh(const std::shared_ptr<const std::vector<Track>>& library
         track = at->second.first;
         return at->second.second;
     };
-    for (auto& [p, at] : removed_) for (auto& item : p.items) renew(item.track);
+    for (auto& r : removed_) for (auto& item : r.list.items) renew(item.track); // those that are away or leaving need this once they are back
     for (auto& [id, h] : history_) for (auto* steps : {&h.undo, &h.redo}) for (auto& step : *steps) for (auto& item : step.items) renew(item.track);
     for (auto& q : queue_) renew(q.track);
     for (auto* track : others) renew(*track);
@@ -317,18 +363,18 @@ template <class F> void Playlists::eachTrack(F change) {
         return changed;
     };
     for (auto& p : lists_) if (all(p.items)) p.revision = nextRevision_++;
-    for (auto& [p, at] : removed_) all(p.items);
+    for (auto& r : removed_) { all(r.list.items); if (r.state != Removed::Here) r.missed.push_back(change); }
     for (auto& [id, h] : history_) for (auto* steps : {&h.undo, &h.redo}) for (auto& step : *steps) all(step.items);
     for (auto& q : queue_) change(q.track);
 }
 
 void Playlists::moved(const std::map<std::string, std::string>& paths) {
-    eachTrack([&](TrackRef& track) {
-        const auto file = paths.find(track->path), sheet = paths.find(track->sheet);
-        if (file == paths.end() && sheet == paths.end()) return false;
+    eachTrack([known = std::make_shared<const std::map<std::string, std::string>>(paths)](TrackRef& track) {
+        const auto file = known->find(track->path), sheet = known->find(track->sheet);
+        if (file == known->end() && sheet == known->end()) return false;
         Track t = *track;
-        if (file != paths.end()) t.path = file->second;
-        if (sheet != paths.end()) t.sheet = sheet->second;
+        if (file != known->end()) t.path = file->second;
+        if (sheet != known->end()) t.sheet = sheet->second;
         track = std::make_shared<const Track>(std::move(t));
         return true;
     });
@@ -378,7 +424,7 @@ void Playlists::fill(const std::unordered_map<const Track*, std::vector<TrackRef
         }
     };
     for (auto& p : lists_) { history(p); if (std::vector<Item> all; filled(p.items, all)) replace(p, std::move(all)); }
-    for (auto& [p, at] : removed_) { history(p); if (std::vector<Item> all; filled(p.items, all)) p.items = std::move(all); }
+    for (auto& r : removed_) { history(r.list); if (std::vector<Item> all; filled(r.list.items, all)) r.list.items = std::move(all); }
     std::deque<Queued> queue;
     for (auto& q : queue_) {
         const auto found = read.find(q.track.get());
@@ -389,11 +435,11 @@ void Playlists::fill(const std::unordered_map<const Track*, std::vector<TrackRef
 }
 
 void Playlists::update(const std::vector<Track>& tracks, const std::vector<TrackRef*>& others) {
-    std::unordered_map<std::string, TrackRef> fresh;
-    for (auto& t : tracks) fresh.emplace(identity(t), std::make_shared<const Track>(t));
-    const auto renew = [&](TrackRef& track) {
-        const auto found = fresh.find(identity(*track));
-        if (found == fresh.end()) return false;
+    const auto fresh = std::make_shared<std::unordered_map<std::string, TrackRef>>();
+    for (auto& t : tracks) fresh->emplace(identity(t), std::make_shared<const Track>(t));
+    const auto renew = [fresh](TrackRef& track) {
+        const auto found = fresh->find(identity(*track));
+        if (found == fresh->end()) return false;
         track = found->second;
         return true;
     };

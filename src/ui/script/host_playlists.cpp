@@ -276,7 +276,7 @@ void Host::addPlaylists(Members m) {
         return Value(Map{{"IsValid", valid}, {"PlaylistIndex", valid ? numberOf(p.list) : -1}, {"PlaylistItemIndex", valid ? double(p.index) : -1}});
     });
     // There is one step back, without a list of what was removed
-    m.method("__host", "restorePlaylist", [this, lists](const Args&) { const bool any = lists().restore(); if (any) c_->edited(); return Value(any); });
+    m.method("__host", "restorePlaylist", [this](const Args&) { return Value(c_->restoreList() != 0); });
 }
 
 } // namespace lv::ui::script

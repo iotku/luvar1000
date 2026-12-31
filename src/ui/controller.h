@@ -57,6 +57,8 @@ public:
     uint64_t active() const { return active_; } // the one shown
     void setActive(uint64_t list);
     void edited();
+    uint64_t restoreList(); // the playlist removed last, also from disk; 0 if there is none. Calls edited()
+    void storeRemoved(std::chrono::seconds age); // puts large playlists on disk that were removed that long ago
     void addFiles(const QStringList& paths, uint64_t list, size_t at); // files, folders and playlist files; read in the background
     void openFiles(const QStringList& paths, const QString& playlist = {}); // instead of what is in the active playlist, or in the one with this name, and plays them
     void gather(const QStringList& paths, std::function<void(const std::vector<core::TrackRef>&)> found); // the same files with their tags, for something else than a playlist
@@ -507,6 +509,12 @@ private:
     QThreadPool webPool_;              // for fetch()
     QThreadPool readPool_;             // and what waits for disks and networks
     QTimer fill_;
+    std::string removedFolder_;
+    std::set<uint64_t> removedFiles_;
+    std::string removedFile(uint64_t key) const;
+    void clearRemoved();
+    void forgetRemoved(uint64_t key); // its file
+    QTimer removedTimer_;
     QTimer tick_, save_;
     void logPlayback(const audio::Player::Status& before);
     QStringList messages_, console_;

@@ -254,6 +254,42 @@ static void playlists() {
     p.remove(b);
     CHECK(p.all().size() == 1 && p.restore() == b && p.all()[0].id == b && p.restore() == 0);
 
+    // A removed one that is kept elsewhere follows what happens to its tracks, once it is back
+    {
+        Playlists q(1);
+        const auto l = q.create("L"), m = q.create("M");
+        q.insert(l, 0, letters("abc"));
+        q.erase(l, {1});
+        q.remove(l);
+        const uint64_t key = q.removed()[0].key;
+        CHECK(q.removedSize(q.removed()[0]) == 3 && !q.leave(key + 1));
+        auto left = q.leave(key);
+        CHECK(left && left->size() == 1 && !q.leave(key));
+        auto stored = std::make_unique<Playlist>();
+        for (auto& i : left->front().items) stored->items.push_back({i.id, std::make_shared<const Track>(*i.track)}); // as if read again
+        const std::string from = stored->items[0].track->path, other = stored->items[1].track->path;
+        q.moved({{from, "/new/a"}}); // while it is written
+        const std::weak_ptr<const Track> watched = left->front().items[0].track;
+        CHECK(left->front().id == l && left->front().name == "L" && stored->items.size() == 2);
+        left.reset();
+        q.left(key, true);
+        CHECK(watched.expired() && q.removedSize(q.removed()[0]) == 0 && q.restore() == 0 && q.removed().size() == 1);
+        Track again = *stored->items[1].track;
+        again.tags.emplace_back("mood", "m");
+        q.update({again}); // and after that
+        q.moved({{other, "/new/c"}});
+        CHECK(!q.comeBack(key + 1, {}) && q.comeBack(key, stored->items) && q.restore() == l);
+        const auto& items = q.find(l)->items;
+        CHECK(q.all()[0].id == l && items.size() == 2 && items[0].track->path == "/new/a" && items[1].track->path == "/new/c" && items[1].track->has("mood") && !q.undo(l));
+        // Not stored after all, or brought back before that
+        q.insert(m, 0, letters("x"));
+        q.remove(m);
+        const uint64_t second = q.removed()[0].key;
+        CHECK(second != key && q.leave(second) && !q.left(second, false) && q.leave(second));
+        q.moved({{letters("x")[0]->path, "/new/x"}});
+        CHECK(q.restore() == m && !q.left(second, true) && q.find(m)->items.at(0).track->path == "/new/x");
+    }
+
     // Entries read after they were added: one that holds two tracks, one that holds none
     {
         Playlists q(1);
