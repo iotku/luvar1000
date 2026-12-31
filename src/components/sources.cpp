@@ -39,6 +39,7 @@ struct Sources::State {
     std::mutex mutex;
     std::condition_variable ready;
     std::deque<bridge::SourceQuestion> questions;
+    Taker parts; // from the first question that has them
     std::atomic<bool> over{false};
     std::mutex answering; // for what is answered beside the thread, so that none is once it is over. Not the one above: ask() needs that meanwhile
 };
@@ -49,7 +50,9 @@ Sources::Sources(Supply supply, std::shared_ptr<const Given> given, Answer answe
     state_->answer = std::move(answer);
 }
 void Sources::stop() {
-    { const std::scoped_lock lock(state_->answering, state_->mutex); state_->over = true; }
+    Taker parts;
+    { const std::scoped_lock lock(state_->answering, state_->mutex); state_->over = true; parts = std::exchange(state_->parts, {}); }
+    parts = {}; // without the locks, as it waits
     state_->ready.notify_one();
     if (!thread_.joinable()) return;
     if (thread_.get_id() == std::this_thread::get_id()) thread_.detach(); // what it closed was the last to need this worker
@@ -58,6 +61,8 @@ void Sources::stop() {
 void Sources::ask(bridge::SourceQuestion question) {
     std::lock_guard lock(state_->mutex);
     if (state_->over) return;
+    if (question.parts && !state_->parts && state_->supply.parts) state_->parts = state_->supply.parts(state_->answer);
+    if (state_->parts && state_->parts(question)) return;
     state_->questions.push_back(std::move(question));
     if (!thread_.joinable()) thread_ = std::thread([state = state_] { run(state); });
     state_->ready.notify_one();

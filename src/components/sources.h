@@ -19,7 +19,9 @@ using Open = std::function<std::unique_ptr<audio::Source>(const audio::Track&)>;
 
 using Cover = std::function<bridge::Bytes(const core::Track&, uint32_t which, const std::function<bool()>& unwanted)>; // a JPEG or PNG file, or nothing. The same
 using Web = std::function<void(const bridge::SourceQuestion&, bridge::SourceAnswer&, const std::function<bool()>& unwanted)>; // asks a server; throws. The same
-struct Supply { Open open{}; Cover cover{}; Web web{}; };
+using Taker = std::function<bool(const bridge::SourceQuestion&)>; // whether it answers this one. Does not wait
+using Parts = std::function<Taker(std::function<void(const bridge::SourceAnswer&)> answer)>; // for files of any size from servers, see ui::WebParts. The end of the taker waits, and then no answer comes
+struct Supply { Open open{}; Cover cover{}; Web web{}; Parts parts{}; };
 
 // The tracks that a component got with a command, and the one that plays. It names them by a file and a number. Thread-safe
 class Given {

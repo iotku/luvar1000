@@ -249,7 +249,10 @@ std::vector<Offer> examine(const std::vector<Component>& which) {
             try { o.commands = worker->listCommands(path); }
             catch (const bridge::WorkerError&) {}
             o.listens = worker->listens(path);
-            if (c.kind == Kind::Native) o.described = worker->listDescribed(path);
+            if (c.kind == Kind::Native) { // it has no other pages than those described
+                o.described = worker->listDescribed(path);
+                o.settings.clear();
+            }
             for (auto& d : o.described) {
                 if (d.kind == bridge::Described::Page) o.settings.push_back(d.place.empty() ? bridge::SettingsPage{"Tools", d.name} : d.place);
                 else o.visuals.push_back({d.id, d.name, true, false});

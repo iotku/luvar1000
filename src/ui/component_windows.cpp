@@ -71,7 +71,8 @@ Controller::HostRef Controller::makeHost(const components::Component& component,
     auto host = std::make_shared<components::Host>(component, [this, id, given, name = qt(component.name)](bridge::PlayerCommand command) {
         QMetaObject::invokeMethod(this, [this, id, given, name, command = std::move(command)] { obey(id, name, command, given); });
     }, std::move(pages), components::Supply{[this](const audio::Track& t) { return opener()(t); },
-        [this](const core::Track& t, uint32_t which, const std::function<bool()>& unwanted) { return artworkFile(t, decoders().get(), unwanted, which); }, askServer}, given, link ? link->handler() : bridge::WorkerClient::ViewCallback{});
+        [this](const core::Track& t, uint32_t which, const std::function<bool()>& unwanted) { return artworkFile(t, decoders().get(), unwanted, which); }, askServer,
+        [](auto answer) { return [parts = std::make_shared<WebParts>(std::move(answer))](const bridge::SourceQuestion& q) { return parts->ask(q); }; }}, given, link ? link->handler() : bridge::WorkerClient::ViewCallback{});
     host->id = id;
     if (link) QMetaObject::invokeMethod(this, [this, name = qt(component.name), link = std::move(link), h = std::weak_ptr(host)]() mutable { if (const auto host = h.lock()) addLink(host, name, std::move(link)); });
     std::lock_guard lock(hostsMutex_);

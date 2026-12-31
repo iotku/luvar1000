@@ -193,7 +193,7 @@ struct WebParts::Shared {
     QObject inside; // lives in the thread
     std::map<uint32_t, std::unique_ptr<Parts>> all; // only for the thread
 
-    explicit Shared(Answer a) : answer([this, a = std::move(a)](const bridge::SourceAnswer& s) { if (!over) a(s); }) {}
+    explicit Shared(Answer a) : answer([this, a = std::move(a)](const bridge::SourceAnswer& s) { if (!over) a(s); }) { inside.moveToThread(&thread); } // here, as only its own thread may do that
     void refuse(uint32_t number, const std::string& problem) {
         bridge::SourceAnswer a;
         a.number = number;
@@ -231,10 +231,7 @@ bool WebParts::ask(const bridge::SourceQuestion& q) {
     std::lock_guard lock(shared_->mutex);
     if (q.kind == Kind::Close && !shared_->numbers.count(q.source)) return false;
     if (q.kind == Kind::Web) shared_->numbers.insert(q.number);
-    if (!std::exchange(shared_->started, true)) {
-        shared_->inside.moveToThread(&shared_->thread);
-        shared_->thread.start();
-    }
+    if (!std::exchange(shared_->started, true)) shared_->thread.start();
     QMetaObject::invokeMethod(&shared_->inside, [s = shared_.get(), q] { s->take(q); }, Qt::QueuedConnection);
     return true;
 }

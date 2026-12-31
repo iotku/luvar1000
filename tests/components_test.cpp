@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <thread>
 
 using namespace lv;
@@ -403,6 +404,42 @@ static void commands() {
             return std::string(answers[0].picture.begin(), answers[0].picture.end());
         };
         CHECK(ask("/m/now.flac", 0) == "Now0" && ask("/m/a.flac", 2) == "T2" && ask("/m/other.flac", 3) == "?3");
+    }
+    { // Files of any size have their own way, which is there from the first of them until the end
+        int made = 0, ended = 0;
+        std::vector<uint32_t> taken;
+        Supply supply;
+        supply.web = [](const bridge::SourceQuestion&, bridge::SourceAnswer& a, const std::function<bool()>&) { a.status = "whole"; };
+        supply.parts = [&](std::function<void(const bridge::SourceAnswer&)> answer) {
+            ++made;
+            const std::shared_ptr<int> end(&ended, [](int* n) { ++*n; });
+            return [&taken, answer, end](const bridge::SourceQuestion& q) {
+                if (!q.parts && q.kind != bridge::SourceQuestion::More) return false;
+                taken.push_back(q.number);
+                bridge::SourceAnswer a;
+                a.number = q.number;
+                a.status = "parts";
+                std::thread([&] { answer(a); }).join();
+                return true;
+            };
+        };
+        std::map<uint32_t, std::string> got;
+        Sources sources(supply, given, [&](const bridge::SourceAnswer& a) { std::lock_guard l(m); got[a.number] = a.status; more.notify_all(); });
+        const auto ask = [&](uint32_t number, uint32_t kind, bool parts) { bridge::SourceQuestion q; q.number = number; q.kind = kind; q.parts = parts; sources.ask(q); };
+        ask(1, bridge::SourceQuestion::Web, false);
+        CHECK(!made);
+        ask(2, bridge::SourceQuestion::Web, true);
+        ask(3, bridge::SourceQuestion::More, false);
+        ask(4, bridge::SourceQuestion::Web, false);
+        {
+            std::unique_lock l(m);
+            CHECK(more.wait_for(l, std::chrono::seconds(5), [&] { return got.size() == 4; }));
+            CHECK(got[1] == "whole" && got[2] == "parts" && got[3] == "parts" && got[4] == "whole");
+        }
+        CHECK(made == 1 && taken == std::vector<uint32_t>({2, 3}) && !ended);
+        sources.stop();
+        ask(5, bridge::SourceQuestion::Web, true);
+        CHECK(made == 1 && ended == 1 && taken.size() == 2);
     }
     CHECK_THROWS(host.runCommand(offers[0].commands[1].id, {}), bridge::WorkerError);
     CHECK_THROWS(host.runCommand(offers[0].commands[2].id, {}), bridge::WorkerGone);

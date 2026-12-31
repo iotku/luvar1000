@@ -21,6 +21,6 @@ for before in True, False: # used with Wine before, or never
         r = subprocess.run([sys.argv[1], "navidrome", sys.argv[2]], env=env, timeout=100)
         time.sleep(0.2)
         print(f"used before: {before}, exit {r.returncode}, {len(server.state.scrobbles)} scrobbles, {len(server.requests)} requests", flush=True)
-        failed |= r.returncode != 0 or not server.state.scrobbles
+        failed |= r.returncode != 0 or len(server.state.scrobbles) != 2 # each of the two that were heard, once
     server.close()
 sys.exit(1 if failed else 0)

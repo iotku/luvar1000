@@ -946,7 +946,7 @@ static void webParts() {
     const auto ask = [&](const char* path) {
         Kind q;
         q.number = ++last; q.kind = Kind::Web; q.parts = true; q.method = "GET"; q.path = std8(server.address) + path;
-        CHECK(parts->ask(q));
+        std::thread([&] { CHECK(parts->ask(q)); }).join(); // as from the one that reads what the worker says
         return q.number;
     };
     const auto about = [&](uint32_t kind, uint32_t source) {
@@ -8591,7 +8591,7 @@ static void describedComponent() {
     const auto same = [&] {
         const auto& o = c->offers()[0];
         CHECK(o.problem.empty() && o.component.kind == components::Kind::Native && o.described.size() == 4 && o.describedPage(0) && !o.describedPage(1));
-        CHECK(o.settings.back() == bridge::SettingsPage({"Tools", "Fake server"}) && o.viewers.back() == "Fake browser" && o.describedAs("a3") && !o.describedAs("zz"));
+        CHECK(o.settings == std::vector<bridge::SettingsPage>({{"Tools", "Fake server"}}) && o.viewers.back() == "Fake browser" && o.describedAs("a3") && !o.describedAs("zz"));
     };
     same();
     const std::string so = c->offers()[0].component.path;
@@ -8739,6 +8739,8 @@ static void navidrome() {
     Tracks some; // short ones, by the address of the library. Those of its browser play, too
     for (auto& t : *c->library().tracks()) if (some.size() < 3 && t.length >= 5 && t.length < 7 && qt(t.path).endsWith(".flac")) some.push_back(std::make_shared<core::Track>(t));
     CHECK(some.size() == 3);
+    for (auto& t : *c->library().tracks()) if (t.length >= 12 && qt(t.path).endsWith(".flac")) { some[1] = std::make_shared<core::Track>(t); break; } // the next one is only at hand once all of this is
+    CHECK(some[1]->length >= 12);
     c->lists().insert(c->active(), 0, some);
     c->edited();
     c->addFiles({"navidrome://track/" + given[5]}, c->active(), 3);
