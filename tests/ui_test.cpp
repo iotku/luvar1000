@@ -14,6 +14,7 @@
 #include "ui/facets.h"
 #include "ui/library_actions.h"
 #include "ui/covers.h"
+#include "ui/described_page.h"
 #include "ui/dialogs.h"
 #include "ui/remote.h"
 #include "ui/layout.h"
@@ -72,6 +73,7 @@
 #include <QDBusVariant>
 #include <QDBusVirtualObject>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
@@ -93,6 +95,7 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSlider>
 #include <QSpinBox>
@@ -105,13 +108,18 @@
 #include <QTemporaryDir>
 #include <QToolBar>
 #include <QToolButton>
+#include <QTreeView>
 #include <QUrl>
 #include <QWindow>
 
 #include <arpa/inet.h>
 #include <cmath>
+#include <condition_variable>
 #include <csignal>
 #include <filesystem>
+#include <map>
+#include <mutex>
+#include <optional>
 #include <set>
 #include <sys/socket.h>
 #include <thread>
@@ -860,6 +868,176 @@ static void askServers() {
     audio::setNetwork({"127.0.0.1:1"});
     CHECK(!std::get<3>(ask("GET", "echo")).empty());
     audio::setNetwork({});
+}
+
+// A web server with files that it makes up: /file?SIZE, /cut?SIZE ends in the middle, /never says nothing, /stops only the headers
+class MadeUpFiles {
+    int listen_ = socket(AF_INET, SOCK_STREAM, 0);
+    std::atomic<bool> quit_{false};
+    std::thread thread_;
+
+    void answer(int s) {
+        std::string asked;
+        char b[4096];
+        for (ssize_t n; asked.find("\r\n\r\n") == asked.npos && (n = recv(s, b, sizeof b, 0)) > 0;) asked.append(b, size_t(n));
+        const auto say = [&](const std::string& bytes) { return ::send(s, bytes.data(), bytes.size(), MSG_NOSIGNAL) == ssize_t(bytes.size()); };
+        const auto starts = [&](const char* what) { return asked.rfind(std::string("GET /") + what, 0) == 0; };
+        const auto wait = [&] { char c; while (!quit_ && recv(s, &c, 1, MSG_DONTWAIT) != 0) std::this_thread::sleep_for(std::chrono::milliseconds(5)); if (!quit_) ++left; };
+        if (starts("never")) return wait();
+        if (starts("stops")) { say("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n"); return wait(); }
+        if (starts("moved")) { say("HTTP/1.1 302 Found\r\nLocation: /file?100000\r\nContent-Length: 6\r\n\r\nmoved!"); return; }
+        if (starts("missing")) { say("HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n\r\ngone"); return; }
+        if (starts("open-ended")) { say("HTTP/1.0 200 OK\r\n\r\nsome bytes"); return; }
+        if (asked.find('?') == asked.npos) return; // it went before it asked
+        const size_t size = std::stoul(asked.substr(asked.find('?') + 1));
+        if (!say("HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(size) + "\r\nX-Encoding: " + (asked.find("identity") != asked.npos ? "none" : "any") + "\r\n\r\n")) return;
+        std::string part;
+        for (size_t at = 0, end = starts("cut") ? size / 2 : size; at < end; at += part.size()) {
+            part.resize(std::min<size_t>(end - at, 65536));
+            for (size_t i = 0; i < part.size(); ++i) part[i] = char(byte(at + i));
+            if (!say(part)) { ++left; return; }
+            sent += part.size();
+        }
+    }
+
+public:
+    QString address;
+    std::atomic<size_t> sent{0};
+    std::atomic<int> left{0}; // how many went before the end
+    static uint8_t byte(size_t at) { return uint8_t((at * 2654435761u) >> 13); }
+    MadeUpFiles() {
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t size = sizeof a;
+        CHECK(bind(listen_, reinterpret_cast<sockaddr*>(&a), size) == 0 && listen(listen_, 16) == 0 && getsockname(listen_, reinterpret_cast<sockaddr*>(&a), &size) == 0);
+        address = QString("http://127.0.0.1:%1/").arg(ntohs(a.sin_port));
+        thread_ = std::thread([this] {
+            std::vector<std::thread> each;
+            for (int s; (s = accept(listen_, nullptr, nullptr)) >= 0;) each.emplace_back([this, s] { answer(s); shutdown(s, SHUT_RDWR); close(s); });
+            for (auto& t : each) t.join();
+        });
+    }
+    ~MadeUpFiles() { quit_ = true; shutdown(listen_, SHUT_RDWR); thread_.join(); close(listen_); }
+};
+
+static size_t memoryInUse() { // resident, in bytes
+    std::ifstream in("/proc/self/statm");
+    size_t all = 0, resident = 0;
+    in >> all >> resident;
+    return resident * size_t(sysconf(_SC_PAGESIZE));
+}
+
+// Answers in parts, as for files that are larger than a message
+static void webParts() {
+    using Kind = bridge::SourceQuestion;
+    MadeUpFiles server;
+    std::mutex mutex;
+    std::condition_variable came;
+    std::map<uint32_t, bridge::SourceAnswer> answers;
+    auto parts = std::make_unique<WebParts>([&](const bridge::SourceAnswer& a) { { std::lock_guard l(mutex); CHECK(!answers.count(a.number)); answers[a.number] = a; } came.notify_all(); });
+    uint32_t last = 0;
+    const auto ask = [&](const char* path) {
+        Kind q;
+        q.number = ++last; q.kind = Kind::Web; q.parts = true; q.method = "GET"; q.path = std8(server.address) + path;
+        CHECK(parts->ask(q));
+        return q.number;
+    };
+    const auto about = [&](uint32_t kind, uint32_t source) {
+        Kind q;
+        q.number = kind == Kind::Close ? 0 : ++last; q.kind = kind; q.source = source;
+        return parts->ask(q) ? q.number : UINT32_MAX;
+    };
+    const auto there = [&](uint32_t number, int ms = 10000) {
+        std::unique_lock l(mutex);
+        if (!came.wait_for(l, std::chrono::milliseconds(ms), [&] { return answers.count(number) > 0; })) return std::optional<bridge::SourceAnswer>();
+        auto a = std::move(answers[number]);
+        answers.erase(number);
+        return std::optional(std::move(a));
+    };
+    { // Others are not for this one
+        Kind q;
+        q.kind = Kind::Web;
+        CHECK(!parts->ask(q));
+        q.kind = Kind::Read;
+        CHECK(!parts->ask(q) && about(Kind::Close, 99) == UINT32_MAX);
+    }
+    { // A large one, in the right order. A component that takes its time holds up the server, not us
+        const size_t size = 200u << 20;
+        const uint32_t file = ask(("file?" + std::to_string(size)).c_str());
+        const auto head = there(file);
+        CHECK(head && head->problem.empty() && head->status == "200 OK" && head->headers.find("Content-Length: 209715200") != std::string::npos && head->body.empty());
+        CHECK(head->headers.find("X-Encoding: none") != std::string::npos);
+        std::this_thread::sleep_for(std::chrono::milliseconds(700));
+        const size_t before = memoryInUse(), ahead = server.sent;
+        CHECK(ahead < (24u << 20)); // with what the system holds for both sockets
+        size_t at = 0, most = before, largest = 0;
+        for (;;) {
+            const auto a = there(about(Kind::More, file));
+            CHECK(a && a->problem.empty() && a->body.size() <= (1u << 20));
+            if (a->body.empty()) break;
+            bool same = true;
+            for (size_t i = 0; i < a->body.size(); ++i) same &= a->body[i] == MadeUpFiles::byte(at + i);
+            CHECK(same);
+            at += a->body.size();
+            largest = std::max(largest, a->body.size());
+            most = std::max(most, memoryInUse());
+        }
+        CHECK(at == size);
+        std::printf("200 MB in parts of up to %zu KB: %zu MB sent ahead, %zu MB more in use at most\n", largest >> 10, ahead >> 20, (most - before) >> 20);
+#if !defined(__SANITIZE_ADDRESS__)
+        CHECK(most - before < (40u << 20));
+#endif
+        CHECK(there(about(Kind::More, file))->problem == "this is not open"); // it was at its end
+    }
+    { // Refused, moved, without a length, broken off
+        uint32_t n = ask("missing");
+        CHECK(there(n)->status == "404 Not Found");
+        const auto gone = there(about(Kind::More, n));
+        CHECK(std::string(gone->body.begin(), gone->body.end()) == "gone" && there(about(Kind::More, n))->body.empty());
+        n = ask("moved");
+        CHECK(there(n)->status == "200 OK");
+        size_t size = 0;
+        for (;;) { const auto a = there(about(Kind::More, n)); CHECK(a->problem.empty()); if (a->body.empty()) break; if (!size) CHECK(a->body[1] == MadeUpFiles::byte(1)); size += a->body.size(); }
+        CHECK(size == 100000);
+        n = ask("open-ended");
+        CHECK(there(n)->status == "200 OK" && there(about(Kind::More, n))->body.size() == 10);
+        const auto end = there(about(Kind::More, n));
+        CHECK(end->body.empty() && end->problem.empty());
+        n = ask("cut?3000000");
+        CHECK(there(n)->problem.empty());
+        size = 0;
+        std::string problem;
+        while (problem.empty()) { const auto a = there(about(Kind::More, n)); problem = a->problem; size += a->body.size(); CHECK(!a->body.empty() || !problem.empty()); }
+        CHECK(size == 1500000);
+        n = ++last;
+        Kind bad;
+        bad.number = n; bad.kind = Kind::Web; bad.parts = true; bad.method = "GET"; bad.path = "file:///etc/passwd";
+        CHECK(parts->ask(bad) && !there(n)->problem.empty());
+    }
+    { // Given up: before the headers, while a part is waited for, and with much still to come
+        const int left = server.left;
+        const uint32_t never = ask("never"), stops = ask("stops"), much = ask("file?900000000");
+        CHECK(there(stops) && there(much));
+        const uint32_t part = about(Kind::More, stops);
+        CHECK(!there(part, 200));
+        for (const uint32_t n : {never, stops, much}) CHECK(about(Kind::Close, n) == 0);
+        CHECK(until([&] { return server.left == left + 3; }) && !there(never, 100) && !there(part, 10));
+        CHECK(about(Kind::Close, never) == UINT32_MAX);
+    }
+    { // A server that says nothing more
+        audio::Network set;
+        set.patience = 1;
+        audio::setNetwork(set);
+        const uint32_t n = ask("stops");
+        CHECK(there(n));
+        std::this_thread::sleep_for(std::chrono::milliseconds(1300)); // nobody waits, so that is no reason
+        CHECK(there(about(Kind::More, n))->problem == "the server does not answer" && there(ask("never"))->problem == "the server does not answer");
+        audio::setNetwork({});
+    }
+    ask("never"); // and all of it ends with this
+    parts.reset();
+    CHECK(answers.empty());
 }
 
 static void network() {
@@ -8351,6 +8529,230 @@ static void realBpm() {
     std::printf("%s\n", said());
 }
 
+// Windows that a component describes. The component is tests/fake_worker.cpp
+struct Describing {
+    DescribedLink link;
+    std::shared_ptr<bridge::WorkerClient> worker;
+    QStringList seen;
+    explicit Describing(const std::string& program, bool wait = false) {
+        QFile::remove(log());
+        bridge::setEnvironment("LUVAR_FAKE_PAGE", log().toUtf8());
+        bridge::WorkerOptions o;
+        o.command = {program, "gain"};
+        o.native = true;
+        worker = std::make_shared<bridge::WorkerClient>(o, nullptr, nullptr, bridge::PageCallbacks{}, nullptr, nullptr, link.handler());
+        if (!wait) start();
+    }
+    void start() {
+        link.start({[w = worker](const std::string& id) { return w->openDescribed("/x/foo_described.so", id); }, [w = worker](const bridge::ViewInput& i) { w->send(i); }});
+    }
+    static QString log() { return qt(path("described.log")); }
+    static QStringList told() { QFile f(log()); return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()).split(' ', Qt::SkipEmptyParts) : QStringList(); }
+    static bool heard(const QString& what, int ms = 10000) { return until([&] { return told().contains(what); }, ms); }
+};
+static void click(const QWidget* w, const QPoint& at, Qt::MouseButton button = Qt::LeftButton, Qt::KeyboardModifiers keys = {}) { QTest::mouseClick(w->window()->windowHandle(), button, keys, w->mapTo(w->window(), at)); }
+static void click(const QWidget* w) { click(w, w->rect().center()); }
+static void keys(QWidget* w, const QString& text) { for (const QChar c : text) QTest::keyClick(w->window()->windowHandle(), c.toLatin1()); }
+static void key(QWidget* w, Qt::Key k, Qt::KeyboardModifiers m = {}) { QTest::keyClick(w->window()->windowHandle(), k, m); }
+template <class W> static W* field(const QWidget& in, const char* id) { auto* w = in.findChild<W*>(QString("described_") + id); CHECK(w); return w; }
+static void inBothColours(QWidget& w, const char* name) { // if pictures are wanted
+    const QString to = qEnvironmentVariable("LUVAR_PICTURES");
+    if (to.isEmpty()) return;
+    const QPalette before = QApplication::palette();
+    for (const char* theme : {"light", "dark"}) {
+        applyLook({theme, {}, {}});
+        until([] { return false; }, 100);
+        CHECK(w.grab().save(to + "/" + name + "-" + theme + ".png"));
+    }
+    applyLook({});
+    until([] { return false; }, 50);
+}
+
+static void describedPage(const std::string& program) {
+    { // Typing, while answers to what was typed before come
+        Describing d(program, true);
+        DescribedPage p(d.link.open("a1"));
+        p.resize(640, 640);
+        p.show();
+        CHECK(p.findChild<QLabel*>("described_text")->isVisible() && !p.filled());
+        d.start();
+        CHECK(until([&] { return p.filled(); }) && !p.changed());
+        auto* server = field<QLineEdit>(p, "server");
+        CHECK(server->text() == "music.example" && field<QLineEdit>(p, "word")->echoMode() == QLineEdit::Password && field<QCheckBox>(p, "https")->isChecked());
+        CHECK(field<QDoubleSpinBox>(p, "number")->text() == "320 kbit/s" && field<QComboBox>(p, "format")->currentText() == "Opus");
+        inBothColours(p, "page");
+        click(server);
+        CHECK(server->hasFocus());
+        key(server, Qt::Key_Home);
+        for (int i = 0; i < 25; ++i) {
+            keys(server, QString(QChar('a' + i)));
+            until([] { return false; }, 25);
+            CHECK(server->text() == QString("abcdefghijklmnopqrstuvwxy").left(i + 1) + "music.example" && server->cursorPosition() == i + 1);
+        }
+        CHECK(d.heard("server=abcdefghijklmnopqrstuvwxymusic.example") && until([&] { return p.changed(); }));
+        const auto sent = d.told().filter("server=").size();
+        CHECK(sent >= 3 && sent < 12); // not each key
+        // A selection stays, too, and so does what is in between as others change
+        server->setSelection(2, 5);
+        until([] { return false; }, 200);
+        field<QCheckBox>(p, "https")->toggle();
+        CHECK(d.heard("https=0"));
+        until([] { return false; }, 100);
+        CHECK(!field<QCheckBox>(p, "https")->isChecked() && server->selectedText() == "cdefg");
+        click(field<QCheckBox>(p, "https"), {8, field<QCheckBox>(p, "https")->height() / 2});
+        CHECK(d.heard("https=1") && field<QCheckBox>(p, "https")->isChecked());
+        // What was typed goes before a button, in this order, and the button brings a field that was not there
+        click(server);
+        key(server, Qt::Key_End);
+        keys(server, "z");
+        CHECK(!p.findChild<QWidget*>("described_extra"));
+        click(field<QPushButton>(p, "test"));
+        CHECK(d.heard("pressed-test") && d.told().indexOf("server=abcdefghijklmnopqrstuvwxymusic.examplez") == d.told().indexOf("pressed-test") - 1);
+        CHECK(until([&] { return p.findChild<QWidget*>("described_extra"); }) && field<QLabel>(p, "status")->text() == "The server does not know this password");
+        CHECK(field<QLineEdit>(p, "server") == server && server->text().endsWith("examplez"));
+        inBothColours(p, "page-problem");
+        // The same while its focus is in a field, which the keyboard does
+        click(server);
+        key(server, Qt::Key_End);
+        QTest::keyClick(server->window()->windowHandle(), Qt::Key_Left);
+        field<QPushButton>(p, "test")->click();
+        CHECK(until([&] { return !p.findChild<QWidget*>("described_extra"); }) && server->hasFocus() && server->cursorPosition() == server->text().size() - 1);
+        // Several lines
+        auto* tags = field<QPlainTextEdit>(p, "tags");
+        click(tags->viewport());
+        key(tags, Qt::Key_End, Qt::ControlModifier);
+        key(tags, Qt::Key_Return);
+        keys(tags, "Folk");
+        CHECK(until([&] { return d.told().join(' ').contains("tags=Rock\nJazz\nFolk"); }) && tags->toPlainText() == "Rock\nJazz\nFolk" && tags->textCursor().position() == 14);
+        // A number, by keys, and not by the wheel on the way through the page
+        auto* number = field<QDoubleSpinBox>(p, "number");
+        QWheelEvent wheel(QPointF(5, 5), number->mapToGlobal(QPointF(5, 5)), {}, {0, -120}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(number, &wheel);
+        CHECK(number->value() == 320);
+        number->setFocus();
+        key(number, Qt::Key_Up);
+        CHECK(d.heard("number=328"));
+        auto* format = field<QComboBox>(p, "format");
+        format->setFocus();
+        key(format, Qt::Key_Up);
+        CHECK(d.heard("format=0") && until([&] { return !number->isEnabled(); }));
+        // Defaults, also of the field that has the focus
+        server->setFocus();
+        keys(server, "more");
+        p.reset();
+        CHECK(d.heard("defaults") && until([&] { return server->text() == "music.example"; }) && number->isEnabled() && number->value() == 320 && tags->toPlainText() == "Rock\nJazz");
+        // Apply has what was typed just before, and says why it does not work
+        QString problem = "none";
+        server->selectAll();
+        key(server, Qt::Key_Delete);
+        p.apply([&](const QString& s) { problem = s; });
+        CHECK(until([&] { return problem != "none"; }) && problem == "It needs an address" && p.findChild<QLabel*>("described_problem")->isVisible() && p.changed());
+        keys(server, "now");
+        p.apply([&](const QString& s) { problem = s; });
+        CHECK(until([&] { return problem.isEmpty(); }) && d.told().last() == "applied-now" && until([&] { return !p.changed(); }) && !p.findChild<QLabel*>("described_problem")->isVisible());
+        const auto before = d.told().filter("applied").size();
+        p.apply(); // there is nothing to
+        until([] { return false; }, 50);
+        CHECK(d.told().filter("applied").size() == before && !d.told().join(' ').contains("secret"));
+    }
+    { // The table: checks, editing while something changes, selection
+        Describing d(program);
+        DescribedPage p(d.link.open("a1"));
+        p.resize(640, 700);
+        p.show();
+        CHECK(until([&] { return p.filled(); }));
+        auto* table = field<QTreeView>(p, "table");
+        const auto* m = table->model();
+        const auto cell = [&](int row, int column) { return table->visualRect(m->index(row, column)); };
+        CHECK(m->rowCount() == 3 && m->index(1, 0).data(Qt::CheckStateRole) == Qt::Unchecked && !field<QPushButton>(p, "remove")->isEnabled());
+        p.findChild<QScrollArea*>()->ensureWidgetVisible(table);
+        click(table->viewport(), cell(1, 0).center());
+        CHECK(d.heard("table=1") && until([&] { return field<QPushButton>(p, "remove")->isEnabled(); }));
+        click(table->viewport(), {cell(1, 0).left() + 9, cell(1, 0).center().y()});
+        CHECK(d.heard("checked-table1:1") && until([&] { return m->index(1, 0).data(Qt::CheckStateRole) == Qt::Checked; }));
+        QTest::mouseDClick(p.windowHandle(), Qt::LeftButton, {}, table->viewport()->mapTo(&p, cell(2, 1).center()));
+        QPointer<QLineEdit> editor;
+        CHECK(until([&] { return (editor = table->viewport()->findChild<QLineEdit*>()); }));
+        keys(editor, "10.1");
+        field<QPushButton>(p, "add")->click(); // a row comes above it
+        CHECK(until([&] { return m->rowCount() == 4; }) && editor && editor->text() == "10.1" && editor->hasFocus());
+        keys(editor, ".1.1");
+        key(editor, Qt::Key_Return);
+        CHECK(d.heard("edited-table3,1:10.1.1.1") && until([&] { return m->index(3, 1).data() == "10.1.1.1"; }) && m->index(3, 0).data() == "Garden");
+        CHECK(table->selectionModel()->selectedRows().size() == 1 && table->selectionModel()->isRowSelected(3, {}));
+        // Apply takes what is still in the editor
+        table->edit(m->index(0, 0));
+        editor = table->viewport()->findChild<QLineEdit*>();
+        CHECK(editor);
+        editor->setText("Cellar");
+        bool done = false;
+        p.apply([&](const QString&) { done = true; });
+        CHECK(until([&] { return done; }) && d.told().indexOf("edited-table0,0:Cellar") > 0 && d.told().indexOf("edited-table0,0:Cellar") < d.told().indexOf("applied-music.example"));
+    }
+    { // A dialog, which stays open until it works
+        Describing d(program);
+        QPointer<DescribedDialog> dialog;
+        d.link.onDialog = [&](std::unique_ptr<DescribedView> view, const QString& title) { dialog = new DescribedDialog(std::move(view), title); };
+        DescribedPage p(d.link.open("a1"));
+        p.resize(640, 640);
+        p.show();
+        CHECK(until([&] { return p.filled(); }));
+        const auto open = [&] {
+            field<QPushButton>(p, "dialog")->click();
+            CHECK(until([&] { return dialog && dialog->isVisible(); }) && dialog->windowTitle() == "New playlist");
+        };
+        open();
+        auto* name = field<QLineEdit>(*dialog, "server");
+        auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        CHECK(name->hasFocus());
+        click(buttons->button(QDialogButtonBox::Ok));
+        CHECK(until([&] { return dialog->findChild<QLabel*>("described_problem")->isVisible(); }) && buttons->button(QDialogButtonBox::Ok)->isEnabled());
+        inBothColours(*dialog, "dialog");
+        name->setFocus();
+        keys(name, "Mine");
+        key(name, Qt::Key_Return);
+        CHECK(until([&] { return !dialog; }) && d.told().contains("applied-Mine"));
+        open();
+        click(dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Cancel));
+        CHECK(until([&] { return !dialog; }) && until([&] { return d.told().filter("close").size() >= 1; }));
+        // The worker ends while both are open
+        open();
+        name = field<QLineEdit>(p, "server");
+        QString why;
+        QObject::connect(&p, &DescribedPage::closed, [&](const QString& s) { why = s; });
+        name->setText("die");
+        CHECK(until([&] { return !why.isEmpty(); }) && p.findChild<QPushButton*>("described_again")->isVisible() && p.findChild<QLabel*>("described_text")->text().contains(why));
+        CHECK(dialog && dialog->isVisible() && !dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->isEnabled());
+        inBothColours(p, "page-ended");
+        QString late;
+        p.apply([&](const QString& s) { late = s; }, true);
+        CHECK(!late.isEmpty());
+        dialog->reject();
+        CHECK(until([&] { return !dialog; }));
+    }
+    { // It goes at once after OK: what is applied still arrives, and who asked hears of it
+        Describing d(program);
+        auto p = std::make_unique<DescribedPage>(d.link.open("a1"));
+        CHECK(until([&] { return p->filled(); }));
+        field<QLineEdit>(*p, "server")->setText("");
+        QString problem;
+        p->apply([&](const QString& s) { problem = s; });
+        p.reset();
+        CHECK(!d.link.idle() && until([&] { return !problem.isEmpty(); }) && problem == "It needs an address" && d.link.idle() && d.heard("close1"));
+        // One that never opened
+        p = std::make_unique<DescribedPage>(d.link.open("nothing"));
+        CHECK(until([&] { return p->findChild<QLabel*>("described_text")->text().contains("there is no such window"); }));
+    }
+    { // The link first, and then what is left of the page
+        auto d = std::make_unique<Describing>(program);
+        DescribedPage p(d->link.open("a1"));
+        CHECK(until([&] { return p.filled(); }));
+        d.reset();
+        field<QLineEdit>(p, "server")->setText("x");
+        until([] { return false; }, 200);
+    }
+}
+
 int main(int argc, char** argv) {
     CHECK(argc >= 3);
     // The same on every desktop: its plugins would bring its looks, and connect to its bus before a test has one of its own
@@ -8369,6 +8771,8 @@ int main(int argc, char** argv) {
     if (t == "unread") { unread(); unreadable(); }
     else if (t == "network") network();
     else if (t == "ask_servers") askServers();
+    else if (t == "web_parts") webParts();
+    else if (t == "described_page") describedPage(argv[3]);
     else if (t == "secrets") return secrets();
     else if (t == "real_visuals") realVisuals();
     else if (t == "real_bpm") realBpm();
