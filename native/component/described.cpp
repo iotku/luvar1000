@@ -424,7 +424,9 @@ public:
         chainChanged();
         sendPreset(Msg::PresetChanged, 0, stage_, p);
     }
-    void dsp_dialog_done(bool ok) override { if (!ok) set_preset(before_); }
+    void dsp_dialog_done(bool ok) override { // often called as the dialog ends, where nothing may be thrown
+        try { if (!ok) set_preset(before_); } catch (std::exception const& e) { fprintf(stderr, "settings of a DSP: %s\n", e.what()); }
+    }
 };
 void configure(uint32_t id, uint32_t stage) {
     const auto entry = dsp_entry::g_get_interface(stagePreset(stage).get_owner());

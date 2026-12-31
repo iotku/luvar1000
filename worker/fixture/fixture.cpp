@@ -140,6 +140,9 @@ struct Throws : Base {
 struct Crashes : Base {
     static GUID g_get_guid() { return id(5); }
     static void g_get_name(pfc::string_base& o) { o = "Fixture: Crashes"; }
+#ifdef __GNUC__
+    __attribute__((no_sanitize("undefined"))) // which would stop at it before it happens
+#endif
     bool on_chunk(audio_chunk*, abort_callback&) override {
 #ifdef _WIN32
         if (asked("LUVAR_FIXTURE_LONG")) { // a text for which there is no room

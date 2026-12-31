@@ -121,7 +121,9 @@ public:
         pid_ = -1;
         reader_.join();
         ::close(out_);
-        return WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status);
+        const int code = WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status);
+        if (code) std::cerr << "luvar-host ended with " << code << "\n" << said();
+        return code;
     }
     bool isOver() const { return over_; } // in wait()
     std::string said() { std::ifstream f(log); return {std::istreambuf_iterator<char>(f), {}}; }
@@ -275,6 +277,7 @@ static void onTracks(const WorkerOptions& opt, const std::string& so) {
         if (c.kind == PlayerCommand::Tag) worker->answerTags(c.index, answer);
         told.push_back(std::move(c));
     }, {}, {}, [&](SourceQuestion q) {
+        std::lock_guard l(mutex);
         ++asked;
         if (q.kind == SourceQuestion::Close) { left.erase(q.source); parts.erase(q.source); return; }
         SourceAnswer a;
@@ -326,7 +329,7 @@ static void onTracks(const WorkerOptions& opt, const std::string& so) {
         CHECK(tag(0, "measured") == "2.0 of 3.0 at 0.25, 77 bytes, none;" && tag(1, "measured") == "cannot be read;" && tag(2, "measured") == "3.0 of 3.0 at 0.25, none, none;" && tag(3, "measured") == tag(2, "measured"));
         CHECK(tag(0, "artist") == "First;Second;" && tag(0, "title").empty() && tag(0, "comment") == ";" && tag(0, "replaygain_track_gain") == "-6.50 dB;");
     }
-    CHECK(asked > 10);
+    { std::lock_guard l(mutex); CHECK(asked > 10); }
     // The user may refuse, of which the component hears
     const auto refused = [&](const TrackCommand& c, const MenuWay& way) {
         { std::lock_guard l(mutex); told.clear(); answer = TagResult::Refused; }
@@ -541,6 +544,14 @@ static void crashes(const WorkerOptions& opt, const std::string& so) {
 static void ending(const WorkerOptions& opt, const std::string& so) {
     const std::string finished = "/tmp/luvar-finished-" + std::to_string(getpid());
     setenv("LUVAR_FIXTURE_END", finished.c_str(), 1);
+    { // One that is only asked for its parts, and for music, is not told that the player has started, as under Wine
+        Raw h(opt);
+        h.described(so);
+        Writer w;
+        w.str(so); w.str("fixture://local/nothing"); w.u32(0); w.u32(0);
+        try { h.reply(h.post(Msg::OpenInput, w.data), Msg::InputOpened); } catch (const WorkerError&) {}
+        CHECK(h.end() == 0 && !std::filesystem::exists(finished));
+    }
     for (const bool hangs : {false, true}) {
         if (hangs) setenv("LUVAR_FIXTURE_HANG", "1", 1);
         Raw h(opt);
