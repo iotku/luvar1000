@@ -110,8 +110,12 @@
 
 #include <arpa/inet.h>
 #include <cmath>
+#include <condition_variable>
 #include <csignal>
 #include <filesystem>
+#include <map>
+#include <mutex>
+#include <optional>
 #include <set>
 #include <sys/socket.h>
 #include <thread>
@@ -860,6 +864,176 @@ static void askServers() {
     audio::setNetwork({"127.0.0.1:1"});
     CHECK(!std::get<3>(ask("GET", "echo")).empty());
     audio::setNetwork({});
+}
+
+// A web server with files that it makes up: /file?SIZE, /cut?SIZE ends in the middle, /never says nothing, /stops only the headers
+class MadeUpFiles {
+    int listen_ = socket(AF_INET, SOCK_STREAM, 0);
+    std::atomic<bool> quit_{false};
+    std::thread thread_;
+
+    void answer(int s) {
+        std::string asked;
+        char b[4096];
+        for (ssize_t n; asked.find("\r\n\r\n") == asked.npos && (n = recv(s, b, sizeof b, 0)) > 0;) asked.append(b, size_t(n));
+        const auto say = [&](const std::string& bytes) { return ::send(s, bytes.data(), bytes.size(), MSG_NOSIGNAL) == ssize_t(bytes.size()); };
+        const auto starts = [&](const char* what) { return asked.rfind(std::string("GET /") + what, 0) == 0; };
+        const auto wait = [&] { char c; while (!quit_ && recv(s, &c, 1, MSG_DONTWAIT) != 0) std::this_thread::sleep_for(std::chrono::milliseconds(5)); if (!quit_) ++left; };
+        if (starts("never")) return wait();
+        if (starts("stops")) { say("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n"); return wait(); }
+        if (starts("moved")) { say("HTTP/1.1 302 Found\r\nLocation: /file?100000\r\nContent-Length: 6\r\n\r\nmoved!"); return; }
+        if (starts("missing")) { say("HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n\r\ngone"); return; }
+        if (starts("open-ended")) { say("HTTP/1.0 200 OK\r\n\r\nsome bytes"); return; }
+        if (asked.find('?') == asked.npos) return; // it went before it asked
+        const size_t size = std::stoul(asked.substr(asked.find('?') + 1));
+        if (!say("HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(size) + "\r\nX-Encoding: " + (asked.find("identity") != asked.npos ? "none" : "any") + "\r\n\r\n")) return;
+        std::string part;
+        for (size_t at = 0, end = starts("cut") ? size / 2 : size; at < end; at += part.size()) {
+            part.resize(std::min<size_t>(end - at, 65536));
+            for (size_t i = 0; i < part.size(); ++i) part[i] = char(byte(at + i));
+            if (!say(part)) { ++left; return; }
+            sent += part.size();
+        }
+    }
+
+public:
+    QString address;
+    std::atomic<size_t> sent{0};
+    std::atomic<int> left{0}; // how many went before the end
+    static uint8_t byte(size_t at) { return uint8_t((at * 2654435761u) >> 13); }
+    MadeUpFiles() {
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t size = sizeof a;
+        CHECK(bind(listen_, reinterpret_cast<sockaddr*>(&a), size) == 0 && listen(listen_, 16) == 0 && getsockname(listen_, reinterpret_cast<sockaddr*>(&a), &size) == 0);
+        address = QString("http://127.0.0.1:%1/").arg(ntohs(a.sin_port));
+        thread_ = std::thread([this] {
+            std::vector<std::thread> each;
+            for (int s; (s = accept(listen_, nullptr, nullptr)) >= 0;) each.emplace_back([this, s] { answer(s); shutdown(s, SHUT_RDWR); close(s); });
+            for (auto& t : each) t.join();
+        });
+    }
+    ~MadeUpFiles() { quit_ = true; shutdown(listen_, SHUT_RDWR); thread_.join(); close(listen_); }
+};
+
+static size_t memoryInUse() { // resident, in bytes
+    std::ifstream in("/proc/self/statm");
+    size_t all = 0, resident = 0;
+    in >> all >> resident;
+    return resident * size_t(sysconf(_SC_PAGESIZE));
+}
+
+// Answers in parts, as for files that are larger than a message
+static void webParts() {
+    using Kind = bridge::SourceQuestion;
+    MadeUpFiles server;
+    std::mutex mutex;
+    std::condition_variable came;
+    std::map<uint32_t, bridge::SourceAnswer> answers;
+    auto parts = std::make_unique<WebParts>([&](const bridge::SourceAnswer& a) { { std::lock_guard l(mutex); CHECK(!answers.count(a.number)); answers[a.number] = a; } came.notify_all(); });
+    uint32_t last = 0;
+    const auto ask = [&](const char* path) {
+        Kind q;
+        q.number = ++last; q.kind = Kind::Web; q.parts = true; q.method = "GET"; q.path = std8(server.address) + path;
+        CHECK(parts->ask(q));
+        return q.number;
+    };
+    const auto about = [&](uint32_t kind, uint32_t source) {
+        Kind q;
+        q.number = kind == Kind::Close ? 0 : ++last; q.kind = kind; q.source = source;
+        return parts->ask(q) ? q.number : UINT32_MAX;
+    };
+    const auto there = [&](uint32_t number, int ms = 10000) {
+        std::unique_lock l(mutex);
+        if (!came.wait_for(l, std::chrono::milliseconds(ms), [&] { return answers.count(number) > 0; })) return std::optional<bridge::SourceAnswer>();
+        auto a = std::move(answers[number]);
+        answers.erase(number);
+        return std::optional(std::move(a));
+    };
+    { // Others are not for this one
+        Kind q;
+        q.kind = Kind::Web;
+        CHECK(!parts->ask(q));
+        q.kind = Kind::Read;
+        CHECK(!parts->ask(q) && about(Kind::Close, 99) == UINT32_MAX);
+    }
+    { // A large one, in the right order. A component that takes its time holds up the server, not us
+        const size_t size = 200u << 20;
+        const uint32_t file = ask(("file?" + std::to_string(size)).c_str());
+        const auto head = there(file);
+        CHECK(head && head->problem.empty() && head->status == "200 OK" && head->headers.find("Content-Length: 209715200") != std::string::npos && head->body.empty());
+        CHECK(head->headers.find("X-Encoding: none") != std::string::npos);
+        std::this_thread::sleep_for(std::chrono::milliseconds(700));
+        const size_t before = memoryInUse(), ahead = server.sent;
+        CHECK(ahead < (24u << 20)); // with what the system holds for both sockets
+        size_t at = 0, most = before, largest = 0;
+        for (;;) {
+            const auto a = there(about(Kind::More, file));
+            CHECK(a && a->problem.empty() && a->body.size() <= (1u << 20));
+            if (a->body.empty()) break;
+            bool same = true;
+            for (size_t i = 0; i < a->body.size(); ++i) same &= a->body[i] == MadeUpFiles::byte(at + i);
+            CHECK(same);
+            at += a->body.size();
+            largest = std::max(largest, a->body.size());
+            most = std::max(most, memoryInUse());
+        }
+        CHECK(at == size);
+        std::printf("200 MB in parts of up to %zu KB: %zu MB sent ahead, %zu MB more in use at most\n", largest >> 10, ahead >> 20, (most - before) >> 20);
+#if !defined(__SANITIZE_ADDRESS__)
+        CHECK(most - before < (40u << 20));
+#endif
+        CHECK(there(about(Kind::More, file))->problem == "this is not open"); // it was at its end
+    }
+    { // Refused, moved, without a length, broken off
+        uint32_t n = ask("missing");
+        CHECK(there(n)->status == "404 Not Found");
+        const auto gone = there(about(Kind::More, n));
+        CHECK(std::string(gone->body.begin(), gone->body.end()) == "gone" && there(about(Kind::More, n))->body.empty());
+        n = ask("moved");
+        CHECK(there(n)->status == "200 OK");
+        size_t size = 0;
+        for (;;) { const auto a = there(about(Kind::More, n)); CHECK(a->problem.empty()); if (a->body.empty()) break; if (!size) CHECK(a->body[1] == MadeUpFiles::byte(1)); size += a->body.size(); }
+        CHECK(size == 100000);
+        n = ask("open-ended");
+        CHECK(there(n)->status == "200 OK" && there(about(Kind::More, n))->body.size() == 10);
+        const auto end = there(about(Kind::More, n));
+        CHECK(end->body.empty() && end->problem.empty());
+        n = ask("cut?3000000");
+        CHECK(there(n)->problem.empty());
+        size = 0;
+        std::string problem;
+        while (problem.empty()) { const auto a = there(about(Kind::More, n)); problem = a->problem; size += a->body.size(); CHECK(!a->body.empty() || !problem.empty()); }
+        CHECK(size == 1500000);
+        n = ++last;
+        Kind bad;
+        bad.number = n; bad.kind = Kind::Web; bad.parts = true; bad.method = "GET"; bad.path = "file:///etc/passwd";
+        CHECK(parts->ask(bad) && !there(n)->problem.empty());
+    }
+    { // Given up: before the headers, while a part is waited for, and with much still to come
+        const int left = server.left;
+        const uint32_t never = ask("never"), stops = ask("stops"), much = ask("file?900000000");
+        CHECK(there(stops) && there(much));
+        const uint32_t part = about(Kind::More, stops);
+        CHECK(!there(part, 200));
+        for (const uint32_t n : {never, stops, much}) CHECK(about(Kind::Close, n) == 0);
+        CHECK(until([&] { return server.left == left + 3; }) && !there(never, 100) && !there(part, 10));
+        CHECK(about(Kind::Close, never) == UINT32_MAX);
+    }
+    { // A server that says nothing more
+        audio::Network set;
+        set.patience = 1;
+        audio::setNetwork(set);
+        const uint32_t n = ask("stops");
+        CHECK(there(n));
+        std::this_thread::sleep_for(std::chrono::milliseconds(1300)); // nobody waits, so that is no reason
+        CHECK(there(about(Kind::More, n))->problem == "the server does not answer" && there(ask("never"))->problem == "the server does not answer");
+        audio::setNetwork({});
+    }
+    ask("never"); // and all of it ends with this
+    parts.reset();
+    CHECK(answers.empty());
 }
 
 static void network() {
@@ -8337,6 +8511,7 @@ int main(int argc, char** argv) {
     if (t == "unread") { unread(); unreadable(); }
     else if (t == "network") network();
     else if (t == "ask_servers") askServers();
+    else if (t == "web_parts") webParts();
     else if (t == "secrets") return secrets();
     else if (t == "real_visuals") realVisuals();
     else if (t == "real_bpm") realBpm();
