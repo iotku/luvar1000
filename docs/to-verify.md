@@ -59,7 +59,7 @@ Library and components:
 - [ ] OpenLyrics finds lyrics for a new song by itself
 - [ ] Navidrome: an album plays without gaps, with covers and seeking, and each song is counted once
 
-The Flatpak (that of 0.1.10, or the next one):
+The Flatpak (that of 0.2.0):
 
 - [ ] Media keys, a key for all programs, a component, and *Open containing folder*
 
