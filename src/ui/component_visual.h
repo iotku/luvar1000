@@ -15,6 +15,7 @@ class QPushButton;
 namespace lv::ui {
 
 class PageView;
+class DescribedPanel;
 
 // Tells a worker what is played, all of it and nothing twice
 class SoundFeed : public QObject {
@@ -102,6 +103,7 @@ private:
     QLabel* text_;
     QPushButton* again_;
     PageView* view_;
+    DescribedPanel* described_ = nullptr; // instead of all that, for what a component only describes
     QPointer<QWidget> full_; // holds the view meanwhile
     QTimer resized_, watch_;
     QTimer gone_; // until it is told that nobody sees it

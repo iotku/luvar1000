@@ -143,6 +143,10 @@ MainWindow::MainWindow(Controller* controller)
     connect(c_, &Controller::positionChanged, this, &MainWindow::showPosition);
     connect(c_, &Controller::optionsChanged, this, &MainWindow::showOptions);
     connect(c_, &Controller::preferencesWanted, this, &MainWindow::showPreferences);
+    connect(c_, &Controller::describedWanted, this, [this](const QString& component, const QString& id) {
+        for (auto* v : findChildren<ComponentVisual*>()) if (v->component() == component && v->id() == id && v->isVisible()) { v->window()->raise(); v->window()->activateWindow(); v->setFocus(); return; }
+        for (auto& o : c_->offers()) if (const auto* d = o.describedAs(std8(id)); d && qt(o.component.name) == component) return showVisual(component, id, qt(d->name));
+    });
     connect(c_, &Controller::helpWanted, this, [this] { showFormatHelp(preferences_ ? static_cast<QWidget*>(preferences_) : this); });
     connect(c_, &Controller::tracksDropped, this, [this](const std::vector<core::TrackRef>& tracks, const std::function<void()>& taken) { new ForeignDrop(tracks, taken, this); });
     connect(c_, &Controller::outputFailed, this, &MainWindow::showOutputFailure);
@@ -366,7 +370,7 @@ void MainWindow::makeMenus() {
         bool separated = false;
         for (auto& o : c_->offers())
             for (auto& v : o.visuals) {
-                if (!o.lists(v)) continue;
+                if (const auto* d = o.describedAs(v.id); !o.lists(v) || (d && d->kind == bridge::Described::Tree)) continue; // which is in the menu of the library
                 if (v.visual && !separated) visuals_.append(visualisations->addSeparator());
                 separated = separated || v.visual;
                 visuals_.append(new QAction(qt(v.name).replace("&", "&&"), this));

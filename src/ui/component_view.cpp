@@ -1,6 +1,7 @@
 // Pages of components' preferences inside ours. Another program's window cannot be put into this one
 // under Wayland, so a worker sends pictures of the page and is told what the user does to them.
 #include "component_pages.h"
+#include "described_page.h"
 
 #include <QActionGroup>
 #include <QClipboard>
@@ -295,7 +296,7 @@ ComponentPage::ComponentPage(Controller* controller, QWidget* parent)
     watch_.setInterval(300);
     connect(&watch_, &QTimer::timeout, this, [this] {
         const auto s = sessions_.find(component_);
-        const bool died = s != sessions_.end() && s->second->host && !s->second->host->alive() && s->second->problem.isEmpty();
+        const bool died = s != sessions_.end() && s->second->host && !s->second->link && !s->second->host->alive() && s->second->problem.isEmpty();
         if (died) s->second->problem = "its worker stopped";
         if (died || window_ != c_->settingsOpen(component_)) present();
     });
@@ -304,12 +305,19 @@ ComponentPage::ComponentPage(Controller* controller, QWidget* parent)
 ComponentPage::~ComponentPage() { while (!sessions_.empty()) close(sessions_.begin()); }
 
 void ComponentPage::reset() {
-    if (const auto s = current()) s->work->start([host = s->host] { try { host->resetPage(); } catch (const std::exception&) {} });
+    const auto s = current();
+    if (s && s->link) { if (const auto p = s->pages.find(page_); p != s->pages.end() && p->second) p->second->reset(); }
+    else if (s) s->work->start([host = s->host] { try { host->resetPage(); } catch (const std::exception&) {} });
 }
 
 void ComponentPage::close(Sessions::iterator i) {
     const auto s = i->second;
     sessions_.erase(i);
+    for (auto& [n, p] : s->pages) if (p) { p->hide(); p->deleteLater(); } // perhaps still handling an event
+    if (s->host && s->link && !s->link->idle()) { // these close first, once what is being applied is saved
+        connect(s->link, &DescribedLink::becameIdle, c_, [c = c_, host = s->host]() mutable { c->closePages(std::move(host), nullptr, true); }, Qt::SingleShotConnection);
+        return;
+    }
     if (s->host) c_->closePages(std::move(s->host), std::move(s->work), s->applied);
 }
 std::shared_ptr<ComponentPage::Session> ComponentPage::current() const {
@@ -323,7 +331,7 @@ void ComponentPage::say(const QString& text) {
     again_->hide();
 }
 void ComponentPage::send(const PageInput& input) {
-    if (const auto s = current()) s->work->start([host = s->host, input] { host->pageInput(input); });
+    if (const auto s = current(); s && !s->link) s->work->start([host = s->host, input] { host->pageInput(input); });
 }
 
 void ComponentPage::show(const QString& component, uint32_t page) {
@@ -350,7 +358,10 @@ void ComponentPage::present() {
         return say("These settings are open in a window of their own.");
     }
     const auto offer = std::find_if(c_->offers().begin(), c_->offers().end(), [&](auto& o) { return qt(o.component.name) == component_; });
+    hideDescribed();
+    open_->show();
     if (offer == c_->offers().end()) return say("");
+    if (offer->describedPage(page_)) return presentDescribed(*offer);
     auto& s = sessions_[component_];
     if (!s) {
         s = std::make_shared<Session>();
@@ -398,11 +409,62 @@ void ComponentPage::present() {
     });
 }
 
+void ComponentPage::hideDescribed(const QWidget* but) {
+    for (auto& [name, s] : sessions_) if (s) for (auto& [n, p] : s->pages) if (p && p != but) p->hide();
+}
+
+void ComponentPage::presentDescribed(const components::Offer& offer) {
+    open_->hide();
+    auto& s = sessions_[component_];
+    if (!s) {
+        s = std::make_shared<Session>();
+        c_->openDescribed(offer.component, true, [this, c = c_, weak = std::weak_ptr(s)](Controller::HostRef host, DescribedLink* link, const QString& problem) {
+            const auto s = weak.lock();
+            if (!s) { if (host) c->closePages(std::move(host), nullptr, false); return; }
+            s->host = std::move(host);
+            s->link = link;
+            s->problem = s->host && !link ? "its worker ended" : problem;
+            if (isVisible()) present();
+        });
+    }
+    if (!s->problem.isEmpty()) {
+        say("This page cannot be shown here: " + s->problem);
+        again_->show();
+        return;
+    }
+    if (!s->host || !s->link) return say("...");
+    auto& page = s->pages[page_];
+    if (!page) {
+        page = new DescribedPage(s->link->open(offer.describedPage(page_)->id));
+        static_cast<QVBoxLayout*>(layout())->insertWidget(0, page, 1);
+        connect(page, &DescribedPage::againWanted, this, [this, weak = std::weak_ptr(s)] {
+            for (auto i = sessions_.begin(); i != sessions_.end(); ++i) if (i->second == weak.lock()) { close(i); break; }
+            present();
+        });
+    }
+    for (QWidget* w : std::initializer_list<QWidget*>{text_, area_, again_}) w->hide();
+    page->show();
+}
+
 void ComponentPage::apply() {
     for (auto& [name, s] : sessions_) {
         if (!s->host || !s->host->alive()) continue;
         const auto offer = std::find_if(c_->offers().begin(), c_->offers().end(), [&, &name = name](auto& o) { return qt(o.component.name) == name; });
         if (offer == c_->offers().end()) continue;
+        if (s->link) { // told once, when all of its pages are done
+            struct Done { int left = 0; bool changed = false; QStringList problems; };
+            const auto done = std::make_shared<Done>();
+            std::vector<DescribedPage*> pages;
+            for (auto& [n, p] : s->pages) if (p && p->changed()) pages.push_back(p);
+            done->left = int(pages.size());
+            s->applied |= !pages.empty();
+            for (auto* p : pages)
+                p->apply([c = c_, path = offer->component.path, done](const QString& problem) {
+                    if (problem.isEmpty()) done->changed = true; else done->problems.append(problem);
+                    if (!--done->left) c->settingsApplied(path, done->changed, done->problems.join('\n'));
+                });
+            continue;
+        }
         s->applied = true;
         s->work->start([c = c_, host = s->host, path = offer->component.path] {
             bool changed = false;

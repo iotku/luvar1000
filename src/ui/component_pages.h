@@ -3,6 +3,7 @@
 #include "controller.h"
 
 #include <QImage>
+#include <QPointer>
 #include <QLabel>
 #include <QTimer>
 #include <QWidget>
@@ -50,6 +51,9 @@ private:
 };
 
 // Shows pictures of a page or panel, and tells what the user does there. A page has its own size, a panel that of this
+class DescribedLink;
+class DescribedPage;
+
 class PageView : public QWidget {
     Q_OBJECT
 
@@ -122,7 +126,11 @@ private:
         std::shared_ptr<QThreadPool> work; // one thing after the other, as the worker may take its time
         QString problem;
         bool applied = false;
+        QPointer<DescribedLink> link{};                 // of a component that describes its pages
+        std::map<uint32_t, QPointer<DescribedPage>> pages{};
     };
+    void presentDescribed(const components::Offer& offer);
+    void hideDescribed(const QWidget* but = nullptr);
     using Sessions = std::map<QString, std::shared_ptr<Session>>;
     void present();
     void say(const QString& text); // instead of the page

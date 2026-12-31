@@ -42,6 +42,7 @@ inline constexpr int kLongestFade = 5000;
 audio::Player::Fades fades(const QSettings& settings); // zeros if it is turned off
 
 class SoundFeed;
+class DescribedLink;
 
 class Controller : public Hearing {
     Q_OBJECT
@@ -144,6 +145,10 @@ public:
     bool settingsOpen(const QString& component) const; // in their own window
     void openPages(const components::Component& component, bridge::PageCallbacks callbacks, std::function<void(HostRef, QString)> ready);
     HostRef makeHost(const components::Component& component, bridge::PageCallbacks pages = {}); // in another thread; null if we are quitting. It is told nothing
+    // The worker for windows that a component describes. own: one for this alone, as for preferences; otherwise the one that listens, if it does.
+    // ready is called in this thread, perhaps at once. Give the worker back with closePages()
+    using DescribedReady = std::function<void(HostRef host, DescribedLink* link, const QString& problem)>;
+    void openDescribed(const components::Component& component, bool own, DescribedReady ready);
     void waitElsewhere(std::function<void()> work) { componentPool_.start(std::move(work)); } // what may have to wait for Wine
     void leave(const HostRef& host) { followers_.erase(host->id); } // it is not told of the player any more
     void closePages(HostRef host, std::shared_ptr<QThreadPool> work, bool patient); // once that work is done, which is not waited for long unless patient
@@ -278,6 +283,8 @@ signals:
     void helpWanted(); // on title formatting
     void tracksDropped(const std::vector<core::TrackRef>& tracks, const std::function<void()>& taken); // out of a window of a component, just now. taken: call it once they are in a playlist
     void preferencesWanted(const QString& page); // one of ours by its name, a component's by all from the top, on a line each
+    void describedWanted(const QString& component, const QString& id); // a tree or text that a component describes is to be seen
+    void listenerReplaced(const QString& path); // the worker of this component is another one from now on: let go of the old one
     void stateChanged();
     void positionChanged();
     void optionsChanged();   // order, volume, stop after current
@@ -359,6 +366,7 @@ private:
         HostRef host;                     // null while it starts
         std::vector<std::string> waiting; // libraries to open then
         uint32_t reported = 0;            // the track it was told of last
+        std::vector<DescribedReady> asked; // who wants it then
         int failures = 0;
         bool renew = false;               // with the next track, as it may know of too little
         bool starting = false, stale = false; // stale: to be started once more, as something changed
@@ -371,6 +379,8 @@ private:
     };
     bool withCommander(const QString& component, const QString& id, std::function<void(components::Host&)> work, std::function<void(const QString& problem)> done); // work is in another thread, done in this one; whether a worker for it runs already
     void follow(uint64_t id, const HostRef& host, uint32_t skip, const std::string& listensFor = "");
+    std::map<uint64_t, std::shared_ptr<DescribedLink>> links_; // by the id of the worker
+    void addLink(const HostRef& host, const QString& component, std::shared_ptr<DescribedLink> link);
     void openWindow(const components::Component& component, const std::string& viewer, uint32_t page = bridge::kEnd); // page: of the preferences
     void openWindow(const components::Component& component, const WindowKey& key, HostRef in, uint32_t page = 0); // null: in a worker of its own
     void closeVisuals(const std::function<bool(const std::string& path)>& which, bool again); // those with windows of their own

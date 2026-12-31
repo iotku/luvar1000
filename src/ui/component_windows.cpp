@@ -4,6 +4,8 @@
 #include "core/fields.h"
 #include "core/text.h"
 #include "covers.h"
+#include "described_page.h"
+#include "described_view.h"
 #include "web.h"
 
 #include <QApplication>
@@ -24,9 +26,16 @@ using Clock = std::chrono::steady_clock;
 void Controller::openComponentSettings(const QString& name, uint32_t page) {
     const auto offer = std::find_if(offers_.begin(), offers_.end(), [&](auto& o) { return o.component.name == std8(name); });
     if (offer == offers_.end() || offer->settings.empty()) return report(name + " has no settings");
+    if (offer->describedPage(0)) { // only there
+        QStringList place;
+        for (auto& p : offer->settings[page < offer->settings.size() ? page : 0]) place.append(qt(p));
+        return emit preferencesWanted(place.join('\n'));
+    }
     openWindow(offer->component, "", page);
 }
 void Controller::openViewer(const QString& component, const QString& viewer) {
+    for (auto& o : offers_) if (o.component.name == std8(component))
+        for (auto& d : o.described) if (d.kind == bridge::Described::Tree && d.name == std8(viewer)) return emit describedWanted(component, qt(d.id));
     for (auto& o : offers_)
         if (o.component.name == std8(component) && std::find(o.viewers.begin(), o.viewers.end(), std8(viewer)) != o.viewers.end()) return openWindow(o.component, std8(viewer));
     report(component + " has no library " + viewer);
@@ -53,16 +62,67 @@ Controller::HostRef Controller::makeHost(const components::Component& component,
     const uint64_t id = nextFollower_++;
     QMetaObject::invokeMethod(this, [this, name = qt(component.name), kind = component.kind] { log(QString("Starting a worker for %1 (%2)").arg(name, components::nameOf(kind))); });
     const auto given = std::make_shared<components::Given>();
+    std::shared_ptr<DescribedLink> link;
+    if (component.kind == components::Kind::Native) {
+        link = {new DescribedLink, [](DescribedLink* l) { l->deleteLater(); }};
+        link->moveToThread(thread());
+    }
     auto host = std::make_shared<components::Host>(component, [this, id, given, name = qt(component.name)](bridge::PlayerCommand command) {
         QMetaObject::invokeMethod(this, [this, id, given, name, command = std::move(command)] { obey(id, name, command, given); });
     }, std::move(pages), components::Supply{[this](const audio::Track& t) { return opener()(t); },
-        [this](const core::Track& t, uint32_t which, const std::function<bool()>& unwanted) { return artworkFile(t, decoders().get(), unwanted, which); }, askServer}, given);
+        [this](const core::Track& t, uint32_t which, const std::function<bool()>& unwanted) { return artworkFile(t, decoders().get(), unwanted, which); }, askServer}, given, link ? link->handler() : bridge::WorkerClient::ViewCallback{});
     host->id = id;
+    if (link) QMetaObject::invokeMethod(this, [this, name = qt(component.name), link = std::move(link), h = std::weak_ptr(host)]() mutable { if (const auto host = h.lock()) addLink(host, name, std::move(link)); });
     std::lock_guard lock(hostsMutex_);
     if (quit_) return nullptr;
     std::erase_if(hosts_, [](auto& h) { return h.expired(); });
     hosts_.push_back(host);
     return host;
+}
+
+// What a component describes
+
+void Controller::addLink(const HostRef& host, const QString& component, std::shared_ptr<DescribedLink> link) {
+    std::erase_if(links_, [this](auto& l) {
+        std::lock_guard lock(hostsMutex_);
+        return std::none_of(hosts_.begin(), hosts_.end(), [&](auto& h) { const auto host = h.lock(); return host && host->id == l.first; });
+    });
+    const std::weak_ptr<components::Host> weak = host;
+    link->onShow = [this, component](const std::string& id) { emit describedWanted(component, qt(id)); };
+    link->onDialog = [this, weak](std::unique_ptr<DescribedView> view, const QString& title) {
+        auto* d = new DescribedDialog(std::move(view), title, QApplication::activeWindow());
+        // Its worker stays until it is closed
+        connect(d, &QObject::destroyed, this, [this, host = weak.lock()]() mutable { if (host) closePages(std::move(host), nullptr, true); });
+    };
+    const auto worker = [weak] {
+        auto host = weak.lock();
+        if (!host) throw std::runtime_error("its worker has ended");
+        return host;
+    };
+    link->start({[worker](const std::string& id) { return worker()->openDescribed(id); }, [worker](const bridge::ViewInput& input) { worker()->send(input); }});
+    links_[host->id] = std::move(link);
+}
+
+void Controller::openDescribed(const components::Component& component, bool own, DescribedReady ready) {
+    const auto linkOf = [this](const HostRef& host) { const auto l = links_.find(host->id); return l == links_.end() ? nullptr : l->second.get(); };
+    if (!own && std::any_of(offers_.begin(), offers_.end(), [&](auto& o) { return o.component.path == component.path && toldInBackground(o); })) {
+        Listener& l = listeners_[component.path];
+        if (l.host && l.host->alive()) return ready(l.host, linkOf(l.host), "");
+        l.host.reset();
+        l.asked.push_back(std::move(ready));
+        return listen(component);
+    }
+    componentPool_.start([this, component, linkOf, ready = std::move(ready)] {
+        HostRef host;
+        QString problem;
+        try {
+            if (!(host = makeHost(component))) return;
+        } catch (const std::exception& e) { problem = qt(e.what()); }
+        QMetaObject::invokeMethod(this, [this, problem, ready, linkOf, host = std::move(host)] {
+            if (host) follow(host->id, host, 0);
+            ready(host, host ? linkOf(host) : nullptr, problem);
+        });
+    });
 }
 
 void Controller::openVisual(const QString& component, const QString& id) {
@@ -361,7 +421,7 @@ void Controller::listenAll() {
         const bool decoderOnly = !o.decoders.empty() && o.viewers.empty() && o.folder.empty();
         const auto itsOwn = [&] { return track_ && !audio::isAddress(track_->path) && std::find(o.extensions.begin(), o.extensions.end(), std8(qt(fileExtension(track_->path)).toLower())) != o.extensions.end(); };
         if (decoderOnly && !l.host && !itsOwn()) continue;
-        if (std::exchange(l.renew, false) && l.host) componentPool_.start([old = std::exchange(l.host, nullptr)]() mutable { old.reset(); });
+        if (std::exchange(l.renew, false) && l.host) componentPool_.start([old = std::exchange(l.host, nullptr)]() mutable { old.reset(); }), emit listenerReplaced(qt(o.component.path));
         if (l.host && l.host->alive()) continue;
         if (l.host) { // it crashed
             l.host.reset();
@@ -388,9 +448,11 @@ void Controller::listen(const components::Component& component) {
                 if (host) componentPool_.start([old = host]() mutable { old.reset(); });
                 if (std::any_of(offers_.begin(), offers_.end(), [&](auto& o) { return o.component.path == component.path && toldInBackground(o); })) return listen(component);
                 for (auto& viewer : std::exchange(l.waiting, {})) openWindow(component, viewer); // with a worker of its own now
+                for (auto& ready : std::exchange(l.asked, {})) openDescribed(component, false, std::move(ready));
                 return;
             }
             const auto waiting = std::exchange(l.waiting, {});
+            const auto asked = std::exchange(l.asked, {});
             if (host) {
                 l.host = host;
                 follow(host->id, host, l.reported, component.path);
@@ -399,6 +461,8 @@ void Controller::listen(const components::Component& component) {
                 report(qt(component.name) + " cannot be told what is played: " + problem);
             }
             for (size_t i = 0; i < waiting.size(); ++i) openWindow(component, {component.path, waiting[i], ""}, i ? nullptr : l.host); // a worker shows one
+            const auto link = host ? links_.find(host->id) : links_.end();
+            for (auto& ready : asked) ready(host, link == links_.end() ? nullptr : link->second.get(), problem);
         });
     });
 }
@@ -412,7 +476,9 @@ void Controller::restartListeners(const std::string& path) {
         if (!path.empty() && component != path) continue;
         l.failures = 0;
         l.stale = l.starting;
-        if (l.host) componentPool_.start([old = std::exchange(l.host, nullptr)]() mutable { old.reset(); }); // may take a moment. An open library keeps it
+        if (!l.host) continue;
+        componentPool_.start([old = std::exchange(l.host, nullptr)]() mutable { old.reset(); }); // may take a moment. An open library keeps it
+        emit listenerReplaced(qt(component));
     }
     // Others start once the components have been looked at
 }

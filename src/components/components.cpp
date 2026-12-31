@@ -248,6 +248,12 @@ std::vector<Offer> examine(const std::vector<Component>& which) {
             try { o.commands = worker->listCommands(path); }
             catch (const bridge::WorkerError&) {}
             o.listens = worker->listens(path);
+            if (c.kind == Kind::Native) o.described = worker->listDescribed(path);
+            for (auto& d : o.described) {
+                if (d.kind == bridge::Described::Page) o.settings.push_back(d.place.empty() ? bridge::SettingsPage{"Tools", d.name} : d.place);
+                else o.visuals.push_back({d.id, d.name, true, false});
+                if (d.kind == bridge::Described::Tree) o.viewers.push_back(d.name);
+            }
             for (auto& i : inputs.inputs) o.decoders.push_back(i.name);
             for (auto& mask : inputs.masks)
                 for (size_t at = 0; at < mask.size();) {
@@ -266,14 +272,22 @@ std::vector<Offer> examine(const std::vector<Component>& which) {
     return out;
 }
 
+const bridge::Described* Offer::describedAs(const std::string& id) const {
+    const auto i = std::find_if(described.begin(), described.end(), [&](auto& d) { return d.id == id; });
+    return i == described.end() ? nullptr : &*i;
+}
+const bridge::Described* Offer::describedPage(size_t n) const {
+    for (auto& d : described) if (d.kind == bridge::Described::Page && !n--) return &d;
+    return nullptr;
+}
 bool Offer::onlyVisual() const {
     return !visuals.empty() && std::all_of(visuals.begin(), visuals.end(), [](auto& v) { return v.visual; }) && dsps.empty() && decoders.empty() && viewers.empty() && commands.empty() && folder.empty();
 }
 
-Host::Host(const Component& c, bridge::WorkerClient::CommandCallback onCommand, bridge::PageCallbacks pages, Supply supply, std::shared_ptr<Given> given)
+Host::Host(const Component& c, bridge::WorkerClient::CommandCallback onCommand, bridge::PageCallbacks pages, Supply supply, std::shared_ptr<Given> given, bridge::WorkerClient::ViewCallback onView)
     : component_(c), given_(given ? std::move(given) : std::make_shared<Given>()),
       sources_(std::move(supply), given_, [this](const bridge::SourceAnswer& a) { worker_.answer(a); }),
-      worker_(workerOptions(c.kind), {}, std::move(onCommand), std::move(pages), {}, [this](bridge::SourceQuestion q) { sources_.ask(std::move(q)); }) {}
+      worker_(workerOptions(c.kind), {}, std::move(onCommand), std::move(pages), {}, [this](bridge::SourceQuestion q) { sources_.ask(std::move(q)); }, std::move(onView)) {}
 std::vector<bridge::TrackData> Host::give(const std::vector<std::shared_ptr<const core::Track>>& tracks) {
     std::vector<bridge::TrackData> all;
     all.reserve(tracks.size());

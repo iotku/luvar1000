@@ -880,6 +880,8 @@ void Controller::loadComponents() {
             offer.folder = std8(o["folder"].toString());
             offer.viewers = strings(o["viewers"]);
             offer.listens = o["listens"].toBool();
+            if (c.kind == components::Kind::Native && !o.contains("described")) continue;
+            for (auto v : o["described"].toArray()) offer.described.push_back({uint32_t(v.toObject()["kind"].toInt()), std8(v.toObject()["id"].toString()), std8(v.toObject()["name"].toString()), strings(v.toObject()["place"])});
             known.push_back(std::move(offer));
             break;
         }
@@ -917,9 +919,11 @@ void Controller::examineComponents() {
                 for (auto& v : o.visuals) visuals.append(QJsonObject{{"id", qt(v.id)}, {"name", qt(v.name)}, {"panel", v.panel}, {"visual", v.visual}});
                 QJsonArray commands;
                 for (auto& c : o.commands) commands.append(QJsonObject{{"id", qt(c.id)}, {"name", qt(c.name)}, {"about", qt(c.about)}, {"menu", strings(c.menu)}, {"usual", c.usual}, {"group", c.group}});
+                QJsonArray described;
+                for (auto& d : o.described) described.append(QJsonObject{{"kind", int(d.kind)}, {"id", qt(d.id)}, {"name", qt(d.name)}, {"place", strings(d.place)}});
                 QJsonArray pages;
                 for (auto& p : o.settings) pages.append(strings(p));
-                all.append(QJsonObject{{"path", qt(o.component.path)}, {"changed", double(stamp(o.component))}, {"versions", versions}, {"dsps", dsps}, {"decoders", strings(o.decoders)}, {"extensions", strings(o.extensions)}, {"settings", pages}, {"folder", qt(o.folder)}, {"viewers", strings(o.viewers)}, {"visuals", visuals}, {"panels", true}, {"commands", commands}, {"listens", o.listens}});
+                all.append(QJsonObject{{"path", qt(o.component.path)}, {"changed", double(stamp(o.component))}, {"versions", versions}, {"dsps", dsps}, {"decoders", strings(o.decoders)}, {"extensions", strings(o.extensions)}, {"settings", pages}, {"folder", qt(o.folder)}, {"viewers", strings(o.viewers)}, {"visuals", visuals}, {"panels", true}, {"commands", commands}, {"listens", o.listens}, {"described", described}});
             }
             settings_->setValue("components", QJsonDocument(all).toJson(QJsonDocument::Compact));
             useOffers(offers);

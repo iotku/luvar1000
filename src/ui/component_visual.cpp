@@ -1,4 +1,5 @@
 #include "component_visual.h"
+#include "described_panel.h"
 
 #include "component_pages.h"
 
@@ -157,6 +158,7 @@ std::shared_ptr<FilmStage> ComponentVisual::take() {
 void ComponentVisual::check() {
     if (taken_) return;
     const auto* o = offer();
+    if (described_ && (!o || !o->describedAs(std8(id_)) || o->component.path != described_->path())) delete std::exchange(described_, nullptr);
     if (session_ && (!o || (!c_->examining() && (old_ || stamp_ != changed(o->component))))) close();
     if (seen() && (!session_ || !session_->host)) present();
 }
@@ -170,6 +172,15 @@ void ComponentVisual::present() {
         return say(there == c_->offers().end() ? name_ + " needs the component " + component_ + ", which is not installed"
                    : there->problem.empty()    ? "The component " + component_ + " does not have " + name_
                                                : name_ + " cannot be shown: " + qt(there->problem));
+    }
+    if (const auto* d = o->describedAs(std8(id_))) {
+        if (described_) return;
+        close();
+        for (QWidget* w : std::initializer_list<QWidget*>{text_, again_, view_}) w->hide();
+        described_ = new DescribedPanel(c_, o->component, *d);
+        setFocusProxy(described_);
+        static_cast<QVBoxLayout*>(layout())->addWidget(described_, 1);
+        return;
     }
     if (!session_) {
         const auto s = session_ = std::make_shared<Session>();

@@ -8573,6 +8573,102 @@ static void inBothColours(QWidget& w, const char* name) { // if pictures are wan
     until([] { return false; }, 50);
 }
 
+// The same in the player: its pages in the preferences, its tree and its texts in menus and in the layout
+static void describedComponent() {
+    { // as much of a library for Linux as is looked at
+        std::string so("\x7f" "ELF\x02\x01\x01", 7);
+        so.resize(16);
+        so += std::string("\x03\x00", 2) + char(QSysInfo::buildCpuArchitecture() == "arm64" ? 0xB7 : 0x3E) + std::string(200, '\0');
+        std::ofstream(path("foo_described.so"), std::ios::binary) << so;
+    }
+    QFile::remove(Describing::log());
+    bridge::setEnvironment("LUVAR_FAKE_PAGE", Describing::log().toUtf8());
+    const auto told = [](const QString& what) { return Describing::told().count(what); };
+    auto c = open();
+    c->installComponents({qt(path("foo_described.so"))});
+    CHECK(until([&] { return !c->examining() && c->offers().size() == 1; }));
+    const auto same = [&] {
+        const auto& o = c->offers()[0];
+        CHECK(o.problem.empty() && o.component.kind == components::Kind::Native && o.described.size() == 4 && o.describedPage(0) && !o.describedPage(1));
+        CHECK(o.settings.back() == bridge::SettingsPage({"Tools", "Fake server"}) && o.viewers.back() == "Fake browser" && o.describedAs("a3") && !o.describedAs("zz"));
+    };
+    same();
+    const std::string so = c->offers()[0].component.path;
+    c.reset();
+    c = open(); // it is known from the last time
+    CHECK(c->offers().size() == 1 && !c->examining());
+    same();
+    c->addFiles({wav("a.wav", 30)}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 1 && !c->unread(); }));
+    MainWindow w(c.get());
+    w.show();
+
+    // Preferences
+    c->openComponentSettings("foo_described");
+    PreferencesDialog* p = nullptr;
+    CHECK(until([&] { return (p = w.findChild<PreferencesDialog*>()) && p->isVisible(); }));
+    const auto page = [&] { for (auto* d : p->findChildren<DescribedPage*>()) if (d->isVisible() && d->filled()) return d; return static_cast<DescribedPage*>(nullptr); };
+    CHECK(until([&] { return page(); }) && !p->findChild<QPushButton*>("open_page")->isVisible());
+    auto* server = field<QLineEdit>(*page(), "server");
+    server->setFocus();
+    server->selectAll();
+    keys(server, "other");
+    CHECK(until([&] { return page()->changed() && Describing::told().contains("server=other"); }));
+    auto* apply = p->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply);
+    apply->click();
+    CHECK(until([&] { return told("applied-other") == 1 && !page()->changed(); }) && until([&] { return !c->examining(); }));
+    apply->click(); // there is nothing new
+    until([] { return false; }, 200);
+    CHECK(told("applied-other") == 1);
+    auto* button = field<QPushButton>(*page(), "dialog");
+    button->click();
+    DescribedDialog* dialog = nullptr;
+    CHECK(until([&] { for (auto* d : QApplication::topLevelWidgets()) if (auto* one = qobject_cast<DescribedDialog*>(d); one && one->isVisible()) dialog = one; return dialog; }));
+    const QPointer<QWidget> gone = dialog;
+    dialog->reject();
+    CHECK(until([&] { return !gone; }));
+    p->reject();
+    CHECK(until([&] { return Describing::told().filter("close").size() >= 2; }));
+
+    // Menus: the tree is a library
+    const auto entry = [&](const char* text) { for (auto* a : w.findChildren<QAction*>()) if (a->text() == text) return a; return static_cast<QAction*>(nullptr); };
+    CHECK(entry("Fake browser") && entry("Fake lyrics") && entry("Fake biography"));
+    const auto shown = [&]<class T>(T*) { T* one = nullptr; for (auto* t : w.findChildren<T*>()) if (t->isVisible()) one = t; return one; };
+    entry("Fake browser")->trigger();
+    DescribedTree* tree = nullptr;
+    CHECK(until([&] { return (tree = shown(static_cast<DescribedTree*>(nullptr))) && tree->tree()->model()->rowCount() == 5; }));
+    entry("Fake browser")->trigger(); // it is there
+    until([] { return false; }, 100);
+    CHECK(w.findChildren<DescribedTree*>().size() == 1);
+    tree->window()->close();
+    CHECK(until([&] { return w.findChildren<DescribedTree*>().isEmpty(); }));
+
+    // A text goes with what plays
+    entry("Fake lyrics")->trigger();
+    DescribedText* text = nullptr;
+    CHECK(until([&] { return (text = shown(static_cast<DescribedText*>(nullptr))); }));
+    CHECK(text->due() == -1);
+    c->playItem(c->active(), 0);
+    CHECK(until([&] { return c->state() == State::Playing; }));
+    c->seek(12.5);
+    CHECK(until([&] { return text->due() == 5; }));
+
+    // As its settings change it gets another worker, and the panel with it
+    const QPointer<DescribedText> before = text;
+    c->settingsApplied(so, true, "");
+    CHECK(until([&] { return !before && (text = shown(static_cast<DescribedText*>(nullptr))) && text->due() > 4; }));
+    text->window()->close();
+
+    // In the layout, where it waits for the component if that is missing
+    auto* layout = w.findChild<LayoutView*>();
+    layout->setLayout({{"type", "component"}, {"component", "foo_described"}, {"id", "a4"}, {"name", "Fake biography"}});
+    CHECK(until([&] { return layout->findChild<DescribedText*>() && layout->findChild<DescribedText*>()->isVisible(); }));
+    CHECK(until([&] { return !c->examining(); }));
+    c->removeComponent("foo_described");
+    CHECK(until([&] { return !layout->findChild<DescribedText*>(); }));
+    CHECK(until([&] { for (auto* l : layout->findChildren<QLabel*>()) if (l->isVisible() && l->text().contains("not installed")) return true; return false; }));
+}
+
 static void describedPage(const std::string& program) {
     { // Typing, while answers to what was typed before come
         Describing d(program, true);
@@ -9071,7 +9167,7 @@ int main(int argc, char** argv) {
     QTemporaryDir dir;
     g_dir = &dir;
     const std::string t = argv[1];
-    if (argc == 4 && (t == "unread" || t == "components" || t == "quiet_decoder" || t == "decoding" || t == "waveform" || t == "component_visuals" || t == "rendering" || t == "component_commands" || t == "inserted" || t == "background" || t == "effect_panels" || t == "dsp_switches" || t == "convert_afar")) { // the stand-in for Wine and its worker
+    if (argc == 4 && (t == "unread" || t == "components" || t == "quiet_decoder" || t == "decoding" || t == "waveform" || t == "component_visuals" || t == "rendering" || t == "component_commands" || t == "inserted" || t == "background" || t == "effect_panels" || t == "dsp_switches" || t == "convert_afar" || t == "described_component")) { // the stand-in for Wine and its worker
         bridge::setEnvironment("LUVAR_WORKER", QByteArray(argv[3]) + " gain");
         bridge::setEnvironment("LUVAR_WINEPREFIX", QByteArray::fromStdString(path("wine")));
     }
@@ -9079,6 +9175,7 @@ int main(int argc, char** argv) {
     else if (t == "network") network();
     else if (t == "ask_servers") askServers();
     else if (t == "web_parts") webParts();
+    else if (t == "described_component") describedComponent();
     else if (t == "described_page") describedPage(argv[3]);
     else if (t == "described_tree") describedTree(argv[3]);
     else if (t == "described_text") describedText(argv[3]);

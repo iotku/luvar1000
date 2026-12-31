@@ -65,9 +65,12 @@ struct Offer {
     std::string folder;                  // how addresses of its own folders begin, for the library; empty if unknown
     bool listens = false;                // wants to know what is played
     std::vector<std::string> extensions; // that these play, in lower case
+    std::vector<bridge::Described> described; // of a native one: windows that we draw. The pages are also in settings, in this order, the trees in viewers, and trees and texts in visuals
     std::string problem;                 // why it cannot be used, if so
+    const bridge::Described* describedAs(const std::string& id) const; // null if there is none
+    const bridge::Described* describedPage(size_t n) const;            // of settings
     // Whether menus have it. Some have a panel for each of their DSPs, whose settings are in the DSP manager
-    bool lists(const bridge::VisualInfo& v) const { return v.visual || dsps.empty(); }
+    bool lists(const bridge::VisualInfo& v) const { return v.visual || dsps.empty() || describedAs(v.id); }
     bool onlyVisual() const; // there is no use for it while none of its visualisations is open
 };
 // A worker for one component, to show its windows, to tell it what is played, and to decode with it.
@@ -75,7 +78,7 @@ class Host {
 public:
     // What the user does in a library may add to playlists or play something. onCommand is told, in any thread.
     // supply: what decodes the tracks that a component works on, and has their covers; given: gets to know those of runCommand()
-    explicit Host(const Component& component, bridge::WorkerClient::CommandCallback onCommand = {}, bridge::PageCallbacks pages = {}, Supply supply = {}, std::shared_ptr<Given> given = {});
+    explicit Host(const Component& component, bridge::WorkerClient::CommandCallback onCommand = {}, bridge::PageCallbacks pages = {}, Supply supply = {}, std::shared_ptr<Given> given = {}, bridge::WorkerClient::ViewCallback onView = {});
     ~Host() { sources_.stop(); } // it answers through the worker
     bool openSettings(uint32_t page);             // until they are closed; whether something changed, which workers started from then on see
     // The same pages inside a window of ours, see WorkerClient
@@ -90,6 +93,9 @@ public:
     void runCommand(const std::string& id, const std::vector<std::shared_ptr<const core::Track>>& tracks, const bridge::MenuWay& way = {}); // until its windows are closed and its work is done
     void showPanel(const std::string& id, const bridge::Bytes& settings, uint32_t width, uint32_t height); // any other, inside a window of ours
     void sound(const bridge::SoundData& sound) { worker_.sound(sound); }
+    // Windows that it describes, see WorkerClient
+    uint32_t openDescribed(const std::string& id) { return worker_.openDescribed(component_.path, id); }
+    void send(const bridge::ViewInput& input) { worker_.send(input); }
     void film() { worker_.film(); } // for a video, before showPanel(). See WorkerClient
     void filmFrom(uint32_t rate, uint32_t width, uint32_t height) { worker_.filmFrom(rate, width, height); }
     void filmStep(uint32_t number, const bridge::SoundData& sound) { worker_.filmStep(number, sound); }
