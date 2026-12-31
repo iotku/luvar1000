@@ -6,3 +6,8 @@ cd "$(dirname "$0")/.."
 rm -rf build-site
 mkdir build-site
 cp site/* docs/images/* packaging/icon.svg build-site/
+# Browsers and caches keep these files for hours, so each address says which version it is
+for f in build-site/*; do
+  name=${f##*/}
+  [ "$name" = index.html ] || perl -pi -e "s/\"\\Q$name\\E\"/\"$name?v=$(git hash-object "$f" | cut -c1-8)\"/g" build-site/index.html
+done
