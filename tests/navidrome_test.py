@@ -14,16 +14,19 @@ import argparse, hashlib, json, os, re, shutil, struct, subprocess, sys, tempfil
 import navidrome_media as media
 from navidrome_server import KEY, PASSWORD, USER, Server
 
+NOTHING = object() # what a file has where only the other has something
+def one_only(a, b): return a is NOTHING or b is NOTHING
 def lost(value): return isinstance(value, str) and re.search(r"network|connect|winhttp|unreachable|server does not answer", value, re.I)
 
 # What may differ, and why: a pattern for the path, and perhaps what has to be true of the two values. The first that fits counts
 ALLOWED = [
     (r"about/.*", "says which program was run"),
     (r"measured/.*", "times and memory, to be read, not compared"),
-    (r"basics/versions", "the version compiled for Linux is newer, and may describe itself differently"),
+    (r"basics/versions/.*", "the version compiled for Linux is newer, and may describe itself differently"),
     (r"basics/worker", "names the program that loads the component"),
     (r".*/requests/agents", "the version for Windows asks servers itself, the one for Linux through the player"),
     (r"sound.*/by", "who decodes: the component, or the player from an address. The samples are compared either way"),
+    (r"sound.*/(address|requests/asked/GET /rest/stream.*)", "only one side decodes itself, so only the other gives the address, and only it asks for the sound", one_only),
     (r"(trouble|unreachable)/.*problem", "both say that the server was not reached, each in the words of its system", lambda a, b: lost(a) and lost(b)),
 ]
 
@@ -200,6 +203,7 @@ class Run:
     # ---- The parts ----
 
     def basics(self):
+        """What the component has: versions, decoders, pages, commands; which addresses it plays"""
         with self.session("basics") as s:
             out = {k: s.ask(k) for k in ("versions", "inputs", "dsps", "settings", "viewers", "visuals", "commands", "listens")}
             out["worker"] = f"{s.about['ident']}, {s.about['bits']} bits"
@@ -209,6 +213,7 @@ class Run:
         return out
 
     def library(self):
+        """The folder of the library: all tracks with tags, lengths, gains; asked again; other addresses; paths as on the server"""
         with self.session("library") as s:
             found = self.folder(s)
             out = {"count": found["count"], "order": digest("\n".join(t["path"] for t in self.tracks).encode()), "tracks": {t["path"]: {k: v for k, v in t.items() if k != "path"} for t in self.tracks}}
@@ -252,6 +257,7 @@ class Run:
         return out
 
     def sound(self):
+        """Tracks decoded, also from some positions: a hash of the samples; by number, unknown ones"""
         lib = self.server.library
         with self.session("sound") as s:
             self.folder(s)
@@ -266,12 +272,14 @@ class Run:
     WAYS = {"flac": {"format": "flac"}, "small": {"format": "wav", "bitrate": 128}, "raw": {"format": "raw"}, "headers": {"headers": "X-Mine: made up\n# not this\nX-Other: 2"}, "lyrics": {"lyrics": 1}}
 
     def sound_set(self, way):
+        """The same with a setting: format, bit rate, headers of the user, lyrics as tags"""
         first = self.server.library.first
         with self.session("sound-" + way, **self.WAYS[way]) as s:
             self.folder(s)
             return {str(i): self.decode(s, f"#{self.at(i)}") for i in (first[14], first[14] + 1, first[0], first[0] + 1, first[0] + 2)[:5 if way == "lyrics" else 2]}
 
     def covers(self):
+        """Covers: size and hash; none, unknown, refused once"""
         lib = self.server.library
         with self.session("covers") as s:
             self.folder(s)
@@ -289,6 +297,7 @@ class Run:
         return out
 
     def commands(self):
+        """Commands in the menu of tracks: what the server knows then, what the player was told to do, the playlists"""
         lib = self.server.library
         with self.session("commands") as s:
             self.folder(s)
@@ -332,6 +341,7 @@ class Run:
     def told(self): return len(self.server.state.scrobbles), len(self.server.state.reports)
 
     def playing(self):
+        """What the server is told: to the end, paused, skipped, moved ahead, and with that switched off"""
         out = {}
         songs = self.lasting(5, 6, 5)
         with self.session("playing") as s:
@@ -376,6 +386,7 @@ class Run:
         return out
 
     def unreachable(self):
+        """Played while the server is down: what it is told later, also after a restart"""
         out = {}
         songs = self.lasting(5, 6, 8)[5:]
         name = "unreachable"
@@ -405,6 +416,7 @@ class Run:
         return out
 
     def trouble(self):
+        """Errors of the server, wrong password, API key, nothing set, down at start"""
         out = {}
         brief = lambda s: {k: v for k, v in s.ask("folder", "navidrome://server/", "brief", limit=200).items() if k in ("ok", "known", "count", "problem")}
         with self.session("trouble") as s:
@@ -485,15 +497,23 @@ class Run:
                 shutil.rmtree(self.base); os.makedirs(self.base)
         raise Problem("the emulator ends the worker each time")
 
+    def server_alone(self, server):
+        """How long the server itself takes for the whole list, in seconds: listing cannot be faster"""
+        t = time.time()
+        for at in range(0, server.library.total, 500):
+            with urllib.request.urlopen(f"{server.address}/rest/search3.view?u={USER}&p=enc:{PASSWORD.encode().hex()}&v=1.16.1&c=test&f=json&query=&artistCount=0&albumCount=0&songCount=500&songOffset={at}") as f: f.read()
+        return round(time.time() - t, 2)
+
     def measured_once(self, songs, server):
         self.server = server
+        alone = self.server_alone(server)
         with self.session(f"measure-{songs}") as s:
             s.ask("commands") # it is loaded
             before, asked = s.memory(), len(server.requests)
             t = time.time()
             found = s.ask("folder", "navidrome://server/", "brief", limit=1800)
-            out = {"songs": found.get("count"), "problem": found.get("problem"), "list_seconds": round(time.time() - t, 2), "first_part_seconds": round(found.get("first", 0), 2), "requests": len(server.requests) - asked,
-                   "server_seconds": round(sum(r["took"] for r in server.requests[asked:]), 2), "memory_before_mb": before, "memory_after_mb": s.memory()}
+            out = {"songs": found.get("count"), "server_alone_seconds": alone, "problem": found.get("problem"), "list_seconds": round(time.time() - t, 2), "first_part_seconds": round(found.get("first", 0), 2), "requests": len(server.requests) - asked,
+                   "memory_before_mb": before, "memory_after_mb": s.memory()}
             time.sleep(5)
             out["memory_later_mb"] = s.memory()
             t = time.time()
@@ -529,7 +549,7 @@ class Run:
 
 def flat(value, path=""):
     """Every value by its path. Lists without anything named in them are one value"""
-    if isinstance(value, dict) and value:
+    if isinstance(value, dict):
         for k, v in value.items(): yield from flat(v, f"{path}/{k}" if path else k)
     elif isinstance(value, list) and any(isinstance(v, dict) for v in value):
         yield f"{path}/count", len(value)
@@ -548,13 +568,12 @@ def same(path, a, b):
 def compare(a, b, allowed=ALLOWED):
     """(differences that are not allowed, those that are: reason -> paths)"""
     a, b, bad, fine = dict(flat(a)), dict(flat(b)), [], {}
-    nothing = object()
     for path in [*a, *(p for p in b if p not in a)]:
-        x, y = a.get(path, nothing), b.get(path, nothing)
-        if x is not nothing and y is not nothing and same(path, x, y): continue
+        x, y = a.get(path, NOTHING), b.get(path, NOTHING)
+        if x is not NOTHING and y is not NOTHING and same(path, x, y): continue
         reason = next((why for pattern, why, *when in allowed if re.fullmatch(pattern, path) and all(w(x, y) for w in when)), None)
         if reason: fine.setdefault(reason, []).append(path)
-        else: bad.append((path, *("nothing" if v is nothing else json.dumps(v, ensure_ascii=False) for v in (x, y))))
+        else: bad.append((path, *("nothing" if v is NOTHING else json.dumps(v, ensure_ascii=False) for v in (x, y))))
     return bad, fine
 
 
@@ -570,14 +589,15 @@ def report(a, b):
     return bool(bad)
 
 
-def show(r):
-    """The gist of one file"""
+def summary(r):
+    """The gist of one file, in lines"""
     failed = [k for k, v in r.items() if isinstance(v, dict) and "FAILED" in v]
-    print("run:", " ".join(r["about"]["worker"]), r["about"]["component"], "- failed: " + ", ".join(failed) if failed else "")
+    out = [f"{' '.join(r['about']['worker'])} with {r['about']['component']}, {r['about']['made']}: " + ("FAILED: " + ", ".join(failed) if failed else "all parts ran")]
     for name, part in r.items():
         if name in ("about", "measured"): continue
-        print(f"{name}: {sum(1 for _ in flat({k: v for k, v in part.items() if k != 'requests'}))} values, {sum(part.get('requests', {}).get('asked', {}).values())} requests")
-    for n, m in r["measured"].items(): print(f"{n} songs:" if n.isdigit() else n, json.dumps(m))
+        about = (getattr(Run, name, None) or Run.sound_set).__doc__
+        out.append(f"{name}: {about.splitlines()[0] if about else ''} ({sum(1 for _ in flat({k: v for k, v in part.items() if k != 'requests'}))} values, {sum(part.get('requests', {}).get('asked', {}).values())} requests)")
+    return out + [f"{n + ' songs' if n.isdigit() else n}: {json.dumps(m)}" for n, m in r["measured"].items()]
 
 
 def main():
@@ -599,14 +619,15 @@ def main():
     o = p.parse_args()
     load = lambda name: json.load(open(name, encoding="utf-8"))
     if o.what == "compare": return report(load(o.first), load(o.second))
-    if o.what == "show": return show(load(o.file))
+    if o.what == "show": return print("\n".join(summary(load(o.file))))
     run = Run(o)
     try: out = run.all()
     finally:
         if o.keep: print("kept:", run.base)
         else: shutil.rmtree(run.base, ignore_errors=True)
+    out["about"]["summary"] = summary(out)
     with open(o.out, "w", encoding="utf-8") as f: json.dump(out, f, ensure_ascii=False, indent=1)
-    show(out)
+    print("\n".join(out["about"]["summary"]))
     return any("FAILED" in v for v in out.values() if isinstance(v, dict))
 
 

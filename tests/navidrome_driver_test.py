@@ -181,6 +181,13 @@ class Comparing(unittest.TestCase):
         self.assertEqual(self.differ(lambda b: b["playing"]["whole"]["scrobbles"].append({"song": 1, "at": 3.4}))[0][0][0], "playing/whole/scrobbles/count")
         self.assertEqual(len(self.differ(lambda b: b["trouble"]["down"].update(problem="Wrong password"))[0]), 1)
 
+    def test_versions_and_decoding(self):
+        a = {"basics": {"versions": {"versions": [["N", "1.55.0", ""]]}}, "sound": {"1": {"by": "player: x", "address": "x", "sound": {"samples": "aa"}}, "requests": {"asked": {}}}}
+        b = {"basics": {"versions": {"versions": [["N", "1.56.0", ""]]}}, "sound": {"1": {"by": "component", "sound": {"samples": "aa"}}, "requests": {"asked": {"GET /rest/stream.view {} token ok 200": 1}}}}
+        self.assertEqual(test.compare(a, b)[0], [])
+        b["sound"]["1"]["sound"]["samples"] = "ab"
+        self.assertEqual([p for p, _, _ in test.compare(a, b)[0]], ["sound/1/sound/samples"])
+
     def test_allowed(self):
         def change(b):
             b["about"]["worker"] = ["luvar-host"]
