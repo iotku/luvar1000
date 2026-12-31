@@ -6,8 +6,6 @@
 #include <SDK/configStore.h>
 #include <SDK/filesystem_helper.h>
 
-#include <windows.h>
-
 #include <cstdio>
 #include <algorithm>
 #include <map>
@@ -18,49 +16,9 @@
 
 using lv::bridge::Bytes;
 
-std::wstring configFile(const std::string& name) { // also before anything else is ready
-    static const std::wstring folder = [] {
-        wchar_t path[4096] = {};
-        const DWORD n = GetEnvironmentVariableW(L"LUVAR_COMPONENT_SETTINGS", path, 4096);
-        std::wstring out = n && n < 4096 ? L"Z:" + std::wstring(path) + L"/" : L"";
-        for (wchar_t& c : out) if (c == L'/') c = L'\\';
-        return out;
-    }();
-    return folder.empty() ? L"" : folder + pfc::stringcvt::string_wide_from_utf8(name.c_str()).get_ptr();
-}
-
 namespace {
 
 constexpr uint32_t kFormat = 0x3143564C; // "LVC1"
-
-// Empty if nothing is kept
-Bytes read(const std::wstring& path) {
-    Bytes out;
-    const HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return out;
-    uint8_t part[65536];
-    for (DWORD n = 0; ReadFile(h, part, sizeof part, &n, nullptr) && n;) out.insert(out.end(), part, part + n);
-    CloseHandle(h);
-    return out;
-}
-
-// All or nothing, as another worker may read it now.
-bool write(const std::wstring& path, const Bytes& data) {
-    const std::wstring temporary = path + L".new";
-    const HANDLE h = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
-    DWORD n = 0;
-    bool ok = h != INVALID_HANDLE_VALUE && (data.empty() || WriteFile(h, data.data(), DWORD(data.size()), &n, nullptr)) && n == data.size();
-    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
-    if (ok && MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
-    fprintf(stderr, "cannot save component settings (Windows error %lu)\n", GetLastError());
-    return false;
-}
-
-struct Lock { // among all workers
-    HANDLE mutex = CreateMutexW(nullptr, FALSE, L"LuvarComponentSettings");
-    Lock() { WaitForSingleObject(mutex, 5000); }
-    ~Lock() { ReleaseMutex(mutex); CloseHandle(mutex); }
-};
 
 using Values = std::map<std::string, Bytes>; // names start with a letter for the type
 
@@ -74,9 +32,11 @@ Values parse(const Bytes& data) {
     return out;
 }
 
-class ConfigStore : public fb2k::configStore {
-    std::mutex mutex_;
-    Values values_ = parse(read(configFile("settings")));
+class ConfigStore : public fb2k::configStore2 {
+    std::recursive_mutex watching_;
+    std::vector<std::pair<std::string, fb2k::configStoreNotify*>> watchers_;
+    std::mutex mutex_; // for what follows
+    Values values_ = parse(readSettings(kSettingsFile));
     std::set<std::string> changed_;
 
     bool get(char type, const char* name, Bytes& out) {
@@ -87,15 +47,24 @@ class ConfigStore : public fb2k::configStore {
         return true;
     }
     void put(char type, const char* name, const void* data, size_t size) {
-        std::lock_guard<std::mutex> lock(mutex_);
         const auto bytes = static_cast<const uint8_t*>(data);
-        values_[type + std::string(name)] = Bytes(bytes, bytes + size);
-        changed_.insert(type + std::string(name));
+        Bytes now(bytes, bytes + size);
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            const auto [at, fresh] = values_.try_emplace(type + std::string(name));
+            changed_.insert(at->first); // another worker may have saved something else
+            if (!fresh && at->second == now) return;
+            at->second = std::move(now);
+        }
+        callNotify(name);
     }
     void drop(char type, const char* name) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        values_.erase(type + std::string(name));
-        changed_.insert(type + std::string(name));
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            changed_.insert(type + std::string(name));
+            if (!values_.erase(type + std::string(name))) return;
+        }
+        callNotify(name);
     }
     template <class T> T number(char type, const char* name, T otherwise) {
         Bytes b;
@@ -105,12 +74,11 @@ class ConfigStore : public fb2k::configStore {
 
 public:
     bool save() {
-        const std::wstring path = configFile("settings");
         std::lock_guard<std::mutex> lock(mutex_);
-        if (path.empty()) { const bool any = !changed_.empty(); changed_.clear(); return any; }
+        if (!keepsSettings()) { const bool any = !changed_.empty(); changed_.clear(); return any; }
         if (changed_.empty()) return false;
-        Lock others;
-        const Values before = parse(read(path));
+        const SettingsLock others;
+        const Values before = parse(readSettings(kSettingsFile));
         Values now = before; // what other workers saved stays
         for (auto& name : changed_) {
             const auto at = values_.find(name);
@@ -121,36 +89,55 @@ public:
         w.u32(kFormat);
         w.u32(uint32_t(now.size()));
         for (auto& [name, value] : now) { w.str(name); w.blob(value); }
-        if (!write(path, w.data)) return false; // the next time
+        if (!writeSettings(kSettingsFile, w.data)) return false; // the next time
         changed_.clear();
         return true;
     }
 
     fb2k::objRef acquireTransactionScope() override { return fb2k::objRef(); }
     void commitBlocking() override {}
-    int64_t getConfigInt(const char* k, int64_t d) override { return number('i', k, d); }
-    void setConfigInt(const char* k, int64_t v) override { put('i', k, &v, sizeof v); }
-    void deleteConfigInt(const char* k) override { drop('i', k); }
-    fb2k::stringRef getConfigString(const char* k, fb2k::stringRef d) override {
+    int64_t getConfigInt2(const char* k, int64_t d, uint32_t) override { return number('i', k, d); }
+    void setConfigInt2(const char* k, int64_t v, uint32_t) override { put('i', k, &v, sizeof v); }
+    void deleteConfigInt2(const char* k, uint32_t) override { drop('i', k); }
+    fb2k::stringRef getConfigString2(const char* k, fb2k::stringRef d, uint32_t) override {
         Bytes b;
         return get('s', k, b) ? fb2k::string::stringWithString(std::string(b.begin(), b.end()).c_str()) : d;
     }
-    void setConfigString(const char* k, const char* v) override { put('s', k, v, strlen(v)); }
-    void deleteConfigString(const char* k) override { drop('s', k); }
-    fb2k::memBlockRef getConfigBlob(const char* k, fb2k::memBlockRef d) override {
+    void setConfigString2(const char* k, const char* v, uint32_t) override { put('s', k, v, strlen(v)); }
+    void deleteConfigString2(const char* k, uint32_t) override { drop('s', k); }
+    fb2k::memBlockRef getConfigBlob2(const char* k, fb2k::memBlockRef d, uint32_t) override {
         Bytes b;
         return get('b', k, b) ? fb2k::memBlockRef(fb2k::memBlock::blockWithData(b.data(), b.size())) : d;
     }
-    void setConfigBlob(const char* k, const void* p, size_t n) override { put('b', k, p, n); }
-    void setConfigBlob(const char* k, fb2k::memBlockRef v) override { if (v.is_valid()) put('b', k, v->data(), v->size()); else drop('b', k); }
-    void deleteConfigBlob(const char* k) override { drop('b', k); }
-    double getConfigFloat(const char* k, double d) override { return number('f', k, d); }
-    void setConfigFloat(const char* k, double v) override { put('f', k, &v, sizeof v); }
-    void deleteConfigFloat(const char* k) override { drop('f', k); }
-    void addNotify(const char*, fb2k::configStoreNotify*) override {}
-    void removeNotify(const char*, fb2k::configStoreNotify*) override {}
-    fb2k::arrayRef listDomainValues(const char*, bool) override { return fb2k::array::empty(); }
-    void callNotify(const char*) override {}
+    void setConfigBlob2(const char* k, const void* p, size_t n, uint32_t) override { put('b', k, p, n); }
+    void setConfigBlob2(const char* k, fb2k::memBlockRef v, uint32_t) override { if (v.is_valid()) put('b', k, v->data(), v->size()); else drop('b', k); }
+    void deleteConfigBlob2(const char* k, uint32_t) override { drop('b', k); }
+    double getConfigFloat2(const char* k, double d, uint32_t) override { return number('f', k, d); }
+    void setConfigFloat2(const char* k, double v, uint32_t) override { put('f', k, &v, sizeof v); }
+    void deleteConfigFloat2(const char* k, uint32_t) override { drop('f', k); }
+    void addNotify(const char* k, fb2k::configStoreNotify* n) override { std::lock_guard<std::recursive_mutex> lock(watching_); watchers_.emplace_back(k, n); }
+    void removeNotify(const char* k, fb2k::configStoreNotify* n) override { // once this returns, it is not called any more
+        std::lock_guard<std::recursive_mutex> lock(watching_);
+        const auto at = std::find(watchers_.begin(), watchers_.end(), std::pair(std::string(k), n));
+        if (at != watchers_.end()) watchers_.erase(at);
+    }
+    fb2k::arrayRef listDomainValues(const char* domain, bool deeper) override { // the names in "a.b": "a.b.c", and "a.b.c.d" if deeper
+        std::string in = domain ? domain : "";
+        if (!in.empty() && in.back() != '.') in += '.';
+        std::set<std::string> names;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            for (auto& [key, value] : values_) if (!key.compare(1, in.size(), in) && (deeper || key.find('.', 1 + in.size()) == key.npos)) names.insert(key.substr(1));
+        }
+        const auto out = fb2k::arrayMutable::empty();
+        for (auto& n : names) out->add(fb2k::string::stringWithString(n.c_str()));
+        return out->makeConst();
+    }
+    void callNotify(const char* k) override {
+        std::lock_guard<std::recursive_mutex> lock(watching_); // a watcher may add others, or set something itself
+        const auto now = watchers_;
+        for (auto& w : now) if (w.first == k && std::find(watchers_.begin(), watchers_.end(), w) != watchers_.end()) w.second->onVarChange();
+    }
 };
 service_factory_single_t<ConfigStore> g_store;
 
@@ -203,8 +190,7 @@ Bytes streamOf(foobar2000_client* component) {
 } // namespace
 
 void loadConfig(foobar2000_client* component, const std::string& name) {
-    const std::wstring path = configFile(name + ".cfg");
-    if (const Bytes saved = path.empty() ? Bytes() : read(path); !saved.empty()) {
+    if (const Bytes saved = readSettings(name + ".cfg"); !saved.empty()) {
         stream_reader_memblock_ref in(saved.data(), saved.size());
         try { component->set_config(&in, fb2k::noAbort); }
         catch (std::exception const& e) { fprintf(stderr, "settings of %s: %s\n", name.c_str(), e.what()); }
@@ -230,9 +216,9 @@ bool saveConfig() {
     for (auto& o : g_older) {
         Bytes now = streamOf(o.component);
         if (now.empty() || now == o.last) continue;
-        if (const std::wstring path = configFile(o.name + ".cfg"); !path.empty()) {
-            const Lock others;
-            if (!write(path, merged(read(path), o.last, now))) continue; // the next time
+        if (keepsSettings()) {
+            const SettingsLock others;
+            if (!writeSettings(o.name + ".cfg", merged(readSettings(o.name + ".cfg"), o.last, now))) continue; // the next time
         }
         any = true;
         o.last = std::move(now); // of this worker, which does not have what the others changed

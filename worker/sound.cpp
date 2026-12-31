@@ -17,13 +17,6 @@ using lv::bridge::SoundData;
 
 constexpr double kPi = 3.14159265358979323846, kKept = 10, kMostKept = 60; // seconds
 
-double seconds() {
-    static const double each = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return 1.0 / double(f.QuadPart); }();
-    LARGE_INTEGER t;
-    QueryPerformanceCounter(&t);
-    return double(t.QuadPart) * each;
-}
-
 std::mutex g_mutex; // for what follows
 struct Piece { double from; Chunk sound; double end() const { return from + double(sound.frames()) / sound.rate; } };
 std::deque<Piece> g_pieces; // a new one where the format changes or something is missing
@@ -32,7 +25,7 @@ bool g_running = false, g_any = false;
 std::atomic<double> g_kept{kKept};
 std::atomic<bool> g_wanted{false}; // most components never look at it, and it is much
 
-double timeNow() { return g_running && !filmRuns() ? g_time + std::min(seconds() - g_at, 1.0) : g_time; } // the player tells more often
+double timeNow() { return g_running && !filmRuns() ? g_time + std::min(exactSeconds() - g_at, 1.0) : g_time; } // the player tells more often
 
 void mixDown(Chunk& c, t_uint32 mode) {
     if (mode == visualisation_stream_v2::channel_mode_default || c.channels < 2) return;
@@ -193,7 +186,7 @@ void useSound(SoundData data) {
     const double expected = timeNow(), off = data.now - expected;
     if (data.now < g_time - 1) g_pieces.clear(); // another clock
     g_time = data.running && g_running && !filmRuns() && std::abs(off) < 0.05 ? expected + off * 0.1 : data.now; // evens out what the output is not sure of
-    g_at = seconds();
+    g_at = exactSeconds();
     g_running = data.running;
     g_any |= data.running;
     double from = data.from;

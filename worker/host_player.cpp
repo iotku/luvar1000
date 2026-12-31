@@ -9,7 +9,6 @@
 #include <SDK/foobar2000.h>
 #include <SDK/console.h>
 #include <SDK/coreversion.h>
-#include <SDK/hasher_md5.h>
 #include <SDK/metadb.h>
 #include <SDK/metadb_callbacks.h>
 #include <SDK/completion_notify.h>
@@ -22,8 +21,6 @@
 #include <SDK/tag_processor.h>
 
 #include "../src/tags/tags.h"
-
-#include <windows.h>
 
 #include <algorithm>
 #include <cstring>
@@ -167,14 +164,7 @@ public:
     t_update_info_state update_info_multi(Tracks t, const pfc::list_base_const_t<file_info*>& now, fb2k::hwnd_t, bool) override {
         const auto state = std::make_shared<std::optional<t_update_info_state>>();
         changeTags(t, [&](size_t i, file_info& info) { info = *now[i]; return true; }, [state](t_update_info_state s) { *state = s; });
-        for (MSG m; !*state;) { // as while a dialog is open
-            const BOOL got = GetMessageW(&m, nullptr, 0, 0);
-            if (got <= 0) { if (!got) PostQuitMessage(int(m.wParam)); return update_info_aborted; }
-            if (isFiltered(m)) continue;
-            TranslateMessage(&m);
-            DispatchMessageW(&m);
-        }
-        return **state;
+        return pumpUntil([&] { return state->has_value(); }) ? **state : update_info_aborted;
     }
     t_update_info_state rewrite_info_multi(Tracks, fb2k::hwnd_t, bool) override { return update_info_errors; }
     t_update_info_state remove_info_multi(Tracks, fb2k::hwnd_t, bool) override { return update_info_errors; }
@@ -284,39 +274,6 @@ public:
     void print(const char* text, size_t length) override { fprintf(stderr, "%.*s\n", int(pfc::strlen_max(text, length)), text); }
 };
 
-// Windows' own MD5, whose state fits in the component's.
-struct Md5Context { ULONG bits[2], state[4]; UCHAR input[64], digest[16]; };
-static_assert(sizeof(Md5Context) <= sizeof(hasher_md5_state));
-
-class Md5 : public hasher_md5 {
-    using Step = void(WINAPI*)(Md5Context*);
-    using Update = void(WINAPI*)(Md5Context*, const void*, unsigned);
-    HMODULE library_ = LoadLibraryW(L"advapi32.dll");
-    Step init_ = Step(GetProcAddress(library_, "MD5Init"));
-    Step final_ = Step(GetProcAddress(library_, "MD5Final"));
-    Update update_ = Update(GetProcAddress(library_, "MD5Update"));
-
-public:
-    void initialize(hasher_md5_state& s) override { init_(reinterpret_cast<Md5Context*>(&s)); }
-    void process(hasher_md5_state& s, const void* data, size_t bytes) override {
-        auto p = static_cast<const uint8_t*>(data);
-        while (bytes) {
-            const auto n = unsigned(std::min<size_t>(bytes, 1u << 30));
-            update_(reinterpret_cast<Md5Context*>(&s), p, n);
-            p += n;
-            bytes -= n;
-        }
-    }
-    hasher_md5_result get_result(const hasher_md5_state& s) override {
-        Md5Context c;
-        memcpy(&c, &s, sizeof c);
-        final_(&c);
-        hasher_md5_result r;
-        memcpy(&r, c.digest, sizeof r);
-        return r;
-    }
-};
-
 // Notes that components attach to tracks, such as which synthesizer is to play one. They last as long as the process,
 // as the menus where users make such notes are not offered anyway.
 class TrackNotes : public metadb_index_manager_v2 {
@@ -372,7 +329,6 @@ service_factory_single_t<Version> g_version;
 service_factory_single_t<Id3v2> g_id3v2;
 service_factory_single_t<TrailingTags> g_trailingTags;
 service_factory_single_t<Console> g_console;
-service_factory_single_t<Md5> g_md5;
 
 } // namespace
 

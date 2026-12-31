@@ -1,7 +1,6 @@
-// What components offer in the menu of tracks, and what they need of the player for that: menus to put it in, a say in
-// the messages of windows, and tags that they can change.
+// What components offer in the menu of tracks, and what they need of the player for that: menus to put it in, and
+// tags that they can change.
 #include "host.h"
-#include "window.h"
 
 #include <SDK/completion_notify.h>
 #include <SDK/contextmenu.h>
@@ -10,7 +9,6 @@
 #include <SDK/hasher_md5.h>
 #include <SDK/menu.h>
 #include <SDK/menu_helpers.h>
-#include <SDK/message_loop.h>
 #include <SDK/playback_control.h>
 
 #include <algorithm>
@@ -127,18 +125,6 @@ private:
 };
 service_factory_single_t<Resolver> g_resolver;
 
-struct Filter { message_filter* filter; UINT lowest, highest; };
-std::vector<Filter> g_filters;
-class Loop : public message_loop_v2 {
-public:
-    void add_message_filter(message_filter* f) override { add_message_filter_ex(f, 0, UINT_MAX); }
-    void add_message_filter_ex(message_filter* f, t_uint32 lowest, t_uint32 highest) override { g_filters.push_back({f, lowest, highest}); }
-    void remove_message_filter(message_filter* f) override { g_filters.erase(std::remove_if(g_filters.begin(), g_filters.end(), [&](auto& x) { return x.filter == f; }), g_filters.end()); }
-    void add_idle_handler(idle_handler*) override {} // nothing waits for the worker to be idle
-    void remove_idle_handler(idle_handler*) override {}
-};
-service_factory_single_t<Loop> g_loop;
-
 Fields differences(const file_info& before, const file_info& after) {
     Fields out;
     const auto values = [](const file_info& f, size_t at) {
@@ -178,8 +164,8 @@ static bool isGroup(contextmenu_item* item, unsigned i) {
     } catch (...) { return true; }
 }
 static bool isGroupOrFails(contextmenu_item* item, unsigned i) {
-    __try { return isGroup(item, i); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { return true; }
+    std::pair<contextmenu_item*, unsigned> which(item, i);
+    return runGuarded([](void* p) { const auto& w = *static_cast<std::pair<contextmenu_item*, unsigned>*>(p); return isGroup(w.first, w.second); }, &which, true);
 }
 
 std::vector<TrackCommand> Commands::list() const {
@@ -257,15 +243,6 @@ void Commands::run(const std::string& id, metadb_handle_list_cref tracks, const 
         }
     if (node->get_type() != contextmenu_item_node::type_command) throw exception_io_data("this is a menu");
     node->execute(tracks, kCaller);
-}
-
-bool isFiltered(MSG& m) {
-    const auto all = g_filters; // one may remove itself, or others
-    for (auto& f : all) {
-        const bool there = std::any_of(g_filters.begin(), g_filters.end(), [&](auto& x) { return x.filter == f.filter; });
-        if (there && m.message >= f.lowest && m.message <= f.highest && f.filter->pretranslate_message(&m)) return true;
-    }
-    return false;
 }
 
 static std::map<uint32_t, std::function<void(uint32_t result)>> g_tagsAsked; // by the number of the command
