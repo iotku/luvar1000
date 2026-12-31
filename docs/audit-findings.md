@@ -113,3 +113,6 @@ Each was read again and, where possible, tried on 2026-12-29. Many of the origin
 - Replacing a file by its copy, where it cannot be changed in place, loses its extended attributes.
 - What a script saves in `on_script_unload` while the player quits is lost.
 - Worker: tables of imported functions are patched without a lock.
+- Seen once, on 2026-12-31, on 64-bit ARM with 8 tests at once: `ui.rendering` ended with "tcache_thread_shutdown(): unaligned tcache chunk
+  detected", which means that something wrote past its memory. More than 70 runs under the same load since, 32 of them with glibc's checking
+  allocator, were fine, and CI runs the test with the address sanitizer. The cause is not known.
