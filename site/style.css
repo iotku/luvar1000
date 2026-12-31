@@ -46,11 +46,10 @@ section, footer { padding-block: clamp(48px, 7vw, 96px); }
 figure { margin: 0; }
 figure img, .pictures img { border: 3px solid var(--ink); border-radius: 8px; }
 .show { width: min(1720px, 100% - 24px); margin-inline: auto; }
-.show figcaption { width: min(1160px, 100% - 16px); margin: 0 auto 24px; }
-.show h2 { font-size: clamp(2rem, 4.4vw, 3.2rem); line-height: 1.05; }
-.show p { margin: 0; font-size: 1.15rem; }
+.show figcaption { width: min(1160px, 100% - 16px); margin: 20px auto 0; }
+.show p { margin: 0; }
 .show img { width: 100%; }
-.facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 40px; margin-top: 56px; }
+.facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 40px; margin-bottom: 56px; }
 .facts p, .pair p:last-child { margin-bottom: 0; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 32px 56px; }
 .middle .pair + .wide, .middle .wide + .wide { margin-top: clamp(48px, 7vw, 88px); }
@@ -68,7 +67,7 @@ button:hover { background: var(--foam); }
 
 @media (max-width: 800px) {
   .facts, .pair, .deep .pair { grid-template-columns: minmax(0, 1fr); }
-  .facts { gap: 28px; margin-top: 40px; }
+  .facts { gap: 28px; margin-bottom: 40px; }
   .opening { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .opening > div { padding-bottom: 8px; }
   .fish { width: 62%; margin: 0 6% -50px auto; }
