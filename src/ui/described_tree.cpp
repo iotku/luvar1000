@@ -366,7 +366,7 @@ DescribedTree::DescribedTree(std::unique_ptr<DescribedView> view, Actions action
     search_->setClearButtonEnabled(true);
     search_->installEventFilter(this);
     tree_->setObjectName("described_rows");
-    tree_->setFont(lookFont("album_list"));
+    styleChanged();
     tree_->setModel(model_);
     tree_->setItemDelegate(new Look(this));
     tree_->setHeaderHidden(true);
@@ -454,9 +454,10 @@ bool DescribedTree::eventFilter(QObject* watched, QEvent* e) {
     }
     return QWidget::eventFilter(watched, e);
 }
+void DescribedTree::styleChanged() { tree_->setFont(lookFont("album_list")); }
 void DescribedTree::changeEvent(QEvent* e) {
     QWidget::changeEvent(e);
-    if (e->type() == QEvent::FontChange || e->type() == QEvent::ApplicationFontChange) tree_->setFont(lookFont("album_list"));
+    if (e->type() == QEvent::FontChange || e->type() == QEvent::ApplicationFontChange) styleChanged();
 }
 void DescribedTree::say(const QString& text, bool warning) {
     QPalette p;

@@ -1,6 +1,5 @@
 #include "described_text.h"
 #include "controller.h"
-#include "look.h"
 
 #include <QAbstractScrollArea>
 #include <QClipboard>
@@ -46,7 +45,6 @@ public:
 
     explicit Lines(QWidget* parent) : QAbstractScrollArea(parent) {
         setObjectName("described_lines");
-        setFont(lookFont("lyrics"));
         setFrameShape(QFrame::NoFrame);
         setFocusPolicy(Qt::StrongFocus);
         setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);

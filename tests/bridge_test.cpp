@@ -371,7 +371,12 @@ static void described() {
     CHECK(mkdtemp(dir));
     const std::string log = std::string(dir) + "/log";
     setenv("LUVAR_FAKE_PAGE", log.c_str(), 1);
-    setenv("LUVAR_FAKE_ROWS", "200000", 1);
+#ifdef __SANITIZE_ADDRESS__
+    const std::string many = "5000"; // it takes most of a minute for the others
+#else
+    const std::string many = "200000";
+#endif
+    setenv("LUVAR_FAKE_ROWS", many.c_str(), 1);
     std::mutex mutex;
     std::condition_variable came;
     std::vector<ViewEvent> events;
@@ -404,7 +409,7 @@ static void described() {
         CHECK(next(page, ViewEvent::Applied).number == 7);
         c.send(input(tree, ViewInput::Rows, "many", "", 8));
         const auto rows = next(tree, ViewEvent::Rows);
-        CHECK(rows.number == 8 && rows.rows.size() == 200000 && rows.rows.back().text == "Track 199999");
+        CHECK(rows.number == 8 && rows.rows.size() == std::stoul(many) && rows.rows.back().text == "Track " + std::to_string(rows.rows.size() - 1));
         c.send(input(page, ViewInput::Pressed, "dialog"));
         next(page, ViewEvent::Controls); // that of Apply
         next(page, ViewEvent::Controls);
