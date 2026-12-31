@@ -5,9 +5,11 @@
 #include "steady.h"
 
 #include <cmath>
+#include <optional>
 #include <set>
 #include <string>
 #include <QAbstractTableModel>
+#include <QItemSelection>
 #include <QMimeData>
 #include <QTreeView>
 
@@ -179,7 +181,15 @@ private:
     QTimer selected_, resized_;
     Covers covers_;
     int line_ = -1; // see dropLine()
-    bool apart_ = false; // the mouse was pressed on a header or in a gap, which Qt is not to know
+    bool apart_ = false; // the mouse was pressed where there is no track, which Qt is not to know
+    // A rectangle that selects what it touches, drawn from where there is no track. Qt would select up to the first or last one from there
+    struct Band { QPoint from, to; QItemSelection before; }; // from: in the whole list; to: the mouse, as seen; before: stays selected
+    std::optional<Band> band_;
+    QTimer scroll_; // while the mouse is held above or below the view
+    QRect bandRect() const; // as seen
+    int rowHeight() const;
+    void moveBand(const QPoint& to);
+    void endBand();
     bool fitting_ = false, moving_ = false; // not by the user
 };
 

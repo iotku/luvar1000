@@ -37,6 +37,8 @@ The interface:
 - [ ] The toolbar: *Customize buttons*, drag parts, lock, reset. The same with a toolbar above the playlist. All is kept after a restart
 - [ ] Colours and fonts: change, *Apply*, restart, back to *Default*
 - [ ] Playlists: drag tracks and files into the list and onto tabs, cut, copy and paste, move and hide columns, sort a grouped one by a column
+- [ ] Dragging from an empty place in the playlist (right of the columns, below the tracks, below a cover) draws a rectangle that selects
+      the tracks it touches; with Ctrl or Shift those are added. Held above or below the list, it scrolls
 - [ ] Album list and Facets with the whole library: filtering and choosing follow without a wait
 - [ ] Ctrl+W and *Restore removed playlist*, a key of your own for *Selection / Properties*, and one that works in all programs
 - [ ] The options of the spectrum, oscilloscope and spectrogram, and a double-click for the full screen of the right monitor

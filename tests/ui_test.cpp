@@ -3978,6 +3978,61 @@ static void gaps() {
     CHECK(real(last, {}) == Rows({1}) && real(m->row(3), Qt::ShiftModifier) == Rows({1, 2, 3}));
     click(last + 2);
 
+    // A rectangle, from where there is no track
+    {
+        c->settings().setValue("playlist_cover_grows", false); // it would take the empty space
+        const int right = v.header()->length() + 30, high = v.visualRect(m->index(0, 0)).height();
+        const QSize narrow = v.size();
+        v.resize(right + 150, narrow.height());
+        QApplication::processEvents();
+        CHECK(right + 60 < v.viewport()->width() && !v.indexAt(QPoint(right, high / 2)).isValid());
+        const auto beside = [&](int row) { return QPoint(right, at(row).y()); };
+        const auto draw = [&](QPoint from, std::vector<QPoint> to, Qt::KeyboardModifiers keys = {}) {
+            v.drags = 0;
+            mouse(QEvent::MouseButtonPress, from, Qt::LeftButton, keys);
+            for (auto& p : to) mouse(QEvent::MouseMove, p, Qt::LeftButton, keys);
+            const Rows out = v.selection();
+            mouse(QEvent::MouseButtonRelease, to.back(), Qt::LeftButton, keys);
+            CHECK(!v.drags && v.selection() == out);
+            return out;
+        };
+        CHECK(draw(beside(m->row(3)), {at(m->row(3))}) == Rows({3})); // to the left, and no further than that
+        CHECK(draw(beside(m->row(1)), {at(m->row(2))}) == Rows({1, 2}) && draw(beside(m->row(4)), {at(m->row(3))}) == Rows({3, 4}));
+        CHECK(draw(beside(m->row(1)), {at(m->row(4)), at(m->row(2))}) == Rows({1, 2})); // it can become smaller
+        CHECK(v.currentIndex().row() == m->row(2));
+        CHECK(draw(beside(m->row(1)), {QPoint(right + 50, at(m->row(4)).y())}).empty()); // beside them only
+        CHECK(click(m->row(0)) == Rows({0}) && draw(beside(m->row(3)), {at(m->row(4))}, Qt::ControlModifier) == Rows({0, 3, 4}));
+        CHECK(draw(at(last + 2), {at(m->row(3)) + QPoint(20, 0)}) == Rows({2, 3})); // from beside a cover
+        const QPoint below(at(0).x(), v.visualRect(m->index(m->rowCount() - 1, 0)).bottom() + 2 * high);
+        CHECK(below.y() < v.viewport()->height() && draw(below, {at(m->row(4))}) == Rows({4, 5}));
+
+        const auto look = [&] { return v.viewport()->grab().toImage(); };
+        click(last + 2);
+        const QImage before = look();
+        mouse(QEvent::MouseButtonPress, beside(m->row(1)));
+        mouse(QEvent::MouseMove, QPoint(right + 50, at(m->row(4)).y()));
+        CHECK(look() != before); // it is to be seen
+        if (const auto to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) { mouse(QEvent::MouseMove, at(m->row(2))); CHECK(look().save(to + "/band.png")); }
+        mouse(QEvent::MouseButtonRelease, QPoint(right + 50, at(m->row(4)).y()));
+        click(last + 2);
+        CHECK(look() == before);
+
+        // Held below a view that is too small, it goes on
+        const QSize size = v.size();
+        v.resize(size.width(), v.header()->height() + 6 * high);
+        QApplication::processEvents();
+        CHECK(v.verticalScrollBar()->value() == 0 && v.verticalScrollBar()->maximum() > 0);
+        mouse(QEvent::MouseButtonPress, beside(1));
+        mouse(QEvent::MouseMove, QPoint(at(1).x(), v.viewport()->height() + 30));
+        CHECK(until([&] { return v.selection() == Rows({0, 1, 2, 3, 4, 5}); }));
+        mouse(QEvent::MouseButtonRelease, QPoint(at(1).x(), v.viewport()->height() + 30));
+        v.verticalScrollBar()->setValue(0);
+        c->settings().remove("playlist_cover_grows");
+        v.resize(narrow);
+        QApplication::processEvents();
+        click(last + 2);
+    }
+
     // The line where something would be dropped, and where it then goes
     const auto picture = [&] { return v.viewport()->grab().toImage(); };
     const QImage none = picture();
@@ -8358,6 +8413,18 @@ int main(int argc, char** argv) {
             w.playlist()->selectAll();
             lap("move one, all selected", [&](int i) { lists.moveItems(list, {size_t(10 + i)}, 30); });
             w.playlist()->clearSelection();
+            // A rectangle from below the last track, which goes on while the mouse is held above
+            auto* v = w.playlist();
+            const auto mouse = [&](QEvent::Type type, QPoint p) { QMouseEvent e(type, p, v->viewport()->mapToGlobal(p), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, {}); QApplication::sendEvent(v->viewport(), &e); };
+            v->scrollToBottom();
+            const int below = v->visualRect(v->model()->index(v->model()->rowCount() - 1, 1)).bottom() + 3;
+            mouse(QEvent::MouseButtonPress, {200, below});
+            mouse(QEvent::MouseMove, {220, 20});
+            v->verticalScrollBar()->setValue(0);
+            double most = 0;
+            for (int i = 0; i < 50; ++i) { clock.start(); mouse(QEvent::MouseMove, {220 + i, 100 + 5 * i}); QApplication::processEvents(); most = std::max(most, double(clock.nsecsElapsed()) / 1e6); }
+            std::printf("  rectangle around %zu tracks (press at %d): at most %.1f ms for a move\n", v->selection().size(), below, most);
+            mouse(QEvent::MouseButtonRelease, {270, 345});
         }
     }
     else if (t == "speed") { // ui-test speed COUNT

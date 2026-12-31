@@ -17,7 +17,10 @@
 #include <QMenu>
 #include <QMimeData>
 #include <QPainter>
+#include <QRubberBand>
+#include <QScrollBar>
 #include <QStyle>
+#include <QStyleOption>
 #include <QUrl>
 
 #include <algorithm>
@@ -412,6 +415,15 @@ TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent) : S
         last = i;
         if (c_->lists().sort(model_->list(), core::TitleFormat(std8(model_->columns()[size_t(i)].format)), descending, {}, model_->grouping())) c_->edited();
     });
+    scroll_.setInterval(40);
+    connect(&scroll_, &QTimer::timeout, this, [this] {
+        const int y = band_ ? band_->to.y() : 0, beyond = y < 0 ? y : std::max(0, y - viewport()->height() + 1);
+        if (!beyond) return;
+        const int step = verticalScrollMode() == ScrollPerItem ? 1 : std::max(1, rowHeight());
+        verticalScrollBar()->setValue(verticalScrollBar()->value() + (beyond < 0 ? -1 : 1) * std::min(10, 1 + std::abs(beyond) / 20) * step);
+        viewport()->update(); // it was moved along with the rows
+        moveBand(band_->to);
+    });
     // Panels that show the selection need not follow every step of a fast change.
     selected_.setSingleShot(true);
     selected_.setInterval(50);
@@ -729,8 +741,17 @@ void TrackView::dropEvent(QDropEvent* e) { showDropLine(-1); QTreeView::dropEven
 void TrackView::paintEvent(QPaintEvent* e) {
     QTreeView::paintEvent(e);
     paintCovers();
-    if (line_ < 0) return;
+    if (line_ < 0 && !band_) return;
     QPainter p(viewport());
+    if (band_ && !bandRect().isEmpty()) {
+        QStyleOptionRubberBand o;
+        o.initFrom(viewport());
+        o.shape = QRubberBand::Rectangle;
+        o.opaque = false;
+        o.rect = bandRect();
+        style()->drawControl(QStyle::CE_RubberBand, &o, &p);
+    }
+    if (line_ < 0) return;
     QStyleOption o;
     o.initFrom(this);
     o.rect = QRect(0, line_, viewport()->width(), 0);
@@ -765,15 +786,56 @@ void TrackView::paintCovers() {
         p.drawPixmap(QRectF(QPointF(x + (place.width() - shown.width()) / 2, y + 2 + (space.square ? std::max(0.0, (std::min(room.width(), room.height()) - shown.height()) / 2) : 0)), shown), *cover, QRectF(cover->rect()));
     }
 }
-void TrackView::mouseMoveEvent(QMouseEvent* e) { if (!apart_) QTreeView::mouseMoveEvent(e); }
-void TrackView::mouseReleaseEvent(QMouseEvent* e) { if (!std::exchange(apart_, false)) QTreeView::mouseReleaseEvent(e); }
+int TrackView::rowHeight() const { return visualRect(indexAt({0, 0})).height(); } // of one that is seen, as Qt would search long for others
+QRect TrackView::bandRect() const {
+    const QPoint from = band_->from - QPoint(horizontalOffset(), verticalOffset());
+    return QRect(QPoint(std::min(from.x(), band_->to.x()), std::min(from.y(), band_->to.y())), QSize(std::abs(from.x() - band_->to.x()), std::abs(from.y() - band_->to.y())));
+}
+void TrackView::moveBand(const QPoint& to) {
+    const QRect old = bandRect();
+    band_->to = to;
+    const QRect now = bandRect();
+    viewport()->update(old.adjusted(-2, -2, 2, 2));
+    viewport()->update(now.adjusted(-2, -2, 2, 2));
+    QItemSelection touched = band_->before;
+    const int height = rowHeight(), rows = model_->rowCount();
+    const int left = now.left() + horizontalOffset(), top = now.top() + verticalOffset(), bottom = top + now.height();
+    if (height > 0 && rows && band_->from != to + QPoint(horizontalOffset(), verticalOffset()) && left < header()->length() && bottom >= 0 && top < rows * height)
+        touched.merge({model_->index(std::max(0, top) / height, 0), model_->index(std::min(rows - 1, bottom / height), model_->columnCount() - 1)}, QItemSelectionModel::Select);
+    selectionModel()->select(touched, QItemSelectionModel::ClearAndSelect);
+}
+void TrackView::endBand() {
+    if (!band_) return;
+    scroll_.stop();
+    viewport()->update();
+    // Keys go on from the track where it ended
+    const int height = rowHeight();
+    if (const int y = band_->to.y() + verticalOffset(); height > 0 && y >= 0)
+        if (const QModelIndex at = model_->index(std::min(y / height, model_->rowCount() - 1), 0); model_->item(at.row()) != SIZE_MAX && selectionModel()->isSelected(at)) selectionModel()->setCurrentIndex(at, QItemSelectionModel::NoUpdate);
+    band_.reset();
+}
+void TrackView::mouseMoveEvent(QMouseEvent* e) {
+    if (band_ && !(e->buttons() & Qt::LeftButton)) endBand(); // let go where we did not see it
+    if (band_) moveBand(e->position().toPoint());
+    if (!apart_) QTreeView::mouseMoveEvent(e);
+}
+void TrackView::mouseReleaseEvent(QMouseEvent* e) {
+    if (e->button() == Qt::LeftButton) endBand();
+    if (!std::exchange(apart_, false)) QTreeView::mouseReleaseEvent(e);
+}
 void TrackView::mousePressEvent(QMouseEvent* e) {
     // A header stands for its tracks
-    const auto* group = e->button() == Qt::MiddleButton ? nullptr : model_->header(indexAt(e->pos()).row());
-    apart_ = group || model_->isGap(indexAt(e->pos()).row());
+    const QModelIndex at = indexAt(e->pos());
+    const auto* group = e->button() == Qt::MiddleButton ? nullptr : model_->header(at.row());
+    endBand();
+    apart_ = group || model_->isGap(at.row()) || (!at.isValid() && e->button() == Qt::LeftButton);
     if (!apart_) return QTreeView::mousePressEvent(e);
-    if (!group) { // like below the last track; Qt would drag the selection from here
-        if (e->button() == Qt::LeftButton && !(e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier))) clearSelection();
+    if (!group) {
+        if (e->button() != Qt::LeftButton) return;
+        const bool more = e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier);
+        if (!more) clearSelection();
+        band_ = Band{e->pos() + QPoint(horizontalOffset(), verticalOffset()), e->pos(), selectionModel()->selection()};
+        scroll_.start();
         return;
     }
     const QModelIndex first = model_->index(model_->row(group->first), 0), last = model_->index(model_->row(group->first + group->count - 1), model_->columnCount() - 1);
