@@ -109,7 +109,7 @@ void writeObject(Controller* c, const QString& key, const QJsonObject& o) { c->s
 // Progress
 
 ProgressDialog::ProgressDialog(const QString& title, QWidget* parent)
-    : QDialog(parent), bar_(new QProgressBar), now_(new QLabel), problems_(new QPlainTextEdit), button_(new QPushButton("Cancel")) {
+    : QDialog(parent), bar_(new QProgressBar), now_(new QLabel), problems_(new QPlainTextEdit), button_(new QPushButton("Cancel")), open_(new QPushButton("Open folder")) {
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowTitle(title);
     resize(560, 120);
@@ -122,7 +122,19 @@ ProgressDialog::ProgressDialog(const QString& title, QWidget* parent)
     layout->addWidget(now_);
     layout->addWidget(bar_);
     layout->addWidget(problems_, 1);
-    layout->addWidget(button_, 0, Qt::AlignRight);
+    auto* buttons = new QHBoxLayout;
+    buttons->addStretch();
+    buttons->addWidget(open_);
+    buttons->addWidget(button_);
+    layout->addLayout(buttons);
+    button_->setObjectName("cancel"); // and to close it
+    open_->setObjectName("open_folder");
+    open_->setAutoDefault(false);
+    open_->hide();
+    connect(open_, &QPushButton::clicked, this, [this] {
+        showInFileManager(toShow());
+        if (problems().isEmpty()) close(); // otherwise there is still something to read
+    });
     connect(button_, &QPushButton::clicked, this, [this] {
         if (finished_) { close(); return; }
         cancel_ = true;
@@ -146,6 +158,7 @@ void ProgressDialog::run(std::function<void()> work, std::function<void()> finis
             if (after_) std::exchange(after_, {})();
             button_->setText("Close");
             button_->setEnabled(true);
+            open_->setVisible(!first_.empty());
             QString text = cancel_ ? "Cancelled" : problems_->toPlainText().isEmpty() ? "Done" : "Done, with problems";
             if (activity_) {
                 look();
@@ -173,6 +186,13 @@ void ProgressDialog::problem(const QString& text) {
         problems_->appendPlainText(text);
     });
 }
+void ProgressDialog::wrote(const std::string& path) {
+    QMetaObject::invokeMethod(this, [this, path] {
+        if (first_.empty()) { first_ = path; folder_ = path.substr(0, path.rfind('/') + 1); }
+        while (folder_.size() > 1 && path.compare(0, folder_.size(), folder_) != 0) folder_.resize(folder_.rfind('/', folder_.size() - 2) + 1);
+    });
+}
+QString ProgressDialog::toShow() const { return qt(first_.substr(0, first_.find('/', folder_.size()))); }
 void ProgressDialog::watch(std::shared_ptr<const convert::Activity> activity) {
     activity_ = std::move(activity);
     now_->setText("Starting...");
@@ -520,6 +540,7 @@ ProgressDialog* convertTracks(Controller* c, const Tracks& tracks, const QJsonOb
         convert::run(jobs, s, open, chain.get(), 0, [p](const convert::Progress& now) {
             for (auto& w : now.warnings) p->problem(qt(now.file + ": " + w));
             if (!now.error.empty()) p->problem(qt(now.error));
+            else if (now.written) p->wrote(now.file);
         }, p->cancelled(), activity.get());
     });
     p->show();
@@ -958,6 +979,7 @@ ProgressDialog* FileOperationsDialog::start() {
             if (!recorded->problem().empty()) p->problem(qt(recorded->problem()));
         }
         for (auto& e : r.errors) p->problem(qt(e));
+        for (auto& [from, to] : r.done) p->wrote(to);
         *done = std::move(r.done);
     }, [c = c_, copy, done] { c->filesMoved(copy ? std::map<std::string, std::string>{} : *done); });
     p->show();

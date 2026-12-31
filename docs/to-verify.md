@@ -18,7 +18,8 @@ Changes to files (on a copied album):
        and the files still play from their playlist
 - [ ] *ReplayGain > Scan selection as albums*, *Update file tags*: with ReplayGain on, a loud and a quiet album are about equally loud
 - [ ] *Convert* to MP3 V0: tags and cover are right, and the tracks join without a gap
-- [ ] A component that changes tags asks first, and after *Don't allow* the file is as it was
+- [ ] After copying, moving, renaming or converting: *Open folder* shows the new files in the file manager
+- [x] A component that changes tags asks first, and after *Don't allow* the file is as it was (2026-12-30)
 
 Playing:
 

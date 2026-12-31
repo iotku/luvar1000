@@ -3411,6 +3411,26 @@ static int containing_folder() {
         asking.join();
         CHECK(answered && done == 1 && portal.shown == QStringList{file} && manager.shown.size() == 1);
         CHECK(!askFileManager(file + ".gone", true));
+
+        // The button once files were written. It closes the window, unless there are problems to read
+        const auto press = [&](const std::vector<std::string>& files, bool problem) {
+            manager.shown.clear();
+            auto* p = new ProgressDialog("Test", nullptr);
+            p->setAttribute(Qt::WA_DeleteOnClose, false);
+            p->run([&] { for (auto& f : files) p->wrote(f); if (problem) p->problem("no"); });
+            p->show();
+            CHECK(until([&] { return p->finished(); }));
+            auto* b = p->findChild<QPushButton*>("open_folder");
+            CHECK(b->isVisible() == !files.empty());
+            if (b->isVisible()) { b->click(); CHECK(until([&] { return manager.shown.size() == 1; }) && p->isVisible() == problem); }
+            delete p;
+            return manager.shown.isEmpty() ? QString() : QUrl(manager.shown[0]).toLocalFile();
+        };
+        CHECK(press({}, false).isEmpty());
+        CHECK(press({std8(file)}, false) == file && press({std8(file)}, true) == file);
+        CHECK(press({"/none/new/a/1.flac", "/none/new/a/2.flac"}, false) == "/none/new/a/1.flac");
+        CHECK(press({"/none/new/a/1.flac", "/none/new/ab/x/2.flac"}, false) == "/none/new/a"); // the folder that has both
+        CHECK(press({"/none/a.flac", "/other/b.flac"}, false) == "/none");
     }
     daemon.kill();
     daemon.waitForFinished();
@@ -4854,7 +4874,7 @@ static void convertAfar() {
     QElapsedTimer taken;
     taken.start();
     p->setAttribute(Qt::WA_DeleteOnClose, false);
-    p->findChild<QPushButton*>()->click();
+    p->findChild<QPushButton*>("cancel")->click();
     CHECK(until([&] { return p->finished(); }) && taken.elapsed() < 3000 && !QFile::exists(qt(path("fetched/sub/Cut.flac"))));
     delete p;
     CHECK(QDir(qt(path("fetched/sub"))).entryList(QDir::Files | QDir::Hidden).size() == 1);
@@ -6290,7 +6310,13 @@ static void files() {
     f.findChild<QLineEdit*>("folder")->setText(qt(path("flat")));
     f.findChild<QCheckBox*>("flat")->setChecked(true);
     CHECK(!f.findChild<QLineEdit*>("pattern")->isEnabled());
-    CHECK(finish(f.start()).isEmpty() && QFile::exists(qt(path("flat/one.wav"))) && QFile::exists(qt(path("flat/two.wav"))));
+    const auto wrote = [&](ProgressDialog* p) { CHECK(p); p->setAttribute(Qt::WA_DeleteOnClose, false); CHECK(until([&] { return p->finished(); })); const QString s = p->toShow(); CHECK(p->findChild<QPushButton*>("open_folder")->isHidden() == s.isEmpty()); delete p; return s; };
+    CHECK(wrote(f.start()).startsWith(qt(path("flat/"))) && QFile::exists(qt(path("flat/one.wav"))) && QFile::exists(qt(path("flat/two.wav"))));
+    {
+        const QJsonObject o{{"format", "wav"}, {"folder", qt(path("shown"))}, {"pattern", "%filename%"}};
+        CHECK(wrote(convertTracks(c.get(), tracks(), o, &w)).startsWith(qt(path("shown/"))));
+        CHECK(wrote(convertTracks(c.get(), tracks(), o, &w)).isEmpty()); // they exist, so nothing is written
+    }
 
     FileOperationsDialog r(c.get(), tracks(), FileOperationsDialog::Kind::Rename, &w);
     r.setAttribute(Qt::WA_DeleteOnClose, false);
@@ -6420,6 +6446,7 @@ static void rendering() {
     CHECK(until([&] { return made->finished(); }));
     const QString said = made->findChild<QLabel*>()->text();
     if (!QRegularExpression("^Done: 0:0[34] of video in [\\d:]+, [\\d.]+x realtime, with \\w+$").match(said).hasMatch()) { std::fprintf(stderr, "said: %s\n", qPrintable(said)); CHECK(false); }
+    CHECK(made->toShow() == qt(path("videos/one.mp4")));
     CHECK(finish(made).isEmpty() && turns > 3);
     const auto one = library::readTracks(path("videos/one.mp4"));
     CHECK(one.size() == 1 && std::abs(one[0].length - 2) < 0.1 && QFile::exists(qt(path("videos/two.mp4"))));
@@ -6440,7 +6467,7 @@ static void rendering() {
         CHECK(until([&] { for (auto* l : p->findChildren<QLabel*>()) if (all.match(l->text()).hasMatch()) return true; return false; }, 30000));
         if (const QString shot = qEnvironmentVariable("LV_SHOT"); !shot.isEmpty()) p->grab().save(shot + "-making.png");
     }
-    p->findChild<QPushButton*>()->click();
+    p->findChild<QPushButton*>("cancel")->click();
     finish(p);
     CHECK(!QFile::exists(qt(path("videos/long.unfinished.mkv"))) && !QFile::exists(qt(path("videos/long.mkv"))) && QFile::exists(qt(path("long.wav"))));
     p = renderTracks(c.get(), {c->lists().find(c->active())->items[2].track}, o, &w); // closed with its window

@@ -652,6 +652,7 @@ private:
                 qInfo("%s", qPrintable(QString("%1: %2 pictures with %3 in %4 s. For each, %5 ms went into drawing, %6 into converting, %7 into copying to the graphics card and %8 into encoding, all at the same time").arg(name).arg(r.pictures).arg(qt(r.encoder)).arg(r.took, 0, 'f', 1).arg(each(r.drawing), each(r.spent.converting), each(r.spent.copying), each(r.spent.encoding))));
                 made_ += r.music;
                 encoders_.insert(qt(r.encoder));
+                shown_->wrote(v.path);
                 now_.reset();
             } else tell(v, name);
         } catch (const std::exception& e) {

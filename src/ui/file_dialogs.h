@@ -44,6 +44,8 @@ public:
     void problem(const QString& text);                         // too
     void watch(std::shared_ptr<const convert::Activity> activity); // shows this instead of steps: all files at once, and how fast it goes
     void sum(const QString& text) { sum_ = text; } // to be shown once it is done, such as how long that took. In the main thread
+    void wrote(const std::string& path);           // a new file, from any thread. There is a button to look at them once it is done
+    QString toShow() const;                        // what that marks in the file manager: the only file, or the first one or its folder in the folder that all are in
     const std::atomic<bool>* cancelled() const { return &cancel_; }
     bool finished() const { return finished_; }
     QString problems() const;
@@ -56,7 +58,8 @@ private:
     QProgressBar* bar_;
     QLabel* now_;
     QPlainTextEdit* problems_;
-    QPushButton* button_;
+    QPushButton *button_, *open_;
+    std::string first_, folder_; // of the files that were written: one, and what all are in, with a slash
     std::atomic<bool> cancel_{false};
     bool finished_ = false;
     QString sum_;
