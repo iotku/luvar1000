@@ -46,8 +46,8 @@ const std::pair<fth::Guid, const char*> kButtons[] = { // commands, by the numbe
     {fth::Guid::of("29910B33-79E9-40DA-992B-5A4AA4281F78"), "Edit / Undo"}, {fth::Guid::of("7A9D9450-A8BF-4A88-B44F-DCD83A49DD7A"), "Edit / Redo"},
     {fth::Guid::of("55559142-7AEA-4C20-9B72-1D48E970A274"), "Edit / Clear"}, {fth::Guid::of("03445FCC-71D9-4E01-AE02-A557D30B4CD7"), "Edit / Select all"},
     {fth::Guid::of("A6CFC2A8-56B3-4D12-88E7-0237961AC47E"), "Edit / Search"}, {fth::Guid::of("D08C2921-7750-4979-98F9-3A513A31FF96"), "Edit / Remove duplicates"},
-    {fth::Guid::of("C297BADB-8098-45A9-A5E8-B53A0D780CE3"), "Edit / Remove dead items"}, {fth::Guid::of("77CFBCD0-98DC-4015-B327-D7142C664806"), "View / Always on top"},
-    {fth::Guid::of("5B652D25-CE44-4737-99BB-A3CF2AEB35CC"), "View / Console"}, {fth::Guid::of("58712F87-3D7B-4F2E-88E5-7DEAE1A5F23D"), "View / Internet radio"},
+    {fth::Guid::of("C297BADB-8098-45A9-A5E8-B53A0D780CE3"), "Edit / Remove dead items"}, {fth::Guid::of("77CFBCD0-98DC-4015-B327-D7142C664806"), "View / Always on Top"},
+    {fth::Guid::of("5B652D25-CE44-4737-99BB-A3CF2AEB35CC"), "View / Console"}, {fth::Guid::of("58712F87-3D7B-4F2E-88E5-7DEAE1A5F23D"), "View / Internet Radio"},
     {fth::Guid::of("D9473FB2-BF11-4BE0-972F-0E43F166A118"), "View / Show or hide the window"},
     {fth::Guid::of("A305602D-4716-4FC2-9157-C6339C4B1CE9"), "Library / Configure"}, {fth::Guid::of("B21D432E-B14D-4C8D-AFDA-0F45C7B62226"), "Library / Rescan folders"},
     {fth::Guid::of("EDA23441-5D38-4499-A22C-FE0CE0A987D9"), "Help / About"}};

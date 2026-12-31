@@ -26,7 +26,7 @@ QDBusArgument& operator<<(QDBusArgument& a, const Shortcut& s) { a.beginStructur
 const QDBusArgument& operator>>(const QDBusArgument& a, Shortcut& s) { a.beginStructure(); a >> s.id >> s.about; a.endStructure(); return a; }
 
 QString idOf(const QString& command) { // without what a desktop's settings file might trip over
-    QString id = command.toLower();
+    QString id = command.toLower().replace("visualizations", "visualisations"); // as desktops know it from older versions
     for (QChar& c : id) if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) c = '_';
     return id;
 }
@@ -70,6 +70,12 @@ GlobalKeys::~GlobalKeys() {
     forget();
     bus_ = QDBusConnection("");
     QDBusConnection::disconnectFromBus(kConnection);
+}
+
+QStringList GlobalKeys::wanted(const QSettings& settings) {
+    QStringList all = settings.value("global_shortcuts").toStringList();
+    for (auto& name : all) name = commandNow(name);
+    return all;
 }
 
 void GlobalKeys::set(State state) { state_ = state; emit changed(); }

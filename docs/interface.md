@@ -43,7 +43,7 @@ found at the next start or by *Library > Rescan folders*, not at once.
 
 ## Internet radio
 
-*View > Internet radio* has the stations that were used under *Known stations*. *Search* looks in the public list of
+*View > Internet Radio* has the stations that were used under *Known stations*. *Search* looks in the public list of
 [radio-browser.info](https://www.radio-browser.info), the most popular first, by name, country, language and tag, or
 several of them together. The last three are lists that one can also type into: initials such as "uk", missing letters
 and small mistakes find the entry, and Enter takes the best one. *Play*, Enter or a double-click puts a station into the playlist *Internet
@@ -238,7 +238,7 @@ splitters and tabs do. *Done* in the bar or Escape ends it.
 | VU meter | Loudness of each channel over 300 ms, and the highest sample as a line that falls slowly. A full-scale sine is 0 dB in both. |
 | Peak meter | The highest sample of each channel, at once. A line stays at the highest of the last second, then falls. |
 | Equalizer | The player's own, as in *View > DSP > Equalizer*. It changes the first one among the active DSPs. Where it does not fit, it scrolls. |
-| Playlist manager | The playlists, as in *View > Playlist manager*. A click shows one, a double-click or F2 renames it, Enter plays it, Delete removes it, dragging reorders them. The one that plays is bold. *Columns* in its right-click menu puts the number of tracks, the duration and the size beside the names, and *Edit own columns...* there makes others by a pattern, see below. Tracks and files can be dropped on it as on the tabs. |
+| Playlist Manager | The playlists, as in *View > Playlist Manager*. A click shows one, a double-click or F2 renames it, Enter plays it, Delete removes it, dragging reorders them. The one that plays is bold. *Columns* in its right-click menu puts the number of tracks, the duration and the size beside the names, and *Edit own columns...* there makes others by a pattern, see below. Tracks and files can be dropped on it as on the tabs. |
 | Console | As *View > Console*. Right-click to copy or clear what is shown. |
 | Scratchbox | Room for notes. The text is kept with the settings, not in the layout, so it is not part of an exported theme, and every Scratchbox shows the same. |
 | Scripted panel | Drawn and run by a JavaScript program, in the way of the Spider Monkey Panel component. See [scripted panels](scripted-panels.md). |
@@ -254,12 +254,12 @@ octaves or evenly, and the lowest one; on the oscilloscope how long a piece it s
 the spectrogram its speed and range. Each panel remembers its own.
 
 A double-click shows a visualisation on the whole screen, until another double-click or Escape. The cursor hides there after three seconds without a move. That
-also works in the toolbar and in the windows from *View > Visualisations*. All show the sound
+also works in the toolbar and in the windows from *View > Visualizations*. All show the sound
 before the volume slider, and nothing for DSD sent as DoP.
 
 ### Visualisations and panels of components
 
-Visualisations are in *View > Visualisations*, below ours, and among the elements of a layout. Other panels, such as one with lyrics,
+Visualisations are in *View > Visualizations*, below ours, and among the elements of a layout. Other panels, such as one with lyrics,
 are in *View* itself, and come last among the elements. Those of a component that has DSPs are not listed: they are
 the settings of its DSPs, which the DSP manager opens. Each panel or window has a worker of its
 own, which draws where nobody sees it and sends pictures, so this works under Wayland, too. While a panel cannot be seen, its worker rests.
@@ -432,8 +432,9 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
 ## The menu of tracks
 
 A right-click on tracks has the original's order: *Play*, what changes the playlist, the clipboard, and what can be done with the tracks.
+*Edit > Selection* has only what changes the playlist: *Remove*, *Crop* and *Sort*.
 *Preferences > Display > Context Menu* chooses among the latter, for lists and for *Now Playing* in the notification area.
-Holding Shift while right-clicking shows all of it, as *Edit > Selection* always does. *Copy names* and *Send to new playlist* are
+Holding Shift while right-clicking shows all of it. *Copy names* and *Send to new playlist* are
 hidden at first.
 
 Components can add commands of their own, such as those of foo_bpm, in the menus where they want them. They are under *Commands of
@@ -442,7 +443,14 @@ components* on that page, once there are any. The player decodes the tracks for 
 takes a moment the first time, while the component starts.
 
 *Cut*, *Copy* and *Paste* (Ctrl+X, C, V) move tracks within and between playlists. Pasting goes after what is selected, and also takes files
-copied in a file manager. *Sort...* sorts only what is selected.
+copied in a file manager. *Sort* sorts only what is selected.
+
+*Utilities* has:
+
+- *Verify integrity* decodes the files and says which are damaged or cut short, and from where on. Checksums that a format has for its
+  parts, as FLAC, are compared; the MD5 sum of a whole FLAC file is not. MP3 files hardly ever have any, so small damage in them can go unnoticed. Nothing is changed. `luvar-library verify FILE...` does the same.
+- *Save as playlist...* writes the tracks to an `.m3u8` file.
+- *Decoding speed test* decodes them one by one as fast as possible, and tells how much faster than playing that was.
 
 ## Converting and moving files
 
@@ -454,6 +462,8 @@ A right-click on tracks offers both; the album list and Facets only converting a
   straight into the folder under their own names. Settings can be saved under a name here, too. Those are in the menu
   then, and open the window with them. The preview shows every file first. Nothing is
   overwritten: if a file with that name exists, or two would get the same one, the preview says *Conflict* and *Run* stays off. Playlists and the library follow files that move.
+- *File Operations > Delete file...* moves the files to the desktop's trash, after asking, and takes them out of all playlists. *Edit > Undo* brings back
+  only the entries; the files come back from the trash. Where there is none, as on some network drives, the file stays and that is said.
 
 *Copy to...* also works for tracks that a component plays from a server, such as those of `foo_navidrome`:
 
@@ -496,7 +506,7 @@ and the pictures that were there before and after, each once however many files 
 - If nothing could be done, as when a network share is away, or it was cancelled, the step stays and can be tried again.
   *Forget it* in the question drops it, so that the one before can be undone.
 - Tag values and pictures go back, not the file's exact bytes or date.
-- Not covered: *MP3 tag types*, which can lose values and pictures, copying and converting, and changes by `luvar-library`.
+- Not covered: *MP3 tag types*, which can lose values and pictures, copying, converting and deleting, and changes by `luvar-library`.
 - *Edit > Undo* is about playlists only.
 
 ## Notification area and quitting
@@ -530,8 +540,8 @@ is applied.
 Advanced > Tagging* is for files without tags. A right-click on tracks > *Tagging > MP3 tag types...* puts the tags of files into other
 kinds and removes the rest; pictures go along. `luvar-library mp3-tags` does the same on the command line.
 
-*Tagging > Attach picture* puts a front cover, back cover, disc or artist into all the chosen files, in place of one of that kind, and *Remove pictures...*
-takes all out, after asking. The *Artwork* tab of *Properties* shows what the files have, and adds, replaces, removes or saves
+*Tagging > Attach pictures* puts a front cover, back cover, disc or artist into all the chosen files, in place of one of that kind, *Remove pictures*
+takes one kind out, and *Remove all pictures...* all of them, after asking. The *Artwork* tab of *Properties* shows what the files have, and adds, replaces, removes or saves
 single pictures; nothing is written before *OK* or *Apply*. *Library > Undo file changes...* brings the old ones back.
 
 - Pictures go in as they are, neither made smaller nor converted. 16 MB is the most.
@@ -552,7 +562,7 @@ the desktop, which KDE Plasma and GNOME understand; the console says if yours do
 
 ## Always on top
 
-*View > Always on top* keeps the window above others, also after a restart. Under Wayland only the desktop can do that. KDE
+*View > Always on Top* keeps the window above others, also after a restart. Under Wayland only the desktop can do that. KDE
 Plasma does it for the player (through a script for KWin); a test does this with a real KWin 6. On other Wayland
 desktops, the entry says where the desktop has it.
 
@@ -592,9 +602,9 @@ fields for searches opens the second one, too.
 
 ## How far it is
 
-Menus are compared with `parity/menus.yaml` by a test. Published screenshots confirm the top-level
-menus, button order, default columns, window title and status bar. A user of the original compared the entries of the
-File, Edit, View, Playback and Library menus. The standard shortcuts and *Edit > Sort* follow public documentation. The other submenus are **not** confirmed yet. `parity/default-ui.md`
+Menus are compared with `parity/menus.yaml` by a test. That list was compared with screenshots of all menus of the original, version 2.26.5, and its
+standard shortcuts, except for what is in *View > Visualizations*, *DSP* and *Layout*. It says what differs, and why. Published screenshots
+confirm the button order, default columns, window title and status bar. `parity/default-ui.md`
 lists what else the original has.
 
 Missing: some visualisations, and in the preferences a page of our own under Tools. UPnP is left out unless somebody asks for it.

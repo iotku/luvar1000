@@ -29,6 +29,7 @@ void renamePlaylist(Controller* controller, uint64_t list, QWidget* parent);
 void removePlaylist(Controller* controller, uint64_t list);
 void restorePlaylist(Controller* controller); // the one removed last
 void savePlaylist(Controller* controller, uint64_t list, QWidget* parent);
+void saveTracks(const std::vector<core::TrackRef>& tracks, QWidget* parent); // as a playlist, named after what they have in common
 
 class AutoplaylistDialog : public QDialog { // what an autoplaylist looks for, or makes one of a playlist
     Q_OBJECT

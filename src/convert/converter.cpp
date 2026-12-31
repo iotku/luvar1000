@@ -1,4 +1,5 @@
 #include "converter.h"
+#include "verify.h"
 #include "program.h"
 #include "audio/cue.h"
 #include "audio/resampler.h"
@@ -200,7 +201,7 @@ std::vector<std::string> convert(const std::vector<core::Track>& tracks, const s
                 all += seconds;
                 if (dsp) process({}, at + 1 == tracks.size() ? bridge::kEndOfTrack | bridge::kFlush : uint32_t(bridge::kEndOfTrack));
                 // Decoders skip damaged parts, which is right for playing but must not pass for a good copy.
-                if (seconds < info.length * 0.99 - 0.5) throw Error(tracks[at].path + " is damaged or cut short: only " + core::formatTime(seconds) + " of " + core::formatTime(info.length) + " could be read");
+                checkLength(seconds, info.length, tracks[at].path + " ");
                 if (!again && read) read(at + 1);
             }
         } while (again);

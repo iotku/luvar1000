@@ -976,27 +976,35 @@ std::vector<size_t> TrackView::queued() const {
     return out;
 }
 
+void TrackView::addSelectionActions(QMenu* menu) {
+    const auto* p = playlist_ ? c_->lists().find(model_->list()) : nullptr;
+    const size_t chosen = selection().size();
+    const bool ours = chosen && p && !p->automatic();
+    QAction* remove = menu->addAction("Remove", this, &TrackView::removeSelected);
+    remove->setShortcut(Qt::Key_Delete);
+    remove->setShortcutContext(Qt::WidgetShortcut);
+    remove->setEnabled(ours);
+    menu->addAction("Crop", this, &TrackView::cropToSelected)->setEnabled(ours);
+    QMenu* sort = menu->addMenu("Sort");
+    addSortActions(sort, false);
+    sort->setEnabled(ours && chosen > 1);
+}
 void TrackView::addTrackActions(QMenu* menu, bool all) {
-    const auto rows = selection();
     const auto add = [&](const QString& name, auto slot, QKeySequence key, bool on) {
         QAction* a = menu->addAction(name, this, slot);
         a->setEnabled(on);
         if (!key.isEmpty()) { a->setShortcut(key); a->setShortcutContext(Qt::WidgetShortcut); }
     };
-    const bool any = !rows.empty();
+    const bool any = !selection().empty();
     if (playlist_) {
         const auto* p = c_->lists().find(model_->list());
         const bool ours = any && p && !p->automatic();
-        add("Remove", &TrackView::removeSelected, Qt::Key_Delete, ours);
-        add("Crop", &TrackView::cropToSelected, {}, ours);
-        QMenu* sort = menu->addMenu("Sort");
-        addSortActions(sort, false);
-        sort->setEnabled(ours && rows.size() > 1);
+        addSelectionActions(menu);
         menu->addSeparator();
         add("Cut", &TrackView::cutSelected, QKeySequence::Cut, ours);
     }
     add("Copy", &TrackView::copySelected, QKeySequence::Copy, any);
-    if (canPaste()) add("Paste", &TrackView::paste, QKeySequence::Paste, true);
+    if (playlist_) add("Paste", &TrackView::paste, QKeySequence::Paste, canPaste());
     menu->addSeparator();
     if (!playlist_) {
         add("Add to current playlist", [this] { if (c_->lists().insert(c_->active(), SIZE_MAX, selectedTracks())) c_->edited(); }, {}, any);

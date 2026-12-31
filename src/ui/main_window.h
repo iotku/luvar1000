@@ -69,7 +69,8 @@ private:
     std::vector<QToolBar*> bars_; // the parts, shown or not
     QToolBar* buttonBar_;
     void drawIcons();
-    void showOptions();  // order, volume and so on, as they are
+    void showOptions();
+    void showPlaying(); // the marks of Play and Pause  // order, volume and so on, as they are
     void showVisual(const QString& component, const QString& id, const QString& name); // of a component
     void showView(QWidget* view, const QString& title, QSize size);
     void showAlbumList();
@@ -108,6 +109,7 @@ private:
     std::vector<QAction*> orders_;
     QList<QAction*> viewers_, visuals_; // libraries and visualisations that components show
     QAction *alwaysOnTop_, *stopAfter_, *followCursor_, *follow_, *undo_, *redo_, *editLayout_;
+    QAction *pause_ = nullptr, *play_ = nullptr;
     core::TitleFormat titleFormat_, statusFormat_;
     void loadFormats();
     void say(const QString& message); // for some seconds; empty: no longer

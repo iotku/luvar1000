@@ -580,7 +580,7 @@ static void themes() {
     const auto parts = l["children"].toArray();
     const QJsonObject side = parts[0].toObject(), middle = parts[1].toObject(), last = parts[2].toObject();
     const QJsonObject bars = side["children"].toArray()[2].toObject(); // with toolbars above it
-    CHECK(bars["bars"].toArray() == QJsonArray({"Playback buttons", "Search", "Playback order"}) && bars["buttons"].toArray() == QJsonArray({"View / Always on top"}));
+    CHECK(bars["bars"].toArray() == QJsonArray({"Playback buttons", "Search", "Playback order"}) && bars["buttons"].toArray() == QJsonArray({"View / Always on Top"}));
     CHECK(side["type"] == "vertical" && side["sizes"].toArray() == QJsonArray({160, 480, 160}) && side["children"].toArray()[0].toObject()["type"] == "artwork" && bars["type"] == "toolbar" && bars["children"].toArray()[0].toObject()["children"].toArray()[0].toObject()["type"] == "spectrum");
     const QJsonObject tabs = side["children"].toArray()[1].toObject();
     CHECK(tabs["type"] == "tabs" && tabs["current"] == 1 && tabs["titles"].toArray() == QJsonArray({"Library", "Mine", ""}) && tabs["children"].toArray()[2].toObject()["type"] == "playlist_manager");
@@ -671,7 +671,7 @@ static void themeImport(const QStringList& files) {
         const auto all = commands(&w);
         for (auto& name : buttonsKnown()) if (std::none_of(all.begin(), all.end(), [&](auto& c) { return c.name == name; })) { std::printf("no command %s\n", qPrintable(name)); CHECK(false); }
         const auto shown = w.findChild<QToolBar*>("Header: Playback buttons")->actions();
-        CHECK(shown.size() == 1 && shown[0]->text().contains("on &top") && w.findChild<QToolBar*>("Playback buttons")->actions().size() == 6 && !w.findChild<QToolBar*>("Playback order")->isVisible());
+        CHECK(shown.size() == 1 && shown[0]->text().contains("on &Top") && w.findChild<QToolBar*>("Playback buttons")->actions().size() == 6 && !w.findChild<QToolBar*>("Playback order")->isVisible());
         CHECK(w.layout()->findChild<ArtworkPanel*>()->kind() == "disc" && w.layout()->findChild<AlbumList*>()->findChild<QComboBox*>()->currentText() == "by genre" && !s.value("layout").toByteArray().contains("by genre"));
     }
     CHECK(w.findChild<QToolBar*>("Seekbar")->isVisible() && !w.findChild<QToolBar*>("Volume")->isVisible() && w.findChild<QToolBar*>("Seekbar")->x() < w.findChild<QToolBar*>("Playback buttons")->x());

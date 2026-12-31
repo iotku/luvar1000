@@ -314,7 +314,7 @@ void MainWindow::makeMenus() {
     add(edit, "&Clear", "", [this] { removeWhere([](auto&) { return true; }); });
     add(edit, "Select &all", "Ctrl+A", [this] { playlist()->selectAll(); });
     QMenu* selection = edit->addMenu("&Selection");
-    connect(selection, &QMenu::aboutToShow, this, [this, selection] { selection->clear(); playlist()->addTrackActions(selection, true); });
+    connect(selection, &QMenu::aboutToShow, this, [this, selection] { selection->clear(); playlist()->addSelectionActions(selection); });
     QMenu* sort = edit->addMenu("S&ort");
     hidden_->addSortActions(sort, true); // all, whatever is selected: that has the same in its own menu
     add(edit, "S&earch", "Ctrl+F", [this] { (new SearchDialog(c_, true, this))->show(); });
@@ -326,11 +326,11 @@ void MainWindow::makeMenus() {
     add(edit, "Remove dea&d items", "", [this] { removeWhere([](const core::Track& t) { return !audio::isAddress(t.path) && !QFileInfo::exists(qt(t.path)); }); });
 
     QMenu* view = menus_->addMenu("&View");
-    alwaysOnTop_ = add(view, "Always on &top", "Alt+A", [this] { keepOnTop(alwaysOnTop_->isChecked(), true); });
+    alwaysOnTop_ = add(view, "Always on &Top", "Alt+A", [this] { keepOnTop(alwaysOnTop_->isChecked(), true); });
     alwaysOnTop_->setCheckable(true);
     alwaysOnTop_->setChecked(c_->settings().value("always_on_top", false).toBool());
     view->addSeparator();
-    QMenu* visualisations = view->addMenu("&Visualisations");
+    QMenu* visualisations = view->addMenu("&Visualizations");
     for (auto& kind : Visualisation::kinds())
         add(visualisations, kind.name, "", [this, kind] {
             auto* d = new QDialog(this);
@@ -347,7 +347,18 @@ void MainWindow::makeMenus() {
             d->show();
         });
     QMenu* dsp = view->addMenu("&DSP");
-    const auto showVisuals = [this, view, visualisations, before = dsp->menuAction()] { // those of components
+    add(dsp, "&Equalizer", "", [this] { EqualizerWindow::open(c_, this); });
+    add(view, "&Console", "", &MainWindow::showConsole);
+    add(view, "&Internet Radio", "", [this] {
+        if (auto* open = findChild<RadioWindow*>()) { open->raise(); open->activateWindow(); }
+        else (new RadioWindow(c_, this))->QDialog::show();
+    });
+    add(view, "&Playlist Manager", "", [this] {
+        for (auto* m : findChildren<PlaylistManager*>()) if (m->window() != this) { m->window()->raise(); m->window()->activateWindow(); return; }
+        showView(new PlaylistManager(c_), "Playlist Manager", {300, 400});
+    });
+    QAction* afterPanels = view->addSeparator();
+    const auto showVisuals = [this, view, visualisations, afterPanels] { // those of components
         qDeleteAll(visuals_);
         visuals_.clear();
         bool separated = false;
@@ -358,7 +369,7 @@ void MainWindow::makeMenus() {
                 separated = separated || v.visual;
                 visuals_.append(new QAction(qt(v.name).replace("&", "&&"), this));
                 if (v.visual) visualisations->addAction(visuals_.back());
-                else view->insertAction(before, visuals_.back()); // where other panels have their windows
+                else view->insertAction(afterPanels, visuals_.back()); // below the windows of ours
                 connect(visuals_.back(), &QAction::triggered, this, [this, component = qt(o.component.name), id = qt(v.id), name = qt(v.name), panel = v.panel] {
                     if (panel) showVisual(component, id, name);
                     else c_->openVisual(component, id);
@@ -367,17 +378,6 @@ void MainWindow::makeMenus() {
     };
     connect(c_, &Controller::componentsChanged, visualisations, showVisuals);
     showVisuals();
-    add(dsp, "&Equalizer", "", [this] { EqualizerWindow::open(c_, this); });
-    add(view, "&Console", "", &MainWindow::showConsole);
-    add(view, "&Internet radio", "", [this] {
-        if (auto* open = findChild<RadioWindow*>()) { open->raise(); open->activateWindow(); }
-        else (new RadioWindow(c_, this))->QDialog::show();
-    });
-    add(view, "&Playlist manager", "", [this] {
-        for (auto* m : findChildren<PlaylistManager*>()) if (m->window() != this) { m->window()->raise(); m->window()->activateWindow(); return; }
-        showView(new PlaylistManager(c_), "Playlist manager", {300, 400});
-    });
-    view->addSeparator();
     QMenu* layout = view->addMenu("&Layout");
     editLayout_ = add(layout, "Enable layout editing mode", "", [this] {
         layout_->setEditing(editLayout_->isChecked());
@@ -392,8 +392,11 @@ void MainWindow::makeMenus() {
 
     QMenu* playback = menus_->addMenu("&Playback");
     add(playback, "&Stop", "", [this] { c_->stop(); });
-    add(playback, "P&ause", "", [this] { if (c_->state() != Controller::State::Stopped) c_->playOrPause(); });
-    add(playback, "&Play", "", [this] { c_->play(); });
+    pause_ = add(playback, "P&ause", "", [this] { if (c_->state() != Controller::State::Stopped) c_->playOrPause(); showPlaying(); });
+    play_ = add(playback, "&Play", "", [this] { c_->play(); showPlaying(); });
+    for (auto* a : {pause_, play_}) a->setCheckable(true);
+    connect(c_, &Controller::stateChanged, this, &MainWindow::showPlaying);
+    showPlaying();
     add(playback, "P&revious", "", [this] { c_->previous(); });
     add(playback, "&Next", "", [this] { c_->next(); });
     add(playback, "Ran&dom", "", [this] { c_->playRandom(); });
@@ -415,7 +418,7 @@ void MainWindow::makeMenus() {
     connect(playback, &QMenu::aboutToShow, this, &MainWindow::showOptions);
 
     QMenu* library = menus_->addMenu("&Library");
-    add(library, "&Album list", "", &MainWindow::showAlbumList);
+    add(library, "&Album List", "", &MainWindow::showAlbumList);
     add(library, "&Facets", "", &MainWindow::showFacets);
     add(library, "&Search", "", [this] { (new SearchDialog(c_, false, this))->show(); });
     QAction* after = add(library, "&Rescan folders", "", [this] { c_->rescan(); });
@@ -430,6 +433,7 @@ void MainWindow::makeMenus() {
     };
     connect(&c_->fileHistory(), &FileHistory::changed, library, showHistory);
     showHistory();
+    library->addSeparator();
     add(library, "&Configure", "", [this] { showPreferences("Media Library"); });
     const auto showViewers = [this, library, after] { // those of components
         qDeleteAll(viewers_);
@@ -587,6 +591,10 @@ void MainWindow::lockToolbar(bool on) {
     layout_->lockToolbars(on);
 }
 
+void MainWindow::showPlaying() { // both while paused. A click has changed the mark of what was clicked, which this puts right
+    pause_->setChecked(c_->state() == Controller::State::Paused);
+    play_->setChecked(c_->state() != Controller::State::Stopped);
+}
 void MainWindow::showOptions() {
     const int order = int(c_->lists().order);
     orders_[size_t(order)]->setChecked(true);
@@ -721,8 +729,8 @@ void MainWindow::keepOnTop(bool on, bool asked) {
         if (!asked) return;
         const QString menu = "Its own menu for windows may have it: right-click the title bar, or press Alt+F3 in KDE Plasma or Alt+Space in GNOME.";
         const QString command = OnTop::permission();
-        if (command.isEmpty()) return void(QMessageBox::information(this, "Always on top", "Under Wayland, only the desktop can keep a window on top, and this one does not do it for programs.\n\n" + menu));
-        QMessageBox box(QMessageBox::Information, "Always on top", "KDE Plasma can keep the window on top for the player, but a Flatpak may not ask it to.\n\n"
+        if (command.isEmpty()) return void(QMessageBox::information(this, "Always on Top", "Under Wayland, only the desktop can keep a window on top, and this one does not do it for programs.\n\n" + menu));
+        QMessageBox box(QMessageBox::Information, "Always on Top", "KDE Plasma can keep the window on top for the player, but a Flatpak may not ask it to.\n\n"
             "To allow it, run this command in a terminal, then restart the player:\n\n" + command + "\n\n"
             "It lets the player control the window manager, which weakens the sandbox. Without it, press Alt+F3 and choose More Actions > Keep Above Others.", QMessageBox::Close, this);
         box.setTextFormat(Qt::PlainText);

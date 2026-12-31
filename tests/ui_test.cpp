@@ -168,21 +168,137 @@ static AlbumList* albums(MainWindow& w) { return w.layout()->findChild<AlbumList
 static void menus(const char* file) {
     auto c = open();
     MainWindow w(c.get());
+    c->addFiles({wav("a.wav", 1), wav("b.wav", 1)}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 2 && !c->unread(); }));
     QStringList real;
+    const std::function<void(const QList<QAction*>&, const QString&)> visit = [&](const QList<QAction*>& actions, const QString& before) {
+        for (auto* a : actions) {
+            const QString key = a->shortcut().toString();
+            real.append(before + "- " + (a->isSeparator() ? QString("---") : a->text().remove('&') + (key.isEmpty() ? "" : " [" + key + "]") + (a->menu() ? ":" : "")));
+            if (a->menu()) { emit a->menu()->aboutToShow(); visit(a->menu()->actions(), before + "  "); }
+        }
+    };
     for (auto* m : w.findChild<QMenuBar*>()->actions()) {
         real.append(m->text().remove('&') + ":");
-        for (auto* a : m->menu()->actions()) {
-            if (a->isSeparator()) continue;
-            const QString key = a->shortcut().toString();
-            real.append("  - " + a->text().remove('&') + (key.isEmpty() ? "" : " [" + key + "]"));
-        }
+        visit(m->menu()->actions(), "  ");
+    }
+    real.append("Tracks:");
+    w.playlist()->selectAll();
+    QMenu tracks;
+    w.playlist()->fillMenu(&tracks, false);
+    visit(tracks.actions(), "  ");
+    if (const QString to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) {
+        const auto grab = [&](QMenu* m, const QString& name) { m->ensurePolished(); m->adjustSize(); m->grab().save(to + "/menu-" + name + ".png"); };
+        grab(&tracks, "tracks");
+        for (auto* a : tracks.actions()) if (a->menu()) grab(a->menu(), a->text());
+        for (auto* m : w.findChild<QMenuBar*>()->actions()) grab(m->menu(), m->text().remove('&'));
     }
     QFile f(file);
     CHECK(f.open(QIODevice::ReadOnly));
     QStringList listed;
     for (auto& line : QString::fromUtf8(f.readAll()).split('\n')) if (!line.isEmpty() && !line.startsWith('#')) listed.append(line);
+    if (real == listed) return;
     for (int i = 0; i < std::max(real.size(), listed.size()); ++i)
-        if (real.value(i) != listed.value(i)) { std::fprintf(stderr, "menu: '%s', listed: '%s'\n", qPrintable(real.value(i)), qPrintable(listed.value(i))); CHECK(false); }
+        if (real.value(i) != listed.value(i)) std::fprintf(stderr, "menu: '%s', listed: '%s'\n", qPrintable(real.value(i)), qPrintable(listed.value(i)));
+    std::fprintf(stderr, "all:\n%s\n", qPrintable(real.join('\n')));
+    CHECK(false);
+}
+
+// Entries that had other names in older versions, in what those saved
+static void renamed() {
+    auto c = open();
+    auto& s = c->settings();
+    s.setValue("shortcuts", QByteArray(R"({"View / Always on top":"Ctrl+T","View / Visualisations / Spectrum":"Ctrl+Shift+S","View / Console":"F4"})"));
+    s.setValue("global_shortcuts", QStringList{"View / Playlist manager"});
+    s.setValue("window/buttons", QStringList{"View / Internet radio", "Library / Album list"});
+    s.setValue("context_menu", QStringList{"tagging/Attach picture", "tagging/Remove pictures...", "replaygain/Scan selection as a single album"});
+    MainWindow w(c.get());
+    CHECK(action(w, "View", "Always on Top")->shortcut() == QKeySequence("Ctrl+T") && action(w, "View", "Console")->shortcut() == QKeySequence("F4"));
+    CHECK(action(w, "View", "Visualizations")->menu()->actions()[0]->shortcut() == QKeySequence("Ctrl+Shift+S"));
+    CHECK(GlobalKeys::wanted(s) == QStringList{"View / Playlist Manager"});
+    CHECK(buttons::load(s) == QStringList({"View / Internet Radio", "Library / Album List"}) && w.findChild<QToolBar*>("Playback buttons")->actions().size() == 2);
+    CHECK(!contextShown(s, "tagging/Attach pictures") && !contextShown(s, "tagging/Remove all pictures...") && contextShown(s, "tagging/Remove pictures") && !contextShown(s, "replaygain/Scan as a single album"));
+    ContextMenuPage page(c.get());
+    page.apply();
+    CHECK(s.value("context_menu").toStringList() == QStringList({"tagging/Attach pictures", "tagging/Remove all pictures...", "replaygain/Scan as a single album"}));
+    ShortcutsPage keys(c.get(), &w);
+    keys.apply();
+    CHECK(QJsonDocument::fromJson(s.value("shortcuts").toByteArray()).object().keys() == QStringList({"View / Always on Top", "View / Console", "View / Visualizations / Spectrum"}));
+}
+
+// Verifying, measuring, saving as a playlist and deleting, by the right-click menu; and the marks of Play and Pause
+static void utilities() {
+    bridge::setEnvironment("XDG_DATA_HOME", QByteArray::fromStdString(path("data")));
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    const QString good = wav("good.wav", 3), bad = wav("bad.wav", 3), last = wav("last.wav", 3);
+    { QFile f(bad); CHECK(f.open(QIODevice::ReadWrite) && f.resize(f.size() / 2)); }
+    c->addFiles({good, bad, last}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 3 && !c->unread(); }));
+    const auto items = [&](uint64_t list) { std::vector<core::TrackRef> t; for (auto& i : c->lists().find(list)->items) t.push_back(i.track); return t; };
+    const auto all = items(c->active());
+    const auto finish = [&](ProgressDialog* p) {
+        p->setAttribute(Qt::WA_DeleteOnClose, false);
+        CHECK(until([&] { return p->finished(); }));
+        QStringList said{p->problems()};
+        for (auto* l : p->findChildren<QLabel*>()) said << l->text();
+        delete p;
+        return said.join("|");
+    };
+    const QString found = finish(verifyFiles(c.get(), {all[0], all[1], all[0]}, &w));
+    CHECK(found.startsWith(bad + ": is damaged") && !found.contains(good + ": ") && found.contains("Done, with problems: 1 of 2 cannot be read without errors"));
+    CHECK(finish(verifyFiles(c.get(), {all[0]}, &w)).contains("Done: no errors found"));
+    CHECK(finish(measureDecoding(c.get(), {all[0], all[2]}, &w)).contains(QRegularExpression("Done: 0:06 of sound in [0-9.]+ s, .*x realtime")));
+
+    // Deleting asks first
+    const uint64_t first = c->active(), other = c->lists().create("Other");
+    c->lists().insert(other, 0, {all[2], all[0], all[2]});
+    c->edited();
+    const auto ask = [&](const char* button) {
+        QMenu m;
+        addFileActions(&m, c.get(), {all[2]}, &w);
+        for (auto* a : m.actions()) if (a->text() == "Delete file...") a->trigger();
+        QPointer<QMessageBox> box = w.findChild<QMessageBox*>("delete_files");
+        CHECK(box && box->text().contains(last) && box->defaultButton() == box->button(QMessageBox::Cancel));
+        for (auto* b : box->buttons()) if (b->text().remove('&') == button) { b->click(); break; }
+        CHECK(until([&] { return !box; }));
+    };
+    ask("Cancel");
+    CHECK(QFile::exists(last) && items(first).size() == 3);
+    if (!QFile::exists("/.flatpak-info")) { // there the desktop does it
+        ask("Move to trash");
+        CHECK(until([&] { return !QFile::exists(last) && items(first).size() == 2; }));
+        CHECK(items(other).size() == 1 && items(other)[0]->path == all[0]->path);
+        CHECK(QFile::exists(good) && QFile::exists(bad));
+        CHECK(QFile::exists(qt(path("data/Trash/files/last.wav"))) && QFile::exists(qt(path("data/Trash/info/last.wav.trashinfo"))));
+        CHECK(!finish(deleteFiles(c.get(), {path("missing.wav")}, &w)).isEmpty() && items(first).size() == 2);
+    }
+
+    // As a playlist
+    QTimer::singleShot(200, [&] { auto* d = w.findChild<QFileDialog*>(); CHECK(d); d->findChild<QLineEdit*>("fileNameEdit")->setText(qt(path("saved.m3u8"))); QMetaObject::invokeMethod(d, "accept"); });
+    saveTracks({all[1], all[0]}, &w);
+    QFile saved(qt(path("saved.m3u8")));
+    CHECK(saved.open(QIODevice::ReadOnly));
+    const QByteArray text = saved.readAll();
+    CHECK(text.contains("bad.wav") && text.indexOf("bad.wav") < text.indexOf("good.wav"));
+
+    // The marks
+    auto *play = action(w, "Playback", "Play"), *pause = action(w, "Playback", "Pause"), *stop = action(w, "Playback", "Stop");
+    const auto marks = [&](bool playing, bool paused) { return until([&] { return play->isChecked() == playing && pause->isChecked() == paused; }); };
+    CHECK(marks(false, false));
+    pause->trigger(); // nothing plays
+    CHECK(marks(false, false));
+    c->playItem(first, 0);
+    CHECK(marks(true, false));
+    pause->trigger();
+    CHECK(marks(true, true));
+    play->trigger();
+    CHECK(marks(true, false));
+    play->trigger(); // stays
+    CHECK(marks(true, false));
+    stop->trigger();
+    CHECK(marks(false, false));
 }
 
 static void playlists() {
@@ -606,8 +722,8 @@ static void tagging() {
         for (auto i : which) t.push_back(track(i));
         QMenu menu;
         addTaggingActions(&menu, c.get(), t, &w);
-        CHECK(menu.actions().size() == 3 && menu.actions()[0]->isEnabled() && menu.actions()[1]->isEnabled());
-        return menu.actions()[2]->isEnabled();
+        CHECK(menu.actions().size() == 5 && menu.actions()[2]->isEnabled() && menu.actions()[3]->isEnabled() && menu.actions()[4]->isEnabled());
+        return menu.actions()[0]->isEnabled();
     };
     CHECK(offered({0}) && offered({0, 2}) && !offered({2}));
 
@@ -971,7 +1087,7 @@ static void stations() {
     MainWindow w(c.get());
     w.show();
     const uint64_t mine = c->active();
-    auto* entry = action(w, "View", "Internet radio");
+    auto* entry = action(w, "View", "Internet Radio");
     entry->trigger();
     entry->trigger();
     CHECK(w.findChildren<RadioWindow*>().size() == 1);
@@ -1386,7 +1502,7 @@ static void ownButtons() { // each toolbar has its own, chosen by a right-click 
         for (auto* b : w.findChildren<QToolBar*>("Header: Playback buttons")) bars.push_back(b);
         CHECK(bars.size() == 3);
         if (bars[1]->mapTo(&w, QPoint()).x() > bars[2]->mapTo(&w, QPoint()).x()) std::swap(bars[1], bars[2]);
-        const char* wanted[] = {"File / Preferences", "View / Always on top", "Edit / Undo"};
+        const char* wanted[] = {"File / Preferences", "View / Always on Top", "Edit / Undo"};
         const auto customize = [&](size_t i, const std::function<void(ButtonsDialog&)>& how) {
             QWidget* on = bars[i]->widgetForAction(bars[i]->actions().value(0));
             if (!on) on = bars[i];
@@ -1559,7 +1675,7 @@ static void moreToolbars() {
             CHECK(!i.action->isIconVisibleInMenu());
             (i.action->icon().isNull() ? none : some) << i.name;
         }
-        for (const char* group : {"Edit / Sort / Sort by ", "Playback / Order / ", "View / Layout / ", "View / Visualisations / "}) none.erase(std::remove_if(none.begin(), none.end(), [&](auto& n) { return n.startsWith(group); }), none.end());
+        for (const char* group : {"Edit / Sort / Sort by ", "Playback / Order / ", "View / Layout / ", "View / Visualizations / "}) none.erase(std::remove_if(none.begin(), none.end(), [&](auto& n) { return n.startsWith(group); }), none.end());
         if (none != QStringList{"Library / Undo file changes", "Library / Redo file changes"}) std::fprintf(stderr, "without an icon: %s\n", qPrintable(none.join(", ")));
         CHECK(none == QStringList({"Library / Undo file changes", "Library / Redo file changes"}));
         if (const QString to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) {
@@ -3118,7 +3234,7 @@ static int onTopClient(const char* passed) {
         w.show();
         const auto title = [&] { return w.windowTitle(); };
         CHECK(until([&] { return above() == title() + "=false"; }));
-        auto* a = action(w, "View", "Always on top");
+        auto* a = action(w, "View", "Always on Top");
         a->trigger();
         CHECK(until([&] { return above() == title() + "=true"; }) && a->isChecked() && c->settings().value("always_on_top").toBool());
         w.hide();
@@ -3138,9 +3254,9 @@ static int onTopClient(const char* passed) {
     auto c = open(); // as at the next start
     MainWindow w(c.get());
     w.show();
-    CHECK(action(w, "View", "Always on top")->isChecked() && until([&] { return above() == w.windowTitle() + "=true"; }));
+    CHECK(action(w, "View", "Always on Top")->isChecked() && until([&] { return above() == w.windowTitle() + "=true"; }));
     // As a Flatpak, by name
-    action(w, "View", "Always on top")->trigger();
+    action(w, "View", "Always on Top")->trigger();
     CHECK(until([&] { return above() == w.windowTitle() + "=false"; }));
     for (const bool ours : {false, true}) {
         QGuiApplication::setDesktopFileName(ours ? "test.player" : "test.other");
@@ -3166,7 +3282,7 @@ static int onTop() {
         auto c = open();
         MainWindow w(c.get());
         w.show();
-        auto* a = action(w, "View", "Always on top");
+        auto* a = action(w, "View", "Always on Top");
         const auto flag = [&] { return bool(w.windowHandle()->flags() & Qt::WindowStaysOnTopHint); };
         CHECK(!flag() && !a->isChecked());
         a->trigger();
@@ -3180,7 +3296,7 @@ static int onTop() {
         MainWindow w(c.get());
         w.show();
         CHECK(w.windowHandle()->flags() & Qt::WindowStaysOnTopHint);
-        action(w, "View", "Always on top")->trigger();
+        action(w, "View", "Always on Top")->trigger();
         CHECK(!(w.windowHandle()->flags() & Qt::WindowStaysOnTopHint) && !c->settings().value("always_on_top").toBool());
     }
     if (QStandardPaths::findExecutable("kwin_wayland").isEmpty()) return 0;
@@ -3606,7 +3722,7 @@ static int trayIcon(bool shown) { // shown: on a platform where Qt can show it, 
             CHECK(now->isVisible() && now->text().startsWith("Now Playing: b") && now->text().endsWith(QString(2, QChar(0x00A0))));
             QStringList entries;
             for (auto* a : now->menu()->actions()) entries.append(a->isSeparator() ? "-" : a->text());
-            CHECK(entries == QStringList({"Add to playback queue", "Play", "Open containing folder", "Tagging", "File Operations", "Convert", "ReplayGain", "Playback Statistics", "-", "Properties"}));
+            CHECK(entries == QStringList({"Add to playback queue", "Play", "Open containing folder", "Tagging", "File Operations", "Convert", "Utilities", "ReplayGain", "Playback Statistics", "-", "Properties"}));
             for (auto* a : now->menu()->actions()) CHECK(a->isEnabled());
             entry("Add to playback queue")->trigger();
             CHECK(c->lists().queue().size() == 1 && c->lists().queue()[0].track->path == path("b.wav") && c->lists().queue()[0].list == c->active());
@@ -3622,7 +3738,7 @@ static int trayIcon(bool shown) { // shown: on a platform where Qt can show it, 
             const auto before = entry("Convert")->menu()->actions().size();
             c->settings().setValue("converter/presets", QByteArray(R"({"Mine":{"format":"flac"}})"));
             emit w->tray()->menu()->aboutToShow();
-            CHECK(entry("Convert")->menu()->actions().size() > before && now->menu()->actions().size() == 10);
+            CHECK(entry("Convert")->menu()->actions().size() > before && now->menu()->actions().size() == 11);
             entry("Properties")->trigger();
             auto* d = w->findChild<PropertiesDialog*>();
             CHECK(d && d->isVisible());
@@ -5197,8 +5313,8 @@ static void contextMenu() {
     QApplication::clipboard()->clear();
 
     select({0});
-    CHECK(entries() == QStringList({"Play", "-", "Remove", "Crop", "Sort (off)", "-", "Cut", "Copy", "-", "Add to playback queue", "Open containing folder", "Tagging (off)", "File Operations", "Convert", "ReplayGain", "Playback Statistics", "-", "Properties"}) ||
-          entries() == QStringList({"Play", "-", "Remove", "Crop", "Sort (off)", "-", "Cut", "Copy", "-", "Add to playback queue", "Open containing folder", "Tagging", "File Operations", "Convert", "ReplayGain", "Playback Statistics", "-", "Properties"}));
+    CHECK(entries() == QStringList({"Play", "-", "Remove", "Crop", "Sort (off)", "-", "Cut", "Copy", "Paste (off)", "-", "Add to playback queue", "Open containing folder", "Tagging (off)", "File Operations", "Convert", "Utilities", "ReplayGain", "Playback Statistics", "-", "Properties"}) ||
+          entries() == QStringList({"Play", "-", "Remove", "Crop", "Sort (off)", "-", "Cut", "Copy", "Paste (off)", "-", "Add to playback queue", "Open containing folder", "Tagging", "File Operations", "Convert", "Utilities", "ReplayGain", "Playback Statistics", "-", "Properties"}));
     CHECK(entries(true).contains("Copy names") && entries(true).contains("Send to new playlist"));
     {
         QMenu m;
@@ -5511,7 +5627,7 @@ static void effectPanels() {
     c->installComponents({qt(path("foo_fake.dll"))});
     CHECK(until([&] { return !c->examining() && c->offers().size() == 1; }));
     CHECK(c->offers()[0].dsps.size() == 1 && c->offers()[0].visuals.size() == 3);
-    CHECK(action(w, "View", "Visualisations")->menu()->actions().last()->text() == "Fake window");
+    CHECK(action(w, "View", "Visualizations")->menu()->actions().last()->text() == "Fake window");
     for (auto* m : w.findChildren<QMenu*>()) for (auto* a : m->actions()) CHECK(a->text() != "Fake words");
     QMenu elements;
     w.layout()->setEditing(true);
@@ -5540,7 +5656,7 @@ static void componentVisuals() {
         CHECK(until([&] { return (m = v->view()->findChild<QMenu*>("page_menu")) && m->isVisible(); }));
         return m;
     };
-    const auto visualisations = [](MainWindow& w) { return action(w, "View", "Visualisations")->menu(); };
+    const auto visualisations = [](MainWindow& w) { return action(w, "View", "Visualizations")->menu(); };
     const auto entry = [&](MainWindow& w, const QString& name) -> QAction* { for (auto* a : visualisations(w)->actions()) if (a->text() == name) return a; return nullptr; };
     const auto picture = [&](QWidget& w, const char* name) { if (const auto to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) CHECK(w.grab().save(to + "/" + name + ".png")); };
     {
@@ -6609,7 +6725,7 @@ static void files() {
         addFileActions(&menu, c.get(), tracks(), &w);
         QStringList entries;
         for (auto* a : menu.actions()) if (!a->isSeparator()) entries.append(a->text());
-        CHECK(entries == QStringList({"Copy to...", "Move to...", "Rename to...", "Copy: Phone && car..."}));
+        CHECK(entries == QStringList({"Copy to...", "Move to...", "Rename to...", "Delete files...", "Copy: Phone && car..."}));
         menu.actions().last()->trigger();
         FileOperationsDialog* opened = nullptr;
         for (auto* x : w.findChildren<FileOperationsDialog*>()) if (x->isVisible()) opened = x;
@@ -6707,7 +6823,7 @@ static void rendering() {
 
     QMenu menu;
     addConvertActions(&menu, c.get(), tracks, &w);
-    CHECK(menu.actions().last()->text() == "Video of a visualisation...");
+    CHECK(menu.actions().last()->text() == "Video of a visualization...");
 
     // Those of components are drawn by their workers
     writeDll("foo_fake.dll");
@@ -6959,7 +7075,7 @@ static void shortcuts() {
     CHECK(!c->lists().find(list));
     QTest::keyClick(&w, Qt::Key_W, Qt::ControlModifier | Qt::ShiftModifier);
     CHECK(c->active() == list && count(*c) == 1);
-    CHECK(action(w, "View", "Always on top")->shortcut() == QKeySequence("Alt+A"));
+    CHECK(action(w, "View", "Always on Top")->shortcut() == QKeySequence("Alt+A"));
 }
 
 // Colours and fonts of one's own
@@ -7553,7 +7669,7 @@ static void layout() {
         l->replace({0}, "tabs"); // other container, same contents
         l->renameTab({0, 1}, "About & more");
         CHECK(now() == "horizontal(tabs(album_list,properties,artwork),playlist_tabs(playlist))");
-        CHECK(l->findChild<QTabWidget*>()->tabText(1) == "About && more" && l->findChild<QTabWidget*>()->tabText(0) == "Album list");
+        CHECK(l->findChild<QTabWidget*>()->tabText(1) == "About && more" && l->findChild<QTabWidget*>()->tabText(0) == "Album List");
         l->remove({0, 0});
         l->remove({0, 1});
         CHECK(now() == "horizontal(tabs(properties),playlist_tabs(playlist))" && l->findChild<QTabWidget*>()->tabText(0) == "About && more");
@@ -7735,7 +7851,7 @@ static void panels() {
     CHECK(until([&] { return c->lists().all()[0].id == other; }) && lists->item(0)->text() == "Other (0)" && c->active() == other);
 
     // The same in a window, of which there is one
-    auto* entry = action(w, "View", "Playlist manager");
+    auto* entry = action(w, "View", "Playlist Manager");
     entry->trigger();
     entry->trigger();
     CHECK(w.findChildren<PlaylistManager*>().size() == 2);
@@ -8053,6 +8169,8 @@ int main(int argc, char** argv) {
     else if (t == "waveform") waveform();
     else if (t == "shares") shares();
     else if (t == "context_menu") contextMenu();
+    else if (t == "renamed") renamed();
+    else if (t == "utilities") utilities();
     else if (t == "statistics") statisticsKept();
     else if (t == "preferences") preferences();
     else if (t == "gain") gain();

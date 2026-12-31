@@ -131,6 +131,10 @@ private:
     std::vector<convert::ScannedTrack> tracks_;
 };
 ProgressDialog* removeReplayGain(Controller* c, const Tracks& tracks, QWidget* parent); // null if there is none
+void addUtilityActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent);
+ProgressDialog* verifyFiles(Controller* c, const Tracks& tracks, QWidget* parent);     // decodes them, and tells which are damaged
+ProgressDialog* measureDecoding(Controller* c, const Tracks& tracks, QWidget* parent); // how fast that goes
+ProgressDialog* deleteFiles(Controller* c, const std::set<std::string>& files, QWidget* parent); // into the trash, and out of the playlists
 void addGainActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent);
 
 // Playback statistics and the tags play_count, first_played, last_played and rating

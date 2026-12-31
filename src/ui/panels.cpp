@@ -42,17 +42,33 @@ void renamePlaylist(Controller* c, uint64_t list, QWidget* parent) {
     c->edited();
 }
 
+static void askPlaylistFile(const QString& name, QWidget* parent, const std::function<std::vector<core::Item>()>& items);
 void savePlaylist(Controller* c, uint64_t list, QWidget* parent) {
     const auto* p = c->lists().find(list);
     if (!p) return;
-    QString path = QFileDialog::getSaveFileName(parent, "Save playlist", qt(p->name).replace('/', '-') + ".m3u8", "Playlist (*.m3u8)");
-    p = c->lists().find(list); // it may have changed meanwhile
-    if (path.isEmpty() || !p) return;
+    askPlaylistFile(qt(p->name), parent, [c, list] { const auto* now = c->lists().find(list); return now ? now->items : std::vector<core::Item>{}; }); // it may have changed meanwhile
+}
+void saveTracks(const std::vector<core::TrackRef>& tracks, QWidget* parent) {
+    const auto all = [&](const char* name) { // what they have in common
+        const auto of = [&](const core::TrackRef& t) { const auto v = t->values(name); return v.empty() ? std::string() : v[0]; };
+        const std::string first = tracks.empty() ? "" : of(tracks[0]);
+        return std::all_of(tracks.begin(), tracks.end(), [&](auto& t) { return of(t) == first; }) ? qt(first) : QString();
+    };
+    const QString album = all("album"), artist = all("artist");
+    askPlaylistFile(!album.isEmpty() ? album : !artist.isEmpty() ? artist : "Playlist", parent, [&] {
+        std::vector<core::Item> items;
+        for (auto& t : tracks) items.push_back({0, t});
+        return items;
+    });
+}
+static void askPlaylistFile(const QString& name, QWidget* parent, const std::function<std::vector<core::Item>()>& items) {
+    QString path = QFileDialog::getSaveFileName(parent, "Save playlist", QString(name).replace('/', '-') + ".m3u8", "Playlist (*.m3u8)");
+    if (path.isEmpty()) return;
     if (QFileInfo(path).suffix().isEmpty()) {
         path += ".m3u8";
         if (QFileInfo::exists(path) && QMessageBox::question(parent, "Save playlist", path + " exists. Replace it?") != QMessageBox::Yes) return;
     }
-    try { core::writePlaylistFile(std8(path), p->items); }
+    try { core::writePlaylistFile(std8(path), items()); }
     catch (const std::exception& e) { QMessageBox::warning(parent, "Save playlist", qt(e.what())); }
 }
 

@@ -355,6 +355,33 @@ def lufs(path):
     out = ffmpeg("-i", path, "-map", "0:a", "-af", "ebur128=metadata=1,ametadata=print:key=lavfi.r128.I:file=-", "-f", "null", "-")
     return float(out.rstrip().rpartition("=")[2])
 
+def verify_test(d):
+    folder = d / "verify"
+    folder.mkdir()
+    good = []
+    for form, extension in {**LOSSLESS, **LOSSY}.items():
+        run(CONVERT, "-f", form, "-o", folder / form, d / "cd.flac", d / "surround.flac" if (d / "surround.flac").exists() else d / "mono24.wav")
+        good += sorted((folder / form).iterdir())
+    for kinds in "ape+id3v1", "id3v2.4+ape": # tags behind the sound are none of it
+        made = folder / f"{kinds}.mp3"
+        shutil.copy(folder / "mp3/cd.mp3", made)
+        run(LIBRARY, "mp3-tags", kinds, made)
+        good.append(made)
+    r = run(LIBRARY, "verify", *good, ok=False)
+    check("whole files are fine", r.returncode == 0 and r.stdout.count("no errors found") == len(good), r)
+    for name in "flac/cd.flac", "mp3/cd.mp3", "vorbis/cd.ogg":
+        for how in "hole", "cut":
+            data = bytearray((folder / name).read_bytes())
+            middle = len(data) * 2 // 3
+            if how == "hole": data[middle:middle + 1500] = bytes(b ^ 0x55 for b in data[middle:middle + 1500])
+            else: del data[middle // 2:]
+            bad = folder / f"{how}-{pathlib.Path(name).name}"
+            bad.write_bytes(data)
+            r = run(LIBRARY, "verify", bad, ok=False)
+            check(f"a {how} in {name} is found", r.returncode == 1 and ("damaged" in r.stdout or "cannot open" in r.stderr), r)
+    r = run(LIBRARY, "verify", folder / "missing.flac", ok=False)
+    check("a missing file cannot be verified", r.returncode == 1, r)
+
 def gain_test(d):
     folder = d / "gain"
     folder.mkdir()
@@ -401,7 +428,7 @@ with tempfile.TemporaryDirectory() as t:
     make(d)
     with ThreadPoolExecutor(4) as pool:
         jobs = [pool.submit(lossless_test, d, f) for f in LOSSLESS] + [pool.submit(lossy_test, d, f) for f in LOSSY]
-        jobs += [pool.submit(f, d) for f in (options_test, program_test, terminal_test, official_test, cue_test, block_test, join_test, move_test, gain_test)]
+        jobs += [pool.submit(f, d) for f in (options_test, program_test, terminal_test, official_test, cue_test, block_test, join_test, move_test, gain_test, verify_test)]
         for j in jobs:
             try:
                 j.result()

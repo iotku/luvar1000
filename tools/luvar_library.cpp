@@ -1,5 +1,6 @@
 // Manages and searches the music library from the command line.
 #include "convert/gain_scan.h"
+#include "convert/verify.h"
 #include "core/text.h"
 #include "library/file_operations.h"
 #include "library/library.h"
@@ -47,7 +48,8 @@ int usage(int code) {
                "  picture WHAT IMAGE FILE... put this one into the files; none: remove it. WHAT is front, back, disc, artist, or all to remove all\n"
                "  replaygain [--album | --albums] [--true-peak] [--write] FILE...   measure the loudness; --album: all files\n"
                "       are one album, --albums: by their tags. --true-peak: also\n"
-               "       finds peaks between the samples. --write saves it in the tags\n", code ? stderr : stdout);
+               "       finds peaks between the samples. --write saves it in the tags\n"
+               "  verify FILE...             decode files and say which are damaged\n", code ? stderr : stdout);
     return code;
 }
 
@@ -163,6 +165,21 @@ int main(int argc, char** argv) try {
             } catch (const std::exception& e) { std::fprintf(stderr, "error: %s: %s\n", t.track.path.str().c_str(), e.what()); failed = 1; }
         }
         return failed;
+    }
+    if (command == "verify") {
+        if (a.empty()) return usage(2);
+        std::signal(SIGINT, [](int) { g_stop = true; });
+        std::vector<core::Track> tracks;
+        int failed = 0;
+        for (auto& f : a) {
+            try { for (auto& t : library::readTracks(f)) tracks.push_back(std::move(t)); }
+            catch (const std::exception& e) { std::fprintf(stderr, "error: %s: %s\n", f.c_str(), e.what()); failed = 1; }
+        }
+        convert::decodeAll(tracks, audio::openNative, true, 0, [&](size_t, size_t, const convert::Decoded& d) {
+            std::printf("%s: %s\n", d.track.path.str().c_str(), d.error.empty() ? "no errors found" : d.error.c_str());
+            if (!d.error.empty()) failed = 1;
+        }, &g_stop);
+        return failed || g_stop;
     }
     if (command == "tag") {
         library::TagChanges changes;

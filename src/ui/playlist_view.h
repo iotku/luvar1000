@@ -129,6 +129,7 @@ public:
     void addSortActions(QMenu* menu, bool all); // of the whole playlist, or of what is selected
     void openFolder(); // of the first one selected
     void addTrackActions(QMenu* menu, bool all); // what applies to the selection, here and in the main menu. all: also what the preferences hide
+    void addSelectionActions(QMenu* menu); // what changes the playlist: remove, crop and sort
     void fillMenu(QMenu* menu, bool all); // as at a right-click
     bool canPaste() const;
     std::function<bool()> resting; // if set and true, nobody sees this one, and it stays empty
