@@ -95,10 +95,12 @@ std::vector<FileMove> planMoves(const std::vector<core::Track>& tracks, const Sh
     const std::string root = fs::absolute(folder).lexically_normal().string();
     std::vector<FileMove> plan;
     std::map<std::string, size_t> planned; // by path
+    std::map<std::string, std::string> albums; // of the tracks on servers, by address
     for (auto& t : tracks) {
         FileMove m{t.path, "", ""};
         const bool away = isAddress(t.path);
         if (away) {
+            for (auto& a : t.values("album")) albums[t.path] = a;
             for (auto& [name, value] : t.info) if (name == "codec") m.ending = audio::endingFor(std::string(value));
             if (!m.ending.empty()) m.ending.insert(0, 1, '.');
         }
@@ -136,12 +138,45 @@ std::vector<FileMove> planMoves(const std::vector<core::Track>& tracks, const Sh
     }
     std::erase_if(plan, [](auto& m) { return m.problem.empty() && m.from == m.to; });
     std::map<std::string, std::string> taken;
+    std::map<std::string, std::map<std::string, std::string>> there; // by folder: music without its ending, and with it
+    const auto sameButEnding = [&](const std::string& to) { // for tracks that may turn out to be of any kind
+        const auto [at, fresh] = there.try_emplace(parentOf(to));
+        std::error_code error;
+        if (fresh) for (fs::directory_iterator i(at->first, error), end; !error && i != end; i.increment(error))
+            if (const std::string path = i->path().string(); isAudioFile(path)) at->second.emplace(path.substr(0, path.size() - i->path().extension().string().size()), path);
+        const auto found = at->second.find(to);
+        return found == at->second.end() ? "" : found->second;
+    };
     for (auto& m : plan) {
         if (!m.problem.empty()) continue;
         const auto [other, free] = taken.emplace(m.to, m.from);
+        const std::string similar = isAddress(m.from) && m.ending.empty() ? sameButEnding(m.to) : "";
         if (!free) m.problem = "it would get the same name as " + other->second;
         else if (!isAddress(m.from) && !exists(m.from)) m.problem = "it is missing";
         else if (exists(m.to)) m.problem = "already exists: " + m.to;
+        else if (!similar.empty()) m.problem = "already exists: " + similar;
+        m.conflict = !free || exists(m.to) || !similar.empty();
+    }
+    // Covers, where all that goes to a folder is of one album.
+    struct Album { std::string name, from; bool one = true; std::set<std::string> files; };
+    std::map<std::string, Album> covers;
+    for (auto& m : plan) {
+        if (!m.problem.empty()) continue;
+        Album& a = covers[parentOf(m.to)];
+        a.files.insert(m.to);
+        const auto album = albums.find(m.from);
+        if (album == albums.end()) { if (isAddress(m.from) || isAudioFile(m.from)) a.one = false; continue; }
+        if (a.from.empty()) { a.from = m.from; a.name = album->second; }
+        a.one &= a.name == album->second;
+    }
+    for (auto& [where, a] : covers) {
+        const std::string to = (fs::path(where) / "cover.jpg").string();
+        if (!a.one || a.from.empty() || taken.count(to) || exists(to)) continue;
+        std::error_code error;
+        if (where == root || where + "/" == root) // which may have other music, that this would be the cover of as well
+            for (fs::directory_iterator i(where, error), end; !error && i != end; i.increment(error))
+                if (const std::string path = i->path().string(); isAudioFile(path) && !a.files.count(path)) a.one = false;
+        if (a.one) plan.push_back({a.from, to, "", "", true});
     }
     return plan;
 }
@@ -154,6 +189,10 @@ MoveResult runMoves(const std::vector<FileMove>& moves, bool copy, const std::ve
         if (cancel && *cancel) break;
         ++at;
         if (!m.problem.empty()) continue;
+        if (m.cover && std::none_of(moves.begin(), moves.end(), [&](auto& t) { // no track came, so there is nothing to be the cover of
+                const auto done = result.done.find(t.from);
+                return !t.cover && done != result.done.end() && parentOf(done->second) == parentOf(m.to);
+            })) continue;
         try {
             std::error_code error;
             fs::create_directories(parentOf(m.to), error);
@@ -162,10 +201,10 @@ MoveResult runMoves(const std::vector<FileMove>& moves, bool copy, const std::ve
                 if (!copy || !fetch) throw Error("it is on a server: " + m.from);
                 const std::string temporary = makeTemporary(m.to, "copying");
                 try {
-                    const std::string ending = fetch(m.from, temporary);
-                    const std::string to = ending.empty() ? m.to : m.to.substr(0, m.to.size() - m.ending.size()) + "." + ending;
+                    const std::string ending = fetch(m, temporary);
+                    const std::string to = ending.empty() || m.cover ? m.to : m.to.substr(0, m.to.size() - m.ending.size()) + "." + ending;
                     moveInto(temporary, to);
-                    result.done[m.from] = to;
+                    result.done[m.cover ? to : m.from] = to;
                 } catch (...) {
                     unlink(temporary.c_str());
                     throw;

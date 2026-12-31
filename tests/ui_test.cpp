@@ -5034,10 +5034,17 @@ static void convertAfar() {
         return f.start();
     };
     CHECK(finish(copy(both, "saved", false)).isEmpty());
-    CHECK(names(path("saved/Shelf")) == QStringList({"Song 2.wav", "Song-1.wav"}) && read(path("saved/Shelf/Song-1.wav")) == all && read(path("saved/Shelf/Song 2.wav")) == all);
+    const auto isCover = [&](const std::string& file) { const QByteArray b = read(file); const QColor k = QImage::fromData(b).pixelColor(9, 9); return b.startsWith("\xFF\xD8\xFF") && k.green() > 240 && k.red() < 15 && k.blue() < 15; };
+    CHECK(names(path("saved/Shelf")) == QStringList({"Song 2.wav", "Song-1.wav", "cover.jpg"}) && isCover(path("saved/Shelf/cover.jpg")) && read(path("saved/Shelf/Song-1.wav")) == all && read(path("saved/Shelf/Song 2.wav")) == all);
     CHECK(finish(copy({both[1], mixed[0]}, "flat", true)).isEmpty());
     CHECK(names(path("flat")) == QStringList({"2. Song 2.wav", "own.wav"}) || names(path("flat")) == QStringList({"02. Song 2.wav", "own.wav"}));
-    CHECK(finish(copy(both, "saved", false)).contains("already exists") && names(path("saved/Shelf")).size() == 2 && read(path("saved/Shelf/Song-1.wav")) == all); // the kind was not known before
+    { QFile mine(qt(path("saved/Shelf/cover.jpg"))); CHECK(mine.open(QIODevice::WriteOnly | QIODevice::Truncate) && mine.write("mine") == 4); }
+    CHECK(!copy(both, "saved", false) && names(path("saved/Shelf")).size() == 3 && read(path("saved/Shelf/cover.jpg")) == "mine" && read(path("saved/Shelf/Song-1.wav")) == all); // a conflict, though the kind of file is not known yet
+    // The destination itself: only if it has no other music. Tracks of several albums have no cover in common
+    CHECK(!copy({both[1]}, "flat", true) && finish(copy({both[0]}, "flat", true)).isEmpty() && names(path("flat")).size() == 3);
+    core::Track other = *both[0];
+    other.tags = core::Fields::List{{"title", "Else"}, {"album", "Another"}, {"tracknumber", "9"}};
+    CHECK(finish(copy({std::make_shared<const core::Track>(other), both[1]}, "several", true)).isEmpty() && names(path("several")).size() == 2);
 
     // Cancelled while the server is silent
     FileServer silent(all, all.size() / 2);
@@ -5057,7 +5064,7 @@ static void convertAfar() {
     audio::setNetwork(quick);
     FileServer lost(all, all.size() / 2);
     CHECK(finish(copy({track(lost, "Lost", "5")}, "lost", true)).isEmpty());
-    CHECK(names(path("lost")).size() == 1 && read(path("lost") + "/" + std8(names(path("lost"))[0])) == all && lost.asked().size() > 1 && lost.asked().back() > 0);
+    CHECK(names(path("lost")).size() == 2 && names(path("lost"))[1] == "cover.jpg" && read(path("lost") + "/" + std8(names(path("lost"))[0])) == all && lost.asked().size() > 1 && lost.asked().back() > 0);
 
     // A server that says what is wrong instead of sending the file
     const QByteArray error = "<?xml version=\"1.0\"?><subsonic-response status=\"failed\"/>";
@@ -6488,9 +6495,22 @@ static void files() {
     m.findChild<QLineEdit*>("folder")->setText(qt(path("moved")));
     m.preview();
     auto* rows = m.findChild<QTreeWidget*>("preview");
-    CHECK(rows->topLevelItemCount() == 2 && rows->topLevelItem(0)->text(0) == "Move" && rows->topLevelItem(1)->text(0) == "Skip");
+    CHECK(rows->topLevelItemCount() == 2 && rows->topLevelItem(0)->text(0) == "Move" && rows->topLevelItem(1)->text(0) == "Conflict");
+    { // which keeps all from running
+        const auto says = [&](const QString& what) { for (auto* l : m.findChildren<QLabel*>()) if (l->text().contains(what)) return true; return false; };
+        QPushButton* run = nullptr;
+        for (auto* b : m.findChildren<QPushButton*>()) if (b->text() == "Run") run = b;
+        CHECK(run && !run->isEnabled() && !m.start() && says("file conflict") && QFile::exists(qt(path("one.wav"))));
+        m.findChild<QLineEdit*>("pattern")->setText("x/same"); // as each other
+        m.preview();
+        CHECK(!run->isEnabled() && rows->topLevelItem(1)->text(0) == "Conflict" && !m.start());
+        m.findChild<QLineEdit*>("pattern")->setText("x/%filename%");
+        CHECK(QFile::remove(qt(path("moved/x/two.wav"))));
+        m.preview();
+        CHECK(run->isEnabled() && !says("file conflict"));
+    }
     CHECK(finish(m.start()).isEmpty());
-    CHECK(tracks()[0]->path == path("moved/x/one.wav") && tracks()[1]->path == path("two.wav"));
+    CHECK(tracks()[0]->path == path("moved/x/one.wav") && tracks()[1]->path == path("moved/x/two.wav"));
     CHECK(QFile::exists(qt(path("moved/x/one.wav"))) && !QFile::exists(qt(path("one.wav"))));
 
     // Copying only the files, whatever the pattern says
@@ -6527,7 +6547,7 @@ static void files() {
     }
     r.findChild<QLineEdit*>("pattern")->setText("%filename% again");
     r.preview();
-    CHECK(finish(r.start()).isEmpty() && tracks()[0]->path == path("moved/x/one again.wav") && tracks()[1]->path == path("two again.wav"));
+    CHECK(finish(r.start()).isEmpty() && tracks()[0]->path == path("moved/x/one again.wav") && tracks()[1]->path == path("moved/x/two again.wav"));
 
     // Presets
     const auto names = [](QDialog& of) { QStringList n; auto* l = of.findChild<QListWidget*>("presets"); for (int i = 0; i < l->count(); ++i) n.append(l->item(i)->text()); return n; };

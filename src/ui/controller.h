@@ -116,6 +116,7 @@ public:
     // Writes the file that a component plays from a server to one that is there, as the server sends it, and returns how its name ends, such as
     // "flac", or an empty string. Not in the main thread. Throws std::exception
     std::string fetch(const std::string& address, const std::string& to, const std::function<bool()>& cancelled, const audio::Tell& tell) const;
+    void fetchCover(const std::string& address, const std::string& to, const std::function<bool()>& cancelled) const; // the same for its cover, as a JPEG file
 
     // DSPs, in order. One whose component is gone stays, without a path.
     const std::vector<components::Dsp>& dsps() const { return dsps_; }

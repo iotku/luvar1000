@@ -10,6 +10,9 @@
 #include "library/tag_file.h"
 
 #include <malloc.h>
+#include <QImage>
+#include <QBuffer>
+#include <QPainter>
 #include <QApplication>
 #include <QDateTime>
 #include <QElapsedTimer>
@@ -1093,6 +1096,24 @@ std::string Controller::fetch(const std::string& address, const std::string& to,
     const size_t text = head.find_first_not_of(" \t\r\n");
     if (ending.empty() && (text == head.npos || head[text] == '<' || head[text] == '{')) throw audio::Error("the server sent no audio"); // but what is wrong
     return ending;
+}
+void Controller::fetchCover(const std::string& address, const std::string& to, const std::function<bool()>& cancelled) const {
+    awaitProxy(cancelled);
+    const auto bytes = decoders()->artwork(address, cancelled);
+    if (cancelled && cancelled()) throw audio::Error("stopped");
+    if (bytes.empty()) throw audio::Error("the server has none for this album");
+    QByteArray all(reinterpret_cast<const char*>(bytes.data()), qsizetype(bytes.size()));
+    if (!all.startsWith("\xFF\xD8\xFF")) { // another kind of picture
+        const QImage from = QImage::fromData(all);
+        if (from.isNull()) throw audio::Error("what the server sent is no picture");
+        QImage solid(from.size(), QImage::Format_RGB32);
+        solid.fill(Qt::white);
+        QPainter(&solid).drawImage(QRect(QPoint(), solid.size()), from);
+        QBuffer out(&all);
+        if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate) || !solid.save(&out, "JPG", 95)) throw audio::Error("cannot make a JPEG file of it");
+    }
+    QFile file(qt(to));
+    if (!file.open(QIODevice::WriteOnly) || file.write(all) != all.size() || !file.flush()) throw audio::Error("cannot write it: " + std8(file.errorString()));
 }
 void Controller::applyDop() {
     const bool now = settings_->value("dop", false).toBool();

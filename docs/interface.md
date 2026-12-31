@@ -453,7 +453,7 @@ A right-click on tracks offers both; the album list and Facets only converting a
 - *File Operations* copies, moves or renames by tags. For copying and moving, *Only the files* puts them
   straight into the folder under their own names. Settings can be saved under a name here, too. Those are in the menu
   then, and open the window with them. The preview shows every file first. Nothing is
-  overwritten. Playlists and the library follow files that move.
+  overwritten: if a file with that name exists, or two would get the same one, the preview says *Conflict* and *Run* stays off. Playlists and the library follow files that move.
 
 *Copy to...* also works for tracks that a component plays from a server, such as those of `foo_navidrome`:
 
@@ -461,6 +461,8 @@ A right-click on tracks offers both; the album list and Facets only converting a
   server transcode, that is the result of it.
 - The names are made from the tags that the component gives. With *Only the files* they are track number and title. What kind of file it is
   shows when it arrives, so the name may end differently from what the preview says.
+- The cover that the server has goes along as `cover.jpg`, into each folder that gets tracks of one album only. One that is there stays. In the
+  destination folder itself there is none if other music is in it already.
 - If the connection breaks, it goes on where it was. If that fails, or when cancelled, no incomplete file is left.
 - They stay on the server, so *Move to...* and *Rename to...* are not available. Radio stations cannot be copied.
 

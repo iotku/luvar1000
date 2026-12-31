@@ -944,30 +944,38 @@ void FileOperationsDialog::preview() {
         plan_.clear();
         missing = qt(e.what());
     }
-    size_t good = 0;
+    size_t good = 0, conflicts = 0;
+    QTreeWidgetItem* conflict = nullptr; // the first
     QList<QTreeWidgetItem*> rows;
-    std::map<std::string, QString> titles; // instead of addresses, which say nothing
-    const core::TitleFormat title(kName);
-    for (auto& t : tracks_) if (audio::isAddress(t->path)) titles.emplace(t->path, "From the server: " + qt(title(*t)));
-    const auto add = [&](const QString& what, const std::string& from, const QString& to) {
-        const auto named = titles.find(from);
-        auto* i = new QTreeWidgetItem({what, named == titles.end() ? qt(from) : named->second, to});
+    std::map<std::string, QString> titles, covers; // instead of addresses, which say nothing
+    const core::TitleFormat title(kName), album("cover[ of %album%]");
+    for (auto& t : tracks_) if (audio::isAddress(t->path)) {
+        titles.emplace(t->path, "From the server: " + qt(title(*t)));
+        covers.emplace(t->path, "From the server: " + qt(album(*t)));
+    }
+    const auto add = [&](const QString& what, const std::string& from, const QString& to, bool cover = false) {
+        const auto& names = cover ? covers : titles;
+        const auto named = names.find(from);
+        auto* i = new QTreeWidgetItem({what, named == names.end() ? qt(from) : named->second, to});
         for (int column : {1, 2}) i->setToolTip(column, i->text(column));
         rows.append(i);
     };
     std::set<std::string> listed;
     for (auto& m : plan_) {
         good += m.problem.empty();
+        conflicts += m.conflict;
         listed.insert(m.from);
-        add(m.problem.empty() ? kKinds[int(kind_)] : "Skip", m.from, qt(m.problem.empty() ? m.to : m.problem));
+        add(m.conflict ? "Conflict" : m.problem.empty() ? kKinds[int(kind_)] : "Skip", m.from, qt(m.problem.empty() ? m.to : m.problem), m.cover);
+        if (m.conflict && !conflict) conflict = rows.back();
     }
     const size_t skipped = plan_.size() - good, before = listed.size();
     for (auto& t : tracks_) // those that the plan leaves out. They are shown, as they would seem to be forgotten
         if (listed.insert(t->path).second) missing.isEmpty() ? add("Unchanged", t->path, "Already matches, not moving or overwriting this file") : add("Not yet", t->path, missing);
     const size_t same = listed.size() - before;
     list_->addTopLevelItems(rows);
-    note_->setText(!missing.isEmpty() ? missing : !good && !skipped ? QString("All files already match. Nothing is moved or overwritten.") : QString("%1 files, %2 unchanged, %3 skipped").arg(good).arg(same).arg(skipped));
-    run_->setEnabled(good > 0);
+    if (conflict) list_->scrollToItem(conflict);
+    note_->setText(!missing.isEmpty() ? missing : conflicts ? QString(conflicts == 1 ? "There is a file conflict: %1 file has a name that is taken. " : "There are file conflicts: %1 files have a name that is taken. ").arg(conflicts) + "Nothing can run until each has a name of its own." : !good && !skipped ? QString("All files already match. Nothing is moved or overwritten.") : QString("%1 files, %2 unchanged, %3 skipped").arg(good).arg(same).arg(skipped));
+    run_->setEnabled(good > 0 && !conflicts);
 }
 
 ProgressDialog* FileOperationsDialog::start() {
@@ -985,9 +993,11 @@ ProgressDialog* FileOperationsDialog::start() {
         size_t finished = 0;
         const size_t total = plan.size();
         const auto files = [&] { return QString("%1 of %2 files").arg(finished).arg(total); };
-        const auto fetch = [&](const std::string& address, const std::string& to) {
+        const auto fetch = [&](const library::FileMove& m, const std::string& to) {
+            const std::function<bool()> stop = [p] { return bool(*p->cancelled()); };
+            if (m.cover) { c->fetchCover(m.from, to, stop); return std::string(); }
             std::chrono::steady_clock::time_point told{};
-            return c->fetch(address, to, [p] { return bool(*p->cancelled()); }, [&](int64_t now, int64_t size) {
+            return c->fetch(m.from, to, stop, [&](int64_t now, int64_t size) {
                 if (const auto time = std::chrono::steady_clock::now(); time - told < std::chrono::milliseconds(100)) return;
                 else told = time;
                 const auto mb = [](int64_t bytes) { return QString::number(double(bytes) / 1e6, 'f', 1); };
