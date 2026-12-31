@@ -122,6 +122,10 @@ class Server:
             try: s.shutdown(socket.SHUT_RDWR)
             except OSError: pass
 
+    def fresh(self):
+        """As if nobody had changed anything"""
+        self.state = State(self.library)
+
     def close(self):
         self.down()
         if self._log: self._log.close()
