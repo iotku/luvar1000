@@ -933,10 +933,10 @@ void FileOperationsDialog::preview() {
     }
     const size_t skipped = plan_.size() - good, before = listed.size();
     for (auto& t : tracks_) // those that the plan leaves out. They are shown, as they would seem to be forgotten
-        if (listed.insert(t->path).second) add("Unchanged", t->path, kind_ == Kind::Rename ? "has this name already" : "is there already");
+        if (listed.insert(t->path).second) add("Unchanged", t->path, "Already matches, not moving or overwriting this file");
     const size_t same = listed.size() - before;
     list_->addTopLevelItems(rows);
-    note_->setText(!good && !skipped ? QString("Everything is in place already.") : QString("%1 files, %2 unchanged, %3 skipped").arg(good).arg(same).arg(skipped));
+    note_->setText(!good && !skipped ? QString("All files already match. Nothing is moved or overwritten.") : QString("%1 files, %2 unchanged, %3 skipped").arg(good).arg(same).arg(skipped));
     run_->setEnabled(good > 0);
 }
 

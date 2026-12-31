@@ -6308,6 +6308,7 @@ static void files() {
         };
         CHECK(list("$if($strcmp(%filename%,two),2,%filename%)") == QStringList({"Rename two.wav", "Unchanged one.wav"}));
         CHECK(list("%filename%") == QStringList({"Unchanged one.wav", "Unchanged two.wav"}) && !r.start());
+        CHECK(r.findChild<QTreeWidget*>("preview")->topLevelItem(0)->text(2) == "Already matches, not moving or overwriting this file");
     }
     r.findChild<QLineEdit*>("pattern")->setText("%filename% again");
     r.preview();
