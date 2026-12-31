@@ -91,13 +91,13 @@ struct Watcher { // tells an Activity, if there is one
     void close() { with([](Activity& a) { a.end_ = Activity::Clock::now(); }); }
 };
 
-bool run(const std::vector<Job>& jobs, const Settings& settings, const Open& open, bridge::Processor* dsp, size_t threads,
+bool run(const std::vector<Job>& jobs, const Settings& settings, const Open& open, const Dsps& dsps, size_t threads,
          const std::function<void(const Progress&)>& progress, const std::atomic<bool>* cancel, Activity* activity) {
-    if (dsp) threads = 1;
     if (!threads) {
         threads = std::max(1u, std::thread::hardware_concurrency());
         const auto afar = [](const Job& j) { return std::any_of(j.tracks.begin(), j.tracks.end(), [](auto& t) { return audio::isAddress(t.path); }); };
         if (std::any_of(jobs.begin(), jobs.end(), afar)) threads = std::min<size_t>(threads, 4); // it may have others to serve
+        if (dsps.make) threads = std::min(threads, std::max<size_t>(dsps.most, 1));
     }
     std::atomic<size_t> next{0};
     std::mutex mutex;
@@ -109,12 +109,22 @@ bool run(const std::vector<Job>& jobs, const Settings& settings, const Open& ope
     const auto which = [](const std::string& path) { struct stat s{}; return stat(path.c_str(), &s) ? std::pair<dev_t, ino_t>{} : std::pair<dev_t, ino_t>{s.st_dev, s.st_ino}; };
     for (auto& j : jobs) for (auto& t : j.tracks) for (const std::string& path : {t.path.str(), t.sheet.str()}) if (!path.empty()) originals.insert(which(path));
     originals.erase(std::pair<dev_t, ino_t>{}); // those that are gone
+    std::mutex making;
+    bool made = false;
+    std::exception_ptr failed; // the first chain did
     std::vector<std::thread> all;
     Watcher watch{activity};
     threads = std::min(threads, jobs.size());
     watch.open(jobs, threads);
     for (size_t i = 0; i < threads; ++i)
         all.emplace_back([&, i] {
+            std::unique_ptr<bridge::Processor> dsp;
+            if (dsps.make) {
+                std::lock_guard lock(making);
+                if (failed || stopped() || next >= jobs.size()) return; // the others were faster
+                try { dsp = dsps.make(); made = true; }
+                catch (...) { if (!made) failed = std::current_exception(); return; }
+            }
             for (size_t n; !stopped() && (n = next++) < jobs.size();) {
                 const Job& job = jobs[n];
                 watch.begin(i, job);
@@ -128,7 +138,7 @@ bool run(const std::vector<Job>& jobs, const Settings& settings, const Open& ope
                 };
                 try {
                     if (originals.count(which(job.out))) throw audio::Error("this would replace an original: " + job.out + ". Choose another folder or name pattern");
-                    p.warnings = convert(job.tracks, job.out, settings, open, dsp, cancel, read, [&](double seconds) { watch.at(i, seconds); });
+                    p.warnings = convert(job.tracks, job.out, settings, open, dsp.get(), cancel, read, [&](double seconds) { watch.at(i, seconds); });
                 }
                 catch (const std::exception& e) { p.error = e.what(); }
                 watch.end(i, job);
@@ -140,6 +150,7 @@ bool run(const std::vector<Job>& jobs, const Settings& settings, const Open& ope
         });
     for (auto& t : all) t.join();
     watch.close();
+    if (failed) std::rethrow_exception(failed);
     return good && !stopped();
 }
 

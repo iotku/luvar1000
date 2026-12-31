@@ -4855,6 +4855,85 @@ static void convertedOnce() {
 }
 
 // Tracks from a server that a component knows
+// Several files at once, each with DSPs of its own
+static void convertDsps() {
+    struct Shared { std::atomic<int> made{0}, there{0}, making{0}, busy{0}, most{0}; std::atomic<bool> mixed{false}; } all;
+    struct Echo : bridge::Processor { // adds half of what was a moment ago, so it matters whose sound it heard before
+        Shared& all;
+        double last = 0;
+        std::atomic<bool> used{false};
+        explicit Echo(Shared& s) : all(s) { ++all.made; ++all.there; }
+        ~Echo() override { --all.there; }
+        bridge::ProcessResult process(const std::vector<bridge::Chunk>& in, uint32_t) override {
+            if (used.exchange(true)) all.mixed = true;
+            const int now = ++all.busy;
+            for (int most = all.most; now > most && !all.most.compare_exchange_weak(most, now);) {}
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            bridge::ProcessResult r{0, in};
+            for (auto& c : r.chunks) for (auto& s : c.samples) last = s = 0.5 * s + 0.5 * last;
+            --all.busy;
+            used = false;
+            return r;
+        }
+        void reset() override { last = 0; }
+    };
+    std::vector<core::Track> tracks;
+    for (int i = 0; i < 12; ++i) tracks.push_back(library::readTracks(std8(wav("d" + std::to_string(i) + ".wav", 1 + i % 3, 44100, true)))[0]);
+    convert::Encoding e;
+    e.format = "wav";
+    convert::Settings s;
+    s.encoding = e;
+    const convert::Open native = [](const audio::Track& t) { return audio::openNative(t); };
+    const auto go = [&](const char* folder, const convert::Dsps& dsps, size_t threads, const std::atomic<bool>* cancel = nullptr, std::vector<std::string>* errors = nullptr) {
+        return convert::run(convert::plan(tracks, path(folder), "%filename%", e, false), s, native, dsps, threads, [&](const convert::Progress& p) { if (errors && !p.error.empty()) errors->push_back(p.error); }, cancel);
+    };
+    const auto bytes = [&](const char* folder, int i) { QFile f(qt(path(folder) + "/d" + std::to_string(i) + ".wav")); CHECK(f.open(QIODevice::ReadOnly)); return f.readAll(); };
+    const auto same = [&](const char* a, const char* b) { for (int i = 0; i < 12; ++i) if (bytes(a, i) != bytes(b, i)) return false; return true; };
+    convert::Dsps dsps;
+    dsps.make = [&] {
+        CHECK(++all.making == 1); // one after the other
+        std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        --all.making;
+        return std::make_unique<Echo>(all);
+    };
+    CHECK(go("plain", {}, 1) && go("single", dsps, 1) && all.made == 1 && all.most == 1 && !same("plain", "single"));
+    CHECK(go("several", dsps, 4) && all.made > 2 && all.made <= 5 && all.most > 1 && !all.mixed && !all.there && same("single", "several"));
+    all.made = 0;
+    dsps.most = 2;
+    CHECK(go("two", dsps, 0) && all.made <= 2 && same("single", "two"));
+
+    // The first that cannot start ends it, a later one does not
+    dsps.make = []() -> std::unique_ptr<bridge::Processor> { throw std::runtime_error("no such DSP"); };
+    std::string said;
+    try { go("none", dsps, 4); } catch (const std::exception& e) { said = e.what(); }
+    CHECK(said == "no such DSP" && !QFile::exists(qt(path("none/d0.wav"))));
+    std::atomic<int> asked{0};
+    dsps.make = [&]() -> std::unique_ptr<bridge::Processor> { if (asked++) throw std::runtime_error("only one"); return std::make_unique<Echo>(all); };
+    std::vector<std::string> errors;
+    CHECK(go("alone", dsps, 4, nullptr, &errors) && errors.empty() && asked > 1 && same("single", "alone"));
+    const std::atomic<bool> cancel{true};
+    asked = 0;
+    CHECK(!go("stopped", dsps, 4, &cancel) && !asked);
+
+    // In the window, with DSPs of our own
+    auto c = open();
+    MainWindow w(c.get());
+    QStringList files;
+    for (auto& t : tracks) files.append(qt(t.path));
+    c->addFiles(files, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 12 && !c->unread(); }));
+    audio::EqualizerBands bands{};
+    bands.gains[3] = 6;
+    c->setDsps({{components::builtIn().component, components::equalizer().guid, components::equalizer().name, true, bands.preset()}});
+    Tracks chosen;
+    for (auto& i : c->lists().find(c->active())->items) chosen.push_back(i.track);
+    auto* p = convertTracks(c.get(), chosen, {{"format", "wav"}, {"folder", qt(path("window"))}, {"pattern", "%filename%"}, {"dsps", true}}, &w);
+    CHECK(p);
+    p->setAttribute(Qt::WA_DeleteOnClose, false);
+    CHECK(until([&] { return p->finished(); }) && p->problems().isEmpty() && !same("plain", "window"));
+    delete p;
+}
+
 static void convertAfar() {
     QImage green(300, 300, QImage::Format_RGB32);
     green.fill(Qt::green);
@@ -7874,6 +7953,7 @@ int main(int argc, char** argv) {
     else if (t == "effect_panels") effectPanels();
     else if (t == "dsp_switches") dspSwitches();
     else if (t == "convert_afar") convertAfar();
+    else if (t == "convert_dsps") convertDsps();
     else if (t == "files") { files(); quitWhileMoving(); }
     else if (t == "undo_files") undoFilesTest();
     else if (t == "device_options") deviceOptions();

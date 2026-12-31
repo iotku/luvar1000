@@ -4,6 +4,9 @@
 #include "core/titleformat.h"
 
 #include <chrono>
+#include <cstdint>
+#include <functional>
+#include <memory>
 #include <mutex>
 
 namespace lv::convert {
@@ -43,10 +46,17 @@ private:
 };
 std::string speedText(double speed); // such as "20x realtime"; empty if there is none yet
 
-// progress comes from other threads, one call at a time. With a DSP chain, one file is done after the other,
-// and from servers a few at a time.
+// DSPs for the files. Each that is converted at the same time as others has its own, as they remember what they heard before.
+struct Dsps {
+    std::function<std::unique_ptr<bridge::Processor>()> make{}; // none if empty. In other threads, one call at a time. It may throw: if the first
+                                                                // does, so does run(); otherwise it goes on with those that there are
+    size_t most = SIZE_MAX;                                     // at once, unless a number of threads is given
+};
+constexpr size_t kWorkers = 8; // enough of these for components, each of which is a process with Wine
+
+// progress comes from other threads, one call at a time. From servers a few files are done at a time.
 // None of the files that are read is ever replaced, whatever the settings. False if any failed, or it was cancelled.
-bool run(const std::vector<Job>& jobs, const Settings& settings, const Open& open, bridge::Processor* dsp, size_t threads,
+bool run(const std::vector<Job>& jobs, const Settings& settings, const Open& open, const Dsps& dsps, size_t threads,
          const std::function<void(const Progress&)>& progress, const std::atomic<bool>* cancel, Activity* activity = nullptr);
 
 } // namespace lv::convert

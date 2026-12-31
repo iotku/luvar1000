@@ -535,9 +535,10 @@ ProgressDialog* convertTracks(Controller* c, const Tracks& tracks, const QJsonOb
     const auto activity = std::make_shared<convert::Activity>();
     p->watch(activity);
     p->run([p, jobs, s, dsps, activity, open = c->opener()] {
-        std::unique_ptr<components::Chain> chain;
-        if (!dsps.empty()) chain = std::make_unique<components::Chain>(dsps, true); // of its own, as playback goes on
-        convert::run(jobs, s, open, chain.get(), 0, [p](const convert::Progress& now) {
+        convert::Dsps chains;
+        if (!dsps.empty()) chains.make = [&] { return std::make_unique<components::Chain>(dsps, true); }; // of their own, as playback goes on
+        if (std::any_of(dsps.begin(), dsps.end(), [](auto& d) { return !components::isBuiltIn(d.component); })) chains.most = convert::kWorkers;
+        convert::run(jobs, s, open, chains, 0, [p](const convert::Progress& now) {
             for (auto& w : now.warnings) p->problem(qt(now.file + ": " + w));
             if (!now.error.empty()) p->problem(qt(now.error));
             else if (now.written) p->wrote(now.file);

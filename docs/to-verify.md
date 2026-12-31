@@ -14,10 +14,12 @@ fails. Columns UI, scripted panels, DSD and JACK are not part of this release.
 Changes to files (on a copied album):
 
 - [x] Properties: change a title and the cover, *Apply*. Another program shows both. *Library > Undo file changes...* brings the old ones back (2026-12-30)
-- [ ] *File Operations > Rename and Move*: all selected files are listed (those that keep their name as "Unchanged"), the names are as in the preview,
-       and the files still play from their playlist
+- [x] *File Operations > Rename and Move*: all selected files are listed (those that keep their name as "Unchanged"), the names are as in the preview,
+       and the files still play from their playlist (2026-12-30)
 - [ ] *ReplayGain > Scan selection as albums*, *Update file tags*: with ReplayGain on, a loud and a quiet album are about equally loud
-- [ ] *Convert* to MP3 V0: tags and cover are right, and the tracks join without a gap
+- [x] *Convert* to MP3 works (2026-12-30)
+- [ ] There: tags and cover are right, and the tracks join without a gap
+- [ ] *Convert* with *Apply the active DSPs*: several files at once, up to 8 with a component among the DSPs, without errors from it
 - [x] *Move to...* and *Copy to...* list all selected files, also before a folder is chosen (2026-12-30)
 - [x] After copying, moving, renaming or converting: *Open folder* shows the new files in the file manager (2026-12-30)
 - [x] A component that changes tags asks first, and after *Don't allow* the file is as it was (2026-12-30)

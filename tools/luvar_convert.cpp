@@ -44,7 +44,7 @@ std::atomic<bool> g_stop{false};
                  "      --replaygain MODE track or album: apply the gain stored in the tags\n"
                  "      --preamp DB       with --replaygain\n"
                  "      --overwrite       replace existing files; never the originals\n"
-                 "  -j, --jobs N          files at once; default: one per processor, one with --dsp\n"
+                 "  -j, --jobs N          files at once; default: one per processor, but no more than 8 with --dsp\n"
                  "      --worker COMMAND, --decoder DLL, --dsp DLL[#N]   as for luvar-play\n", names.c_str());
     std::exit(code);
 }
@@ -109,19 +109,24 @@ int main(int argc, char** argv) try {
     }
     audio::ComponentDecoders components(options, decoders);
     const convert::Open open = [&](const audio::Track& t) { return components.handles(t.path) ? components.open(t, false) : audio::openNative(t); };
-    std::unique_ptr<bridge::WorkerClient> dsp; // if it dies, conversion fails rather than go on without it
+    convert::Dsps chains; // if a worker dies, conversion fails rather than go on without it
     if (!dsps.empty()) {
-        dsp = std::make_unique<bridge::WorkerClient>(options);
+        auto dsp = std::make_shared<std::unique_ptr<bridge::WorkerClient>>(std::make_unique<bridge::WorkerClient>(options)); // the first one
         std::vector<bridge::Stage> stages;
         for (auto& spec : dsps) {
             const size_t hash = spec.rfind('#');
             const size_t n = hash == std::string::npos ? 0 : size_t(std::atol(spec.c_str() + hash + 1));
             const std::string path = bridge::toWinePath(absolute(spec.substr(0, hash)));
-            auto list = dsp->listDsps(path);
+            auto list = (*dsp)->listDsps(path);
             if (n >= list.size()) throw audio::Error(spec + ": no such DSP");
             stages.push_back({path, list[n].defaultPreset});
         }
-        dsp->setChain(stages);
+        chains.most = convert::kWorkers;
+        chains.make = [dsp, stages, options] {
+            auto next = *dsp ? std::move(*dsp) : std::make_unique<bridge::WorkerClient>(options);
+            next->setChain(stages);
+            return next;
+        };
     }
 
     std::vector<convert::Job> work;
@@ -165,7 +170,7 @@ int main(int argc, char** argv) try {
     };
     std::thread line;
     if (live) line = std::thread([&] { while (!ended) { { std::lock_guard lock(output); status(); } std::this_thread::sleep_for(std::chrono::milliseconds(250)); } });
-    const bool good = convert::run(work, settings, open, dsp.get(), jobs, [&](const convert::Progress& p) {
+    const bool good = convert::run(work, settings, open, chains, jobs, [&](const convert::Progress& p) {
         if (!p.written) return;
         std::lock_guard lock(output);
         if (live) std::fputs("\r\x1b[K", stderr);
