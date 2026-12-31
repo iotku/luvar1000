@@ -197,6 +197,225 @@ static void openPanel(const std::string& name, uint32_t number) {
     panelNumber = number;
 }
 
+// Windows that a component describes: a page, a tree and two texts. What the user does there is noted, but no password
+class DescribedWindows {
+    struct Page {
+        std::string server = "music.example", word = "secret", tags = "Rock\nJazz", number = "320", format = "1", selected;
+        bool https = true, extra = false;
+        std::string status = "Not connected";
+        std::vector<std::pair<std::string, std::string>> rows{{"Kitchen", "10.0.0.2"}, {"Attic", "10.0.0.3"}, {"Garden", "10.0.0.4"}};
+        std::vector<uint8_t> on{1, 0, 1};
+        bool changes = false, dialog = false;
+    };
+    std::map<uint32_t, Page> pages_;
+    std::map<uint32_t, bool> texts_; // whether it has times
+    uint32_t next_ = 1, tree_ = 0, waiting_ = 0; // waiting_: rows that only come once they are asked for with the command "answer"
+    int version_ = 0; // of the rows
+
+    static void event(const ViewEvent& e) { Writer w; put(w, e); send(Msg::View, 0, w.data); }
+    static ViewEvent about(uint32_t view, uint32_t kind, uint32_t number = 0) { ViewEvent e; e.view = view; e.kind = kind; e.number = number; return e; }
+    static ViewControl control(uint32_t kind, const std::string& id, const std::string& label, const std::string& value = "", uint32_t flags = 0) {
+        ViewControl c;
+        c.kind = kind; c.id = id; c.label = label; c.value = value; c.flags = flags;
+        return c;
+    }
+    void describe(uint32_t view) {
+        const Page& p = pages_[view];
+        ViewEvent e = about(view, ViewEvent::Controls);
+        e.changes = p.changes;
+        auto& all = e.controls;
+        if (p.dialog) {
+            all.push_back(control(2, "", "Name of the new playlist on the server. It is there at once, for everybody who uses it."));
+            all.push_back(control(4, "server", "Name", p.server));
+            all.push_back(control(8, "https", "Others can change it", p.https ? "1" : "0"));
+            return event(e);
+        }
+        all.push_back(control(1, "", "Server"));
+        all.push_back(control(4, "server", "Address", p.server));
+        all.back().help = "Such as <b>music.example</b>";
+        all.push_back(control(6, "word", "Password", p.word));
+        all.push_back(control(8, "https", "Always use https", p.https ? "1" : "0"));
+        all.push_back(control(10, "test", "Test connection"));
+        all.push_back(control(3, "status", p.status, "", p.status == "Not connected" ? 2 : 2 | 32));
+        if (p.extra) all.push_back(control(4, "extra", "One more", "new"));
+        all.push_back(control(2, "", "How to set up a server", "https://example.org/help", 16));
+        all.push_back(control(1, "", "Playback"));
+        all.push_back(control(9, "format", "Format", p.format));
+        all.back().options = {"Original", "Opus", "MP3"};
+        all.push_back(control(7, "number", "Highest bitrate", p.number, p.format == "0" ? 1 : 0));
+        all.back().least = 32; all.back().most = 510; all.back().step = 8; all.back().suffix = "kbit/s";
+        all.push_back(control(5, "tags", "Genres to leave out", p.tags));
+        all.push_back(control(2, "", "One on each line. Tracks of these are not in the library, but those in playlists are still played.", "", p.extra ? 32 : 0));
+        all.push_back(control(1, "", "Other servers"));
+        all.push_back(control(11, "table", "", p.selected, 4 | 8));
+        all.back().options = {"Name", "Address"};
+        for (auto& [name, address] : p.rows) { all.back().cells.push_back(name); all.back().cells.push_back(address); }
+        all.back().checked = p.on;
+        all.push_back(control(10, "add", "Add"));
+        all.push_back(control(10, "remove", "Remove", "", p.selected.empty() ? 3 : 2));
+        all.push_back(control(10, "dialog", "New playlist...", "", 2));
+        event(e);
+    }
+    void lines(uint32_t view) {
+        ViewEvent e = about(view, ViewEvent::Lines);
+        e.title = "The Lighthouse";
+        for (int i = 0; i < 60; ++i) {
+            ViewLine l;
+            if (texts_[view]) l.from = 2 + i * 2;
+            l.text = i % 12 == 11 ? "" : "Line " + std::to_string(i + 1) + (i % 7 == 3 ? " goes on for quite a while, so that it does not fit into one row of a narrow panel" : " of the song");
+            if (i % 12 == 4) l.below = "And what it means";
+            e.lines.push_back(l);
+        }
+        event(e);
+    }
+    void rows(uint32_t view, uint32_t number, const std::string& below, const std::string& search) {
+        ViewEvent e = about(view, ViewEvent::Rows, number);
+        const auto add = [&](uint32_t flags, const std::string& id, const std::string& text, const std::string& detail = "", const std::string& picture = "") {
+            if (search.empty() || text.find(search) != text.npos) e.rows.push_back({flags, id, text, detail, picture});
+        };
+        if (below.empty()) {
+            if (version_ % 2) add(1, "fresh", "Fresh");
+            add(1, "albums", "Albums", "30");
+            add(1, "many", "Many");
+            add(1, "slow", "Slow");
+            add(1, "broken", "Broken");
+            add(2 | 16, "radio", "Radio");
+            if (!search.empty()) add(2, "found", "Found " + search);
+        } else if (below == "albums") {
+            for (int i = 0; i < 30; ++i) if (i != 3 || version_ % 2 == 0) add(i == 7 ? 7 : 3, "album" + std::to_string(i), "Album " + std::to_string(i + 1), "Some Artist, " + std::to_string(1990 + i), "cover" + std::to_string(i));
+        } else if (below.rfind("album", 0) == 0) {
+            for (int i = 0; i < 9; ++i) add(2, below + "/" + std::to_string(i), std::to_string(i + 1) + ". A Song", "3:0" + std::to_string(i));
+        } else if (below == "many") {
+            const char* const set = std::getenv("LUVAR_FAKE_ROWS");
+            for (int i = 0, n = set ? std::atoi(set) : 200000; i < n; ++i) add(2, "m" + std::to_string(i), "Track " + std::to_string(i), "3:00");
+        } else if (below == "slow") { waiting_ = number; return; }
+        else if (below == "broken") e.problem = "The server does not answer";
+        event(e);
+    }
+
+public:
+    static void list(uint32_t id, const std::string& component) {
+        std::vector<Described> all;
+        if (component.find("described") != component.npos)
+            all = {{Described::Page, "a1", "Fake server", {"Tools", "Fake server"}}, {Described::Tree, "a2", "Fake browser", {}}, {Described::Text, "a3", "Fake lyrics", {}}, {Described::Text, "a4", "Fake biography", {}}};
+        Writer w;
+        w.u32(uint32_t(all.size()));
+        for (auto& d : all) put(w, d);
+        send(Msg::DescribedList, id, w.data);
+    }
+    void open(uint32_t id, const std::string& component, const std::string& which) {
+        noteInput("open" + which + ":" + component);
+        if (which != "a1" && which != "a2" && which != "a3" && which != "a4") return sendError(id, "there is no such window");
+        const uint32_t view = next_++;
+        if (which == "a1") { pages_[view]; describe(view); } // before the player knows the number
+        Writer w;
+        w.u32(view);
+        send(Msg::ViewOpened, id, w.data);
+        if (which == "a2") tree_ = view;
+        if (which[1] > '2') { texts_[view] = which == "a3"; lines(view); }
+    }
+    void input(const ViewInput& i) {
+        std::string ids;
+        for (size_t k = 0; k < std::min<size_t>(i.ids.size(), 3); ++k) ids += (k ? "," : "") + i.ids[k];
+        if (i.ids.size() > 3) ids += ",.." + std::to_string(i.ids.size());
+        const auto number = [](uint32_t n) { return std::to_string(n); };
+        if (i.kind == ViewInput::Close) { noteInput("close" + number(i.view)); pages_.erase(i.view); texts_.erase(i.view); return; }
+        if (const auto at = pages_.find(i.view); at != pages_.end()) {
+            Page& p = at->second;
+            switch (i.kind) {
+            case ViewInput::Changed:
+                noteInput(i.id + "=" + (i.id == "word" ? "..." : i.text));
+                if (i.text == "die") abort();
+                if (i.id == "server") { p.server = i.text; std::this_thread::sleep_for(std::chrono::milliseconds(40)); } // so that answers come while more is typed
+                if (i.id == "word") p.word = i.text;
+                if (i.id == "tags") p.tags = i.text;
+                if (i.id == "number") p.number = i.text;
+                if (i.id == "format") p.format = i.text;
+                if (i.id == "https") p.https = i.text == "1";
+                if (i.id == "table") p.selected = i.text;
+                p.changes |= i.id != "table";
+                break;
+            case ViewInput::Pressed:
+                noteInput("pressed-" + i.id);
+                if (i.id == "test") { p.status = "The server does not know this password"; p.extra = !p.extra; }
+                if (i.id == "add") { p.rows.insert(p.rows.begin(), {"New", "10.0.0.9"}); p.on.insert(p.on.begin(), 1); p.changes = true; }
+                if (i.id == "dialog") {
+                    const uint32_t view = kWorkerKeys + next_++;
+                    Page d;
+                    d.dialog = true;
+                    d.server = "";
+                    pages_[view] = d;
+                    ViewEvent e = about(view, ViewEvent::Dialog);
+                    e.title = "New playlist";
+                    event(e);
+                    describe(view);
+                }
+                break;
+            case ViewInput::Checked: noteInput("checked-" + i.id + number(i.row) + ":" + number(i.column)); p.on.at(i.row) = uint8_t(i.column); p.changes = true; break;
+            case ViewInput::Edited: noteInput("edited-" + i.id + number(i.row) + "," + number(i.column) + ":" + i.text); (i.column ? p.rows.at(i.row).second : p.rows.at(i.row).first) = i.text; p.changes = true; break;
+            case ViewInput::Apply: {
+                noteInput("applied-" + p.server);
+                ViewEvent e = about(i.view, ViewEvent::Applied, i.number);
+                if (p.server.empty()) e.problem = p.dialog ? "It needs a name" : "It needs an address";
+                else p.changes = false;
+                event(e);
+                if (p.dialog && e.problem.empty()) { event(about(i.view, ViewEvent::Closed)); pages_.erase(at); return; }
+                break;
+            }
+            case ViewInput::Reset: noteInput("defaults"); { const bool dialog = p.dialog; p = {}; p.dialog = dialog; p.changes = true; } break;
+            default: noteInput("?");
+            }
+            return describe(i.view);
+        }
+        const bool text = texts_.count(i.view);
+        switch (i.kind) {
+        case ViewInput::Rows: noteInput("rows-" + i.id + (i.text.empty() ? "" : "?" + i.text)); rows(i.view, i.number, i.id, i.text); break;
+        case ViewInput::GiveUp: noteInput(i.number == waiting_ ? "gaveup-slow" : "gaveup"); if (i.number == waiting_) waiting_ = 0; break;
+        case ViewInput::Selected: noteInput("selected-" + ids); break;
+        case ViewInput::Tracks: {
+            noteInput("tracks-" + ids);
+            ViewEvent e = about(i.view, ViewEvent::Tracks, i.number);
+            if (i.ids.at(0) == "album1") std::this_thread::sleep_for(std::chrono::milliseconds(600));
+            if (i.ids.at(0) == "album2") e.problem = "The server does not answer";
+            else for (auto& id : i.ids) for (int k = 0; k < (id.rfind("album", 0) == 0 && id.find('/') == id.npos ? 9 : 1); ++k) {
+                TrackData t;
+                t.path = "fake://" + id + (k ? "/" + number(uint32_t(k)) : "");
+                t.known = true; t.length = 7; t.tags = {{"TITLE", id + " " + number(uint32_t(k))}};
+                e.tracks.push_back(t);
+            }
+            event(e);
+            break;
+        }
+        case ViewInput::Picture: {
+            noteInput("picture-" + i.id + "@" + number(i.row));
+            ViewEvent e = about(i.view, ViewEvent::Picture, i.number);
+            const char* name = std::getenv("LUVAR_FAKE_COVER");
+            if (FILE* f = name && i.id != "cover1" ? std::fopen(name, "rb") : nullptr) {
+                for (int b; (b = std::fgetc(f)) != EOF;) e.picture.push_back(uint8_t(b));
+                std::fclose(f);
+            }
+            event(e);
+            break;
+        }
+        case ViewInput::Menu: {
+            noteInput("menu-" + ids);
+            ViewEvent e = about(i.view, ViewEvent::Menu, i.number);
+            if (text) e.menu = {{"other", "Other lyrics", 0, {}}};
+            else e.menu = {{"star", "Star & keep", 0, {}}, {"", "", 4, {}}, {"", "Server", 0, {{"refresh", "Read again", 0, {}}, {"never", "Never", 1, {}}}}};
+            event(e);
+            break;
+        }
+        case ViewInput::Command: {
+            noteInput("command-" + i.id + (ids.empty() ? "" : ":" + ids));
+            if (i.id == "refresh") { ++version_; event(about(i.view, ViewEvent::RowsChanged)); }
+            if (i.id == "other") { texts_[i.view] = !texts_[i.view]; lines(i.view); }
+            break;
+        }
+        default: noteInput("?");
+        }
+    }
+};
+
 int main(int argc, char** argv) {
     const std::string mode = argc > 1 ? argv[1] : "gain";
     if (mode == "exit") return 1;
@@ -209,6 +428,7 @@ int main(int argc, char** argv) {
     uint32_t configureId = 0, heldId = 0, viewerId = 0;
     bool listening = false;
     Job job;
+    DescribedWindows described;
     uint32_t shownPage = 0, pageWidth = 0, pageHeight = 0;
     int filmFile = -1;
     uint32_t renamed = 0;
@@ -604,6 +824,9 @@ int main(int argc, char** argv) {
             }
             case Msg::SeekInput: { Input& input = inputs[r.u32()]; input.readsLeft = input.slow ? std::max(0, 323 - int(r.f64() * 44100 / 8192)) : input.lengthy ? 200 : r.f64() < 1 ? 2 : 1; } send(Msg::Ok, h.id, {}); break;
             case Msg::CloseInput: inputs.erase(r.u32()); send(Msg::Ok, h.id, {}); break;
+            case Msg::ListDescribed: DescribedWindows::list(h.id, r.str()); break;
+            case Msg::OpenDescribed: { const std::string component = r.str(); described.open(h.id, component, r.str()); r.end(); break; }
+            case Msg::ViewInput: { ViewInput i; get(r, i); r.end(); described.input(i); break; }
             case Msg::Quit: return 0;
             default: sendError(h.id, "unknown message");
             }

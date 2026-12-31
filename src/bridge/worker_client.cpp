@@ -43,9 +43,13 @@ bool localeIsUtf8() {
 
 std::mutex g_environment;
 
-std::vector<std::string> childEnvironment(const std::string& prefix) {
+std::vector<std::string> childEnvironment(const std::string& prefix) { // empty: it is no program for Wine
     std::lock_guard lock(g_environment);
     std::vector<std::string> env;
+    if (prefix.empty()) {
+        for (char** e = environ; *e; ++e) env.emplace_back(*e);
+        return env;
+    }
     const bool utf8 = localeIsUtf8();
     for (char** e = environ; *e; ++e) {
         // Meant for the user's other Wine programs. WINEARCH=win32 would rule out 64-bit components.
@@ -91,6 +95,12 @@ std::string toWinePath(const std::string& unixPath) {
     return s;
 }
 
+std::string WorkerClient::path(const std::string& given) const { return !opt_.native && given.starts_with('/') ? toWinePath(given) : given; }
+TrackData WorkerClient::path(TrackData track) const {
+    track.path = path(track.path);
+    return track;
+}
+
 // The colours, the screen, and who is to know them
 struct Look {
     std::mutex mutex;
@@ -126,8 +136,8 @@ void WorkerClient::sendScreen(const Screen& screen) {
     if (const std::string problem = write(Msg::SetScreen, 0, w.data); !problem.empty()) fail(problem);
 }
 
-WorkerClient::WorkerClient(WorkerOptions options, PresetCallback cb, CommandCallback onCommand, PageCallbacks pages, SwitchCallback onSwitched, QuestionCallback onQuestion)
-    : opt_(std::move(options)), onPreset_(std::move(cb)), onCommand_(std::move(onCommand)), pages_(std::move(pages)), onSwitched_(std::move(onSwitched)), onQuestion_(std::move(onQuestion)) {
+WorkerClient::WorkerClient(WorkerOptions options, PresetCallback cb, CommandCallback onCommand, PageCallbacks pages, SwitchCallback onSwitched, QuestionCallback onQuestion, ViewCallback onView)
+    : opt_(std::move(options)), onPreset_(std::move(cb)), onCommand_(std::move(onCommand)), pages_(std::move(pages)), onSwitched_(std::move(onSwitched)), onQuestion_(std::move(onQuestion)), onView_(std::move(onView)) {
     // A dead worker must surface as a write error, not kill the player.
     struct sigaction sa{};
     if (sigaction(SIGPIPE, nullptr, &sa) == 0 && sa.sa_handler == SIG_DFL) std::signal(SIGPIPE, SIG_IGN);
@@ -142,7 +152,7 @@ WorkerClient::WorkerClient(WorkerOptions options, PresetCallback cb, CommandCall
         uint32_t version = r.u32();
         bits_ = r.u32();
         ident_ = r.str();
-        if (version != kVersion) throw WorkerGone("the component worker is " + std::string(version < kVersion ? "older" : "newer") + " than the player; build it again with tools/build-worker.sh");
+        if (version != kVersion) throw WorkerGone("the component worker is " + std::string(version < kVersion ? "older" : "newer") + " than the player; build it again" + (opt_.native ? "" : " with tools/build-worker.sh"));
     } catch (const ProtocolError& e) {
         shutdown();
         throw WorkerGone(std::string("bad handshake: ") + e.what());
@@ -164,10 +174,10 @@ WorkerClient::~WorkerClient() {
 void WorkerClient::spawn() {
     if (opt_.command.empty()) throw WorkerGone("no worker command");
     // Wine creates the prefix itself, but not the directories above it.
-    const std::string prefix = opt_.winePrefix.empty() ? defaultWinePrefix() : opt_.winePrefix;
+    const std::string prefix = opt_.native ? "" : opt_.winePrefix.empty() ? defaultWinePrefix() : opt_.winePrefix;
     const auto parent = std::filesystem::path(prefix).parent_path();
     std::error_code ec;
-    std::filesystem::create_directories(parent, ec);
+    if (!opt_.native) std::filesystem::create_directories(parent, ec);
     if (ec) throw WorkerGone("cannot create " + parent.string() + ": " + ec.message());
     int toChild[2], fromChild[2];
     if (pipe2(toChild, O_CLOEXEC)) throw WorkerGone("pipe failed");
@@ -320,10 +330,23 @@ void WorkerClient::readLoop() {
                         answer(a);
                     }
                 }
+                if (Msg(h.type) == Msg::View && onView_) {
+                    Reader r(payload);
+                    ViewEvent e;
+                    get(r, e);
+                    r.end();
+                    {
+                        std::lock_guard lock(mutex_);
+                        if (e.kind == ViewEvent::Dialog) views_.insert(e.view);
+                        if (e.kind == ViewEvent::Closed) views_.erase(e.view);
+                    }
+                    onView_(std::move(e));
+                }
                 if (Msg(h.type) == Msg::Copied && pages_.copied) pages_.copied(Reader(payload).str());
                 continue;
             }
             std::lock_guard lock(mutex_);
+            if (Msg(h.type) == Msg::ViewOpened) views_.insert(Reader(payload).u32());
             if (unwanted_.erase(h.id)) continue;
             auto it = pending_.find(h.id);
             if (it == pending_.end()) throw WorkerGone("reply to an unknown request");
@@ -332,6 +355,21 @@ void WorkerClient::readLoop() {
         }
     } catch (const std::exception& e) {
         fail(e.what());
+    }
+    if (!onView_) return;
+    std::string why;
+    std::set<uint32_t> left;
+    {
+        std::lock_guard lock(mutex_);
+        if (!closing_) why = dead_;
+        left.swap(views_);
+    }
+    for (const uint32_t view : left) { // nobody else would say so
+        ViewEvent e;
+        e.view = view;
+        e.kind = ViewEvent::Closed;
+        e.problem = why;
+        onView_(std::move(e));
     }
 }
 
@@ -345,6 +383,7 @@ void WorkerClient::fail(const std::string& why) {
 }
 
 void WorkerClient::shutdown() {
+    closing_ = true;
     if (alive()) {
         // Ask politely, without waiting on a pipe that may be full.
         Header h = makeHeader(Msg::Quit, 0, 0);
@@ -452,16 +491,16 @@ static std::string readGuid(Reader& r) {
     return hex;
 }
 
-std::vector<DspInfo> WorkerClient::listDsps(const std::string& path) {
+std::vector<DspInfo> WorkerClient::listDsps(const std::string& component) {
     Writer w;
-    w.str(path);
+    w.str(path(component));
     const auto alone = freeFiles(); // some start for their default preset
     Bytes b = call(Msg::ListDsps, w.data, Msg::DspList, opt_.callTimeout);
     Reader r(b);
     std::vector<DspInfo> list(r.count(kGuidSize + 12));
     for (auto& d : list) {
         d.guid = readGuid(r);
-        d.path = path;
+        d.path = component;
         d.name = r.str();
         d.hasConfig = r.u32() != 0;
         d.defaultPreset = r.blob();
@@ -472,7 +511,7 @@ std::vector<DspInfo> WorkerClient::listDsps(const std::string& path) {
 void WorkerClient::setChain(const std::vector<Stage>& stages) {
     Writer w;
     w.u32(uint32_t(stages.size()));
-    for (const auto& s : stages) { w.str(s.path); w.blob(s.preset); w.u32(s.off); }
+    for (const auto& s : stages) { w.str(path(s.path)); w.blob(s.preset); w.u32(s.off); }
     const auto alone = freeFiles(); // it loads the components
     call(Msg::SetChain, w.data, Msg::Ok, opt_.callTimeout);
     startsDsps_ = true;
@@ -523,6 +562,7 @@ void WorkerClient::setPreset(uint32_t stage, const Bytes& preset) {
 
 // One worker at a time, as long as the caller has the lock, so that each finds its files free
 std::unique_lock<std::mutex> WorkerClient::freeFiles() {
+    if (opt_.native) return {}; // only Wine keeps them from others
     static std::mutex starting;
     std::unique_lock lock(starting);
     freeLoadedFiles(opt_.winePrefix.empty() ? defaultWinePrefix() : opt_.winePrefix, pid_);
@@ -549,7 +589,7 @@ void WorkerClient::closeWindow(uint32_t stage) {
 
 std::vector<SettingsPage> WorkerClient::listSettings(const std::string& component) {
     Writer w;
-    w.str(component);
+    w.str(path(component));
     const Bytes b = call(Msg::ListSettings, w.data, Msg::SettingsList, opt_.callTimeout);
     Reader r(b);
     std::vector<SettingsPage> out(r.count(4));
@@ -559,7 +599,7 @@ std::vector<SettingsPage> WorkerClient::listSettings(const std::string& componen
 }
 std::vector<ComponentVersion> WorkerClient::listVersions(const std::string& component) {
     Writer w;
-    w.str(component);
+    w.str(path(component));
     const Bytes b = call(Msg::ListVersions, w.data, Msg::VersionList, opt_.callTimeout);
     Reader r(b);
     std::vector<ComponentVersion> out(r.count(12));
@@ -570,7 +610,7 @@ std::vector<ComponentVersion> WorkerClient::listVersions(const std::string& comp
 
 ViewerList WorkerClient::listViewers(const std::string& component) {
     Writer w;
-    w.str(component);
+    w.str(path(component));
     const Bytes b = call(Msg::ListViewers, w.data, Msg::ViewerList, opt_.callTimeout);
     Reader r(b);
     ViewerList out;
@@ -582,13 +622,13 @@ ViewerList WorkerClient::listViewers(const std::string& component) {
 
 void WorkerClient::openViewer(const std::string& component, const std::string& viewer, const std::string& title) {
     Writer w;
-    w.str(component); w.str(viewer); w.str(title);
+    w.str(path(component)); w.str(viewer); w.str(title);
     call(Msg::OpenViewer, w.data, Msg::Ok, kNoTimeout);
 }
 
 std::vector<VisualInfo> WorkerClient::listVisuals(const std::string& component) {
     Writer w;
-    w.str(component);
+    w.str(path(component));
     const Bytes b = call(Msg::ListVisuals, w.data, Msg::VisualList, opt_.callTimeout);
     Reader r(b);
     std::vector<VisualInfo> out(r.count(12));
@@ -598,7 +638,7 @@ std::vector<VisualInfo> WorkerClient::listVisuals(const std::string& component) 
 }
 void WorkerClient::openVisual(const std::string& component, const std::string& id) {
     Writer w;
-    w.str(component); w.str(id);
+    w.str(path(component)); w.str(id);
     call(Msg::OpenVisual, w.data, Msg::Ok, kNoTimeout);
 }
 // Pictures are large, and through a pipe each would be copied twice
@@ -620,7 +660,7 @@ std::string WorkerClient::newPanelFile(uint32_t width, uint32_t height) {
     ++panelFile_;
     panelWidth_ = width;
     panelHeight_ = height;
-    return panel_.name.empty() ? "" : toWinePath(panel_.name);
+    return path(panel_.name);
 }
 
 std::pair<uint32_t, uint32_t> WorkerClient::showPanel(const std::string& component, const std::string& id, const Bytes& settings, uint32_t width, uint32_t height) {
@@ -629,7 +669,7 @@ std::pair<uint32_t, uint32_t> WorkerClient::showPanel(const std::string& compone
     { std::lock_guard l(filmMutex_); number = panelShown_ ? 0 : panelFile_ + 1; } // there is one already: the worker will say so
     if (number) file = newPanelFile(width, height);
     Writer w;
-    w.str(component); w.str(id); w.blob(settings); w.u32(width); w.u32(height); w.str(file); w.u32(number);
+    w.str(path(component)); w.str(id); w.blob(settings); w.u32(width); w.u32(height); w.str(file); w.u32(number);
     const Bytes b = call(Msg::ShowPanel, w.data, Msg::PageShown, kNoTimeout);
     { std::lock_guard l(filmMutex_); panelShown_ = true; }
     Reader r(b);
@@ -650,7 +690,7 @@ void WorkerClient::filmFrom(uint32_t rate, uint32_t width, uint32_t height) {
     }
     Writer w;
     for (const uint32_t v : {rate, width, height}) w.u32(v);
-    w.str(file.name.empty() ? "" : toWinePath(file.name));
+    w.str(path(file.name));
     call(Msg::FilmFrom, w.data, Msg::Ok, opt_.callTimeout);
 }
 void WorkerClient::filmStep(uint32_t number, const SoundData& sound) {
@@ -669,7 +709,7 @@ void WorkerClient::sound(const SoundData& sound) {
 
 std::vector<TrackCommand> WorkerClient::listCommands(const std::string& component) {
     Writer w;
-    w.str(component);
+    w.str(path(component));
     const Bytes b = call(Msg::ListCommands, w.data, Msg::CommandList, opt_.callTimeout);
     Reader r(b);
     std::vector<TrackCommand> out(r.count(20));
@@ -677,10 +717,10 @@ std::vector<TrackCommand> WorkerClient::listCommands(const std::string& componen
     r.end();
     return out;
 }
-static Writer onTracks(const std::string& component, const std::string& id, const std::vector<TrackData>& tracks) {
+Writer WorkerClient::onTracks(const std::string& component, const std::string& id, const std::vector<TrackData>& tracks) const {
     Writer w;
-    w.str(component); w.str(id); w.u32(uint32_t(tracks.size()));
-    for (auto& t : tracks) put(w, t);
+    w.str(path(component)); w.str(id); w.u32(uint32_t(tracks.size()));
+    for (auto& t : tracks) put(w, path(t));
     return w;
 }
 std::vector<MenuEntry> WorkerClient::listEntries(const std::string& component, const std::string& id, const std::vector<TrackData>& tracks) {
@@ -702,7 +742,11 @@ void WorkerClient::runCommand(const std::string& component, const std::string& i
 void WorkerClient::answer(const SourceAnswer& answer) {
     if (!alive()) return;
     Writer w;
-    put(w, answer);
+    if (path(answer.track.path) != answer.track.path) {
+        SourceAnswer with = answer;
+        with.track.path = path(answer.track.path);
+        put(w, with);
+    } else put(w, answer);
     if (const std::string problem = write(Msg::Answer, 0, w.data); !problem.empty()) fail(problem);
 }
 
@@ -716,27 +760,31 @@ void WorkerClient::answerTags(uint32_t number, TagResult result) {
 
 void WorkerClient::setPlayer(const PlayerState& state) {
     if (!alive()) return;
+    PlayerState with = state;
+    with.track.path = path(state.track.path);
+    for (auto& [i, t] : with.chosen) t.path = path(t.path);
+    for (auto& l : with.lists) for (auto& [i, t] : l.addresses) t.path = path(t.path);
     Writer w;
-    put(w, state);
+    put(w, with);
     if (const std::string problem = write(Msg::SetPlayer, 0, w.data); !problem.empty()) fail(problem);
 }
 
 bool WorkerClient::listens(const std::string& component) {
     Writer w;
-    w.str(component);
+    w.str(path(component));
     try { call(Msg::Listens, w.data, Msg::Ok, opt_.callTimeout); return true; }
     catch (const WorkerError&) { return false; }
 }
 void WorkerClient::listen(const std::string& component) {
     Writer w;
-    w.str(component);
+    w.str(path(component));
     call(Msg::Listen, w.data, Msg::Ok, opt_.callTimeout);
 }
 
 bool WorkerClient::listFolder(const std::string& component, const std::string& address, const std::function<void(TrackData&&)>& each, const std::function<void(size_t)>& progress) {
     for (uint32_t known = 0;;) {
         Writer w;
-        w.str(component); w.str(address); w.u32(known);
+        w.str(path(component)); w.str(path(address)); w.u32(known);
         const Bytes b = call(Msg::ListFolder, w.data, Msg::FolderList, kNoTimeout);
         Reader r(b);
         const uint32_t total = r.u32();
@@ -752,7 +800,7 @@ bool WorkerClient::listFolder(const std::string& component, const std::string& a
 
 Bytes WorkerClient::findArtwork(const std::string& component, const std::string& address, const std::function<bool()>& unwanted) {
     Writer w;
-    w.str(component); w.str(address);
+    w.str(path(component)); w.str(path(address));
     const auto end = Clock::now() + std::chrono::seconds(20); // the worker gives up before
     const Bytes b = call(Msg::FindArtwork, w.data, Msg::Artwork, kNoTimeout, [&] { return Clock::now() > end || (unwanted && unwanted()); });
     if (b.empty()) return {};
@@ -764,21 +812,21 @@ Bytes WorkerClient::findArtwork(const std::string& component, const std::string&
 
 bool WorkerClient::plays(const std::string& component, const std::string& file) {
     Writer w;
-    w.str(component); w.str(file);
+    w.str(path(component)); w.str(path(file));
     try { call(Msg::Plays, w.data, Msg::Ok, opt_.callTimeout); return true; }
     catch (const WorkerError&) { return false; }
 }
 
 bool WorkerClient::openSettings(const std::string& component, const std::string& title, uint32_t page) {
     Writer w;
-    w.str(component); w.str(title); w.u32(page);
+    w.str(path(component)); w.str(title); w.u32(page);
     const Bytes b = call(Msg::OpenSettings, w.data, Msg::SettingsClosed, kNoTimeout);
     return Reader(b).u32() != 0;
 }
 
 std::pair<uint32_t, uint32_t> WorkerClient::showPage(const std::string& component, uint32_t page, uint32_t width, uint32_t height) {
     Writer w;
-    w.str(component); w.u32(page); w.u32(width); w.u32(height);
+    w.str(path(component)); w.u32(page); w.u32(width); w.u32(height);
     const Bytes b = call(Msg::ShowPage, w.data, Msg::PageShown, kNoTimeout); // it may ask something first
     Reader r(b);
     const uint32_t least = r.u32();
@@ -800,9 +848,33 @@ void WorkerClient::pageInput(const PageInput& input) {
 bool WorkerClient::applyPages() { return Reader(call(Msg::ApplyPages, {}, Msg::SettingsClosed, kNoTimeout)).u32() != 0; }
 void WorkerClient::resetPage() { call(Msg::ResetPage, {}, Msg::Ok, kNoTimeout); }
 
+std::vector<Described> WorkerClient::listDescribed(const std::string& component) {
+    Writer w;
+    w.str(path(component));
+    const Bytes b = call(Msg::ListDescribed, w.data, Msg::DescribedList, opt_.callTimeout);
+    Reader r(b);
+    std::vector<Described> out(r.count(16));
+    for (auto& d : out) get(r, d);
+    r.end();
+    return out;
+}
+uint32_t WorkerClient::openDescribed(const std::string& component, const std::string& id) {
+    Writer w;
+    w.str(path(component)); w.str(id);
+    return Reader(call(Msg::OpenDescribed, w.data, Msg::ViewOpened, kNoTimeout)).u32(); // it may be busy with something else
+}
+void WorkerClient::send(const ViewInput& input) {
+    if (input.kind == ViewInput::Close) { std::lock_guard lock(mutex_); views_.erase(input.view); }
+    if (!alive()) return;
+    Writer w;
+    put(w, input);
+    if (w.data.size() > kMaxPayload) throw WorkerError("this is too much at once");
+    if (const std::string problem = write(Msg::ViewInput, 0, w.data); !problem.empty()) fail(problem);
+}
+
 InputList WorkerClient::listInputs(const std::string& component) {
     Writer w;
-    w.str(component);
+    w.str(path(component));
     Bytes b = call(Msg::ListInputs, w.data, Msg::InputList, opt_.callTimeout);
     Reader r(b);
     InputList list;
@@ -816,7 +888,7 @@ InputList WorkerClient::listInputs(const std::string& component) {
 
 OpenedInput WorkerClient::openInput(const std::string& component, const std::string& file, uint32_t subsong, uint32_t flags) {
     Writer w;
-    w.str(component); w.str(file); w.u32(subsong); w.u32(flags);
+    w.str(path(component)); w.str(path(file)); w.u32(subsong); w.u32(flags);
     Bytes b = call(Msg::OpenInput, w.data, Msg::InputOpened, opt_.callTimeout);
     Reader r(b);
     OpenedInput o;

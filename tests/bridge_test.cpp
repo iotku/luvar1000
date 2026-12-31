@@ -2,13 +2,17 @@
 #include "bridge/loaded_files.h"
 #include "check.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <mutex>
 #include <string>
 #include <fcntl.h>
 #include <sys/mman.h>
@@ -356,6 +360,127 @@ static void winePrefix() {
     std::filesystem::remove_all(root);
 }
 
+static std::string read(const std::string& file) {
+    std::ifstream in(file);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+// Windows that a component describes, and what becomes of them if the worker ends
+static void described() {
+    char dir[] = "/tmp/luvar-described-XXXXXX";
+    CHECK(mkdtemp(dir));
+    const std::string log = std::string(dir) + "/log";
+    setenv("LUVAR_FAKE_PAGE", log.c_str(), 1);
+    setenv("LUVAR_FAKE_ROWS", "200000", 1);
+    std::mutex mutex;
+    std::condition_variable came;
+    std::vector<ViewEvent> events;
+    const auto keep = [&](ViewEvent e) { { std::lock_guard l(mutex); events.push_back(std::move(e)); } came.notify_all(); };
+    const auto next = [&](uint32_t view, uint32_t kind) { // the first of these, which goes
+        std::unique_lock l(mutex);
+        std::vector<ViewEvent>::iterator at;
+        CHECK(came.wait_for(l, 20s, [&] { return (at = std::find_if(events.begin(), events.end(), [&](auto& e) { return e.view == view && e.kind == kind; })) != events.end(); }));
+        ViewEvent e = std::move(*at);
+        events.erase(at);
+        return e;
+    };
+    const auto input = [](uint32_t view, uint32_t kind, const std::string& id = "", const std::string& text = "", uint32_t number = 0) {
+        ViewInput i;
+        i.view = view; i.kind = kind; i.id = id; i.text = text; i.number = number;
+        return i;
+    };
+    {
+        WorkerClient c(options("gain"), {}, {}, {}, {}, {}, keep);
+        CHECK(c.listDescribed("/x/foo_other.dll").empty());
+        const auto all = c.listDescribed("/x/foo_described.dll");
+        CHECK(all.size() == 4 && all[0].kind == Described::Page && all[0].place.size() == 2 && all[1].kind == Described::Tree && all[3].name == "Fake biography");
+        CHECK_THROWS(c.openDescribed("/x/foo_described.dll", "nothing"), WorkerError);
+        const uint32_t page = c.openDescribed("/x/foo_described.dll", "a1"), tree = c.openDescribed("Z:\\x\\foo_described.dll", "a2");
+        CHECK(page != tree && next(page, ViewEvent::Controls).controls.size() == 17);
+        c.send(input(page, ViewInput::Changed, "server", "there"));
+        const auto now = next(page, ViewEvent::Controls);
+        CHECK(now.changes && now.controls[1].value == "there" && now.controls[13].checked.size() == 3);
+        c.send(input(page, ViewInput::Apply, "", "", 7));
+        CHECK(next(page, ViewEvent::Applied).number == 7);
+        c.send(input(tree, ViewInput::Rows, "many", "", 8));
+        const auto rows = next(tree, ViewEvent::Rows);
+        CHECK(rows.number == 8 && rows.rows.size() == 200000 && rows.rows.back().text == "Track 199999");
+        c.send(input(page, ViewInput::Pressed, "dialog"));
+        next(page, ViewEvent::Controls); // that of Apply
+        next(page, ViewEvent::Controls);
+        std::unique_lock l(mutex);
+        CHECK(events.size() == 2 && events[0].kind == ViewEvent::Dialog && events[0].view > kWorkerKeys && events[0].title == "New playlist" && events[1].view == events[0].view);
+        events.clear();
+        l.unlock();
+        c.send(input(page, ViewInput::Close));
+        // It ends: what is still open is closed, and says why
+        ViewInput much = input(tree, ViewInput::Selected);
+        much.ids.assign(1, std::string(kMaxPayload, 'x'));
+        CHECK_THROWS(c.send(much), WorkerError);
+        CHECK(c.alive());
+        ::kill(c.pid(), SIGKILL);
+        CHECK(!next(tree, ViewEvent::Closed).problem.empty());
+        l.lock();
+        CHECK(came.wait_for(l, 5s, [&] { return !events.empty(); }));
+        CHECK(events.size() == 1 && events[0].kind == ViewEvent::Closed && events[0].view > kWorkerKeys); // of the page that was closed nothing comes
+        events.clear();
+        l.unlock();
+        c.send(input(tree, ViewInput::Close)); // no harm
+    }
+    CHECK(read(log).find("opena1:Z:\\x\\foo_described.dll ") != std::string::npos && read(log).find("opena2:Z:\\x\\foo_described.dll ") != std::string::npos);
+    uint32_t left = 0;
+    { WorkerClient c(options("gain"), {}, {}, {}, {}, {}, keep); left = c.openDescribed("a", "a3"); next(left, ViewEvent::Lines); }
+    CHECK(next(left, ViewEvent::Closed).problem.empty()); // by us, so nothing went wrong
+    std::filesystem::remove_all(dir);
+}
+
+// A program for Linux: paths stay as they are, and nothing is made for Wine
+static void native() {
+    char dir[] = "/tmp/luvar-native-XXXXXX";
+    CHECK(mkdtemp(dir));
+    const std::string root = dir, log = root + "/log", heard = root + "/heard";
+    setenv("LUVAR_FAKE_PAGE", log.c_str(), 1);
+    setenv("LUVAR_FAKE_LOG", heard.c_str(), 1);
+    for (const bool native : {true, false}) {
+        WorkerOptions o = options("gain");
+        o.native = native;
+        o.winePrefix = root + "/deep/prefix";
+        std::filesystem::remove(log); std::filesystem::remove(heard);
+        WorkerClient c(o);
+        CHECK(std::filesystem::exists(root + "/deep") == !native);
+        const auto told = [&](const std::string& unix) { return native ? unix : toWinePath(unix); };
+        const auto dsps = c.listDsps("/a/foo_x.so");
+        CHECK(dsps[0].name == "Fake " + told("/a/foo_x.so") && dsps[0].path == "/a/foo_x.so");
+        CHECK(c.listInputs("/a/foo_x.so").inputs[0].name == "Fake " + told("/a/foo_x.so"));
+        CHECK(c.plays("/a/foo_x.so", "fake://song"));
+        CHECK(c.openInput("/a/foo_x.so", "fake://song").subsongs == 1);
+        c.listen("/a/foo_x.so");
+        PlayerState s;
+        s.on = true;
+        s.started = 1;
+        s.track.path = "/music/é.flac";
+        s.chooses = true;
+        s.chosen = {{0, {}}, {1, {}}};
+        s.chosen[0].second.path = "/music/one.flac";
+        s.chosen[1].second.path = "fake://two";
+        c.setPlayer(s);
+        c.reset(); // it has read that
+        CHECK(read(heard).rfind(told("/music/é.flac") + "|", 0) == 0);
+        CHECK(read(log).find("selected:0one.flac?,1two?,") != std::string::npos);
+        CHECK(s.track.path == "/music/é.flac");
+    }
+    WorkerOptions o;
+    o.native = true;
+    unsetenv("LUVAR_WINEPREFIX");
+    unsetenv("WINEPREFIX");
+    setenv("LC_ALL", "C", 1);
+    o.command = {"sh", "-c", "echo \"$WINEPREFIX|$WINEDEBUG|$LC_ALL|$LUVAR_COMPONENT_SETTINGS\" > " + root + "/seen"};
+    o.settingsFolder = root + "/settings";
+    CHECK_THROWS(WorkerClient(o), WorkerGone);
+    CHECK(read(root + "/seen") == "||C|" + root + "/settings\n");
+    std::filesystem::remove_all(root);
+}
+
 int main(int argc, char** argv) {
     CHECK(argc == 3);
     g_worker = argv[1];
@@ -372,5 +497,7 @@ int main(int argc, char** argv) {
     else if (t == "loaded_files") loadedFiles();
     else if (t == "decoding") decoding();
     else if (t == "wine_prefix") winePrefix();
+    else if (t == "described") described();
+    else if (t == "native") native();
     else return 2;
 }

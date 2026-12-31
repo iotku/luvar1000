@@ -1,4 +1,4 @@
-// Runs Windows audio components in a separate worker process and talks to it over pipes.
+// Runs audio components in a separate worker process, under Wine or not, and talks to it over pipes.
 #pragma once
 #include "processor.h"
 #include "protocol.h"
@@ -92,6 +92,7 @@ struct WorkerOptions {
     std::string winePrefix;           // empty: defaultWinePrefix()
     std::chrono::milliseconds startTimeout{180000}; // first run creates the Wine prefix; stopping it midway breaks 32-bit
     std::chrono::milliseconds callTimeout{10000};
+    bool native = false;              // a program for Linux. It gets paths as they are, and there is no Wine prefix for it
 };
 
 // For the windows of all workers, those that run and those that start later. May wait for them, but not for long
@@ -108,12 +109,16 @@ public:
 
     using QuestionCallback = std::function<void(SourceQuestion question)>; // wants an answer(), but not in this thread, which is one of the client
 
-    explicit WorkerClient(WorkerOptions options, PresetCallback onPresetChanged = {}, CommandCallback onCommand = {}, PageCallbacks pages = {}, SwitchCallback onSwitched = {}, QuestionCallback onQuestion = {});
+    using ViewCallback = std::function<void(ViewEvent event)>; // about a window that a component describes; the same. If the worker ends, each that is open gets Closed, with the reason as its problem
+
+    // Files, components and folders are Unix paths everywhere, also in tracks. A worker under Wine is told toWinePath() of them. What
+    // is no such path stays as it is: addresses, and what toWinePath() has made already
+    explicit WorkerClient(WorkerOptions options, PresetCallback onPresetChanged = {}, CommandCallback onCommand = {}, PageCallbacks pages = {}, SwitchCallback onSwitched = {}, QuestionCallback onQuestion = {}, ViewCallback onView = {});
     ~WorkerClient() override;
     WorkerClient(const WorkerClient&) = delete;
     WorkerClient& operator=(const WorkerClient&) = delete;
 
-    std::vector<DspInfo> listDsps(const std::string& path);
+    std::vector<DspInfo> listDsps(const std::string& component);
     void setChain(const std::vector<Stage>& stages);
     ProcessResult process(const std::vector<Chunk>& in, uint32_t flags = 0) override;
     void reset() override;
@@ -151,7 +156,11 @@ public:
     // What components do with tracks
     std::vector<TrackCommand> listCommands(const std::string& component);
     std::vector<MenuEntry> listEntries(const std::string& component, const std::string& id, const std::vector<TrackData>& tracks); // of a command that is a group, for these tracks. The text has no letters to press
-    void runCommand(const std::string& component, const std::string& id, const std::vector<TrackData>& tracks, const MenuWay& way = {}); // way: to an entry of a group. Blocks until that is done, and its windows are closed. Files have Windows paths
+    void runCommand(const std::string& component, const std::string& id, const std::vector<TrackData>& tracks, const MenuWay& way = {}); // way: to an entry of a group. Blocks until that is done, and its windows are closed.
+    // Windows that a component describes and we draw, see Described. What is in one comes to the ViewCallback, perhaps before openDescribed() returns
+    std::vector<Described> listDescribed(const std::string& component);
+    uint32_t openDescribed(const std::string& component, const std::string& id); // the number of the new view
+    void send(const ViewInput& input); // does not wait for the worker
     void answer(const SourceAnswer& answer); // does not wait for the worker
     void answerTags(uint32_t number, TagResult result); // PlayerCommand::Tag, by its index. The same
     // Components that want to know what is played, such as those that report it to a server
@@ -167,7 +176,7 @@ public:
     // This may wait for a server. Once unwanted() says so, it returns empty, and the worker goes on as before.
     Bytes findArtwork(const std::string& component, const std::string& address, const std::function<bool()>& unwanted = {});
 
-    // Decoding. file is a Windows path (see toWinePath) or an address; subsong counts from 0.
+    // Decoding. file is a path or an address; subsong counts from 0.
     bool plays(const std::string& component, const std::string& file); // goes by the name only
     InputList listInputs(const std::string& component);
     OpenedInput openInput(const std::string& component, const std::string& file, uint32_t subsong = 0, uint32_t flags = kPlayback);
@@ -187,6 +196,9 @@ private:
 
     friend void setColours(const Colours& colours);
     friend void setScreen(const Screen& screen);
+    std::string path(const std::string& given) const; // as this worker is told it
+    TrackData path(TrackData track) const;
+    Writer onTracks(const std::string& component, const std::string& id, const std::vector<TrackData>& tracks) const;
     void sendColours(const Colours& colours);
     void sendScreen(const Screen& screen);
     void spawn();
@@ -203,16 +215,19 @@ private:
     PageCallbacks pages_;
     SwitchCallback onSwitched_;
     QuestionCallback onQuestion_;
+    ViewCallback onView_;
     pid_t pid_ = -1;
     int in_ = -1, out_ = -1;
     std::string ident_;
     uint32_t bits_ = 0;
     std::atomic<bool> startsDsps_{false}; // the next block may, see loaded_files.h
+    std::atomic<bool> closing_{false}; // by us
     std::thread reader_;
     std::mutex writeMutex_;
     mutable std::mutex mutex_; // guards everything below
     std::map<uint32_t, Pending*> pending_;
     std::set<uint32_t> unwanted_; // requests that nobody waits for any more
+    std::set<uint32_t> views_; // that are open
     uint32_t nextId_ = 1;
     std::string dead_; // reason; empty while the worker is usable
     std::mutex filmMutex_; // for these
