@@ -69,6 +69,7 @@ Menus as in the original (after 0.2.0):
 - [ ] *Playback*: *Play* is ticked while something plays, and *Pause*, too, while it is paused. As buttons in the toolbar they look pressed then
 - [ ] Right-click > *File Operations > Delete file...* (on a copy): the file is in the trash of the desktop, and gone from the playlists. The same
       in the Flatpak, and with a file on the NAS, where it may say that there is no trash
+- [ ] *Convert* an MP3 to a lossy format, also by *Quick convert*: it warns first, and *Cancel* does nothing. FLAC to MP3 does not ask
 - [ ] *Utilities > Verify integrity* finds nothing in albums that are fine, also MP3 files from different sources
 
 ## Confirmed

@@ -42,6 +42,7 @@
 #include <QVBoxLayout>
 
 #include <chrono>
+#include <map>
 #include <set>
 
 namespace lv::ui {
@@ -321,6 +322,46 @@ void PresetList::remove() {
 
 // Converter
 
+std::map<QString, size_t> lossySources(const Tracks& tracks) {
+    std::map<QString, size_t> out;
+    for (auto& t : tracks) {
+        const char* name = audio::lossyName(std::string(t->information("codec").value_or("")));
+        if (name && !(name == std::string_view("DTS") && t->information("encoding") == "lossless")) ++out[name]; // DTS has a lossless kind
+    }
+    return out;
+}
+static QString namesOf(const std::map<QString, size_t>& formats) {
+    QStringList all;
+    for (auto& [name, count] : formats) all += name;
+    return all.join(", ");
+}
+static bool makesLossy(const QJsonObject& o) {
+    const QString format = o["format"].toString("flac");
+    if (format == convert::kCustom) return QStringList{"mp3", "mp2", "mpc", "ogg", "opus", "aac", "wma"}.contains(o["extension"].toString().remove('.').toLower()); // the others are lossless, or can be
+    try { return !convert::formatInfo(std8(format)).lossless; } catch (const std::exception&) { return false; }
+}
+void confirmConversion(const Tracks& tracks, const QJsonObject& o, QWidget* parent, const std::function<void(const Tracks&)>& go) {
+    const auto formats = makesLossy(o) ? lossySources(tracks) : std::map<QString, size_t>{};
+    if (formats.empty()) return go(tracks);
+    size_t count = 0;
+    for (auto& f : formats) count += f.second;
+    auto* ask = new QMessageBox(QMessageBox::Warning, "Converter", (tracks.size() == 1 ? QString("This track is lossy already (%1).") : count == tracks.size() ? QString("All %2 tracks are lossy already (%1).") : QString("%2 of %3 tracks are lossy already (%1)."))
+        .arg(namesOf(formats)).replace("%2", QString::number(count)).replace("%3", QString::number(tracks.size())) + " Convert to " + encodingName(o) + " anyway?", QMessageBox::Cancel, parent);
+    ask->setObjectName("lossy_again");
+    ask->setAttribute(Qt::WA_DeleteOnClose);
+    ask->setInformativeText("Lossy formats leave out part of the sound to save space. Doing that a second time leaves out more, so the new files sound worse than these, "
+        "even at a higher bitrate, and nothing brings back what is lost.\n\nIt is better to keep the files as they are, or to convert from a lossless original such as a FLAC file. "
+        "Converting makes sense if a device cannot play this format, or if smaller files matter more than the sound.");
+    if (count < tracks.size() && !o["join"].toInt()) {
+        Tracks rest;
+        for (auto& t : tracks) if (lossySources({t}).empty()) rest.push_back(t);
+        QObject::connect(ask->addButton("Only the lossless ones", QMessageBox::AcceptRole), &QPushButton::clicked, parent, [go, rest] { go(rest); });
+    }
+    QObject::connect(ask->addButton("Convert anyway", QMessageBox::DestructiveRole), &QPushButton::clicked, parent, [go, tracks] { go(tracks); });
+    ask->setDefaultButton(QMessageBox::Cancel);
+    ask->open();
+}
+
 ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget* parent)
     : QDialog(parent), c_(controller), tracks_(std::move(tracks)), format_(new QComboBox), encoder_(new QComboBox), bits_(new QComboBox), profile_(new QComboBox), replayGain_(new QComboBox),
       bitrate_(new QSpinBox), level_(new QSpinBox), beside_(new QCheckBox("Same folder as the original files")), command_(new QLineEdit), extension_(new QLineEdit), folder_(new QLineEdit), pattern_(new QLineEdit), joinedPattern_(new QLineEdit), join_(new QComboBox), portable_(new QCheckBox("Only characters that Windows allows")),
@@ -385,6 +426,15 @@ ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget*
 
     auto* form = new QFormLayout;
     form->addRow("Output format", format_);
+    auto* lossy = new QLabel;
+    lossy->setObjectName("lossy_note");
+    lossy->setWordWrap(true);
+    if (const auto formats = lossySources(tracks_); !formats.empty())
+        lossy->setText("\u26A0 " + namesOf(formats) + (tracks_.size() == 1 ? " is lossy already." : " files are lossy already.") + " Converting to a lossy format again makes it sound worse, whatever the bitrate.");
+    form->addRow("", lossy);
+    const auto showLossy = [this, form, lossy] { form->setRowVisible(lossy, !lossy->text().isEmpty() && makesLossy(current())); };
+    connect(format_, &QComboBox::currentIndexChanged, this, showLossy);
+    connect(extension_, &QLineEdit::textChanged, this, showLossy);
     form->addRow("Encoder", encoder_);
     form->addRow("Command", commandRow);
     form->addRow("File extension", extension_);
@@ -449,8 +499,10 @@ ConverterDialog::ConverterDialog(Controller* controller, Tracks tracks, QWidget*
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(buttons, &QDialogButtonBox::accepted, this, [this] {
         const QJsonObject o = current();
-        writeObject(c_, "converter/last", o);
-        if (convertTracks(c_, tracks_, o, parentWidget())) accept();
+        confirmConversion(tracks_, o, this, [this, o](const Tracks& these) {
+            writeObject(c_, "converter/last", o);
+            if (convertTracks(c_, these, o, parentWidget())) accept();
+        });
     });
     const QJsonObject last = readObject(c_, "converter/last");
     show(last.isEmpty() ? QJsonObject{{"format", "flac"}, {"pattern", kPattern}, {"folder", QDir::homePath() + "/Converted"}} : last);
@@ -554,9 +606,9 @@ ProgressDialog* convertTracks(Controller* c, const Tracks& tracks, const QJsonOb
 
 void addConvertActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent) {
     if (const QJsonObject last = readObject(c, "converter/last"); !last.isEmpty())
-        menu->addAction("Quick convert (" + encodingName(last).replace("&", "&&") + (last["join"].toInt() ? ", joined)" : ")"), c, [=] { convertTracks(c, tracks, last, parent); });
+        menu->addAction("Quick convert (" + encodingName(last).replace("&", "&&") + (last["join"].toInt() ? ", joined)" : ")"), c, [=] { confirmConversion(tracks, last, parent, [=](const Tracks& these) { convertTracks(c, these, last, parent); }); });
     const QJsonObject presets = readObject(c, "converter/presets");
-    for (auto& name : presets.keys()) menu->addAction(QString(name).replace("&", "&&"), c, [=, o = presets[name].toObject()] { convertTracks(c, tracks, o, parent); });
+    for (auto& name : presets.keys()) menu->addAction(QString(name).replace("&", "&&"), c, [=, o = presets[name].toObject()] { confirmConversion(tracks, o, parent, [=](const Tracks& these) { convertTracks(c, these, o, parent); }); });
     if (!menu->isEmpty()) menu->addSeparator();
     menu->addAction("Choose format and folder...", c, [=] { (new ConverterDialog(c, tracks, parent))->QDialog::show(); });
     menu->addAction("Video of a visualization...", c, [=] { (new RenderDialog(c, tracks, parent))->QDialog::show(); });

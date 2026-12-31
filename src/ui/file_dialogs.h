@@ -115,6 +115,9 @@ private:
     QHBoxLayout* destination_;
 };
 ProgressDialog* convertTracks(Controller* c, const Tracks& tracks, const QJsonObject& settings, QWidget* parent); // null if there is nothing to do
+std::map<QString, size_t> lossySources(const Tracks& tracks); // how many there are of each lossy format
+// Asks first if lossy tracks are to become lossy files again, which makes them worse. go gets those that are to be converted
+void confirmConversion(const Tracks& tracks, const QJsonObject& settings, QWidget* parent, const std::function<void(const Tracks&)>& go);
 void addConvertActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent);
 
 // Measures the loudness of files, then offers to save it in their tags.

@@ -54,6 +54,7 @@ struct TrackInfo {
 };
 
 std::string codecName(std::string codec); // as people know it: MP3, PCM, DSD
+const char* lossyName(const std::string& codec); // of a lossy format, by what FFmpeg or a component calls it; else null
 // Such as "MP3 / CBR, 128 kbps, 44100Hz, 2ch", without what is empty or 0
 std::string describe(const std::string& codec, const std::string& profile, double kbps, uint32_t rate, uint32_t channels);
 

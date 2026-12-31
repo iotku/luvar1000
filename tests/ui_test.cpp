@@ -6435,6 +6435,51 @@ static void files() {
         CHECK(!level->isHidden() && d.current() == o);
         c->settings().remove("converter/presets");
     }
+    { // Lossy to lossy: a note in the window, and a question before it starts
+        const auto lossy = [](const char* codec, const char* encoding = "lossy") { auto t = std::make_shared<core::Track>(); t->path = path("one.wav"); t->info = core::Fields::List{{"codec", codec}, {"encoding", encoding}}; return core::TrackRef(t); };
+        const core::TrackRef mp3 = lossy("MP3"), wave = tracks()[0];
+        CHECK(lossySources({mp3, wave, lossy("AAC"), mp3, lossy("DTS", "lossless"), lossy("USF"), lossy("WMA Lossless")}) == (std::map<QString, size_t>{{"MP3", 2}, {"AAC", 1}}));
+        std::vector<size_t> went;
+        const auto ask = [&](const std::vector<core::TrackRef>& t, const QJsonObject& how, const char* button) {
+            went.clear();
+            confirmConversion(t, how, &w, [&](const auto& these) { went.push_back(these.size()); });
+            QPointer<QMessageBox> box = w.findChild<QMessageBox*>("lossy_again");
+            if (!box) return false;
+            CHECK(went.empty() && box->defaultButton() == box->button(QMessageBox::Cancel));
+            bool there = false;
+            for (auto* b : box->buttons()) if (b->text().remove('&') == button) { there = true; b->click(); break; }
+            if (!there) box->reject();
+            CHECK(until([&] { return !box; }));
+            return there;
+        };
+        const QJsonObject opus{{"format", "opus"}};
+        CHECK(!ask({mp3}, {{"format", "flac"}}, "") && went.size() == 1 && !ask({wave}, opus, "") && went.size() == 1);
+        CHECK(ask({mp3}, opus, "Cancel") && went.empty() && ask({mp3, wave}, opus, "Convert anyway") && went == std::vector<size_t>{2});
+        CHECK(ask({mp3, wave}, opus, "Only the lossless ones") && went == std::vector<size_t>{1});
+        CHECK(!ask({mp3}, opus, "Only the lossless ones") && !ask({mp3, wave}, {{"format", "opus"}, {"join", 2}}, "Only the lossless ones") && went.empty());
+        CHECK(ask({mp3}, {{"format", "custom"}, {"command", "mpcenc - %d"}, {"extension", "mpc"}}, "Cancel") && !ask({mp3}, {{"format", "custom"}, {"command", "wavpack - %d"}, {"extension", "wv"}}, ""));
+        ConverterDialog again(c.get(), {mp3, wave}, &w);
+        again.setAttribute(Qt::WA_DeleteOnClose, false);
+        auto* note = again.findChild<QLabel*>("lossy_note");
+        auto* format = again.findChild<QComboBox*>("format");
+        format->setCurrentIndex(format->findData("flac"));
+        CHECK(note->isHidden());
+        format->setCurrentIndex(format->findData("mp3"));
+        CHECK(!note->isHidden() && note->text().contains("MP3"));
+        again.QDialog::show();
+        const auto before = c->settings().value("converter/last");
+        for (auto* b : again.findChildren<QPushButton*>()) if (b->text().remove('&') == "Convert") b->click();
+        auto* box = again.findChild<QMessageBox*>("lossy_again");
+        CHECK(box && again.isVisible());
+        if (const auto to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) { QApplication::processEvents(); CHECK(again.grab().save(to + "/lossy_note.png") && box->grab().save(to + "/lossy_question.png")); }
+        box->reject();
+        CHECK(again.isVisible() && c->settings().value("converter/last") == before);
+        again.close();
+        format = d.findChild<QComboBox*>("format");
+        format->setCurrentIndex(format->findData("mp3"));
+        CHECK(d.findChild<QLabel*>("lossy_note")->isHidden()); // only WAV files
+        d.show(o);
+    }
     { // MP3's profiles
         auto *profile = d.findChild<QComboBox*>("profile"), *format = d.findChild<QComboBox*>("format");
         auto* bitrate = d.findChild<QSpinBox*>("bitrate");

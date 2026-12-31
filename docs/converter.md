@@ -12,6 +12,9 @@
 | `vorbis` | lossy | quality 6 |
 | `aac` | lossy | 256 kbit/s |
 
+- Converting a lossy file, such as an MP3, to a lossy format again makes it sound worse, even at a higher bitrate, and that cannot be undone. The
+  converter window says so, and the player asks before it starts, also from the menu. If only some of the tracks are lossy, those can be left
+  out. Keep such files as they are, or convert from a lossless original. `luvar-convert` does not ask.
 - Whole samples stay bit-identical. Dither is added only where precision is lost.
 - FLAC's compression level, 0 (fastest) to 8 (smallest), is a setting in the converter window and part of its presets, and
   `--quality` for `luvar-convert`. The sound is the same with all of them.

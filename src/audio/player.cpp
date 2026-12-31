@@ -8,8 +8,15 @@ namespace lv::audio {
 
 namespace {
 std::string lower(std::string s) { for (char& c : s) if (c >= 'A' && c <= 'Z') c += 'a' - 'A'; return s; }
-// The name of a lossy format, by what FFmpeg or a component calls it; else null
-const char* lossy(const std::string& codec) {
+std::string whyNoSamples(const std::string& codec) {
+    if (const char* name = lossyName(codec)) return "the " + std::string(name) + " format is lossy: it does not store exact samples, so it cannot be bit-perfect";
+    const std::string c = lower(codec);
+    if (c.rfind("dsd", 0) == 0 || c == "dst") return "DSD is converted to PCM";
+    if (c.rfind("pcm", 0) == 0) return "the file holds floating-point samples, which devices do not take as they are";
+    return "the decoder gives floating-point samples instead of the exact ones of a lossless file";
+}
+} // namespace
+const char* lossyName(const std::string& codec) {
     static constexpr std::pair<const char*, const char*> kNames[] = {{"mp3", "MP3"}, {"mpeg layer 3", "MP3"}, {"mp2", "MP2"}, {"mp1", "MP1"}, {"aac", "AAC"}, {"vorbis", "Vorbis"},
         {"opus", "Opus"}, {"eac3", "E-AC-3"}, {"ac3", "AC-3"}, {"dts", "DTS"}, {"dca", "DTS"}, {"wma", "WMA"}, {"musepack", "Musepack"}, {"atrac", "ATRAC"}, {"speex", "Speex"}};
     const std::string c = lower(codec);
@@ -17,14 +24,6 @@ const char* lossy(const std::string& codec) {
     for (auto& [part, name] : kNames) if (c.find(part) != std::string::npos) return name;
     return nullptr;
 }
-std::string whyNoSamples(const std::string& codec) {
-    if (const char* name = lossy(codec)) return "the " + std::string(name) + " format is lossy: it does not store exact samples, so it cannot be bit-perfect";
-    const std::string c = lower(codec);
-    if (c.rfind("dsd", 0) == 0 || c == "dst") return "DSD is converted to PCM";
-    if (c.rfind("pcm", 0) == 0) return "the file holds floating-point samples, which devices do not take as they are";
-    return "the decoder gives floating-point samples instead of the exact ones of a lossless file";
-}
-} // namespace
 
 Player::Player(Open open, std::unique_ptr<Output> output, std::shared_ptr<bridge::Processor> chain)
     : open_(std::move(open)), output_(std::move(output)), chain_(std::move(chain)) {
@@ -642,7 +641,7 @@ void Player::outputLoop() {
         status_.bitPerfect = exact;
         // A lossy file comes first: nothing else would help
         const std::string changes = scaled ? "volume is applied" : item.replayGain ? "ReplayGain is applied" : chain_ && !original.dop ? "DSPs are active" : "";
-        status_.why = status_.bitPerfect ? "" : !changes.empty() && !(open && !original.bits && lossy(codec)) ? changes : why;
+        status_.why = status_.bitPerfect ? "" : !changes.empty() && !(open && !original.bits && lossyName(codec)) ? changes : why;
         status_.conditions = std::move(conditions);
         lock.unlock();
         updatePosition();
