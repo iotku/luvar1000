@@ -76,7 +76,7 @@ void removePlaylist(Controller* c, uint64_t list) {
     c->edited();
 }
 
-void restorePlaylist(Controller* c) { if (const uint64_t n = c->restoreList()) c->setActive(n); }
+void restorePlaylist(Controller* c) { if (const uint64_t n = c->lists().restore()) { c->edited(); c->setActive(n); } }
 
 void fillPlaylistMenu(QMenu* menu, Controller* c, uint64_t list, QWidget* parent) {
     if (list) {

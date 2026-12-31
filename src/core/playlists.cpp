@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <map>
 #include <numeric>
-#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -65,13 +64,12 @@ void Playlists::remove(uint64_t id) {
     Playlist* p = get(id);
     if (!p) return;
     const size_t at = size_t(p - lists_.data());
-    removed_.push_back({std::move(*p), at, nextRemoval_++, std::chrono::steady_clock::now()});
+    removed_.push_back({std::move(*p), at, waiting()});
     if (removed_.size() > kRemoved) { history_.erase(removed_.front().list.id); removed_.erase(removed_.begin()); }
     lists_.erase(lists_.begin() + long(at));
 }
 uint64_t Playlists::restore() {
-    if (removed_.empty() || removed_.back().state == Removed::Away) return 0;
-    if (removed_.back().leaving) returned(removed_.back(), removed_.back().leaving->front().items);
+    if (removed_.empty() || !bring(removed_.back().list.items, removed_.back().apart)) return 0;
     Playlist p = std::move(removed_.back().list);
     const size_t at = removed_.back().at;
     removed_.pop_back();
@@ -80,53 +78,88 @@ uint64_t Playlists::restore() {
     lists_.insert(lists_.begin() + long(std::min(at, lists_.size())), std::move(p));
     return id;
 }
-size_t Playlists::removedSize(const Removed& r) const {
-    size_t out = r.list.items.size();
-    if (const auto h = history_.find(r.list.id); h != history_.end()) for (auto* steps : {&h->second.undo, &h->second.redo}) for (auto& s : *steps) out += s.items.size();
-    return out;
+
+// Entries that leave memory
+
+template <class F> void Playlists::eachApart(F f) {
+    for (auto& r : removed_) if (f(r.list.items, r.apart)) return;
+    for (auto& [id, h] : history_) for (auto* steps : {&h.undo, &h.redo}) for (auto& s : *steps) if (f(s.items, s.apart)) return;
 }
-static auto byKey(uint64_t key) { return [key](const Playlists::Removed& r) { return r.key == key; }; }
-void Playlists::returned(Removed& r, std::vector<Item> items) {
-    for (auto& change : r.missed) for (auto& i : items) change(i.track);
-    r.list.items = std::move(items);
-    r.missed.clear();
-    r.leaving.reset();
-    r.state = Removed::Here;
+std::vector<uint64_t> Playlists::unused(size_t least, std::chrono::steady_clock::duration age) {
+    const auto now = std::chrono::steady_clock::now();
+    std::vector<std::pair<uint64_t, std::vector<const Track*>>> found; // with some of their tracks, which stand for all
+    std::unordered_set<const Track*> some;
+    eachApart([&](std::vector<Item>& items, Apart& a) {
+        if (a.state != Apart::Here || items.size() < std::max(least, size_t(1)) || now - a.when < age) return false;
+        a.when = now; // if it stays, it is looked at again later
+        auto& tracks = found.emplace_back(a.key, std::vector<const Track*>{}).second;
+        constexpr size_t kSome = 64;
+        for (size_t i = 0; i < kSome; ++i) tracks.push_back(items[i * items.size() / kSome].track.get());
+        some.insert(tracks.begin(), tracks.end());
+        return false;
+    });
+    if (found.empty()) return {};
+    std::unordered_set<const Track*> used;
+    for (auto& p : lists_) for (auto& i : p.items) if (some.count(i.track.get())) used.insert(i.track.get());
+    std::vector<uint64_t> out;
+    for (auto& [key, tracks] : found) // the library has its tracks in any case
+        if (size_t(std::count_if(tracks.begin(), tracks.end(), [&](auto* t) { return !t->added && !used.count(t); })) * 2 >= tracks.size()) out.push_back(key);
+    return out;
 }
 std::shared_ptr<const std::vector<Playlist>> Playlists::leave(uint64_t key) {
-    const auto r = std::find_if(removed_.begin(), removed_.end(), byKey(key));
-    if (r == removed_.end() || r->state != Removed::Here) return {};
-    auto all = std::make_shared<std::vector<Playlist>>(1);
-    std::swap(all->front().items, r->list.items);
-    Playlist& p = all->front(); // the rest of it is little
-    std::tie(p.id, p.name, p.query, p.keepSorted, p.revision) = std::tie(r->list.id, r->list.name, r->list.query, r->list.keepSorted, r->list.revision);
-    r->state = Removed::Leaving;
-    return r->leaving = all;
-}
-std::shared_ptr<void> Playlists::left(uint64_t key, bool stored) {
-    const auto r = std::find_if(removed_.begin(), removed_.end(), byKey(key));
-    if (r == removed_.end() || r->state != Removed::Leaving) return nullptr; // it was brought back meanwhile
-    if (!stored) {
-        returned(*r, r->leaving->front().items);
-        r->when = std::chrono::steady_clock::now();
-        return nullptr;
-    }
-    r->state = Removed::Away;
-    auto out = std::make_shared<std::pair<std::shared_ptr<const std::vector<Playlist>>, History>>();
-    out->first.swap(r->leaving);
-    if (const auto h = history_.find(r->list.id); h != history_.end()) { out->second = std::move(h->second); history_.erase(h); }
+    std::shared_ptr<std::vector<Playlist>> out;
+    eachApart([&](std::vector<Item>& items, Apart& a) {
+        if (a.key != key || a.state != Apart::Here) return false;
+        out = std::make_shared<std::vector<Playlist>>(1);
+        out->front().id = out->front().revision = 1;
+        a.count = items.size();
+        a.since = missed_.size();
+        a.state = Apart::Leaving;
+        std::swap(out->front().items, items);
+        a.leaving = out;
+        return true;
+    });
     return out;
 }
-bool Playlists::comeBack(uint64_t key, std::vector<Item> items) {
-    const auto r = std::find_if(removed_.begin(), removed_.end(), byKey(key));
-    if (r == removed_.end() || r->state != Removed::Away) return false;
-    returned(*r, std::move(items));
+std::shared_ptr<void> Playlists::left(uint64_t key, bool stored) {
+    std::shared_ptr<const std::vector<Playlist>> out;
+    eachApart([&](std::vector<Item>& items, Apart& a) {
+        if (a.key != key || a.state != Apart::Leaving) return false; // it may have been needed meanwhile
+        out = a.leaving;
+        if (!stored) { returned(items, a, out->front().items); return true; }
+        a.state = Apart::Away;
+        a.leaving.reset();
+        return true;
+    });
+    return std::const_pointer_cast<std::vector<Playlist>>(out);
+}
+std::set<uint64_t> Playlists::away() const {
+    std::set<uint64_t> out;
+    const_cast<Playlists*>(this)->eachApart([&](auto&, Apart& a) { if (a.state != Apart::Here) out.insert(a.key); return false; });
+    return out;
+}
+void Playlists::returned(std::vector<Item>& to, Apart& a, std::vector<Item> items) {
+    for (size_t n = a.since; n < missed_.size(); ++n) for (auto& i : items) missed_[n](i.track);
+    to = std::move(items);
+    const uint64_t key = a.key;
+    a = {};
+    a.key = key;
+    a.when = std::chrono::steady_clock::now();
+    cameBack_ = true;
+}
+bool Playlists::bring(std::vector<Item>& to, Apart& a) {
+    if (a.state == Apart::Here) return true;
+    std::vector<Item> items;
+    if (a.leaving) items = a.leaving->front().items;
+    else if (!fetch || !fetch(a.key, items) || items.size() != a.count) return false;
+    returned(to, a, std::move(items));
     return true;
 }
 void Playlists::load(std::vector<Playlist> lists) {
     lists_ = std::move(lists);
     removed_.clear();
     history_.clear();
+    missed_.clear();
     queue_.clear();
     played_.clear();
     list_ = item_ = 0;
@@ -180,27 +213,25 @@ bool Playlists::change(uint64_t list, Step step) {
     History& h = history_[list];
     h.redo.clear();
     h.undo.push_back(apply(*p, std::move(step)));
+    h.undo.back().apart = waiting();
+    const auto size = [](const Step& s) { return s.apart.state == Apart::Here ? s.items.size() : s.apart.count; };
     size_t entries = 0;
-    for (auto& s : h.undo) entries += s.items.size();
-    while (h.undo.size() > kUndo || (entries > kUndoEntries && h.undo.size() > 1)) { entries -= h.undo.front().items.size(); h.undo.erase(h.undo.begin()); }
+    for (auto& s : h.undo) entries += size(s);
+    while (h.undo.size() > kUndo || (entries > kUndoEntries && h.undo.size() > 1)) { entries -= size(h.undo.front()); h.undo.erase(h.undo.begin()); }
     return true;
 }
-bool Playlists::undo(uint64_t list) {
+bool Playlists::step(uint64_t list, bool back) {
     Playlist* p = get(list);
     History& h = history_[list];
-    if (!p || p->automatic() || h.undo.empty()) return false;
-    h.redo.push_back(apply(*p, std::move(h.undo.back())));
-    h.undo.pop_back();
+    auto &from = back ? h.undo : h.redo, &to = back ? h.redo : h.undo;
+    if (!p || p->automatic() || from.empty() || !bring(from.back().items, from.back().apart)) return false;
+    to.push_back(apply(*p, std::move(from.back())));
+    to.back().apart = waiting();
+    from.pop_back();
     return true;
 }
-bool Playlists::redo(uint64_t list) {
-    Playlist* p = get(list);
-    History& h = history_[list];
-    if (!p || p->automatic() || h.redo.empty()) return false;
-    h.undo.push_back(apply(*p, std::move(h.redo.back())));
-    h.redo.pop_back();
-    return true;
-}
+bool Playlists::undo(uint64_t list) { return step(list, true); }
+bool Playlists::redo(uint64_t list) { return step(list, false); }
 
 bool Playlists::insert(uint64_t list, size_t at, const std::vector<TrackRef>& tracks) {
     const Playlist* p = find(list);
@@ -321,7 +352,7 @@ void Playlists::refresh(const std::shared_ptr<const std::vector<Track>>& library
         track = at->second.first;
         return at->second.second;
     };
-    for (auto& r : removed_) for (auto& item : r.list.items) renew(item.track); // those that are away or leaving need this once they are back
+    for (auto& r : removed_) for (auto& item : r.list.items) renew(item.track); // what is not here needs this once it is back, see cameBack()
     for (auto& [id, h] : history_) for (auto* steps : {&h.undo, &h.redo}) for (auto& step : *steps) for (auto& item : step.items) renew(item.track);
     for (auto& q : queue_) renew(q.track);
     for (auto* track : others) renew(*track);
@@ -363,7 +394,9 @@ template <class F> void Playlists::eachTrack(F change) {
         return changed;
     };
     for (auto& p : lists_) if (all(p.items)) p.revision = nextRevision_++;
-    for (auto& r : removed_) { all(r.list.items); if (r.state != Removed::Here) r.missed.push_back(change); }
+    for (auto& r : removed_) all(r.list.items);
+    if (away().empty()) missed_.clear();
+    else missed_.push_back(change);
     for (auto& [id, h] : history_) for (auto* steps : {&h.undo, &h.redo}) for (auto& step : *steps) all(step.items);
     for (auto& q : queue_) change(q.track);
 }
@@ -398,23 +431,24 @@ void Playlists::fill(const std::unordered_map<const Track*, std::vector<TrackRef
     };
     // The steps of undo are for places in the playlist as it is after the ones before them, which move if an entry becomes none or several.
     const bool moves = std::any_of(read.begin(), read.end(), [](auto& r) { return r.second.size() != 1; });
-    const auto history = [&](const Playlist& p) {
+    const auto history = [&](const Playlist& p, const Apart& apart) {
         const auto h = history_.find(p.id);
         if (h == history_.end()) return;
-        const auto sizes = [&](const std::vector<Item>& items) {
+        const auto sizes = [&](const std::vector<Item>& items, const Apart& a) {
+            if (a.state != Apart::Here) return std::vector<uint32_t>(a.count, 1); // these were all read before
             std::vector<uint32_t> out;
             out.reserve(items.size());
             for (auto& i : items) { const auto found = read.find(i.track.get()); out.push_back(found == read.end() ? 1 : uint32_t(found->second.size())); }
             return out;
         };
-        const std::vector<uint32_t> now = moves ? sizes(p.items) : std::vector<uint32_t>{};
+        const std::vector<uint32_t> now = moves ? sizes(p.items, apart) : std::vector<uint32_t>{};
         for (auto* steps : {&h->second.undo, &h->second.redo}) {
             auto each = now;
             for (auto step = steps->rbegin(); step != steps->rend(); ++step) {
                 if (moves) {
                     const auto from = each.begin() + long(step->at), to = from + long(step->count);
                     const size_t at = std::accumulate(each.begin(), from, size_t(0)), count = std::accumulate(from, to, size_t(0));
-                    const auto put = sizes(step->items);
+                    const auto put = sizes(step->items, step->apart);
                     each.insert(each.erase(from, to), put.begin(), put.end());
                     step->at = at;
                     step->count = count;
@@ -423,8 +457,8 @@ void Playlists::fill(const std::unordered_map<const Track*, std::vector<TrackRef
             }
         }
     };
-    for (auto& p : lists_) { history(p); if (std::vector<Item> all; filled(p.items, all)) replace(p, std::move(all)); }
-    for (auto& r : removed_) { history(r.list); if (std::vector<Item> all; filled(r.list.items, all)) r.list.items = std::move(all); }
+    for (auto& p : lists_) { history(p, {}); if (std::vector<Item> all; filled(p.items, all)) replace(p, std::move(all)); }
+    for (auto& r : removed_) { history(r.list, r.apart); if (std::vector<Item> all; filled(r.list.items, all)) r.list.items = std::move(all); }
     std::deque<Queued> queue;
     for (auto& q : queue_) {
         const auto found = read.find(q.track.get());

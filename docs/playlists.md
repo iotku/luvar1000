@@ -5,8 +5,8 @@ playlists open without reading any file and may hold files outside the library. 
 several of them is in memory once.
 
 - Every edit of an ordinary playlist can be undone, 100 steps back. Removed playlists can be restored
-  until the program ends. After a minute, large ones (5000 entries, with what can be undone in them) go from
-  memory to `removed-playlists` in the same folder. These come back complete, but without what could be undone.
+  until the program ends. After a minute, large ones and large steps (5000 entries) go from
+  memory to `removed-entries` in the same folder, unless their tracks are in use elsewhere, and come back when needed.
 - An autoplaylist is a search (`docs/query.md`) that follows the library and cannot be edited. It adds
   new matches at the end, or keeps to the search's order if told to.
 - The queue plays before anything else, and playback continues after the queued entry.

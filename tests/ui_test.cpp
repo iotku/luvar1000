@@ -185,7 +185,7 @@ static void menus(const char* file) {
         if (real.value(i) != listed.value(i)) { std::fprintf(stderr, "menu: '%s', listed: '%s'\n", qPrintable(real.value(i)), qPrintable(listed.value(i))); CHECK(false); }
 }
 
-// Large playlists that were removed leave memory, and can still be restored
+// Large playlists that were removed, and what can be undone, leave memory and can still come back
 static void removedLists() {
     auto c = open();
     const uint64_t first = c->active(), large = c->lists().create("Large"), small = c->lists().create("Small");
@@ -202,31 +202,52 @@ static void removedLists() {
     c->lists().insert(small, 0, {tracks[0]});
     const std::weak_ptr<const core::Track> watched = tracks[5];
     tracks.clear();
-    const auto files = [] { return QDir(qt(path("removed-playlists"))).entryList({"*.db"}, QDir::Files).size(); };
-    using R = core::Playlists::Removed;
+    const QString folder = qt(path("removed-entries"));
+    const auto files = [&] { return QDir(folder).entryList({"*.db"}, QDir::Files).size(); };
+    const auto store = [&] { c->storeUnused(std::chrono::seconds(0)); };
+    const auto whole = [&] { const auto* p = c->lists().find(large); return p && p->items.size() == 6000 && p->items[5].track->values("title")[0] == "5"; };
     c->lists().remove(small);
     c->lists().remove(large);
     c->edited();
-    c->storeRemoved(std::chrono::seconds(60));
-    CHECK(c->lists().removed()[1].state == R::Here && files() == 0);
-    c->storeRemoved(std::chrono::seconds(0));
-    CHECK(until([&] { return c->lists().removed()[1].state == R::Away && watched.expired(); }) && files() == 1 && c->lists().removed()[0].state == R::Here);
-    CHECK(c->restoreList() == large && c->lists().find(large)->items.size() == 6000 && c->lists().find(large)->items[5].track->values("title")[0] == "5" && c->lists().all()[1].id == large);
-    CHECK(c->restoreList() == small && c->lists().undo(small) && c->restoreList() == 0 && c->active() == first);
-    c->storeRemoved(std::chrono::seconds(0));
+    c->storeUnused(std::chrono::seconds(60));
+    CHECK(c->lists().away().empty() && files() == 0);
+    store();
+    CHECK(until([&] { return watched.expired() && files() == 1; }) && c->lists().away().size() == 1);
+    CHECK(c->lists().restore() == large && whole() && c->lists().all()[1].id == large);
+    c->edited();
+    CHECK(c->lists().restore() == small && c->lists().undo(small) && !c->lists().restore() && c->active() == first);
+    store();
     CHECK(until([&] { return files() == 0; }));
+    // Clearing it
+    const std::weak_ptr<const core::Track> again = c->lists().find(large)->items[5].track;
+    CHECK(c->lists().replace(large, {}));
+    c->edited();
+    store();
+    CHECK(until([&] { return again.expired() && files() == 1; }) && c->lists().undo(large) && whole() && c->lists().undo(large) && c->lists().find(large)->items.empty());
+    CHECK(c->lists().redo(large) && whole());
+    c->edited();
+    // It cannot be read: nothing happens
+    CHECK(c->lists().replace(large, {}));
+    store();
+    CHECK(until([&] { return files() == 1 && c->lists().away().size() == 1; }));
+    CHECK(until([&] { static int n = 0; return ++n > 20; })); // it is not only being written
+    for (auto& f : QDir(folder).entryList(QDir::Files)) CHECK(QFile::rename(folder + "/" + f, folder + "/x" + f));
+    CHECK(!c->lists().undo(large) && c->lists().find(large)->items.empty() && !c->console().filter("Cannot bring the entries back").isEmpty());
+    for (auto& f : QDir(folder).entryList(QDir::Files)) if (!f.startsWith("x")) CHECK(QFile::remove(folder + "/" + f));
+    for (auto& f : QDir(folder).entryList({"x*"}, QDir::Files)) CHECK(QFile::rename(folder + "/" + f, folder + "/" + f.mid(1)));
+    CHECK(c->lists().undo(large) && whole());
     // It cannot be written: it stays
     c->lists().remove(large);
     c->edited();
-    QDir(qt(path("removed-playlists"))).removeRecursively();
-    { QFile f(qt(path("removed-playlists"))); CHECK(f.open(QIODevice::WriteOnly)); }
-    c->storeRemoved(std::chrono::seconds(0));
-    CHECK(until([&] { return !c->console().filter("stays in memory").isEmpty() && c->lists().removed()[0].state == R::Here; }));
-    QFile::remove(qt(path("removed-playlists")));
-    c->storeRemoved(std::chrono::seconds(0));
-    CHECK(until([&] { return c->lists().removed()[0].state == R::Away; }) && files() == 1);
+    QDir(folder).removeRecursively();
+    { QFile f(folder); CHECK(f.open(QIODevice::WriteOnly)); }
+    store();
+    CHECK(until([&] { return !c->console().filter("stay in memory").isEmpty() && c->lists().away().empty(); }));
+    QFile::remove(folder);
+    store();
+    CHECK(until([&] { return files() == 1; }));
     c.reset();
-    CHECK(!QFile::exists(qt(path("removed-playlists"))));
+    CHECK(!QFile::exists(folder));
 }
 
 static void playlists() {

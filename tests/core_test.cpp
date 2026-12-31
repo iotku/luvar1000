@@ -254,40 +254,72 @@ static void playlists() {
     p.remove(b);
     CHECK(p.all().size() == 1 && p.restore() == b && p.all()[0].id == b && p.restore() == 0);
 
-    // A removed one that is kept elsewhere follows what happens to its tracks, once it is back
+    // What only undoing needs can be kept elsewhere. It follows what happens to its tracks, once it is back
     {
         Playlists q(1);
+        std::map<uint64_t, std::vector<Item>> stored;
+        bool works = true;
+        q.fetch = [&](uint64_t key, std::vector<Item>& items) { if (works) items = stored.at(key); return works; };
+        const std::chrono::seconds none(0);
+        const auto store = [&](uint64_t key) { // as if written, and read again
+            auto left = q.leave(key);
+            CHECK(left && left->size() == 1 && !q.leave(key) && q.away().count(key));
+            for (auto& i : left->front().items) stored[key].push_back({i.id, std::make_shared<const Track>(*i.track)});
+            const std::weak_ptr<const Track> watched = left->front().items[0].track;
+            q.moved({{left->front().items[0].track->path, "/new/first"}}); // while it is written
+            left.reset();
+            CHECK(!watched.expired());
+            q.left(key, true);
+            CHECK(watched.expired());
+        };
         const auto l = q.create("L"), m = q.create("M");
-        q.insert(l, 0, letters("abc"));
-        q.erase(l, {1});
-        q.remove(l);
-        const uint64_t key = q.removed()[0].key;
-        CHECK(q.removedSize(q.removed()[0]) == 3 && !q.leave(key + 1));
-        auto left = q.leave(key);
-        CHECK(left && left->size() == 1 && !q.leave(key));
-        auto stored = std::make_unique<Playlist>();
-        for (auto& i : left->front().items) stored->items.push_back({i.id, std::make_shared<const Track>(*i.track)}); // as if read again
-        const std::string from = stored->items[0].track->path, other = stored->items[1].track->path;
-        q.moved({{from, "/new/a"}}); // while it is written
-        const std::weak_ptr<const Track> watched = left->front().items[0].track;
-        CHECK(left->front().id == l && left->front().name == "L" && stored->items.size() == 2);
-        left.reset();
-        q.left(key, true);
-        CHECK(watched.expired() && q.removedSize(q.removed()[0]) == 0 && q.restore() == 0 && q.removed().size() == 1);
-        Track again = *stored->items[1].track;
+        q.insert(l, 0, letters("abcd"));
+        CHECK(q.unused(1, none).empty());
+        q.reverse(l);
+        CHECK(q.unused(1, none).empty()); // the same tracks are in use
+        q.erase(l, {0, 1, 2, 3});
+        CHECK(q.unused(5, none).empty() && q.unused(1, std::chrono::hours(1)).empty());
+        const auto keys = q.unused(1, none);
+        CHECK(keys.size() == 2); // the order before, and what was erased
+        for (const uint64_t key : keys) store(key);
+        CHECK(q.unused(1, none).empty() && q.away().size() == 2);
+        Track again = *stored[keys[1]][1].track;
         again.tags.emplace_back("mood", "m");
         q.update({again}); // and after that
-        q.moved({{other, "/new/c"}});
-        CHECK(!q.comeBack(key + 1, {}) && q.comeBack(key, stored->items) && q.restore() == l);
-        const auto& items = q.find(l)->items;
-        CHECK(q.all()[0].id == l && items.size() == 2 && items[0].track->path == "/new/a" && items[1].track->path == "/new/c" && items[1].track->has("mood") && !q.undo(l));
-        // Not stored after all, or brought back before that
+        // An entry read later that holds none moves what is undone before it
+        q.insert(l, 0, letters("12"));
+        q.fill({{q.find(l)->items[0].track.get(), {}}});
+        CHECK(titles(q, l) == "2" && q.undo(l) && titles(q, l) == "");
+        works = false;
+        CHECK(!q.undo(l) && q.find(l)->items.empty() && !q.cameBack());
+        works = true;
+        CHECK(q.undo(l) && titles(q, l) == "dcba" && q.cameBack() && !q.cameBack());
+        CHECK(q.find(l)->items[0].track->path == "/new/first" && q.find(l)->items[1].track->has("mood") && q.away().size() == 1);
+        CHECK(q.undo(l) && titles(q, l) == "abcd" && q.away().empty() && q.redo(l) && q.redo(l) && titles(q, l) == "" && q.undo(l));
+        // A playlist, with entries read later in what can be undone in it
+        q.remove(l);
+        const auto removed = q.unused(1, none);
+        CHECK(removed.size() == 3); // it, and the orders before and after
+        for (const uint64_t key : removed) { stored.erase(key); q.left(key, q.leave(key) && false); } // not stored after all
+        CHECK(q.away().empty() && q.restore() == l && titles(q, l) == "dcba");
+        q.remove(l);
+        store(q.unused(1, none)[0]);
+        CHECK(q.restore() == l && titles(q, l) == "dcba" && q.undo(l) && titles(q, l) == "abcd");
+        // Needed while it is written
         q.insert(m, 0, letters("x"));
         q.remove(m);
-        const uint64_t second = q.removed()[0].key;
-        CHECK(second != key && q.leave(second) && !q.left(second, false) && q.leave(second));
+        const uint64_t last = q.unused(1, none)[0];
+        CHECK(q.leave(last));
         q.moved({{letters("x")[0]->path, "/new/x"}});
-        CHECK(q.restore() == m && !q.left(second, true) && q.find(m)->items.at(0).track->path == "/new/x");
+        CHECK(q.restore() == m && !q.left(last, true) && q.find(m)->items.at(0).track->path == "/new/x");
+        // The library has its tracks in any case
+        Track own = *letters("y")[0];
+        own.added = 1;
+        const auto n = q.create("N");
+        q.insert(n, 0, {std::make_shared<const Track>(own)});
+        const auto before = q.unused(1, none).size();
+        q.remove(n);
+        CHECK(q.unused(1, none).size() == before);
     }
 
     // Entries read after they were added: one that holds two tracks, one that holds none

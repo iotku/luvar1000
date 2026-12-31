@@ -73,10 +73,12 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
         emit statisticsChanged();
     });
     lists_.load(store_.load());
-    removedFolder_ = (fs::path(playlistsPath).parent_path() / "removed-playlists").string();
-    clearRemoved(); // if the program was not ended properly
-    removedTimer_.setInterval(15000);
-    connect(&removedTimer_, &QTimer::timeout, this, [this] { storeRemoved(std::chrono::seconds(60)); });
+    unusedFolder_ = (fs::path(playlistsPath).parent_path() / "removed-entries").string();
+    clearUnused(); // if the program was not ended properly
+    lists_.fetch = [this](uint64_t key, std::vector<core::Item>& items) { return fetchUnused(key, items); };
+    unusedTimer_.setInterval(15000);
+    connect(&unusedTimer_, &QTimer::timeout, this, [this] { storeUnused(std::chrono::seconds(60)); });
+    unusedTimer_.start();
     if (lists_.all().empty()) lists_.create("Default");
     active_ = settings_->value("playlist").toULongLong();
     if (!lists_.find(active_)) active_ = lists_.all()[0].id;
@@ -168,7 +170,7 @@ Controller::~Controller() {
     webPool_.waitForDone();
     statisticsPool_.waitForDone();
     save();
-    clearRemoved();
+    clearUnused();
 }
 
 void Controller::later(std::function<void()> work) { pool_.start(std::move(work)); }
@@ -221,43 +223,37 @@ QString Controller::store(const std::vector<core::Playlist>& lists) {
     catch (const std::exception& e) { return "Cannot save the playlists: " + qt(e.what()); }
 }
 
-// Playlists that were removed: large ones go to disk after a while, as they may take a lot of memory. They are gone with the program
-static constexpr size_t kLargeRemoved = 5000; // entries; smaller ones also keep what can be undone
-std::string Controller::removedFile(uint64_t key) const { return (fs::path(removedFolder_) / (std::to_string(key) + ".db")).string(); }
-void Controller::clearRemoved() {
+// Removed playlists and what can be undone in others go to disk after a while if they are large, as they may take a lot of memory.
+// They are gone with the program
+static constexpr size_t kLargeUnused = 5000; // entries
+std::string Controller::unusedFile(uint64_t key) const { return (fs::path(unusedFolder_) / (std::to_string(key) + ".db")).string(); }
+void Controller::clearUnused() {
     std::error_code error;
-    for (fs::directory_iterator i(removedFolder_, error), end; !error && i != end; i.increment(error))
+    for (fs::directory_iterator i(unusedFolder_, error), end; !error && i != end; i.increment(error))
         if (const std::string name = i->path().filename().string(); name.find(".db") != name.npos) { std::error_code one; fs::remove(i->path(), one); }
-    fs::remove(removedFolder_, error); // if there is nothing else in it
+    fs::remove(unusedFolder_, error); // if there is nothing else in it
 }
-void Controller::forgetRemoved(uint64_t key) {
-    storePool_.start([file = removedFile(key)] { std::error_code error; for (const char* end : {"", "-wal", "-shm"}) fs::remove(file + end, error); });
+void Controller::forgetUnused(uint64_t key) {
+    storePool_.start([file = unusedFile(key)] { std::error_code error; for (const char* end : {"", "-wal", "-shm"}) fs::remove(file + end, error); });
 }
-void Controller::storeRemoved(std::chrono::seconds age) {
-    std::set<uint64_t> away;
-    bool more = false;
-    std::vector<uint64_t> ready;
-    for (auto& r : lists_.removed()) {
-        if (r.state != core::Playlists::Removed::Here) { away.insert(r.key); continue; }
-        if (lists_.removedSize(r) < kLargeRemoved) continue;
-        more = true;
-        if (std::chrono::steady_clock::now() - r.when >= age && !unread()) ready.push_back(r.key);
-    }
-    for (const uint64_t key : std::exchange(removedFiles_, away)) if (!away.count(key)) forgetRemoved(key); // brought back, or too long ago
-    if (!more) removedTimer_.stop();
-    for (const uint64_t key : ready) {
+void Controller::storeUnused(std::chrono::seconds age) {
+    const auto away = lists_.away();
+    for (const uint64_t key : std::exchange(unusedFiles_, away)) if (!away.count(key)) forgetUnused(key); // needed again, or too long ago
+    if (unread()) return;
+    for (const uint64_t key : lists_.unused(kLargeUnused, age)) {
         auto list = lists_.leave(key);
         if (!list) continue;
-        removedFiles_.insert(key);
-        storePool_.start([this, key, file = removedFile(key), list = std::move(list)]() mutable {
+        unusedFiles_.insert(key);
+        storePool_.start([this, key, file = unusedFile(key), list = std::move(list)]() mutable {
             QString problem;
             try { library::PlaylistStore(file).save(*list); }
             catch (const std::exception& e) { problem = qt(e.what()); }
             list.reset();
             QMetaObject::invokeMethod(this, [this, key, problem] {
                 if (!problem.isEmpty()) {
-                    log("A removed playlist stays in memory: " + problem);
-                    forgetRemoved(key);
+                    log("Removed entries stay in memory: " + problem);
+                    unusedTimer_.stop(); // it would go wrong again
+                    forgetUnused(key);
                 }
                 later([this, old = lists_.left(key, problem.isEmpty())]() mutable {
                     old.reset();
@@ -267,24 +263,16 @@ void Controller::storeRemoved(std::chrono::seconds age) {
         });
     }
 }
-uint64_t Controller::restoreList() {
-    using R = core::Playlists::Removed;
-    const auto state = lists_.removed().empty() ? R::Here : lists_.removed().back().state;
-    if (state == R::Away) {
-        const uint64_t key = lists_.removed().back().key;
-        try {
-            auto stored = library::PlaylistStore(removedFile(key)).load();
-            if (stored.empty()) throw std::runtime_error("it is not in " + removedFile(key));
-            lists_.comeBack(key, std::move(stored[0].items));
-        } catch (const std::exception& e) {
-            report("Cannot restore the playlist: " + qt(e.what()));
-            return 0;
-        }
+bool Controller::fetchUnused(uint64_t key, std::vector<core::Item>& items) {
+    try {
+        auto stored = library::PlaylistStore(unusedFile(key)).load();
+        if (stored.empty()) throw std::runtime_error("it is not in " + unusedFile(key));
+        items = std::move(stored[0].items);
+        return true;
+    } catch (const std::exception& e) {
+        report("Cannot bring the entries back: " + qt(e.what()));
+        return false;
     }
-    const uint64_t id = lists_.restore();
-    if (state != R::Here && loaded_ && !scanning()) refreshLists(); // otherwise that is still to come. the library may have changed, and has most of the tracks in memory already
-    if (id) edited();
-    return id;
 }
 
 void Controller::save() {
@@ -327,6 +315,7 @@ core::Playlists::Choice Controller::choose(bool byUser) {
 }
 
 void Controller::edited() {
+    if (lists_.cameBack() && loaded_ && !scanning()) refreshLists(); // the library may have changed. Otherwise that is still to come
     if (lists_.all().empty()) lists_.create("Default");
     const bool gone = !lists_.find(active_);
     if (gone) active_ = lists_.all()[0].id;
@@ -334,7 +323,6 @@ void Controller::edited() {
     if (gone) emit activeChanged();
     if (playing_) chooseNext();
     save_.start();
-    if (!removedTimer_.isActive() && !(lists_.removed().empty() && removedFiles_.empty())) removedTimer_.start();
     size_t entries = 0;
     for (auto& p : lists_.all()) entries += p.items.size();
     if (std::exchange(entries_, entries) > entries + 10000) emptied_.start();
