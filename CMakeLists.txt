@@ -80,6 +80,16 @@ if(BUILD_TESTING)
 endif()
 # DSPs and decoders of our own, each on its own. They need nothing but the compiler. See docs/native-plugins.md
 add_subdirectory(native)
+# foobar2000 components compiled for Linux, and the program that runs them. See docs/native-components.md
+option(NATIVE_COMPONENTS "Build components for Linux with the foobar2000 SDK" ON)
+if(NATIVE_COMPONENTS)
+  add_subdirectory(native/component)
+  file(GLOB folders CONFIGURE_DEPENDS native/components/*/CMakeLists.txt)
+  foreach(folder ${folders})
+    cmake_path(GET folder PARENT_PATH folder)
+    add_subdirectory(${folder})
+  endforeach()
+endif()
 
 # Playback and the library. The Wine test image does without them.
 option(AUDIO "Build the audio engine and library (needs FFmpeg, alsa-lib, soxr, libdbus, SQLite and TagLib)" ON)

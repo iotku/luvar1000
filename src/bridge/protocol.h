@@ -19,7 +19,7 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 27;
+constexpr uint32_t kVersion = 28;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
@@ -32,8 +32,9 @@ enum class Msg : uint32_t {
     ShowPage = 60, PageInput, ApplyPages, ResetPage, SetColours, SetScreen,
     ListVisuals = 70, OpenVisual, ShowPanel, Sound, Film, FilmFrom, FilmStep,
     ListCommands = 80, RunCommand, Answer, ListEntries, TagsAnswered,
-    Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed, ViewerList, FolderList, PageShown, Artwork, VersionList, VisualList, CommandList, EntryList,
-    PresetChanged = 200, Command, Picture, Choices, Copied, Menu, PanelChanged, StageSwitched, Question, Typing, FilmDrawn,
+    ListDescribed = 90, OpenDescribed, ViewInput,
+    Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed, ViewerList, FolderList, PageShown, Artwork, VersionList, VisualList, CommandList, EntryList, DescribedList, ViewOpened,
+    PresetChanged = 200, Command, Picture, Choices, Copied, Menu, PanelChanged, StageSwitched, Question, Typing, FilmDrawn, View,
 };
 
 enum ProcessFlags : uint32_t { kEndOfTrack = 1, kFlush = 2 };
@@ -405,7 +406,8 @@ inline void get(Reader& r, TrackCommand& c) {
 
 // Components that work on the sound of a track, of whatever kind, get it from the player's decoders. It also asks servers for them
 struct SourceQuestion {
-    enum Kind : uint32_t { Open = 1, Read, Seek, Close, Cover, Web };
+    enum Kind : uint32_t { Open = 1, Read, Seek, Close, Cover, Web,
+                          More }; // the next part of what a Web with parts gets, whose number is source. Empty at the end
     enum Which : uint32_t { Front, Back, Disc, Artist };
     uint32_t number = 0; // the Answer has the same. There is none to Close
     uint32_t kind = 0;
@@ -415,6 +417,7 @@ struct SourceQuestion {
     double seconds = 0;  // Seek; Read: how much at least, unless it ends before
     std::string method, headers; // Web: GET or POST; lines that each end in a line break
     Bytes body;          // Web: for POST
+    bool parts = false;  // Web: the answer comes as soon as its headers are there, without a body, for which More asks. For files, which may be larger than a message. Ends with an empty part or Close
 };
 struct SourceAnswer {
     uint32_t number = 0;
@@ -424,12 +427,145 @@ struct SourceAnswer {
     std::vector<Chunk> chunks; // Read; none at the end
     Bytes picture;             // Cover: a JPEG or PNG file; empty if there is none
     std::string status, headers; // Web: such as "200 OK", also if the server refuses; as above
-    Bytes body;                // Web
+    Bytes body;                // Web, More
 };
-inline void put(Writer& w, const SourceQuestion& q) { w.u32(q.number); w.u32(q.kind); w.u32(q.source); w.str(q.path); w.u32(q.subsong); w.f64(q.seconds); w.str(q.method); w.str(q.headers); w.blob(q.body); }
-inline void get(Reader& r, SourceQuestion& q) { q.number = r.u32(); q.kind = r.u32(); q.source = r.u32(); q.path = r.str(); q.subsong = r.u32(); q.seconds = r.f64(); q.method = r.str(); q.headers = r.str(); q.body = r.blob(); }
+inline void put(Writer& w, const SourceQuestion& q) { w.u32(q.number); w.u32(q.kind); w.u32(q.source); w.str(q.path); w.u32(q.subsong); w.f64(q.seconds); w.str(q.method); w.str(q.headers); w.blob(q.body); w.u32(q.parts); }
+inline void get(Reader& r, SourceQuestion& q) { q.number = r.u32(); q.kind = r.u32(); q.source = r.u32(); q.path = r.str(); q.subsong = r.u32(); q.seconds = r.f64(); q.method = r.str(); q.headers = r.str(); q.body = r.blob(); q.parts = r.u32() != 0; }
 inline void put(Writer& w, const SourceAnswer& a) { w.u32(a.number); w.str(a.problem); w.u32(a.canSeek); put(w, a.track); w.chunks(a.chunks); w.blob(a.picture); w.str(a.status); w.str(a.headers); w.blob(a.body); }
 inline void get(Reader& r, SourceAnswer& a) { a.number = r.u32(); a.problem = r.str(); a.canSeek = r.u32() != 0; get(r, a.track); a.chunks = r.chunks(); a.picture = r.blob(); a.status = r.str(); a.headers = r.str(); a.body = r.blob(); }
+
+// Windows that a component describes and the player draws: see native/component/luvar_ui.h, whose structures these are.
+// ListDescribed (component) is answered by DescribedList. OpenDescribed (component, id) by ViewOpened, a number for that window, and
+// ViewEvents about it follow. For what the user does in it, the player sends ViewInput, which has no answer but further ViewEvents.
+struct Described {
+    enum Kind : uint32_t { Page = 1, Tree, Text };
+    uint32_t kind = Page;
+    std::string id;                 // 32 hex digits, as that of a TrackCommand
+    std::string name;
+    std::vector<std::string> place; // Page: in the tree of preferences, itself included
+};
+inline void put(Writer& w, const Described& d) { w.u32(d.kind); w.str(d.id); w.str(d.name); w.u32(uint32_t(d.place.size())); for (auto& p : d.place) w.str(p); }
+inline void get(Reader& r, Described& d) { d.kind = r.u32(); d.id = r.str(); d.name = r.str(); d.place.resize(r.count(4)); for (auto& p : d.place) p = r.str(); }
+
+struct ViewInput {
+    enum Kind : uint32_t {
+        Close = 1,
+        // Page and dialog
+        Changed,  // control id, text
+        Pressed,  // control id
+        Checked,  // control id, row, column: 1 if it is on now
+        Edited,   // control id, row, column, text
+        Apply,    // answered by a ViewEvent::Applied with the same number. A dialog that could be applied closes
+        Reset,
+        // Tree and text. Those with a number are answered by a ViewEvent that has it, or given up by GiveUp
+        Rows,     // number; those below id that match text
+        Tracks,   // number; of ids
+        Picture,  // number; id, row: how many pixels
+        Menu,     // number; for ids
+        Command,  // id: of the entry; ids
+        Selected, // ids
+        GiveUp,   // number
+    };
+    uint32_t view = 0, kind = 0, number = 0;
+    std::string id, text;
+    uint32_t row = 0, column = 0;
+    std::vector<std::string> ids;
+};
+inline void put(Writer& w, const ViewInput& i) {
+    w.u32(i.view); w.u32(i.kind); w.u32(i.number); w.str(i.id); w.str(i.text); w.u32(i.row); w.u32(i.column);
+    w.u32(uint32_t(i.ids.size()));
+    for (auto& id : i.ids) w.str(id);
+}
+inline void get(Reader& r, ViewInput& i) {
+    i.view = r.u32(); i.kind = r.u32(); i.number = r.u32(); i.id = r.str(); i.text = r.str(); i.row = r.u32(); i.column = r.u32();
+    i.ids.resize(r.count(4));
+    for (auto& id : i.ids) id = r.str();
+}
+
+struct ViewControl { // luvar::control
+    uint32_t kind = 0, flags = 0;
+    std::string id, label, value, help, suffix;
+    double least = 0, most = 0, step = 1;
+    std::vector<std::string> options, cells;
+    std::vector<uint8_t> checked; // one for each row, or none
+};
+struct ViewRow { uint32_t flags = 0; std::string id, text, detail, picture; }; // luvar::row
+struct ViewLine { double from = -1; std::string text, below; };                // luvar::text_line
+struct ViewMenuEntry { std::string id, text; uint32_t flags = 0; std::vector<ViewMenuEntry> entries; }; // of its submenu, if any
+
+struct ViewEvent {
+    enum Kind : uint32_t {
+        Controls = 1, // all of them, as they are now, and whether there are changes. The player keeps the cursor where it is
+        Applied,      // number; problem if it could not be
+        Rows,         // number; rows, or problem
+        RowsChanged,  // of a tree: those below id, "" for all. Asked for again if they are shown
+        Tracks,       // number; tracks, or problem
+        Picture,      // number; a JPEG or PNG file, empty if there is none
+        Menu,         // number
+        Lines,        // of a text: all of them, and its title
+        Dialog,       // the component opens one, with title; view is its number, from kWorkerKeys on. Controls follow
+        Show,         // the player is to show what has that id, see Described. No view
+        Closed,       // by the component. The view is not used again
+    };
+    uint32_t view = 0, kind = 0, number = 0;
+    std::string id, title, problem;
+    bool changes = false;
+    std::vector<ViewControl> controls;
+    std::vector<ViewRow> rows;
+    std::vector<ViewLine> lines;
+    std::vector<ViewMenuEntry> menu;
+    std::vector<TrackData> tracks;
+    Bytes picture;
+};
+inline void put(Writer& w, const std::vector<std::string>& all) { w.u32(uint32_t(all.size())); for (auto& s : all) w.str(s); }
+inline void get(Reader& r, std::vector<std::string>& all) { all.resize(r.count(4)); for (auto& s : all) s = r.str(); }
+inline void put(Writer& w, const std::vector<ViewMenuEntry>& all) {
+    w.u32(uint32_t(all.size()));
+    for (auto& e : all) { w.str(e.id); w.str(e.text); w.u32(e.flags); put(w, e.entries); }
+}
+inline void get(Reader& r, std::vector<ViewMenuEntry>& all, int depth = 0) {
+    if (depth > kDeepestMenu) throw ProtocolError("menu is too deep");
+    all.resize(r.count(16));
+    for (auto& e : all) { e.id = r.str(); e.text = r.str(); e.flags = r.u32(); get(r, e.entries, depth + 1); }
+}
+inline void put(Writer& w, const ViewEvent& e) {
+    w.u32(e.view); w.u32(e.kind); w.u32(e.number); w.str(e.id); w.str(e.title); w.str(e.problem); w.u32(e.changes);
+    w.u32(uint32_t(e.controls.size()));
+    for (auto& c : e.controls) {
+        w.u32(c.kind); w.u32(c.flags);
+        for (auto* s : {&c.id, &c.label, &c.value, &c.help, &c.suffix}) w.str(*s);
+        for (const double v : {c.least, c.most, c.step}) w.f64(v);
+        put(w, c.options); put(w, c.cells); w.blob(c.checked);
+    }
+    w.u32(uint32_t(e.rows.size()));
+    for (auto& row : e.rows) { w.u32(row.flags); for (auto* s : {&row.id, &row.text, &row.detail, &row.picture}) w.str(*s); }
+    w.u32(uint32_t(e.lines.size()));
+    for (auto& l : e.lines) { w.f64(l.from); w.str(l.text); w.str(l.below); }
+    put(w, e.menu);
+    w.u32(uint32_t(e.tracks.size()));
+    for (auto& t : e.tracks) put(w, t);
+    w.blob(e.picture);
+}
+inline void get(Reader& r, ViewEvent& e) {
+    e.view = r.u32(); e.kind = r.u32(); e.number = r.u32(); e.id = r.str(); e.title = r.str(); e.problem = r.str(); e.changes = r.u32() != 0;
+    e.controls.resize(r.count(64));
+    for (auto& c : e.controls) {
+        c.kind = r.u32(); c.flags = r.u32();
+        for (auto* s : {&c.id, &c.label, &c.value, &c.help, &c.suffix}) *s = r.str();
+        for (double* v : {&c.least, &c.most, &c.step}) *v = r.f64();
+        get(r, c.options); get(r, c.cells); c.checked = r.blob();
+        const size_t rows = c.options.empty() ? 0 : c.cells.size() / c.options.size();
+        if ((!c.cells.empty() && (c.options.empty() || c.cells.size() % c.options.size())) || (!c.checked.empty() && c.checked.size() != rows)) throw ProtocolError("bad table");
+    }
+    e.rows.resize(r.count(20));
+    for (auto& row : e.rows) { row.flags = r.u32(); for (auto* s : {&row.id, &row.text, &row.detail, &row.picture}) *s = r.str(); }
+    e.lines.resize(r.count(16));
+    for (auto& l : e.lines) { l.from = r.f64(); l.text = r.str(); l.below = r.str(); }
+    get(r, e.menu);
+    e.tracks.resize(r.count(12));
+    for (auto& t : e.tracks) get(r, t);
+    e.picture = r.blob();
+}
 
 inline Header makeHeader(Msg t, uint32_t id, size_t size) {
     if (size > kMaxPayload) throw ProtocolError("message too large");

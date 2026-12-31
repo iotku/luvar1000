@@ -1,4 +1,4 @@
-# Bridge protocol, version 24
+# Bridge protocol, version 28
 
 Framed messages over the worker's stdin (requests) and stdout (replies, events).
 stderr is free-form diagnostics. The single source of truth for constants is
@@ -15,6 +15,7 @@ version 16 requests to servers, version 17 entries of playlists only on request,
 version 18 what became of changed tags, version 19 help on title formatting, version 20 what is selected and whether a panel takes text. Version 23 lets
 both have a file in memory for the pictures of a video, see `FilmPicture` in `src/bridge/protocol.h`, version 24 room for more of them, and version 25 a file for
 those of a panel, see `PagePicture` there. Version 26 tells workers whether the player is being used, see SetScreen.
+Version 28 adds windows that a component describes and the player draws, see `Described` in `src/bridge/protocol.h`, and answers of servers in parts, see `SourceQuestion::More`.
 
 ## Frame
 
@@ -77,6 +78,9 @@ payload gets an `Error` reply and the stream carries on.
 | FindArtwork | string component, string address | Artwork: blob, the bytes of a picture, empty if the track has none. The worker asks for one at a time, apart from everything else, and gives up after 15 seconds |
 | Plays | string component, string file or address | Ok if the component would open that, going by the name; else Error |
 | Quit | – | none; the worker exits |
+| ListDescribed | string component | DescribedList: u32 n, n × Described |
+| OpenDescribed | string component, string id | ViewOpened: u32 view |
+| ViewInput | a ViewInput | none. `ViewEvent`s answer |
 
 `chunks` is u32 n, then n × { u32 rate, u32 channels, u32 channelMask, u32 frames,
 f64 interleaved samples }. Every chunk states its own format, because a DSP may resample
@@ -112,6 +116,7 @@ frames than asked for.
 | StageSwitched | u32 stage, u32 off: a component switched one of its DSPs of the chain off or on |
 | Copied | string text that the page put on the clipboard |
 | Typing | u32 1 if what has the focus in the panel takes text now, 0 if no longer. Keys for text are no shortcuts of the player then |
+| View | a ViewEvent: something new about a window that a component describes |
 
 ## Commands on tracks
 
