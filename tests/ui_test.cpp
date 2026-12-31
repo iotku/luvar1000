@@ -15,6 +15,8 @@
 #include "ui/library_actions.h"
 #include "ui/covers.h"
 #include "ui/described_page.h"
+#include "ui/described_text.h"
+#include "ui/described_tree.h"
 #include "ui/dialogs.h"
 #include "ui/remote.h"
 #include "ui/layout.h"
@@ -73,11 +75,14 @@
 #include <QDBusVariant>
 #include <QDBusVirtualObject>
 #include <QDialogButtonBox>
+#include <QAbstractScrollArea>
+#include <QProxyStyle>
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
 #include <QFontDialog>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonArray>
@@ -8753,6 +8758,308 @@ static void describedPage(const std::string& program) {
     }
 }
 
+static void describedTree(const std::string& program) {
+    { // as bytes, since it goes through a file
+        QImage cover(300, 200, QImage::Format_RGB32);
+        cover.fill(QColor("#3070b0"));
+        CHECK(cover.save(qt(path("described.png"))));
+        bridge::setEnvironment("LUVAR_FAKE_COVER", QByteArray::fromStdString(path("described.png")));
+    }
+    struct Got { Tracks tracks; QString name; int times = 0; };
+    const auto into = [](Got& g) { return [&g](const Tracks& t, const QString& name) { g = {t, name, g.times + 1}; }; };
+    const auto find = [](const DescribedTree& t, const QString& text, const QModelIndex& in = {}) {
+        const auto* m = t.tree()->model();
+        for (int i = 0; i < m->rowCount(in); ++i) if (m->index(i, 0, in).data() == text) return m->index(i, 0, in);
+        return QModelIndex();
+    };
+    const auto wait = [](int ms) { until([] { return false; }, ms); };
+    {
+        Describing d(program);
+        Got played, added, fresh;
+        DescribedTree t(d.link.open("a2"), {into(played), into(added), into(fresh), {}});
+        t.resize(420, 520);
+        t.show();
+        auto* v = t.tree();
+        const auto* m = v->model();
+        const auto at = [&](const QModelIndex& i) { v->scrollTo(i); return v->visualRect(i).center(); };
+        const auto twice = [&](const QModelIndex& i) { const QPoint p = v->viewport()->mapTo(&t, at(i)); QTest::mouseClick(t.windowHandle(), Qt::LeftButton, {}, p); QTest::mouseDClick(t.windowHandle(), Qt::LeftButton, {}, p); QTest::mouseRelease(t.windowHandle(), Qt::LeftButton, {}, p); };
+        CHECK(m->rowCount() == 1 && m->index(0, 0).data() == "Loading...");
+        CHECK(until([&] { return m->rowCount() == 5; }) && find(t, "Radio").isValid());
+        // By keys alone
+        t.search()->setFocus();
+        key(v, Qt::Key_Down);
+        CHECK(v->hasFocus() && v->currentIndex() == m->index(0, 0));
+        key(v, Qt::Key_Right);
+        const QPersistentModelIndex albums = find(t, "Albums");
+        CHECK(until([&] { return m->rowCount(albums) == 30; }) && d.heard("selected-albums"));
+        CHECK(until([&] { return d.told().filter("picture-").size() >= 5; }));
+        wait(300);
+        const auto pictures = d.told().filter("picture-").size();
+        CHECK(pictures < 25 && d.told().contains("picture-cover0@28") && !d.told().contains("picture-cover29@28")); // those that are seen
+        CHECK(v->grab().toImage().pixelColor(v->mapTo(v, v->viewport()->mapTo(v, QPoint(v->visualRect(m->index(0, 0, albums)).left() + 4 + 14, v->visualRect(m->index(0, 0, albums)).center().y())))) == QColor("#3070b0"));
+        const auto album = [&](int i) { return m->index(i, 0, albums); };
+        v->setExpanded(album(4), true);
+        CHECK(until([&] { return m->rowCount(album(4)) == 9; }));
+        v->scrollToTop();
+        inBothColours(t, "tree");
+        // Double click plays, on what does not open. Enter as well
+        twice(m->index(2, 0, album(4)));
+        CHECK(until([&] { return played.times == 1; }) && played.tracks.size() == 1 && played.tracks[0]->path == "fake://album4/2" && played.name == "3. A Song");
+        key(v, Qt::Key_Down);
+        key(v, Qt::Key_Return);
+        CHECK(until([&] { return played.times == 2; }) && played.tracks[0]->path == "fake://album4/3");
+        // The menu: ours, then those of the component
+        const auto menu = [&](const QModelIndex& i) {
+            const QPoint p = at(i);
+            QContextMenuEvent e(QContextMenuEvent::Mouse, p, v->viewport()->mapToGlobal(p));
+            click(v->viewport(), p);
+            QApplication::sendEvent(v->viewport(), &e);
+            CHECK(until([&] { return QApplication::activePopupWidget(); }));
+            return static_cast<QMenu*>(QApplication::activePopupWidget());
+        };
+        const auto entry = [](QMenu* in, const QString& text) { for (auto* a : in->actions()) if (a->text() == text) return a; CHECK(!"there"); return static_cast<QAction*>(nullptr); };
+        QMenu* open = menu(album(5));
+        CHECK(open->actions().size() == 7 && open->actions()[0]->text() == "Play" && open->actions()[1]->text() == "Add to current playlist" && open->actions()[2]->text() == "Add to new playlist" && open->actions()[3]->isSeparator() && open->actions()[4]->text() == "Star && keep");
+        QTest::mouseClick(open->windowHandle(), Qt::LeftButton, {}, open->actionGeometry(open->actions()[2]).center());
+        CHECK(until([&] { return fresh.times == 1; }) && fresh.tracks.size() == 9 && fresh.name == "Album 6" && played.times == 2);
+        // Several, one of them in another that is selected
+        v->selectionModel()->select(QItemSelection(album(3), album(4)), QItemSelectionModel::ClearAndSelect);
+        v->selectionModel()->select(m->index(0, 0, album(4)), QItemSelectionModel::Select);
+        open = menu(album(6)); // and this alone, as elsewhere
+        entry(open, "Add to current playlist")->trigger();
+        open->close();
+        CHECK(until([&] { return added.times == 1; }) && added.tracks.size() == 9 && d.told().contains("tracks-album6"));
+        v->selectionModel()->select(QItemSelection(album(3), album(4)), QItemSelectionModel::ClearAndSelect);
+        v->selectionModel()->select(m->index(0, 0, album(4)), QItemSelectionModel::Select);
+        v->setFocus();
+        QContextMenuEvent byKey(QContextMenuEvent::Keyboard, {}, {});
+        QApplication::sendEvent(v->viewport(), &byKey);
+        CHECK(until([&] { return QApplication::activePopupWidget(); }));
+        open = static_cast<QMenu*>(QApplication::activePopupWidget());
+        entry(open, "Add to current playlist")->trigger();
+        open->close();
+        CHECK(until([&] { return added.times == 2; }) && added.tracks.size() == 18 && added.name == "Albums" && d.told().contains("tracks-album3,album4"));
+        // What goes wrong is said
+        twice(find(t, "Broken"));
+        CHECK(until([&] { return m->rowCount(find(t, "Broken")) == 1 && m->index(0, 0, find(t, "Broken")).data().toString().startsWith("The server does not answer."); }));
+        const auto asked = d.told().filter("rows-broken").size();
+        twice(m->index(0, 0, find(t, "Broken")));
+        CHECK(until([&] { return d.told().filter("rows-broken").size() == asked + 1; }));
+        open = menu(album(2));
+        entry(open, "Play")->trigger();
+        open->close();
+        CHECK(until([&] { return t.findChild<QLabel*>("described_note")->text() == "The server does not answer"; }) && played.times == 2);
+        // Closed before it was there
+        v->expand(find(t, "Slow"));
+        CHECK(d.heard("rows-slow"));
+        CHECK(m->index(0, 0, find(t, "Slow")).data() == "Loading...");
+        v->collapse(find(t, "Slow"));
+        CHECK(d.heard("gaveup-slow") && !d.told().contains("gaveup"));
+        // Others: what is open, selected and at the top stays
+        v->setCurrentIndex(m->index(1, 0, album(4)));
+        v->selectionModel()->select(album(8), QItemSelectionModel::Select);
+        const QPersistentModelIndex eight = album(8), song = m->index(1, 0, album(4));
+        const int rows = int(d.told().filter("rows-").size());
+        open = menu(m->index(1, 0, album(4)));
+        v->selectionModel()->select(eight, QItemSelectionModel::Select);
+        entry(entry(open, "Server")->menu(), "Read again")->trigger();
+        open->close();
+        CHECK(until([&] { return m->rowCount() == 6 && m->rowCount(albums) == 29; }) && m->index(0, 0).data() == "Fresh" && albums.isValid() && albums.row() == 1);
+        CHECK(until([&] { return d.told().filter("rows-").size() == rows + 4; })); // the outermost, albums, album4 and what went wrong, and not what is closed
+        CHECK(eight.isValid() && eight.row() == 7 && song.isValid() && v->currentIndex() == song && v->selectionModel()->isSelected(song) && v->selectionModel()->isSelected(eight) && v->isExpanded(song.parent()));
+        // Search: what was open is so again afterwards
+        t.search()->setFocus();
+        keys(t.search(), "Radio");
+        CHECK(until([&] { return m->rowCount() == 2; }) && m->index(1, 0).data() == "Found Radio" && d.told().filter("?R").size() == 1); // not at each key
+        inBothColours(t, "tree-found");
+        key(t.search(), Qt::Key_Escape);
+        CHECK(t.search()->text().isEmpty() && until([&] { return m->rowCount() == 6 && m->rowCount(find(t, "Albums")) == 29 && m->rowCount(m->index(3, 0, find(t, "Albums"))) == 9; }));
+        keys(t.search(), "zzz");
+        CHECK(until([&] { return m->rowCount() == 1 && m->index(0, 0).data() == "Found zzz"; }));
+        key(t.search(), Qt::Key_Escape);
+        CHECK(until([&] { return m->rowCount() == 6; }));
+
+        // Many
+        const QPersistentModelIndex many = find(t, "Many");
+        QElapsedTimer clock;
+        clock.start();
+        v->expand(many);
+        CHECK(until([&] { return m->rowCount(many) == 200000; }, 30000));
+        const auto opened = clock.restart();
+        v->scrollTo(m->index(199999, 0, many));
+        v->grab();
+        const auto scrolled = clock.restart();
+        v->setFocus();
+        v->setCurrentIndex(m->index(0, 0, many));
+        QTest::keyClick(t.windowHandle(), Qt::Key_End, Qt::ShiftModifier);
+        const auto selected = clock.restart();
+        wait(150);
+        CHECK(until([&] { return !d.told().filter("selected-m0,m1,m2,..").isEmpty(); }));
+        clock.restart();
+        click(v->viewport(), at(m->index(100, 0, many)));
+        const auto clicked = clock.restart();
+        v->collapse(albums);
+        const auto closed = clock.elapsed();
+        std::printf("200000 rows: %lld ms until they were there, %lld to scroll and draw, %lld to select all, %lld for a click, %lld to close another\n", (long long)opened, (long long)scrolled, (long long)selected, (long long)clicked, (long long)closed);
+        CHECK(opened < 10000 && scrolled < 1000 && selected < 2000 && clicked < 1000);
+        // It ends
+        QString why;
+        QObject::connect(&t, &DescribedTree::closed, [&](const QString& s) { why = s; });
+        d.link.fail("It was stopped");
+        CHECK(why == "It was stopped" && t.findChild<QPushButton*>("described_again")->isVisible() && !v->isEnabled());
+    }
+}
+
+// Really dragged, which needs a platform that can: xcb, on a server of its own. Tracks of album 2 take a while, so they are let go before
+// anybody knows them, and those of album 3 cannot be had
+static void describedDrag(const std::string& program) {
+    const auto wait = [](int ms) { until([] { return false; }, ms); };
+    auto c = open();
+    const uint64_t list = c->lists().create("Dragged into");
+    c->setActive(list);
+    c->edited();
+    TrackView playlist(c.get(), true);
+    for (const int which : {5, 1, 2}) {
+        Describing d(program);
+        QWidget both;
+        auto* side = new QHBoxLayout(&both);
+        auto* t = new DescribedTree(d.link.open("a2"), {});
+        side->addWidget(t);
+        side->addWidget(&playlist);
+        both.resize(900, 500);
+        both.show();
+        CHECK(QTest::qWaitForWindowExposed(&both));
+        auto* v = t->tree();
+        const auto* m = v->model();
+        CHECK(until([&] { return m->rowCount() == 5; }));
+        v->expand(m->index(0, 0));
+        CHECK(until([&] { return m->rowCount(m->index(0, 0)) == 30; }));
+        const QModelIndex row = m->index(which, 0, m->index(0, 0));
+        const size_t before = c->lists().find(list)->items.size();
+        const QPoint from = v->viewport()->mapTo(&both, v->visualRect(row).center()), to = playlist.mapTo(&both, playlist.rect().center());
+        QWindow* w = both.windowHandle();
+        QTest::mousePress(w, Qt::LeftButton, {}, from);
+        int step = 0;
+        QTimer mouse; // the drag has an event loop of its own
+        QObject::connect(&mouse, &QTimer::timeout, [&] {
+            if (++step < 6) QTest::mouseMove(w, to + QPoint(step * 3, 0));
+            else { mouse.stop(); QTest::mouseRelease(w, Qt::LeftButton, {}, to + QPoint(15, 0)); }
+        });
+        mouse.start(30);
+        for (int i = 1; i < 6 && !step; ++i) QTest::mouseMove(w, from + QPoint(i * 5, 0)); // it begins in here
+        CHECK(until([&] { return step >= 6; }));
+        const auto now = [&] { return c->lists().find(list)->items.size(); };
+        if (which == 1) CHECK(now() == before); // not yet
+        if (which == 2) { CHECK(until([&] { return t->findChild<QLabel*>("described_note")->isVisible(); }) && now() == before); }
+        else CHECK(until([&] { return now() == before + 9; }) && c->lists().find(list)->items.back().track->path == "fake://album" + std::to_string(which) + "/8");
+        CHECK(d.told().filter("tracks-").size() == 1);
+        wait(50);
+        CHECK(now() == before + (which == 2 ? 0 : 9)); // and once only
+        playlist.setParent(nullptr);
+    }
+}
+
+static void describedText(const std::string& program) {
+    const auto wait = [](int ms) { until([] { return false; }, ms); };
+    struct Still : QProxyStyle { // for those who want nothing to move
+        int styleHint(StyleHint h, const QStyleOption* o, const QWidget* w, QStyleHintReturn* r) const override { return h == SH_Widget_Animation_Duration ? 0 : QProxyStyle::styleHint(h, o, w, r); }
+    } still;
+    Describing d(program);
+    DescribedText t(d.link.open("a3")); // a line every 2 seconds, from 2 on
+    t.resize(380, 420);
+    t.show();
+    auto* lines = t.findChild<QAbstractScrollArea*>("described_lines");
+    auto* bar = lines->verticalScrollBar();
+    CHECK(until([&] { return bar->maximum() > 0; }) && t.due() == -1 && bar->value() == 0);
+    double sought = -1;
+    QObject::connect(&t, &DescribedText::seekWanted, [&](double s) { sought = s; });
+    t.setPosition(1, false);
+    CHECK(t.due() == -1);
+    t.setPosition(50, false);
+    CHECK(t.due() == 24);
+    wait(400);
+    CHECK(bar->value() > 0);
+    // It is in the middle: a click there is one on it
+    click(lines->viewport());
+    CHECK(sought == 50);
+    inBothColours(t, "text");
+    // It goes on by itself, and smoothly
+    const int before = bar->value();
+    std::set<int> places;
+    const auto watch = QObject::connect(bar, &QScrollBar::valueChanged, [&](int v) { places.insert(v); });
+    QElapsedTimer clock;
+    clock.start();
+    t.setPosition(51.7, true);
+    CHECK(t.due() == 24 && until([&] { return t.due() == 25; }) && clock.elapsed() >= 280 && clock.elapsed() < 600);
+    wait(400);
+    CHECK(places.size() > 3 && *places.begin() >= before && bar->value() > before && bar->value() == *places.rbegin());
+    t.setPosition(52.5, false);
+    places.clear();
+    lines->setStyle(&still);
+    t.setPosition(54, false);
+    CHECK(t.due() == 26 && places.size() == 1);
+    lines->setStyle(QApplication::style());
+    QObject::disconnect(watch);
+    // The user looks at another place, and is left alone there for a while
+    QWheelEvent wheel(QPointF(50, 50), lines->viewport()->mapToGlobal(QPointF(50, 50)), {}, {0, 1200}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(lines->viewport(), &wheel);
+    CHECK(until([&] { return !t.follows(); }));
+    wait(100);
+    const int there = bar->value();
+    CHECK(there < before);
+    t.setPosition(56, false);
+    wait(400);
+    CHECK(t.due() == 27 && bar->value() == there);
+    CHECK(until([&] { return t.follows(); }, 6000));
+    wait(400);
+    CHECK(bar->value() > before);
+    // By keys as well. A click on a line ends it
+    lines->setFocus();
+    key(lines, Qt::Key_PageUp);
+    CHECK(!t.follows());
+    click(lines->viewport());
+    CHECK(t.follows() && sought > 2 && sought < 56);
+    t.setPosition(sought, false);
+    CHECK(t.due() == int(sought / 2) - 1);
+    t.setPosition(1e6, true);
+    CHECK(t.due() == 59);
+    wait(400);
+    CHECK(bar->value() == bar->maximum());
+    t.setPosition(-1, false);
+    CHECK(t.due() == -1);
+    // The menu, and then the same without times
+    t.setPosition(50, false);
+    wait(400);
+    QContextMenuEvent e(QContextMenuEvent::Mouse, lines->viewport()->rect().center(), lines->viewport()->mapToGlobal(lines->viewport()->rect().center()));
+    QApplication::sendEvent(lines->viewport(), &e);
+    CHECK(until([&] { return QApplication::activePopupWidget(); }));
+    auto* menu = static_cast<QMenu*>(QApplication::activePopupWidget());
+    CHECK(menu->actions().size() == 4 && menu->actions()[3]->text() == "Other lyrics");
+    menu->actions()[0]->trigger();
+    CHECK(QGuiApplication::clipboard()->text().startsWith("Line 25 "));
+    menu->actions()[3]->trigger();
+    menu->close();
+    CHECK(d.heard("command-other") && until([&] { return t.due() == -1; }));
+    sought = -1;
+    click(lines->viewport());
+    CHECK(sought == -1 && !t.follows());
+    { // Without times from the beginning
+        DescribedText plain(d.link.open("a4"));
+        plain.resize(380, 420);
+        plain.show();
+        auto* b = plain.findChild<QAbstractScrollArea*>("described_lines")->verticalScrollBar();
+        CHECK(until([&] { return b->maximum() > 0; }));
+        plain.setPosition(50, true);
+        CHECK(plain.due() == -1 && b->value() == 0);
+        inBothColours(plain, "text-plain");
+    }
+    CHECK(d.heard("close2"));
+    QString why;
+    QObject::connect(&t, &DescribedText::closed, [&](const QString& s) { why = s; });
+    d.link.fail("It was stopped");
+    CHECK(why == "It was stopped" && t.findChild<QLabel*>("described_note")->isVisible() && lines->isVisible());
+}
+
 int main(int argc, char** argv) {
     CHECK(argc >= 3);
     // The same on every desktop: its plugins would bring its looks, and connect to its bus before a test has one of its own
@@ -8773,6 +9080,9 @@ int main(int argc, char** argv) {
     else if (t == "ask_servers") askServers();
     else if (t == "web_parts") webParts();
     else if (t == "described_page") describedPage(argv[3]);
+    else if (t == "described_tree") describedTree(argv[3]);
+    else if (t == "described_text") describedText(argv[3]);
+    else if (t == "described_drag") describedDrag(argv[3]);
     else if (t == "secrets") return secrets();
     else if (t == "real_visuals") realVisuals();
     else if (t == "real_bpm") realBpm();

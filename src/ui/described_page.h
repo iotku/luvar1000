@@ -85,6 +85,7 @@ public:
 
 private:
     void ok();
+    void fit(); // so that nothing has to be scrolled to, if there is room
     DescribedPage* page_;
     QDialogButtonBox* buttons_;
 };

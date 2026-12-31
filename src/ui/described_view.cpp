@@ -1,6 +1,7 @@
 #include "described_view.h"
 #include "controller.h"
 
+#include <QMenu>
 #include <QPalette>
 #include <QThreadPool>
 
@@ -199,6 +200,72 @@ void DescribedLink::leave(const StateRef& s) {
     s->closed = true;
     views_.erase(s->number);
     if (idle()) emit becameIdle();
+}
+
+// The menu
+
+DescribedMenu::DescribedMenu(DescribedView* view, QWidget* on) : QObject(on), view_(view), on_(on) {
+    late_.setSingleShot(true);
+    late_.setInterval(200);
+    connect(&late_, &QTimer::timeout, this, &DescribedMenu::show);
+}
+DescribedMenu::~DescribedMenu() { delete menu_; }
+
+void DescribedMenu::open(QMenu* menu, const std::vector<std::string>& ids, const QPoint& at) {
+    end();
+    delete menu_;
+    menu_ = menu;
+    menu->setParent(on_, menu->windowFlags());
+    menu->setObjectName("described_menu");
+    connect(menu, &QMenu::aboutToHide, this, &DescribedMenu::end);
+    connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater); // after what was chosen
+    ids_ = ids;
+    at_ = at;
+    ViewInput i;
+    i.kind = ViewInput::Menu;
+    i.ids = ids;
+    number_ = view_->ask(std::move(i));
+    late_.start();
+}
+void DescribedMenu::end() { // nobody waits for the entries any more
+    late_.stop();
+    if (!number_) return;
+    ViewInput i;
+    i.kind = ViewInput::GiveUp;
+    i.number = std::exchange(number_, 0);
+    view_->send(std::move(i));
+}
+void DescribedMenu::show() {
+    late_.stop();
+    if (menu_ && !menu_->isEmpty()) menu_->popup(at_);
+}
+void DescribedMenu::take(const ViewEvent& e) {
+    if (!number_ || e.number != number_) return;
+    number_ = 0;
+    if (!menu_) return;
+    if (!menu_->isEmpty() && !e.menu.empty()) menu_->addSeparator();
+    const std::function<void(QMenu*, const std::vector<bridge::ViewMenuEntry>&)> fill = [&](QMenu* to, const std::vector<bridge::ViewMenuEntry>& entries) {
+        enum { Off = 1, Checked = 2, Separator = 4 }; // luvar::menu_flags
+        for (auto& entry : entries) {
+            if (entry.flags & Separator) { to->addSeparator(); continue; }
+            QAction* a = nullptr;
+            if (!entry.entries.empty()) {
+                auto* below = to->addMenu(withoutLetters(entry.text));
+                fill(below, entry.entries);
+                a = below->menuAction();
+            } else a = to->addAction(withoutLetters(entry.text), this, [this, id = entry.id, ids = ids_] {
+                ViewInput i;
+                i.kind = ViewInput::Command;
+                i.id = id;
+                i.ids = ids;
+                view_->send(std::move(i));
+            });
+            a->setEnabled(!(entry.flags & Off));
+            if (entry.flags & Checked) { a->setCheckable(true); a->setChecked(true); }
+        }
+    };
+    fill(menu_, e.menu);
+    if (!menu_->isVisible()) show();
 }
 
 } // namespace lv::ui
