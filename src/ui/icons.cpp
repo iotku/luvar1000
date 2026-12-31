@@ -133,6 +133,8 @@ const std::map<QString, void (*)(const Pen&)>& pictures() {
         {"Library / Search", [](P d) { d.line({{2, 3}, {13.5, 3}}); d.line({{2, 6.3}, {5, 6.3}}); d.line({{2, 9.6}, {5, 9.6}}); d.line({{2, 12.9}, {7, 12.9}}); d.lens(9.6, 8.6, 2.7); }},
         {"Library / Rescan folders", [](P d) { for (const double a : {0.0, 180.0}) { d.p.save(); d.p.translate(8, 8); d.p.rotate(a); d.arc(0, 0, 5.4, 20, 125, 1.6); d.full({{2.4, -1.6}, {7.6, -1.6}, {5.6, 2.4}}); d.p.restore(); } }},
         {"Library / Configure", [](P d) { d.folder(7, 13); d.ring(11.5, 11.5, 2.2); for (int i = 0; i < 6; ++i) { const double a = i * M_PI / 3; d.line({{11.5 + 3 * std::cos(a), 11.5 + 3 * std::sin(a)}, {11.5 + 3.5 * std::cos(a), 11.5 + 3.5 * std::sin(a)}}, 1.5); } }},
+        {"Help / Title formatting help", [](P d) { d.ring(4.6, 4.6, 2.3); d.ring(11.4, 11.4, 2.3); d.line({{12.6, 2.4}, {3.4, 13.6}}, 1.6); }},
+        {"Help / Search query syntax", [](P d) { d.lens(6.8, 6.8, 5.2); d.arc(6.8, 5.6, 1.7, 180, -225, 1.3); d.line({{6.8, 7.2}, {6.8, 7.9}}, 1.3); d.dot(6.8, 9.6, 0.8); }},
         {"Help / About", [](P d) { d.ring(8, 8, 6); d.dot(8, 4.9, 1); d.line({{8, 7.5}, {8, 11.5}}, 1.7); }},
     };
     return all;

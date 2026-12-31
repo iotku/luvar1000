@@ -1274,6 +1274,27 @@ static void formatHelp() { // as a component asks for it
     QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     emit c->helpWanted();
     CHECK(w.findChildren<QDialog*>("format_help").size() == 1);
+    const auto choose = [&](const QString& name) { for (auto& i : commands(&w)) if (i.name == name) return i.action->trigger(), true; return false; };
+    CHECK(choose("Help / Title formatting help") && w.findChildren<QDialog*>("format_help").size() == 1);
+    for (int i = 0; i < 2; ++i) CHECK(choose("Help / Search query syntax"));
+    const auto searches = w.findChildren<QDialog*>("query_help");
+    CHECK(searches.size() == 1 && searches[0]->isVisible());
+    auto* query = searches[0]->findChild<QTextBrowser*>();
+    CHECK(query->toPlainText().startsWith("Searches") && query->toPlainText().contains("DURING LAST 2 WEEKS") && query->toPlainText().contains("SORT BY"));
+    if (const QString to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) searches[0]->grab().save(to + "/query_help.png");
+    w.findChild<QDialog*>("format_help")->close();
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    emit query->anchorClicked(QUrl("titleformat.md")); // is here, too
+    CHECK(w.findChildren<QDialog*>("format_help").size() == 1);
+    { // From a field of a window that blocks the main one
+        QDialog d(&w);
+        auto* field = new QLineEdit(&d);
+        d.open();
+        showQueryHelp(field);
+        CHECK(d.findChildren<QDialog*>("query_help").size() == 1 && w.findChildren<QDialog*>("query_help").size() == 1);
+    }
+    showQueryHelp(&w);
+    CHECK(w.findChildren<QDialog*>("query_help").size() == 1);
 }
 static void attached() { // toolbars and playlist tabs come and go, and the panel below stays
     auto c = open();

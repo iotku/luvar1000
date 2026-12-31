@@ -63,7 +63,7 @@ The Flatpak (that of 0.2.0):
 
 - [ ] Media keys, a key for all programs, a component, and *Open containing folder*
 
-Still to be done for it, not to be checked: the remaining submenus and the list of keys compared with the original, and what goes into the Help menu.
+Still to be done for it, not to be checked: the remaining submenus and the list of keys compared with the original.
 
 ## Confirmed
 
@@ -331,6 +331,7 @@ Still to be done for it, not to be checked: the remaining submenus and the list 
 
 - [ ] OpenLyrics searches by itself again: Preferences > Tools > OpenLyrics > Search sources lists sources; if the active ones are empty,
       *Reset page* and *Apply*. The next song without lyrics is then searched for. Needs the worker built again
+- [ ] *Help > Title formatting help* and *Search query syntax* open a window each, and a link between the two opens the other one here
 - [ ] OpenLyrics: Preferences > Tools > OpenLyrics > Searching > *Syntax help* opens a window on title formatting. Needs the worker built again
 - [ ] foo_openlyrics: layout editing > *Replace UI element* or *Add UI element* > *OpenLyrics Panel* (at the end), and *View > OpenLyrics Panel* for a window. Needs the new worker
 - [ ] There: lyrics follow the music, also for tracks of a server; editing and saving them; colours in a dark theme

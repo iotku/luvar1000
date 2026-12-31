@@ -164,7 +164,7 @@ if(AUDIO)
     include(src/ui/script/script.cmake)
     set_target_properties(ui PROPERTIES AUTOMOC ON)
     qt_add_resources(ui pictures PREFIX / BASE packaging FILES packaging/icon.png) # made from icon.svg
-    qt_add_resources(ui help PREFIX / BASE docs FILES docs/titleformat.md)
+    qt_add_resources(ui help PREFIX / BASE docs FILES docs/titleformat.md docs/query.md)
     target_link_libraries(ui PUBLIC convert components Qt6::Widgets Qt6::DBus PRIVATE Qt6::Network PkgConfig::DBUS)
     target_compile_definitions(ui PRIVATE APP_VERSION="${PROJECT_VERSION}")
     if(USE_PCH)

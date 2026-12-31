@@ -585,6 +585,11 @@ desktop may ask first, and has the last word on which key it is. The player prop
 it is one that people type with, such as a letter alone. Desktops without this portal can bind their
 own keys to [commands](#the-command-line), such as `luvar1000 --next`. Tried with a stand-in for a desktop only.
 
+## Help
+
+*Help > Title formatting help* and *Search query syntax* show [these](titleformat.md) [two](query.md) pages, without a connection. The question mark in
+fields for searches opens the second one, too.
+
 ## How far it is
 
 Menus are compared with `parity/menus.yaml` by a test. Published screenshots confirm the top-level

@@ -446,6 +446,9 @@ void MainWindow::makeMenus() {
     showViewers();
 
     QMenu* help = menus_->addMenu("&Help");
+    add(help, "&Title formatting help", "", [this] { showFormatHelp(this); });
+    add(help, "&Search query syntax", "", [this] { showQueryHelp(this); });
+    help->addSeparator();
     add(help, "&About", "", [this] {
         QMessageBox::about(this, "About " APP_NAME, "<b>" APP_NAME "</b> " APP_VERSION "<p>A music player for Linux. MIT license.<p>"
             "This is an independent project, not affiliated with or endorsed by the maker of any other player.");

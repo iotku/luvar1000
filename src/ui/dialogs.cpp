@@ -63,20 +63,27 @@
 
 namespace lv::ui {
 
-void showFormatHelp(QWidget* window) {
-    static QPointer<QDialog> open;
+// A window with one of our documents, beside that window; one of each is enough
+static void showDocument(QWidget* window, const QString& name) {
+    static std::map<QString, QPointer<QDialog>> all;
+    auto& open = all[name];
+    window = window->window();
+    if (open && open->parentWidget() != window) delete open; // it could be behind one that blocks it
     if (!open) {
         open = new QDialog(window);
         open->setAttribute(Qt::WA_DeleteOnClose);
-        open->setObjectName("format_help");
-        open->setWindowTitle("Title formatting");
+        open->setObjectName(name == "query" ? "query_help" : "format_help");
+        open->setWindowTitle(name == "query" ? "Search query syntax" : "Title formatting");
         open->resize(760, 620);
-        QFile file(":/titleformat.md");
+        QFile file(":/" + name + ".md");
         QString text;
         if (file.open(QIODevice::ReadOnly)) text = QString::fromUtf8(file.readAll());
         auto* view = new QTextBrowser;
-        view->setOpenLinks(false); // those within the documentation lead nowhere here
-        QObject::connect(view, &QTextBrowser::anchorClicked, view, [](const QUrl& to) { QDesktopServices::openUrl(QUrl("https://github.com/iotku/luvar1000/blob/main/docs/").resolved(to)); });
+        view->setOpenLinks(false); // only these two are here, the others are on the web
+        QObject::connect(view, &QTextBrowser::anchorClicked, view, [window = QPointer(window)](const QUrl& to) {
+            for (const char* here : {"titleformat", "query"}) if (window && to.path() == QString(here) + ".md") return showDocument(window, here);
+            QDesktopServices::openUrl(QUrl("https://github.com/iotku/luvar1000/blob/main/docs/").resolved(to));
+        });
         view->setMarkdown(text);
         (new QVBoxLayout(open))->addWidget(view);
     }
@@ -84,6 +91,8 @@ void showFormatHelp(QWidget* window) {
     open->raise();
     open->activateWindow();
 }
+void showFormatHelp(QWidget* window) { showDocument(window, "titleformat"); }
+void showQueryHelp(QWidget* window) { showDocument(window, "query"); }
 
 // Search
 
@@ -103,6 +112,7 @@ SearchView::SearchView(Controller* controller, bool playlist, QWidget* parent)
     setFocusProxy(query_);
     query_->setPlaceholderText("Words, or a query such as: artist HAS bach AND date AFTER 1990");
     query_->setClearButtonEnabled(true);
+    connect(query_->addAction(helpIcon(), QLineEdit::TrailingPosition), &QAction::triggered, this, [this] { showQueryHelp(this); });
     auto* row = new QHBoxLayout;
     row->addWidget(note_, 1);
     auto* layout = new QVBoxLayout(this);
@@ -246,21 +256,6 @@ QIcon helpIcon() {
     p.drawText(picture.rect(), Qt::AlignCenter, "?");
     p.end();
     return QIcon(picture);
-}
-void showQueryHelp(QWidget* parent) {
-    QMessageBox box(QMessageBox::NoIcon, "Searches", "", QMessageBox::Ok, parent);
-    box.setText("<table cellspacing=6>"
-        "<tr><td><tt>abba waterloo</tt><td>both words, anywhere"
-        "<tr><td><tt>\"dancing queen\"</tt><td>exactly that"
-        "<tr><td><tt>artist HAS bach</tt><td>the artist contains it"
-        "<tr><td><tt>genre IS jazz</tt><td>exactly that genre"
-        "<tr><td><tt>%bitrate% GREATER 300</tt><td>also LESS and EQUAL"
-        "<tr><td><tt>comment PRESENT</tt><td>or MISSING"
-        "<tr><td><tt>date BEFORE 1990</tt><td>also AFTER, SINCE, DURING"
-        "<tr><td><tt>%added% DURING LAST 2 WEEKS</tt><td>"
-        "<tr><td><tt>genre IS jazz AND NOT artist HAS miles</tt><td>also OR and parentheses"
-        "</table>");
-    box.exec();
 }
 
 // Preferences

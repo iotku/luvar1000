@@ -21,9 +21,10 @@ class ComponentPage;
 class LayoutView;
 class TrackView;
 
-// Searches the library, or the active playlist.
 void showFormatHelp(QWidget* window); // on title formatting, beside that window; one is enough
+void showQueryHelp(QWidget* window);  // on what can be searched for
 
+// Searches the library, or the active playlist.
 class SearchView : public QWidget {
     Q_OBJECT
 
@@ -171,6 +172,5 @@ private:
 };
 
 QIcon helpIcon(); // a question mark
-void showQueryHelp(QWidget* parent);
 
 } // namespace lv::ui
