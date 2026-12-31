@@ -25,7 +25,7 @@ public:
     void bind(int i, int64_t v) { check(db_, sqlite3_bind_int64(s_, i, v)); }
     void bind(int i, double v) { check(db_, sqlite3_bind_double(s_, i, v)); }
     template <class... T> void run(const T&... values) {
-        int i = 0;
+        [[maybe_unused]] int i = 0; // without values
         (bind(++i, values), ...);
         step();
         check(db_, sqlite3_reset(s_));
