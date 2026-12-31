@@ -495,6 +495,15 @@ void Controller::obey(uint64_t from, const QString& component, const bridge::Pla
     w.chosen = 0;
     tell_.start();
 
+    std::vector<core::TrackRef> tracks;
+    std::vector<Unread> unread;
+    const auto unpack = [&] {
+        core::Packer packer;
+        for (auto& t : c.tracks) {
+            tracks.push_back(std::make_shared<const core::Track>(components::toTrack(t, packer)));
+            if (!t.known || !audio::isAddress(t.path)) unread.push_back({tracks.back(), true}); // files are better read here
+        }
+    };
     const auto known = std::find_if(w.keys.begin(), w.keys.end(), [&](auto& k) { return k.second == c.list; });
     const uint64_t list = known != w.keys.end() ? known->first : 0;
     const auto change = [&](bool done) {
@@ -513,13 +522,7 @@ void Controller::obey(uint64_t from, const QString& component, const bridge::Pla
     case Kind::Rename: lists_.rename(list, c.name); return edited();
     case Kind::Erase: return change(lists_.erase(list, {c.entries.begin(), c.entries.end()}));
     case Kind::Insert: {
-        std::vector<core::TrackRef> tracks;
-        std::vector<Unread> unread;
-        core::Packer packer;
-        for (auto& t : c.tracks) {
-            tracks.push_back(std::make_shared<const core::Track>(components::toTrack(t, packer)));
-            if (!t.known || !audio::isAddress(t.path)) unread.push_back({tracks.back(), true}); // files are better read here
-        }
+        unpack();
         const bool done = lists_.insert(list, c.index == bridge::kEnd ? SIZE_MAX : c.index, tracks);
         change(done);
         if (done) read(unread);
@@ -539,6 +542,10 @@ void Controller::obey(uint64_t from, const QString& component, const bridge::Pla
     case Kind::Seek: if (std::isfinite(c.seconds)) seek(c.seconds); return;
     case Kind::Preferences: emit preferencesWanted(qt(c.name)); return;
     case Kind::Help: emit helpWanted(); return;
+    case Kind::Dropped:
+        unpack();
+        if (!tracks.empty()) emit tracksDropped(tracks, [this, unread = std::move(unread)] { read(unread); });
+        return;
     case Kind::Entries: case Kind::Selection: return; // above
     }
 }

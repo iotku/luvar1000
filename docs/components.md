@@ -249,6 +249,8 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
   the library, the server's songs are in the album list, and looking through them does not wait for the server.
 - Automated testing, without a real server: a library of 20,000 made-up songs loads, and the window follows light and dark colours.
 - Checked one by one only with a test component that makes the same calls: covers, scrobbling, and playing from its window.
+- From 1.53 on, its window lets tracks be dragged out. They go where the mouse is let go: into a playlist, or onto its tab. The component only
+  fetches them once the drag has begun, so it asks to drag again if that was too quick.
 
 ## Other components
 

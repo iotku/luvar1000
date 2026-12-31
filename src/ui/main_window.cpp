@@ -13,6 +13,7 @@
 #include "layout.h"
 #include "panels.h"
 #include "file_dialogs.h"
+#include "foreign_drop.h"
 #include "file_history.h"
 #include "global_keys.h"
 #include "playlist_view.h"
@@ -143,6 +144,7 @@ MainWindow::MainWindow(Controller* controller)
     connect(c_, &Controller::optionsChanged, this, &MainWindow::showOptions);
     connect(c_, &Controller::preferencesWanted, this, &MainWindow::showPreferences);
     connect(c_, &Controller::helpWanted, this, [this] { showFormatHelp(preferences_ ? static_cast<QWidget*>(preferences_) : this); });
+    connect(c_, &Controller::tracksDropped, this, [this](const std::vector<core::TrackRef>& tracks, const std::function<void()>& taken) { new ForeignDrop(tracks, taken, this); });
     connect(c_, &Controller::outputFailed, this, &MainWindow::showOutputFailure);
     connect(c_, &Controller::tagsAsked, this, &MainWindow::askAboutTags);
     for (auto& name : c_->componentsAsking()) askAboutTags(name);

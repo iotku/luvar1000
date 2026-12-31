@@ -19,7 +19,7 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 26;
+constexpr uint32_t kVersion = 27;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
@@ -291,12 +291,13 @@ struct PlayerCommand {
                           Preferences, // the page called name: its place in the tree, each part on a line of its own
                           Entries, // asks for all entries, now and whenever they change. Not counted in PlayerState::commands
                           Help, // on title formatting
-                          Selection }; // asks for what is selected, now and whenever that changes. Not counted either
+                          Selection, // asks for what is selected, now and whenever that changes. Not counted either
+                          Dropped }; // tracks that the user dragged out of a window of a component, and let go just now
     uint32_t kind = 0, list = 0;
     uint32_t index = kEnd;         // of the playlist (Create) or entry. Tag: a number for the answer, TagsAnswered
     std::string name;              // Create, Rename
     std::vector<uint32_t> entries; // Erase
-    std::vector<TrackData> tracks; // Insert. Tag: those whose files are to be changed, with only the tags that change, in
+    std::vector<TrackData> tracks; // Insert, Dropped. Tag: those whose files are to be changed, with only the tags that change, in
                                    // all their values; a single empty one means that the tag goes
     double seconds = 0;            // Seek
 };

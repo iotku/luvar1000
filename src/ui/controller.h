@@ -275,6 +275,7 @@ signals:
     void styleChanged(); // how playlists look, or what the viewers follow
     void tagsAsked(const QString& component); // tagRequests() has more or less of it
     void helpWanted(); // on title formatting
+    void tracksDropped(const std::vector<core::TrackRef>& tracks, const std::function<void()>& taken); // out of a window of a component, just now. taken: call it once they are in a playlist
     void preferencesWanted(const QString& page); // one of ours by its name, a component's by all from the top, on a line each
     void stateChanged();
     void positionChanged();

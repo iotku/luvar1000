@@ -528,6 +528,8 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
         and in the desktop's player widget. Music plays on while many of them load
   - [ ] Playing something from Media Library > Navidrome, which shows the browser in the settings window
   - [ ] Playing or adding an album puts it into a playlist with titles and lengths, and it plays
+  - [ ] After `tools/build-worker.sh`, with foo_navidrome 1.53 or newer, on Wayland: drag a track, and then an album, from its window into a
+        playlist, and onto a playlist's tab. They land where the mouse was let go, and play. Let go elsewhere, nothing is added
   - [ ] Seeking, the next track without a gap, and the playlist after a restart
   - [ ] With scrobbling on in the component's settings: the server shows a song as now playing, and counts
         it once after about half of it, also with the library's window closed. With last.fm or ListenBrainz
