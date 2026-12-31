@@ -161,6 +161,7 @@ void ComponentsPage::reload() {
         if (o.listens) what.append(c_->toldInBackground(o) ? "Is told what is played" : "Is told what is played only while it is open");
         if (const auto rule = c_->tagRule(qt(o.component.name)); rule != Controller::TagRule::Ask) what.append(rule == Controller::TagRule::Always ? "May change tags without asking" : "May not change tags");
         if (!o.problem.empty()) what = {"Cannot be used: " + qt(o.problem).simplified()};
+        else if (c_->rests(o.component)) what = {"Does nothing until its settings are applied for the first time"};
         else if (what.isEmpty()) what = {"Nothing that is supported (DSPs, decoders, library viewers, panels and commands for tracks are)"};
         QStringList files;
         for (auto& e : o.extensions) files.append(qt(e));

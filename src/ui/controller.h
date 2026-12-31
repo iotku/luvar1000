@@ -148,6 +148,8 @@ public:
     // The worker for windows that a component describes. own: one for this alone, as for preferences; otherwise the one that listens, if it does.
     // ready is called in this thread, perhaps at once. Give the worker back with closePages()
     using DescribedReady = std::function<void(HostRef host, DescribedLink* link, const QString& problem)>;
+    // Those that come with the player do nothing until their settings are applied for the first time, or are taken over
+    bool rests(const components::Component& component) const;
     void openDescribed(const components::Component& component, bool own, DescribedReady ready);
     void waitElsewhere(std::function<void()> work) { componentPool_.start(std::move(work)); } // what may have to wait for Wine
     void leave(const HostRef& host) { followers_.erase(host->id); } // it is not told of the player any more
@@ -380,6 +382,7 @@ private:
     bool withCommander(const QString& component, const QString& id, std::function<void(components::Host&)> work, std::function<void(const QString& problem)> done); // work is in another thread, done in this one; whether a worker for it runs already
     void follow(uint64_t id, const HostRef& host, uint32_t skip, const std::string& listensFor = "");
     std::map<uint64_t, std::shared_ptr<DescribedLink>> links_; // by the id of the worker
+    void use(const QString& component); // so that it does not rest
     void addLink(const HostRef& host, const QString& component, std::shared_ptr<DescribedLink> link);
     void openWindow(const components::Component& component, const std::string& viewer, uint32_t page = bridge::kEnd); // page: of the preferences
     void openWindow(const components::Component& component, const WindowKey& key, HostRef in, uint32_t page = 0); // null: in a worker of its own

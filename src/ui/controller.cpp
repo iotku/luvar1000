@@ -1,4 +1,5 @@
 #include "controller.h"
+#include "components/take_over.h"
 #include "audio/file_formats.h"
 #include "registry.h"
 #include "advanced.h"
@@ -896,8 +897,25 @@ void Controller::examineComponents() {
     ++examining_;
     emit componentsChanged();
     log("Asking the components what they offer");
-    componentPool_.start([this, native = nativeComponents()] {
-        auto offers = components::examine(componentStore_.list(native));
+    componentPool_.start([this, native = nativeComponents(), before = settings_->value("components_taken_over").toStringList()] {
+        const auto all = componentStore_.list(native);
+        for (auto& c : all) { // the first time that a native one is used: it goes on with the settings of the version for Windows
+            const QString name = qt(c.name);
+            if (c.kind != components::Kind::Native || before.contains(name) || !qEnvironmentVariableIsEmpty("LUVAR_WORKER")) continue;
+            components::TakenOver taken;
+            QString problem;
+            try { taken = components::takeOver(c.name, components::workerOptions(c.kind).settingsFolder, bridge::defaultWinePrefix()); }
+            catch (const std::exception& e) { problem = qt(e.what()); }
+            QMetaObject::invokeMethod(this, [this, name, taken, problem] {
+                if (!problem.isEmpty()) return report(name + ": " + problem); // tried again the next time
+                settings_->setValue("components_taken_over", settings_->value("components_taken_over").toStringList() << name);
+                if (!taken.any) return;
+                use(name);
+                log(name + " has the settings of its version for Windows now");
+                for (auto& line : taken.unclear) report(name + ": this folder is not known here, so set it anew: " + qt(line));
+            });
+        }
+        auto offers = components::examine(all);
         QMetaObject::invokeMethod(this, [this, offers = std::move(offers)]() mutable {
             if (--examining_) return; // another look is under way, at what is newer
             QJsonArray all;
@@ -1027,6 +1045,16 @@ void Controller::useDecoders(const components::Decoders* before) {
 void Controller::renewDecoders() { useDecoders(nullptr); }
 
 void Controller::useOffers(std::vector<components::Offer> offers) {
+    for (auto& o : offers) {
+        if (!rests(o.component)) continue;
+        components::Offer less; // so nothing starts it
+        less.component = o.component;
+        less.versions = o.versions;
+        less.settings = o.settings;
+        less.described = o.described;
+        less.problem = o.problem;
+        o = std::move(less);
+    }
     std::vector<std::string> had;
     for (auto& o : std::exchange(offers_, std::move(offers))) had.push_back(o.component.path);
     const bool first = !decoders();
@@ -1090,6 +1118,10 @@ void Controller::installComponents(const QStringList& files) {
             examineComponents();
         });
     });
+}
+bool Controller::rests(const components::Component& c) const { return c.included && !settings_->value("components_used").toStringList().contains(qt(c.name)); }
+void Controller::use(const QString& component) {
+    if (const QStringList all = settings_->value("components_used").toStringList(); !all.contains(component)) settings_->setValue("components_used", all + QStringList(component));
 }
 std::set<std::string> Controller::nativeComponents() const {
     std::set<std::string> out;

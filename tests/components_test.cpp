@@ -1,6 +1,7 @@
 #include "check.h"
 #include "components/archive.h"
 #include "components/components.h"
+#include "components/take_over.h"
 
 #include <zlib.h>
 
@@ -167,6 +168,37 @@ static void nativeOnes() {
     // A native one that was installed goes before ours, and none for another computer is taken
     CHECK(!s.install(file("foo_ours.so", library())).included && s.list().size() == 2);
     CHECK_THROWS(s.install(file("foo_far.so", library(8))), std::runtime_error); // MIPS
+}
+
+// The first start of the native foo_navidrome where the one for Windows was used
+static void takingOver() {
+    const auto entries = [](const std::map<std::string, std::string>& all) {
+        bridge::Writer w;
+        w.u32(0x3143564C);
+        w.u32(uint32_t(all.size()));
+        for (auto& [name, value] : all) { w.str(name); w.blob({value.begin(), value.end()}); }
+        return std::string(w.data.begin(), w.data.end());
+    };
+    const auto save = [](const fs::path& p, const std::string& data) { fs::create_directories(p.parent_path()); std::ofstream(p, std::ios::binary) << data; };
+    const auto load = [](const fs::path& p) { std::ifstream f(p, std::ios::binary); return std::string{std::istreambuf_iterator<char>(f), {}}; };
+    const std::string own = "scfg_var.A1B2C3D4-1111-2222-AABB-CCDDEEFF";
+    const fs::path settings = g_dir / "component-settings", prefix = g_dir / "prefix";
+    CHECK(!takeOver("foo_navidrome", settings.string(), prefix.string()).any && !fs::exists(settings / "native.config")); // there is none
+    fs::create_directories(prefix / "dosdevices");
+    fs::create_directories(g_dir / "music");
+    fs::create_directory_symlink("../../music", prefix / "dosdevices/m:");
+    const std::string before = entries({{own + "0101", "https://music.example"}, {own + "0B02", "/srv=M:\\All\n/old=Q:\\x"}, {"sother.thing", "no"}, {"ifoo_navidrome.prefetch", std::string(8, '\1')}});
+    save(settings / "settings", before);
+    save(settings / "native.config", entries({{"ifoo_navidrome.prefetch", std::string(8, '\2')}, {"sanother", "stays"}}));
+    CHECK(!takeOver("foo_other", settings.string(), prefix.string()).any);
+    const auto taken = takeOver("foo_navidrome", settings.string(), prefix.string());
+    CHECK(taken.any && taken.unclear == std::vector<std::string>{"/old=Q:\\x"});
+    CHECK(load(settings / "native.config") == entries({{own + "0101", "https://music.example"}, {own + "0B02", "/srv=" + fs::canonical(g_dir / "music").string() + "/All\n/old=Q:\\x"},
+                                                       {"ifoo_navidrome.prefetch", std::string(8, '\2')}, {"sanother", "stays"}}));
+    CHECK(load(settings / "settings") == before && !fs::exists(settings / "native.config.new"));
+    CHECK((fs::status(settings / "native.config").permissions() & fs::perms(0077)) == fs::perms::none);
+    save(settings / "settings", before.substr(0, 40)); // damaged
+    CHECK(!takeOver("foo_navidrome", settings.string(), prefix.string()).any);
 }
 
 static void chain() {
@@ -386,7 +418,7 @@ int main(int argc, char** argv) {
     bridge::setEnvironment("LUVAR_WINEPREFIX", (g_dir / "wine").c_str());
     const std::string t = argv[1];
     if (t == "archive") archive();
-    else if (t == "store") { store(); nativeOnes(); }
+    else if (t == "store") { store(); nativeOnes(); takingOver(); }
     else if (t == "chain") chain();
     else if (t == "decoders") decoders();
     else if (t == "commands") commands();

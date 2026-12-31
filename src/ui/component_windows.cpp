@@ -182,6 +182,7 @@ void Controller::openWindow(const components::Component& component, const Window
 void Controller::settingsApplied(const std::string& path, bool changed, const QString& problem) {
     if (!problem.isEmpty()) report("Component settings: " + problem);
     if (!changed) return;
+    for (auto& o : offers_) if (o.component.path == path) use(qt(o.component.name));
     // Its other workers have the old settings
     restartListeners(path);
     for (auto& [other, w] : windows_) {
