@@ -1,0 +1,85 @@
+# foo_navidrome, compiled for Linux. upstream/ is as its author made it (tools/update-navidrome.sh brings in another
+# version); linux/ is what upstream's src/platform is for Windows and the Mac. See docs/upstream-notes.md
+file(STRINGS upstream/VERSION upstream_version LIMIT_COUNT 1)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS upstream/VERSION)
+set(upstream "${CMAKE_CURRENT_SOURCE_DIR}/upstream/src/core")
+set(changed "${CMAKE_CURRENT_BINARY_DIR}/upstream/src/core")
+
+# The core is compiled from a copy, with these few changes. Each has to find its text, or a new version needs a look
+file(GLOB files CONFIGURE_DEPENDS RELATIVE "${upstream}" "${upstream}/*")
+function(change file from to)
+  if(NOT DEFINED text_${file})
+    file(READ "${upstream}/${file}" text_${file})
+  endif()
+  string(REPLACE "${from}" "${to}" after "${text_${file}}")
+  if(after STREQUAL text_${file})
+    message(FATAL_ERROR "foo_navidrome's ${file} no longer has \"${from}\". See docs/upstream-notes.md")
+  endif()
+  set(text_${file} "${after}" PARENT_SCOPE)
+endfunction()
+# - Its log and diagnostics call everything that is not Windows "macOS"
+change(main.cpp "return \"macOS\";" "return \"Linux\";")
+# - Threads share the last error and the list of music folders without a lock, and trees are read by several at once
+change(SubsonicCore.h "    Error                    m_lastError;" "    static inline thread_local Error m_lastError;\n    std::mutex               m_folderMutex;")
+change(SubsonicCore.cpp "::refreshMusicFolders() {\n" "::refreshMusicFolders() {\n    std::lock_guard<std::mutex> lock(m_folderMutex);\n")
+change(SubsonicCore.cpp "    if (!m_folderFetched) {\n" "    std::unique_lock<std::mutex> lock(m_folderMutex);\n    if (!m_folderFetched) {\n        lock.unlock();\n")
+change(SubsonicCore.cpp "        auto folders = getMusicFolders(err);\n" "        auto folders = getMusicFolders(err);\n        lock.lock();\n")
+foreach(file ${files})
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${upstream}/${file}")
+  if(DEFINED text_${file})
+    file(GENERATE OUTPUT "${changed}/${file}" CONTENT "${text_${file}}")
+  else()
+    configure_file("${upstream}/${file}" "${changed}/${file}" COPYONLY)
+  endif()
+endforeach()
+# NavidromeMenus.cpp includes this one by its place beside the core
+configure_file(linux/shims/updater.h "${CMAKE_CURRENT_BINARY_DIR}/upstream/third_party/panels_ui/src/update/updater.h" COPYONLY)
+set(core ${files})
+list(FILTER core INCLUDE REGEX "\\.cpp$")
+list(TRANSFORM core PREPEND "${changed}/")
+
+add_library(navidrome_core OBJECT EXCLUDE_FROM_ALL ${core})
+target_link_libraries(navidrome_core PUBLIC component_sdk)
+target_include_directories(navidrome_core SYSTEM BEFORE PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/linux/shims" "${changed}")
+target_compile_definitions(navidrome_core PRIVATE COMPONENT_VERSION="${upstream_version}")
+target_compile_options(navidrome_core PRIVATE -w)
+set_target_properties(navidrome_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+file(GLOB sources CONFIGURE_DEPENDS linux/*.cpp)
+add_library(navidrome_linux OBJECT EXCLUDE_FROM_ALL ${sources})
+target_link_libraries(navidrome_linux PUBLIC navidrome_core)
+target_include_directories(navidrome_linux PUBLIC linux)
+target_compile_options(navidrome_linux PRIVATE -Wall -Wextra -Wconversion -Wno-sign-conversion)
+set_target_properties(navidrome_linux PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+set(objects $<TARGET_OBJECTS:navidrome_core> $<TARGET_OBJECTS:navidrome_linux>)
+add_component(foo_navidrome ${objects})
+# The compiler exports the standard library's templates whatever the visibility is
+target_link_options(foo_navidrome PRIVATE "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/linux/exports.map")
+set_property(TARGET foo_navidrome APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/linux/exports.map")
+
+if(BUILD_TESTING)
+  # Upstream's own tests: no SDK, no player
+  file(GLOB unit CONFIGURE_DEPENDS upstream/tests/*.cpp)
+  add_executable(navidrome-core-test ${unit})
+  foreach(part MediaEnrichmentLogic NavidromeBrowserModel SubsonicCore OfflineCache I18n I18nTable)
+    target_sources(navidrome-core-test PRIVATE "${upstream}/${part}.cpp")
+  endforeach()
+  target_include_directories(navidrome-core-test SYSTEM PRIVATE linux/shims)
+  target_compile_options(navidrome-core-test PRIVATE -w)
+  target_link_libraries(navidrome-core-test PRIVATE Threads::Threads)
+  add_test(NAME navidrome-core COMMAND navidrome-core-test)
+  # Its files always have the same names. And with this check of the address sanitizer testScrobbleQueueStore does not come to an end
+  set_tests_properties(navidrome-core PROPERTIES ENVIRONMENT "TMPDIR=${CMAKE_CURRENT_BINARY_DIR};ASAN_OPTIONS=detect_stack_use_after_return=0")
+
+  # Ours, and the finished file, with a stand-in for the player
+  add_executable(navidrome-linux-test tests/linux_test.cpp tests/player.cpp tests/player_music.cpp ${objects})
+  target_link_libraries(navidrome-linux-test PRIVATE component_entry component_sdk)
+  target_include_directories(navidrome-linux-test PRIVATE linux)
+  target_include_directories(navidrome-linux-test SYSTEM PRIVATE linux/shims "${changed}")
+  add_test(NAME navidrome-linux COMMAND navidrome-linux-test)
+  add_executable(navidrome-load-test tests/load_test.cpp tests/player.cpp tests/player_music.cpp)
+  target_link_libraries(navidrome-load-test PRIVATE component_entry component_sdk ${CMAKE_DL_LIBS})
+  add_test(NAME navidrome-load COMMAND navidrome-load-test $<TARGET_FILE:foo_navidrome>)
+  add_test(NAME navidrome-exports COMMAND sh -c "test \"$(${CMAKE_NM} -D --defined-only '$<TARGET_FILE:foo_navidrome>' | cut -d' ' -f3)\" = foobar2000_get_interface")
+endif()
