@@ -26,6 +26,9 @@ public:
     int due() const; // the first line that is marked, or -1
     bool follows() const; // and not where the user has scrolled to
 
+protected:
+    void changeEvent(QEvent* event) override;
+
 signals:
     void seekWanted(double seconds);     // a line was clicked
     void closed(const QString& problem); // by the component, or as its worker ended. It says so here, too

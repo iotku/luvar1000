@@ -4,6 +4,8 @@
 #include <QMenu>
 #include <QPalette>
 #include <QThreadPool>
+#include <QVariant>
+#include <QWidget>
 
 #include <algorithm>
 #include <mutex>
@@ -14,6 +16,12 @@ namespace lv::ui {
 using bridge::ViewEvent, bridge::ViewInput;
 
 QColor warningColour(const QPalette& p) { return p.color(QPalette::Window).lightness() < 128 ? QColor("#f0a860") : QColor("#a83c00"); }
+void paintNote(QWidget* note, bool warning) {
+    QPalette p;
+    if (warning) p.setColor(QPalette::WindowText, warningColour(note->parentWidget()->palette()));
+    note->setProperty("warning", warning);
+    note->setPalette(p);
+}
 QString withoutLetters(const std::string& text) { return qt(text).replace('&', "&&"); }
 
 struct DescribedView::State {

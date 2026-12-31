@@ -1,6 +1,5 @@
 #include "described_text.h"
 #include "controller.h"
-#include "look.h"
 
 #include <QAbstractScrollArea>
 #include <QClipboard>
@@ -46,7 +45,6 @@ public:
 
     explicit Lines(QWidget* parent) : QAbstractScrollArea(parent) {
         setObjectName("described_lines");
-        setFont(lookFont("lyrics"));
         setFrameShape(QFrame::NoFrame);
         setFocusPolicy(Qt::StrongFocus);
         setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -236,9 +234,7 @@ DescribedText::DescribedText(std::unique_ptr<DescribedView> view, QWidget* paren
         if (e.kind == ViewEvent::Lines) { lines_->set(e); mark(); }
         else if (e.kind == ViewEvent::Menu) menu_->take(e);
     }, [this](const QString& problem) {
-        QPalette p;
-        if (!problem.isEmpty()) p.setColor(QPalette::WindowText, warningColour(palette()));
-        note_->setPalette(p);
+        paintNote(note_, !problem.isEmpty());
         note_->setText(problem.isEmpty() ? "The component has closed this." : (lines_->rows.empty() ? "This cannot be shown: " : "The component stopped: ") + problem);
         note_->show();
         again_->show();
@@ -247,6 +243,10 @@ DescribedText::DescribedText(std::unique_ptr<DescribedView> view, QWidget* paren
 }
 DescribedText::~DescribedText() { delete menu_; } // it needs the view
 
+void DescribedText::changeEvent(QEvent* e) {
+    QWidget::changeEvent(e);
+    if (e->type() == QEvent::PaletteChange) paintNote(note_, note_->property("warning").toBool());
+}
 int DescribedText::due() const { return lines_->from; }
 bool DescribedText::follows() const { return lines_->follows(); }
 double DescribedText::now() const { return position_ < 0 || !running_ ? position_ : position_ + double(since_.nsecsElapsed()) / 1e9; }

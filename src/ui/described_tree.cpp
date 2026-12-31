@@ -366,7 +366,7 @@ DescribedTree::DescribedTree(std::unique_ptr<DescribedView> view, Actions action
     search_->setClearButtonEnabled(true);
     search_->installEventFilter(this);
     tree_->setObjectName("described_rows");
-    tree_->setFont(lookFont("album_list"));
+    styleChanged();
     tree_->setModel(model_);
     tree_->setItemDelegate(new Look(this));
     tree_->setHeaderHidden(true);
@@ -454,14 +454,14 @@ bool DescribedTree::eventFilter(QObject* watched, QEvent* e) {
     }
     return QWidget::eventFilter(watched, e);
 }
+void DescribedTree::styleChanged() { tree_->setFont(lookFont("album_list")); }
 void DescribedTree::changeEvent(QEvent* e) {
     QWidget::changeEvent(e);
-    if (e->type() == QEvent::FontChange || e->type() == QEvent::ApplicationFontChange) tree_->setFont(lookFont("album_list"));
+    if (e->type() == QEvent::FontChange || e->type() == QEvent::ApplicationFontChange) styleChanged();
+    else if (e->type() == QEvent::PaletteChange) paintNote(note_, note_->property("warning").toBool());
 }
 void DescribedTree::say(const QString& text, bool warning) {
-    QPalette p;
-    if (warning) p.setColor(QPalette::WindowText, warningColour(palette()));
-    note_->setPalette(p);
+    paintNote(note_, warning);
     note_->setText(text);
     note_->setVisible(!text.isEmpty());
 }
@@ -559,6 +559,7 @@ void DescribedTree::searchAnew() {
     if (text == searched_) return;
     if (searched_.empty()) { before_.clear(); keepOpen(&model_->root, before_); }
     searched_ = text;
+    if (tracks_.empty()) say(""); // what was wrong before
     wanted_ = text.empty() ? before_ : std::set<std::string>();
     // Nothing below is asked for any more, and the rows stay until there are others, unless that takes long
     Node& root = model_->root;

@@ -8963,6 +8963,12 @@ static void describedPage(const std::string& program) {
 }
 
 static void describedTree(const std::string& program) {
+#ifdef __SANITIZE_ADDRESS__
+    const int rowsOfMany = 5000; // it takes most of a minute for the others
+#else
+    const int rowsOfMany = 200000;
+#endif
+    bridge::setEnvironment("LUVAR_FAKE_ROWS", QByteArray::number(rowsOfMany));
     { // as bytes, since it goes through a file
         QImage cover(300, 200, QImage::Format_RGB32);
         cover.fill(QColor("#3070b0"));
@@ -9053,6 +9059,7 @@ static void describedTree(const std::string& program) {
         entry(open, "Play")->trigger();
         open->close();
         CHECK(until([&] { return t.findChild<QLabel*>("described_note")->text() == "The server does not answer"; }) && played.times == 2);
+        inBothColours(t, "tree-problem");
         // Closed before it was there
         v->expand(find(t, "Slow"));
         CHECK(d.heard("rows-slow"));
@@ -9088,9 +9095,9 @@ static void describedTree(const std::string& program) {
         QElapsedTimer clock;
         clock.start();
         v->expand(many);
-        CHECK(until([&] { return m->rowCount(many) == 200000; }, 30000));
+        CHECK(until([&] { return m->rowCount(many) == rowsOfMany; }, 30000));
         const auto opened = clock.restart();
-        v->scrollTo(m->index(199999, 0, many));
+        v->scrollTo(m->index(rowsOfMany - 1, 0, many));
         v->grab();
         const auto scrolled = clock.restart();
         v->setFocus();
@@ -9104,7 +9111,7 @@ static void describedTree(const std::string& program) {
         const auto clicked = clock.restart();
         v->collapse(albums);
         const auto closed = clock.elapsed();
-        std::printf("200000 rows: %lld ms until they were there, %lld to scroll and draw, %lld to select all, %lld for a click, %lld to close another\n", (long long)opened, (long long)scrolled, (long long)selected, (long long)clicked, (long long)closed);
+        std::printf("%d rows: %lld ms until they were there, %lld to scroll and draw, %lld to select all, %lld for a click, %lld to close another\n", rowsOfMany, (long long)opened, (long long)scrolled, (long long)selected, (long long)clicked, (long long)closed);
         CHECK(opened < 10000 && scrolled < 1000 && selected < 2000 && clicked < 1000);
         // It ends
         QString why;

@@ -37,6 +37,7 @@ public:
     ~DescribedTree() override;
     QTreeView* tree() const;
     QLineEdit* search() const { return search_; }
+    void styleChanged(); // for the signal of the Controller with this name: the font of album lists is that of the rows here, too
 
 signals:
     void closed(const QString& problem); // by the component, or as its worker ended. It says so here, too

@@ -114,6 +114,7 @@ private:
 };
 
 QColor warningColour(const QPalette& palette); // for text
+void paintNote(QWidget* note, bool warning); // in that colour, or in the usual one. Again once the palette is another
 QString withoutLetters(const std::string& text); // for a menu, button or label: & is only a sign
 
 } // namespace lv::ui
