@@ -1142,8 +1142,18 @@ static void filePictures() {
     {
         QMenu m;
         addTaggingActions(&m, c.get(), tracks(), &w);
-        entry(m, {"Attach picture", "Front cover..."});
-        entry(m, {"Remove pictures..."})->trigger();
+        entry(m, {"Attach pictures", "Front cover..."});
+        const auto remove = [&](const QStringList& way) {
+            entry(m, way)->trigger();
+            QPointer<QMessageBox> ask = w.findChild<QMessageBox*>("remove_pictures");
+            CHECK(ask && ask->text().contains("2 files"));
+            for (auto* button : ask->buttons()) if (button->text().remove('&') == "Remove") { button->click(); break; }
+            CHECK(until([&] { return next(true).startsWith("Remove pictures ") && !ask; }));
+        };
+        remove({"Remove pictures", "Back cover..."}); // of one kind
+        CHECK(until([&] { return inside(a) == (Inside{{kFront, *red}}); }) && inside(b) == inside(a));
+        CHECK(undo().isEmpty() && inside(a).size() == 2);
+        entry(m, {"Remove all pictures..."})->trigger();
         auto* ask = w.findChild<QMessageBox*>("remove_pictures");
         CHECK(ask && ask->text().contains("2 files") && inside(a).size() == 2);
         for (auto* button : ask->buttons()) if (button->text().remove('&') == "Remove") { button->click(); break; }

@@ -1,41 +1,85 @@
-# The main menu, compared with the program by tests/ui_test.cpp.
+# The menus of the main window and the one of tracks (a right-click, or Shift+F10), compared with the program by tests/ui_test.cpp.
+# "---" is a separator.
 #
-# The aim is that everything sits where users of the original expect it. A user of it compared the
-# File, Edit, View, Playback and Library menus on 2026-12-25; what differed in View was changed since.
-# The standard shortcuts are the nine that the public documentation of the original lists: Ctrl+F, N, O, P, S, U and W
-# (which removes the playlist and has no entry here), Alt+A, and Alt+Enter for Properties.
-# Edit > Sort is as documented. The other submenus are UNCONFIRMED.
+# The aim is that everything sits where users of the original expect it. Compared with screenshots of version 2.26.5 on 2026-12-30:
+# all main menus, Edit > Selection and Sort, Playback > Order, the menu of tracks with its submenus, and the standard shortcuts.
+# Not compared: what is in View > Visualizations, DSP and Layout.
 #
-# Left out on purpose: opening audio CDs. Ours alone: Undo and Redo file changes. The entries of Help are named by us.
-# Known to be missing: some visualisations.
+# Left out on purpose:
+#   what is about CDs, freedb and AccurateRip; checking for new versions, and the help that is on the original's website
+#   utilities that write files anew (Optimize file layout, Fix VBR MP3 header, Rebuild MP3 stream), and Apply gain to file content
+#   Sanitize tags and Batch attach pictures
+# Ours alone:
+#   Rescan folders, Undo and Redo file changes, Facets (a component of the original has that)
+#   Video of a visualization, Playback Statistics (a component, too)
+# Named otherwise: "Choose format and folder..." is only "..." in the original.
 File:
   - Open... [Ctrl+O]
+  - ---
   - Add files...
   - Add folder...
   - Add location... [Ctrl+U]
+  - ---
   - New playlist [Ctrl+N]
   - Load playlist...
   - Save playlist... [Ctrl+S]
+  - ---
   - Preferences [Ctrl+P]
+  - ---
   - Exit
 Edit:
   - Undo [Ctrl+Z]
   - Redo [Ctrl+Y]
+  - ---
   - Clear
   - Select all [Ctrl+A]
-  - Selection
-  - Sort
+  - Selection:
+    - Remove [Del]
+    - Crop
+    - Sort:
+      - Sort by...
+      - Randomize
+      - Reverse
+      - Sort by album
+      - Sort by artist
+      - Sort by file path
+      - Sort by title
+      - Sort by track number
+  - Sort:
+    - Sort by...
+    - Randomize
+    - Reverse
+    - Sort by album
+    - Sort by artist
+    - Sort by file path
+    - Sort by title
+    - Sort by track number
   - Search [Ctrl+F]
+  - ---
   - Remove duplicates
   - Remove dead items
 View:
-  - Always on top [Alt+A]
-  - Visualisations
-  - DSP
+  - Always on Top [Alt+A]
+  - ---
+  - Visualizations:
+    - Spectrum
+    - Spectrogram
+    - Oscilloscope
+    - VU meter
+    - Peak meter
+  - DSP:
+    - Equalizer
   - Console
-  - Internet radio
-  - Playlist manager
-  - Layout
+  - Internet Radio
+  - Playlist Manager
+  - ---
+  - Layout:
+    - Enable layout editing mode
+    - Undo layout change
+    - ---
+    - Quick setup...
+    - Import layout...
+    - Export layout...
 Playback:
   - Stop
   - Pause
@@ -43,19 +87,99 @@ Playback:
   - Previous
   - Next
   - Random
-  - Order
+  - ---
+  - Order:
+    - Default
+    - Repeat (playlist)
+    - Repeat (track)
+    - Random
+    - Shuffle (tracks)
+    - Shuffle (albums)
+    - Shuffle (folders)
   - Stop after current
   - Playback follows cursor
   - Cursor follows playback
 Library:
-  - Album list
+  - Album List
   - Facets
   - Search
   - Rescan folders
   - Undo file changes...
   - Redo file changes...
+  - ---
   - Configure
 Help:
   - Title formatting help
   - Search query syntax
+  - ---
   - About
+Tracks:
+  - Play
+  - ---
+  - Remove [Del]
+  - Crop
+  - Sort:
+    - Sort by...
+    - Randomize
+    - Reverse
+    - Sort by album
+    - Sort by artist
+    - Sort by file path
+    - Sort by title
+    - Sort by track number
+  - ---
+  - Cut [Ctrl+X]
+  - Copy [Ctrl+C]
+  - Paste [Ctrl+V]
+  - ---
+  - Add to playback queue [Q]
+  - Open containing folder
+  - Tagging:
+    - MP3 tag types...
+    - ---
+    - Attach pictures:
+      - Front cover...
+      - Back cover...
+      - Disc...
+      - Artist...
+    - Remove pictures:
+      - Front cover...
+      - Back cover...
+      - Disc...
+      - Artist...
+    - Remove all pictures...
+  - File Operations:
+    - Copy to...
+    - Move to...
+    - Rename to...
+    - Delete files...
+    - ---
+  - Convert:
+    - Choose format and folder...
+    - Video of a visualization...
+  - Utilities:
+    - Verify integrity
+    - Save as playlist...
+    - Decoding speed test
+  - ReplayGain:
+    - Scan per-file track gain
+    - Scan as a single album
+    - Scan as albums (by tags)
+    - ---
+    - Remove ReplayGain information from files
+  - Playback Statistics:
+    - Rating:
+      - None
+      - ---
+      - ★
+      - ★★
+      - ★★★
+      - ★★★★
+      - ★★★★★
+    - ---
+    - Write to file tags
+    - Read from file tags
+    - ---
+    - Reset...
+  - ---
+  - Properties [Alt+Return]

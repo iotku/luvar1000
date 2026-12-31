@@ -908,7 +908,7 @@ void Controller::examineComponents() {
                     if (before == offers_.end() || std::none_of(saved.begin(), saved.end(), [&](const auto& s) { const QJsonObject b = s.toObject(); return b["path"].toString() == qt(o.component.path) && qint64(b["changed"].toDouble()) == stamp(o.component); })) continue; // tried again next time
                     o = *before;
                 }
-                log(QString("Component %1 (%2-bit): %3 DSPs, %4 decoders, %5 pages of settings, %6 library viewers, %7 visualisations and other panels, %8 commands for tracks").arg(qt(o.component.name)).arg(o.component.wide ? 64 : 32).arg(o.dsps.size()).arg(o.decoders.size()).arg(o.settings.size()).arg(o.viewers.size()).arg(o.visuals.size()).arg(o.commands.size()));
+                log(QString("Component %1 (%2-bit): %3 DSPs, %4 decoders, %5 pages of settings, %6 library viewers, %7 visualizations and other panels, %8 commands for tracks").arg(qt(o.component.name)).arg(o.component.wide ? 64 : 32).arg(o.dsps.size()).arg(o.decoders.size()).arg(o.settings.size()).arg(o.viewers.size()).arg(o.visuals.size()).arg(o.commands.size()));
                 QJsonArray dsps;
                 for (auto& d : o.dsps) dsps.append(QJsonObject{{"guid", qt(d.guid)}, {"name", qt(d.name)}, {"config", d.hasConfig}, {"preset", QString(base64(d.defaultPreset))}});
                 QJsonArray versions;

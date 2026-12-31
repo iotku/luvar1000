@@ -5,8 +5,10 @@
 #include "advanced.h"
 #include "convert/batch.h"
 #include "convert/program.h"
+#include "convert/verify.h"
 #include "steady.h"
 #include "places.h"
+#include "panels.h"
 
 #include <QApplication>
 #include <QThreadPool>
@@ -557,7 +559,7 @@ void addConvertActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget
     for (auto& name : presets.keys()) menu->addAction(QString(name).replace("&", "&&"), c, [=, o = presets[name].toObject()] { convertTracks(c, tracks, o, parent); });
     if (!menu->isEmpty()) menu->addSeparator();
     menu->addAction("Choose format and folder...", c, [=] { (new ConverterDialog(c, tracks, parent))->QDialog::show(); });
-    menu->addAction("Video of a visualisation...", c, [=] { (new RenderDialog(c, tracks, parent))->QDialog::show(); });
+    menu->addAction("Video of a visualization...", c, [=] { (new RenderDialog(c, tracks, parent))->QDialog::show(); });
 }
 
 // ReplayGain
@@ -654,7 +656,7 @@ ProgressDialog* removeReplayGain(Controller* c, const Tracks& tracks, QWidget* p
 
 void addGainActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent) {
     using convert::Albums;
-    for (auto [name, albums] : {std::pair{"Scan per-file track gain", Albums::None}, {"Scan selection as a single album", Albums::One}, {"Scan selection as albums (by tags)", Albums::ByTags}})
+    for (auto [name, albums] : {std::pair{"Scan per-file track gain", Albums::None}, {"Scan as a single album", Albums::One}, {"Scan as albums (by tags)", Albums::ByTags}})
         menu->addAction(name, c, [=] { scanReplayGain(c, tracks, albums, parent); });
     menu->addSeparator();
     menu->addAction("Remove ReplayGain information from files", c, [=] { removeReplayGain(c, tracks, parent); })
@@ -812,24 +814,69 @@ ProgressDialog* changePictures(Controller* c, const Tracks& tracks, const librar
     return changeFiles(c, std::move(work), what, what, parent, true);
 }
 
+static void askToRemovePictures(Controller* c, const Tracks& tracks, int type, QWidget* parent) { // type: -1 for all
+    std::set<std::string> files;
+    for (auto& t : tracks) if (!audio::isAddress(t->path)) files.insert(t->path);
+    const QString what = type < 0 ? "all pictures" : "the picture \"" + pictureName(type) + "\"";
+    auto* ask = new QMessageBox(QMessageBox::Question, "Remove pictures", "Remove " + what + (files.size() == 1 ? QString(" from this file?") : QString(" from %1 files?").arg(files.size())), QMessageBox::Cancel, parent);
+    ask->setObjectName("remove_pictures");
+    ask->setAttribute(Qt::WA_DeleteOnClose);
+    ask->setInformativeText("Library > Undo file changes puts them back. Pictures beside the files stay.");
+    QObject::connect(ask->addButton("Remove", QMessageBox::AcceptRole), &QPushButton::clicked, c, [=] { changePictures(c, tracks, {type, nullptr}, parent); });
+    ask->open();
+}
 void addTaggingActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent) {
     const bool local = std::any_of(tracks.begin(), tracks.end(), [](auto& t) { return !audio::isAddress(t->path); });
-    auto* attach = menu->addMenu("Attach picture");
-    for (const int type : kPictureTypes)
-        attach->addAction(pictureName(type) + "...", c, [=] { if (const auto bytes = askForPicture(tracks, parent)) changePictures(c, tracks, {type, bytes}, parent); });
-    attach->setEnabled(local);
-    menu->addAction("Remove pictures...", c, [=] {
-        std::set<std::string> files;
-        for (auto& t : tracks) files.insert(t->path);
-        auto* ask = new QMessageBox(QMessageBox::Question, "Remove pictures", files.size() == 1 ? QString("Remove all pictures from this file?") : QString("Remove all pictures from %1 files?").arg(files.size()), QMessageBox::Cancel, parent);
-        ask->setObjectName("remove_pictures");
-        ask->setAttribute(Qt::WA_DeleteOnClose);
-        ask->setInformativeText("Library > Undo file changes puts them back. Pictures beside the files stay.");
-        QObject::connect(ask->addButton("Remove", QMessageBox::AcceptRole), &QPushButton::clicked, c, [=] { changePictures(c, tracks, {-1, nullptr}, parent); });
-        ask->open();
-    })->setEnabled(local);
     menu->addAction("MP3 tag types...", c, [=] { (new TagTypesDialog(c, tracks, parent))->show(); })
         ->setEnabled(std::any_of(tracks.begin(), tracks.end(), [](auto& t) { return TagTypesDialog::suits(*t); }));
+    menu->addSeparator();
+    auto *attach = menu->addMenu("Attach pictures"), *remove = menu->addMenu("Remove pictures");
+    for (const int type : kPictureTypes) {
+        attach->addAction(pictureName(type) + "...", c, [=] { if (const auto bytes = askForPicture(tracks, parent)) changePictures(c, tracks, {type, bytes}, parent); });
+        remove->addAction(pictureName(type) + "...", c, [=] { askToRemovePictures(c, tracks, type, parent); });
+    }
+    for (auto* m : {attach, remove}) m->setEnabled(local);
+    menu->addAction("Remove all pictures...", c, [=] { askToRemovePictures(c, tracks, -1, parent); })->setEnabled(local);
+}
+
+// Utilities
+
+ProgressDialog* verifyFiles(Controller* c, const Tracks& tracks, QWidget* parent) {
+    auto* p = new ProgressDialog("Verify integrity", parent);
+    const auto all = std::make_shared<std::vector<convert::Decoded>>();
+    p->run([p, all, tracks = copies(tracks), open = c->opener()] {
+        *all = convert::decodeAll(tracks, open, true, 0, [p](size_t done, size_t of, const convert::Decoded& last) {
+            if (!last.error.empty()) p->problem(qt(last.track.path + ": " + last.error));
+            p->step(done, of, qt(last.track.path));
+        }, p->cancelled());
+    }, [p, all] {
+        const auto bad = std::count_if(all->begin(), all->end(), [](auto& d) { return !d.error.empty(); });
+        p->sum(bad ? QString("%1 of %2 cannot be read without errors").arg(bad).arg(all->size()) : all->size() == 1 ? QString("no errors found") : QString("no errors found in %1 files").arg(all->size()));
+    });
+    p->show();
+    return p;
+}
+ProgressDialog* measureDecoding(Controller* c, const Tracks& tracks, QWidget* parent) {
+    auto* p = new ProgressDialog("Decoding speed test", parent);
+    const auto all = std::make_shared<std::vector<convert::Decoded>>();
+    p->run([p, all, tracks = copies(tracks), open = c->opener()] {
+        *all = convert::decodeAll(tracks, open, false, 1, [p](size_t done, size_t of, const convert::Decoded& last) { // one by one, as when playing
+            if (!last.error.empty()) p->problem(qt(last.track.path + ": " + last.error));
+            p->step(done, of, qt(last.track.path));
+        }, p->cancelled());
+    }, [p, all] {
+        double length = 0, worked = 0;
+        for (auto& d : *all) { length += d.length; worked += d.worked; }
+        if (length > 0 && worked > 0) p->sum(QString("%1 of sound in %2 s, %3").arg(qt(core::formatTime(length))).arg(worked, 0, 'f', worked < 10 ? 2 : 0).arg(qt(convert::speedText(length / worked))));
+    });
+    p->show();
+    return p;
+}
+void addUtilityActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent) {
+    const bool local = std::none_of(tracks.begin(), tracks.end(), [](auto& t) { return audio::isAddress(t->path); });
+    menu->addAction("Verify integrity", c, [=] { verifyFiles(c, tracks, parent); })->setEnabled(local);
+    menu->addAction("Save as playlist...", c, [=] { saveTracks(tracks, parent); });
+    menu->addAction("Decoding speed test", c, [=] { measureDecoding(c, tracks, parent); })->setEnabled(local);
 }
 
 // File operations
@@ -1017,11 +1064,53 @@ ProgressDialog* FileOperationsDialog::start() {
     return p;
 }
 
+ProgressDialog* deleteFiles(Controller* c, const std::set<std::string>& files, QWidget* parent) {
+    auto* p = new ProgressDialog("Deleting files", parent);
+    const auto gone = std::make_shared<std::set<std::string>>();
+    p->run([p, files, gone] {
+        size_t done = 0;
+        for (auto& f : files) {
+            if (*p->cancelled()) return;
+            if (const QString problem = moveToTrash(QFile::decodeName(f.c_str())); !problem.isEmpty()) p->problem("Not deleted: " + problem);
+            else gone->insert(f);
+            p->step(++done, files.size(), qt(f));
+        }
+    }, [p, c, gone] {
+        if (gone->empty()) return;
+        std::map<uint64_t, std::vector<size_t>> which;
+        for (auto& list : c->lists().all())
+            if (!list.automatic()) for (size_t i = 0; i < list.items.size(); ++i) if (gone->count(list.items[i].track->path)) which[list.id].push_back(i);
+        for (auto& [list, rows] : which) c->lists().erase(list, rows);
+        c->filesMoved({}); // the library looks
+        if (p->problems().isEmpty()) p->close();
+    });
+    p->show();
+    return p;
+}
+static void askToDelete(Controller* c, const Tracks& tracks, QWidget* parent) {
+    std::set<std::string> files;
+    bool parts = false;
+    for (auto& t : tracks) {
+        if (audio::isAddress(t->path)) return;
+        files.insert(t->path);
+        parts = parts || t->start > 0 || t->end > 0 || t->subsong || !t->sheet.empty();
+    }
+    if (files.empty()) return;
+    auto* ask = new QMessageBox(QMessageBox::Question, "Delete files", files.size() == 1 ? "Move this file to the trash?\n" + qt(*files.begin()) : QString("Move %1 files to the trash?").arg(files.size()), QMessageBox::Cancel, parent);
+    ask->setObjectName("delete_files");
+    ask->setAttribute(Qt::WA_DeleteOnClose);
+    ask->setInformativeText(QString("They leave all playlists, too.") + (parts ? " A file that holds several tracks goes with all of them." : ""));
+    ask->setDefaultButton(QMessageBox::Cancel);
+    QObject::connect(ask->addButton("Move to trash", QMessageBox::AcceptRole), &QPushButton::clicked, c, [=] { deleteFiles(c, files, parent); });
+    ask->open();
+}
+
 void addFileActions(QMenu* menu, Controller* c, const Tracks& tracks, QWidget* parent) {
     using Kind = FileOperationsDialog::Kind;
     const auto kinds = {Kind::Copy, Kind::Move, Kind::Rename};
     const bool afar = std::any_of(tracks.begin(), tracks.end(), [](auto& t) { return audio::isAddress(t->path); }); // what is on a server stays there
     for (const Kind kind : kinds) menu->addAction(QString(kKinds[int(kind)]) + " to...", c, [=] { (new FileOperationsDialog(c, tracks, kind, parent))->QDialog::show(); })->setEnabled(kind == Kind::Copy || !afar);
+    menu->addAction(std::any_of(tracks.begin(), tracks.end(), [&](auto& t) { return t->path != tracks[0]->path; }) ? "Delete files..." : "Delete file...", c, [=] { askToDelete(c, tracks, parent); })->setEnabled(!afar);
     menu->addSeparator();
     for (const Kind kind : kinds) { // these show what they would do first, too
         const QJsonObject presets = readObject(c, presetsOf(kind));

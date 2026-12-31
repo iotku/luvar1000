@@ -315,10 +315,10 @@ Switcher* streams(Controller* c) {
 
 const std::vector<BarKind>& barKinds() {
     static const auto small = [](const char* id) { return [id](Controller* c) -> QWidget* { auto* v = Visualisation::make(id, c); v->beSmall(); return v; }; };
-    static const std::vector<BarKind> all{{"Playback order", "Playback order", orders}, {"Spectrum", "Visualisation: Spectrum", small("spectrum")}, {"Volume", "Volume", volume}, {"Seekbar", "Seekbar", seeking},
+    static const std::vector<BarKind> all{{"Playback order", "Playback order", orders}, {"Spectrum", "Visualization: Spectrum", small("spectrum")}, {"Volume", "Volume", volume}, {"Seekbar", "Seekbar", seeking},
         {"DSP switcher", "DSP switcher", dsps}, {"Output switcher", "Output switcher", outputs}, {"Playlist switcher", "Playlist switcher", playlists}, {"ReplayGain mode", "ReplayGain mode", gains},
-        {"Stream selector", "Stream selector", streams}, {"Search", "Search", search}, {"Oscilloscope", "Visualisation: Oscilloscope", small("oscilloscope")},
-        {"Peak meter", "Visualisation: Peak meter", small("peak_meter")}, {"VU meter", "Visualisation: VU meter", small("vu_meter")}};
+        {"Stream selector", "Stream selector", streams}, {"Search", "Search", search}, {"Oscilloscope", "Visualization: Oscilloscope", small("oscilloscope")},
+        {"Peak meter", "Visualization: Peak meter", small("peak_meter")}, {"VU meter", "Visualization: VU meter", small("vu_meter")}};
     return all;
 }
 const QStringList& orderNames() {
@@ -332,7 +332,8 @@ const QStringList& standard() {
     return all;
 }
 QStringList load(const QSettings& s) {
-    const QStringList all = s.value("window/buttons").toStringList();
+    QStringList all = s.value("window/buttons").toStringList();
+    for (auto& name : all) name = commandNow(name);
     return all.isEmpty() ? standard() : all;
 }
 void store(QSettings& s, const QStringList& names) {

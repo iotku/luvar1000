@@ -74,7 +74,7 @@ void Controller::openVisual(const QString& component, const QString& id) {
         if (const auto host = open->second.host.lock()) componentPool_.start([host] { try { host->raise(bridge::kEnd); } catch (const std::exception&) {} });
         return;
     }
-    report(component + " has no such visualisation");
+    report(component + " has no such visualization");
 }
 
 void Controller::closeVisuals(const std::function<bool(const std::string& path)>& which, bool again) {
@@ -111,7 +111,7 @@ void Controller::openWindow(const components::Component& component, const Window
         QMetaObject::invokeMethod(this, [this, key, component, changed, problem] {
             const bool again = windows_[key].again;
             windows_.erase(key);
-            if (!problem.isEmpty()) report((!key.visual.empty() ? "Visualisation: " : key.viewer.empty() ? "Component settings: " : qt(key.viewer) + ": ") + problem);
+            if (!problem.isEmpty()) report((!key.visual.empty() ? "Visualization: " : key.viewer.empty() ? "Component settings: " : qt(key.viewer) + ": ") + problem);
             if (again && !key.visual.empty()) openVisual(qt(component.name), qt(key.visual));
             else if (again) openWindow(component, key.viewer);
             settingsApplied(component.path, changed, "");

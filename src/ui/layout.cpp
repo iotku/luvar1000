@@ -49,8 +49,8 @@ constexpr Type kTypes[] = {
     {"playlist_tabs", "Playlist tabs", Type::Single},
     {"toolbar", "Toolbar (above another element)", Type::Single},
     {"playlist", "Playlist view", Type::Panel},
-    {"playlist_manager", "Playlist manager", Type::Panel},
-    {"album_list", "Album list", Type::Panel},
+    {"playlist_manager", "Playlist Manager", Type::Panel},
+    {"album_list", "Album List", Type::Panel},
     {"facets", "Facets", Type::Panel},
     {"search", "Library search", Type::Panel},
     {"artwork", "Artwork", Type::Panel},
@@ -177,17 +177,17 @@ const std::vector<Preset>& presets() {
         const auto beside = [&](const QJsonObject& left) { return make("horizontal", {left, playlist}, {330, 820}); };
         const auto above = [&](const QJsonObject& top, const QJsonObject& bottom, int a, int b) { return make("vertical", {top, bottom}, {a, b}); };
         return std::vector<Preset>{
-            {"Album list", make("horizontal", {albums, playlist}, {280, 820})},
-            {"Album list + visualisation", beside(above(albums, bars, 430, 200))},
-            {"Album list + visualisation (alternate)", make("horizontal", {albums, above(playlist, bars, 480, 150)}, {330, 820})},
-            {"Album list + properties", beside(above(albums, info, 400, 260))},
-            {"Album list + properties (tabbed)", beside(both)},
-            {"Album list + properties (tabbed) + visualisation", beside(above(both, bars, 430, 200))},
-            {"Album list + properties + visualisation", beside(make("vertical", {albums, info, bars}, {300, 200, 160}))},
-            {"Album list + cover art", beside(above(albums, art, 350, 310))},
+            {"Album List", make("horizontal", {albums, playlist}, {280, 820})},
+            {"Album List + visualization", beside(above(albums, bars, 430, 200))},
+            {"Album List + visualization (alternate)", make("horizontal", {albums, above(playlist, bars, 480, 150)}, {330, 820})},
+            {"Album List + properties", beside(above(albums, info, 400, 260))},
+            {"Album List + properties (tabbed)", beside(both)},
+            {"Album List + properties (tabbed) + visualization", beside(above(both, bars, 430, 200))},
+            {"Album List + properties + visualization", beside(make("vertical", {albums, info, bars}, {300, 200, 160}))},
+            {"Album List + cover art", beside(above(albums, art, 350, 310))},
             {"Simple playlist + tabs", playlist},
-            {"Visualisation + cover art + tabs", above(make("horizontal", {art, bars}, {200, 900}), playlist, 200, 450)},
-            {"Playlist manager + cover art", make("horizontal", {above(make("playlist_manager"), art, 350, 310), make("playlist")}, {300, 850})},
+            {"Visualization + cover art + tabs", above(make("horizontal", {art, bars}, {200, 900}), playlist, 200, 450)},
+            {"Playlist Manager + cover art", make("horizontal", {above(make("playlist_manager"), art, 350, 310), make("playlist")}, {300, 850})},
             {"Facets", above(make("facets"), playlist, 260, 400)},
         };
     }();

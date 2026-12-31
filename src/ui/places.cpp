@@ -12,6 +12,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QStandardPaths>
 #include <QThreadPool>
 
 #include <map>
@@ -313,6 +314,27 @@ bool askFileManager(const QString& path, bool sandboxed) {
     auto m = QDBusMessage::createMethodCall("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.OpenURI", "OpenDirectory");
     m.setArguments({QString(), QVariant::fromValue(file), QVariantMap()});
     return works(m);
+}
+
+QString moveToTrash(const QString& path) {
+    bringBack(path);
+    if (!QFileInfo::exists("/.flatpak-info")) {
+        // Without this folder Qt has nowhere to put the trash, and drops the file into the current folder instead
+        const QString data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+        if (data.isEmpty() || !QDir().mkpath(data)) return path + ": there is no folder for the trash";
+        QFile file(path);
+        return file.moveToTrash() ? QString() : path + ": " + (file.error() == QFileDevice::NoError ? QString("there is no trash for it") : file.errorString());
+    }
+    // A trash of our own would be out of sight. The portal takes only files that we could write to
+    const int fd = ::open(QFile::encodeName(path).constData(), O_RDWR | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return path + ": " + QString::fromLocal8Bit(strerror(errno));
+    QDBusUnixFileDescriptor file;
+    file.giveFileDescriptor(fd);
+    auto m = QDBusMessage::createMethodCall("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Trash", "TrashFile");
+    m.setArguments({QVariant::fromValue(file)});
+    const QDBusMessage reply = QDBusConnection::sessionBus().call(m, QDBus::Block, 60000);
+    if (reply.type() != QDBusMessage::ReplyMessage) return path + ": " + reply.errorMessage();
+    return reply.arguments().value(0).toUInt() == 1 ? QString() : path + ": the desktop did not move it to the trash";
 }
 
 void showInFileManager(const QString& path) {

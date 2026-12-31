@@ -78,6 +78,7 @@ struct Track {
     bool dsd = false;          // DSD is to be kept, as DoP, where the file has it. For openNative() and openFfmpeg()
     bool pcm = false;          // from the player: the output does not take this file's DSD, so whoever opens it is to convert it
     std::function<void(const std::string& why)> lost{}; // told before each attempt to connect again, and with "" once that worked. By the thread that reads
+    bool strict = false;       // to check the file: read() throws at the end if parts of it were damaged, and FFmpeg compares checksums
 };
 
 inline uint32_t defaultMask(uint32_t channels) { // the usual speakers for that many channels

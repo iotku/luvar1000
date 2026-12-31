@@ -20,6 +20,7 @@ struct Command { QString name; QAction* action; QKeySequence standard; }; // nam
 // The window's commands. The first call names them, and must come before any key is changed.
 std::vector<Command> commands(QWidget* window);
 void nameCommands(QMenuBar* menus);
+QString commandNow(const QString& saved); // the name that a command has now, for settings of older versions
 void loadShortcuts(QWidget* window, Controller* c); // as the user set them
 
 class ShortcutsPage : public QWidget {

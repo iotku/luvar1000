@@ -14,6 +14,8 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+#include <map>
+
 namespace lv::ui {
 
 static constexpr const char* kComponents = "components";
@@ -26,10 +28,11 @@ const std::vector<ContextItem>& contextItems() {
         {"clear_queue", "Clear playback queue"},
         {"play", "Play"},
         {"folder", "Open containing folder"},
-        {"tagging", "Tagging", true, {"Attach picture", "Remove pictures...", "MP3 tag types..."}},
-        {"files", "File Operations", true, {"Copy to...", "Move to...", "Rename to..."}},
-        {"convert", "Convert", true, {"Quick convert", "Choose format and folder...", "Video of a visualisation..."}},
-        {"replaygain", "ReplayGain", true, {"Scan per-file track gain", "Scan selection as a single album", "Scan selection as albums (by tags)", "Remove ReplayGain information from files"}},
+        {"tagging", "Tagging", true, {"MP3 tag types...", "Attach pictures", "Remove pictures", "Remove all pictures..."}},
+        {"files", "File Operations", true, {"Copy to...", "Move to...", "Rename to...", "Delete file"}},
+        {"convert", "Convert", true, {"Quick convert", "Choose format and folder...", "Video of a visualization..."}},
+        {"utilities", "Utilities", true, {"Verify integrity", "Save as playlist...", "Decoding speed test"}},
+        {"replaygain", "ReplayGain", true, {"Scan per-file track gain", "Scan as a single album", "Scan as albums (by tags)", "Remove ReplayGain information from files"}},
         {"statistics", "Playback Statistics", true, {"Rating", "Write to file tags", "Read from file tags", "Reset..."}},
         {kComponents, "Commands of components"}, // has those as parts
         {"names", "Copy names", false},
@@ -42,7 +45,14 @@ static bool usual(const QString& id) {
     for (auto& i : contextItems()) if (id == i.id) return i.usual;
     return true; // parts
 }
-static bool isShown(const QSettings& s, const QString& id, bool usual) { return usual != s.value(kKey).toStringList().contains(id); }
+static bool isShown(const QSettings& s, const QString& id, bool usual) {
+    static const std::map<QString, QString> before{ // what older versions called them
+        {"tagging/Attach pictures", "tagging/Attach picture"}, {"tagging/Remove all pictures...", "tagging/Remove pictures..."}, {"convert/Video of a visualization...", "convert/Video of a visualisation..."},
+        {"replaygain/Scan as a single album", "replaygain/Scan selection as a single album"}, {"replaygain/Scan as albums (by tags)", "replaygain/Scan selection as albums (by tags)"}};
+    const QStringList other = s.value(kKey).toStringList();
+    const auto old = before.find(id);
+    return usual != (other.contains(id) || (old != before.end() && other.contains(old->second)));
+}
 bool contextShown(const QSettings& s, const QString& id) { return isShown(s, id, usual(id)); }
 static QString idOf(const QString& component, const bridge::TrackCommand& c) { return QString("%1/%2/%3").arg(kComponents, component, qt(c.id)); }
 bool contextShown(const QSettings& s, const QString& component, const bridge::TrackCommand& c) { return isShown(s, idOf(component, c), c.usual); }
@@ -125,10 +135,10 @@ void addContextPart(QMenu* menu, Controller* c, const Tracks& tracks, const char
         if (hidden.size() == i.parts.size()) return;
         QMenu* m = menu->addMenu(i.name);
         const std::string_view which = id;
-        (which == "tagging" ? addTaggingActions : which == "files" ? addFileActions : which == "convert" ? addConvertActions : which == "statistics" ? addStatisticsActions : addGainActions)(m, c, tracks, window);
+        (which == "tagging" ? addTaggingActions : which == "files" ? addFileActions : which == "convert" ? addConvertActions : which == "utilities" ? addUtilityActions : which == "statistics" ? addStatisticsActions : addGainActions)(m, c, tracks, window);
         for (auto* a : m->actions()) if (std::any_of(hidden.begin(), hidden.end(), [&](auto* part) { return a->text().startsWith(part); })) a->setVisible(false);
         const auto without = [&](auto what) { return std::none_of(tracks.begin(), tracks.end(), [&](auto& t) { return what(t->path); }); };
-        m->setEnabled(!tracks.empty() && (which == "statistics" || (which == "convert" || which == "files" ? without(audio::isStream) : without(audio::isAddress)))); // radio has no end
+        m->setEnabled(!tracks.empty() && (which == "statistics" || which == "utilities" || (which == "convert" || which == "files" ? without(audio::isStream) : without(audio::isAddress)))); // radio has no end
     }
 }
 

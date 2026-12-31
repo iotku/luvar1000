@@ -23,7 +23,7 @@ const QStringList kSimple{"play", "pause", "play-pause", "stop", "next", "previo
 const QStringList kNamed{"command", "playlist-command", "playing-command", "track-command"};
 
 QString same(QString name) { // of a command: neither upper case, spaces around the slashes, nor the dots at the end matter
-    QStringList parts = name.remove("...").split('/');
+    QStringList parts = name.remove("...").replace("visualisation", "visualization", Qt::CaseInsensitive).split('/');
     for (auto& p : parts) {
         p = p.simplified().toLower();
         if (!p.isEmpty() && p.count(QChar(0x2605)) == p.size()) p = QString::number(p.size()); // stars of a rating, which are hard to type

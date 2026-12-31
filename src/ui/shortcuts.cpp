@@ -29,6 +29,13 @@ void nameCommands(QMenuBar* menus) {
     };
     visit(menus->actions(), "");
 }
+QString commandNow(const QString& saved) {
+    static const std::map<QString, QString> all{{"View / Always on top", "View / Always on Top"}, {"View / Internet radio", "View / Internet Radio"},
+                                                {"View / Playlist manager", "View / Playlist Manager"}, {"Library / Album list", "Library / Album List"}};
+    if (const auto i = all.find(saved); i != all.end()) return i->second;
+    const QString before = "View / Visualisations / ";
+    return saved.startsWith(before) ? "View / Visualizations / " + saved.mid(before.size()) : saved;
+}
 std::vector<Command> commands(QWidget* window) {
     std::vector<Command> out;
     for (auto* a : window->findChildren<QAction*>())
@@ -36,7 +43,9 @@ std::vector<Command> commands(QWidget* window) {
     return out;
 }
 void loadShortcuts(QWidget* window, Controller* c) {
-    const QJsonObject changed = QJsonDocument::fromJson(c->settings().value("shortcuts").toByteArray()).object();
+    const QJsonObject saved = QJsonDocument::fromJson(c->settings().value("shortcuts").toByteArray()).object();
+    QJsonObject changed;
+    for (auto i = saved.begin(); i != saved.end(); ++i) changed[commandNow(i.key())] = i.value();
     for (auto& i : commands(window)) i.action->setShortcut(changed.contains(i.name) ? QKeySequence(changed[i.name].toString(), QKeySequence::PortableText) : i.standard);
 }
 

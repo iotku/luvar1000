@@ -133,7 +133,7 @@ if(AUDIO)
     target_link_libraries(luvar-play PRIVATE audio)
   endif()
   # What needs both the library and the audio engine.
-  add_library(convert STATIC src/convert/encoder.cpp src/convert/program.cpp src/convert/converter.cpp src/convert/batch.cpp src/convert/gain_scan.cpp src/convert/video_file.cpp src/library/read_tracks.cpp)
+  add_library(convert STATIC src/convert/encoder.cpp src/convert/program.cpp src/convert/converter.cpp src/convert/batch.cpp src/convert/gain_scan.cpp src/convert/verify.cpp src/convert/video_file.cpp src/library/read_tracks.cpp)
   target_link_libraries(convert PUBLIC library audio PRIVATE PkgConfig::FFMPEG)
   if(USE_PCH)
     target_precompile_headers(convert PRIVATE
@@ -249,7 +249,7 @@ if(AUDIO AND UI AND NOT SANITIZE_THREAD)
     set_tests_properties(ui.default_${t} PROPERTIES TIMEOUT 60 ENVIRONMENT
       "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")
   endforeach()
-  foreach(t menus rendering arrows radio stations equalizer network ask_servers unread foreign_playlist playlists removed_lists opening filtering playback output_failure resuming awake folders typing toolbar more_toolbars toolbar_header attached own_buttons format_help counts same_album_list facets more_panels waveform library layout panels groups gaps visualisation components component_visuals component_commands inserted background effect_panels dsp_switches quiet_decoder files convert_afar convert_dsps undo_files context_menu statistics preferences decoding device_options gain places containing_folder look advanced tagging shortcuts global_keys on_top mpris tray notifications secrets)
+  foreach(t menus renamed utilities rendering arrows radio stations equalizer network ask_servers unread foreign_playlist playlists removed_lists opening filtering playback output_failure resuming awake folders typing toolbar more_toolbars toolbar_header attached own_buttons format_help counts same_album_list facets more_panels waveform library layout panels groups gaps visualisation components component_visuals component_commands inserted background effect_panels dsp_switches quiet_decoder files convert_afar convert_dsps undo_files context_menu statistics preferences decoding device_options gain places containing_folder look advanced tagging shortcuts global_keys on_top mpris tray notifications secrets)
     add_test(NAME ui.${t} COMMAND ui-test ${t} ${CMAKE_SOURCE_DIR}/docs/parity/menus.yaml $<TARGET_FILE:fake-worker>)
     set_tests_properties(ui.${t} PROPERTIES TIMEOUT 60 ENVIRONMENT
       "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")

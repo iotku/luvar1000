@@ -31,6 +31,8 @@ QString whyNotLasting(const QString& path);
 // Opens the file manager with this file marked, without waiting for it.
 void showInFileManager(const QString& path);
 // The same at once, in any thread; false if nobody could. sandboxed: as in a Flatpak
+// Moves a file to the trash, from which the desktop can put it back. What went wrong, or empty. In any thread; the desktop may be slow
+QString moveToTrash(const QString& path);
 bool askFileManager(const QString& path, bool sandboxed);
 
 } // namespace lv::ui

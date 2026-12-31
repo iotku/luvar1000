@@ -105,7 +105,7 @@ RadioWindow::RadioWindow(Controller* controller, QWidget* parent)
       play_(new QPushButton("Play")), add_(new QPushButton("Add to playlist")), remove_(new QPushButton("Remove")) {
     setAttribute(Qt::WA_DeleteOnClose);
     setObjectName("internet_radio");
-    setWindowTitle("Internet radio");
+    setWindowTitle("Internet Radio");
     resize(900, 520);
     words_->setObjectName("words");
     words_->setPlaceholderText("Name");

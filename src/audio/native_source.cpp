@@ -1,6 +1,7 @@
 #include "download.h"
 #include "ogg_songs.h"
 #include "core/text.h"
+#include "core/titleformat.h"
 #include "registry.h"
 
 extern "C" {
@@ -310,6 +311,9 @@ class NativeSource : public Connection {
     std::string path_;
     int64_t target_ = -1; // sample to resume at after a seek
     bool draining_ = false;
+    bool strict_ = false;
+    size_t damaged_ = 0;  // parts that could not be decoded, counted if strict
+    double first_ = 0;    // where the first one is
     const bool afar_;
     bool live_ = false;
     int64_t last_ = AV_NOPTS_VALUE;
@@ -383,11 +387,18 @@ class NativeSource : public Connection {
         if (song_ ? *song_ != now : !now.empty()) song_ = std::make_shared<const Fields>(std::move(now));
     }
 
+    void damage() {
+        if (!damaged_++ && packet_->pts != AV_NOPTS_VALUE) first_ = double(packet_->pts - streamStart()) * av_q2d(stream_->time_base);
+    }
     bool nextFrame() {
         for (;;) {
             const int got = avcodec_receive_frame(codec_.get(), frame_.get());
             if (got == 0) return true;
-            if (got == AVERROR_EOF) return false;
+            if (got == AVERROR_EOF) {
+                if (damaged_) throw Error("is damaged " + (damaged_ == 1 ? std::string("in one place") : "in " + std::to_string(damaged_) + " places") + ", from " + core::formatTime(first_) + " on");
+                return false;
+            }
+            if (got == AVERROR_INVALIDDATA && strict_) { damage(); continue; }
             if (got == AVERROR_INVALIDDATA && afar_) continue; // radio begins anywhere in the data
             if (got != AVERROR(EAGAIN)) check(got, "cannot decode " + path_);
             if (draining_) return false;
@@ -403,6 +414,7 @@ class NativeSource : public Connection {
             if (tap_ && codec_->codec_id == AV_CODEC_ID_FLAC && packet_->size && packet_->data[0] != 0xFF) continue; // some versions pass on the headers of the next song
             if (live_) readSong();
             const int sent = avcodec_send_packet(codec_.get(), packet_.get());
+            if (strict_ && (sent == AVERROR_INVALIDDATA || (packet_->flags & AV_PKT_FLAG_CORRUPT))) damage();
             if (sent != AVERROR_INVALIDDATA) check(sent, "cannot decode " + path_); // one bad packet is not the end
         }
     }
@@ -510,6 +522,7 @@ public:
         codec_.reset(avcodec_alloc_context3(decoder));
         check(avcodec_parameters_to_context(codec_.get(), stream_->codecpar), "cannot decode " + path_);
         codec_->pkt_timebase = stream_->time_base;
+        if ((strict_ = track.strict)) codec_->err_recognition |= AV_EF_CRCCHECK | AV_EF_EXPLODE;
         AVDictionary* how = nullptr;
         // Decoders that do not know these leave them alone
         av_dict_set(&how, "drc_scale", optionOn("compression") ? "1" : "0", 0); // FFmpeg would do it unasked

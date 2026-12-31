@@ -21,7 +21,7 @@ public:
     enum class State { Off, Asking, On, Refused, Unavailable };
     GlobalKeys(Controller* controller, QWidget* window); // for the commands of this window
     ~GlobalKeys() override;
-    static QStringList wanted(QSettings& settings) { return settings.value("global_shortcuts").toStringList(); } // names of commands
+    static QStringList wanted(const QSettings& settings); // names of commands
     static QString written(const QKeySequence& key); // as desktops want it; empty if it is not fit to be taken from all other programs
     void update(bool again = false); // to what the settings say now. again: also if nothing changed
     State state() const { return state_; }

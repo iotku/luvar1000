@@ -16,7 +16,7 @@ Changes to files (on a copied album):
 - [x] Properties: change a title and the cover, *Apply*. Another program shows both. *Library > Undo file changes...* brings the old ones back (2026-12-30)
 - [x] *File Operations > Rename and Move*: all selected files are listed (those that keep their name as "Unchanged"), the names are as in the preview,
        and the files still play from their playlist (2026-12-30)
-- [ ] *ReplayGain > Scan selection as albums*, *Update file tags*: with ReplayGain on, a loud and a quiet album are about equally loud
+- [ ] *ReplayGain > Scan as albums*, *Update file tags*: with ReplayGain on, a loud and a quiet album are about equally loud
        (2026-12-30: seems to work, to be tested more later; does not hold up 0.2.0)
 - [x] *Convert* to MP3 works (2026-12-30)
 - [x] There: tags and cover are right (2026-12-30)
@@ -63,7 +63,13 @@ The Flatpak (that of 0.2.0):
 
 - [ ] Media keys, a key for all programs, a component, and *Open containing folder*
 
-Still to be done for it, not to be checked: the remaining submenus and the list of keys compared with the original.
+Menus as in the original (after 0.2.0):
+
+- [ ] Shortcuts and toolbar buttons that you had chosen are still there, also those for *Always on Top* and *Internet Radio*
+- [ ] *Playback*: *Play* is ticked while something plays, and *Pause*, too, while it is paused. As buttons in the toolbar they look pressed then
+- [ ] Right-click > *File Operations > Delete file...* (on a copy): the file is in the trash of the desktop, and gone from the playlists. The same
+      in the Flatpak, and with a file on the NAS, where it may say that there is no trash
+- [ ] *Utilities > Verify integrity* finds nothing in albums that are fine, also MP3 files from different sources
 
 ## Confirmed
 
@@ -151,7 +157,7 @@ Still to be done for it, not to be checked: the remaining submenus and the list 
 
 ## Interface (`build/luvar1000`)
 
-- [x] Under Plasma, View > Visualisations no longer runs into its arrow (2026-12-24)
+- [x] Under Plasma, View > Visualizations no longer runs into its arrow (2026-12-24)
 - [ ] The icon in the notification area: *Play* while it plays starts the track again and keeps its mark, which is a dot now. *Pause* and *Stop* too
 - [x] It starts under your desktop (Wayland or X11), and text and icons look right (2026-12-24)
 - [x] Preferences > Media Library: add your music folder; the album list fills (2026-12-24)
@@ -175,7 +181,7 @@ Still to be done for it, not to be checked: the remaining submenus and the list 
 - [ ] Preferences > Playback > Output: PipeWire, ALSA and JACK as buttons, with the devices of each in the drop-down under
       their full names. Changing between PipeWire and ALSA while something plays goes on playing
 - [ ] The output in the status bar is short: the sound server, the device's name, "exclusive" or "direct", and "bit-perfect" when it is. The rate there, such as "44.1 kHz", is that of your interface, and follows with files of other rates
-- [ ] View > Playlist manager opens the list of playlists in a window: a click shows one, a double-click renames it, dragging reorders them
+- [ ] View > Playlist Manager opens the list of playlists in a window: a click shows one, a double-click renames it, dragging reorders them
 - [ ] Right-click on tracks: the order is that of the original. Cut, copy and paste work between playlists (also Ctrl+X, C, V),
       and pasting files copied in the file manager adds them. Preferences > Display > Context Menu chooses what is there
 - [x] Notification area > Now Playing: the arrow no longer covers the end of a long title (2026-12-27)
@@ -227,7 +233,7 @@ Still to be done for it, not to be checked: the remaining submenus and the list 
 - [ ] While a song from Navidrome plays, change something in a DSP's window: it is heard within a second. Adding, removing
       and reordering DSPs does not interrupt the music
 - [ ] The oscilloscope moves smoothly on the whole screen
-- [ ] The spectrogram (View > Visualisations, or as a panel) moves smoothly, also on the whole screen, and its colours suit your theme
+- [ ] The spectrogram (View > Visualizations, or as a panel) moves smoothly, also on the whole screen, and its colours suit your theme
 - [ ] Seeking and pausing while playing
 - [ ] File > Open... replaces the playlist and plays at once, also while something plays; Edit > Undo brings the old
       one back. Add files... and Add folder... only add
@@ -276,10 +282,10 @@ Still to be done for it, not to be checked: the remaining submenus and the list 
 - [ ] Equalizer, "Drag across bands": holding the mouse button and moving sideways sets each band it passes. Off, one at a time
 - [ ] View > DSP > Equalizer: moving a band is heard within half a second, without clicks. "Load preset..." reads a
       `.feq` file saved by the original (written from what is known of the format, not tried with a real one)
-- [ ] View > Internet radio: stations are found and play, with their names; "Known stations" has them after a restart,
+- [ ] View > Internet Radio: stations are found and play, with their names; "Known stations" has them after a restart,
       and is then the first page. Typing "germ" or "uk" as the country suggests the right one, by mouse and by keyboard
-- [ ] View > Always on top works under Plasma with Wayland, also after hiding the window in the notification area and after a restart
-- [ ] The Flatpak under Plasma: View > Always on top shows a command to allow it, which "Copy command" copies. After running it and
+- [ ] View > Always on Top works under Plasma with Wayland, also after hiding the window in the notification area and after a restart
+- [ ] The Flatpak under Plasma: View > Always on Top shows a command to allow it, which "Copy command" copies. After running it and
       restarting the player, the entry works
 - [ ] Preferences > Playback, "Save playback state": quit while something plays, start again, and it goes on there. The same
       when logging out with the player open
@@ -439,7 +445,7 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
   - [ ] It shows its last line whole, and is in Alt+Tab
   - Known, set aside on 2026-12-30: on the desktop it still opens below the player, also without *Always on top*. In a VM with
     KWin 6.8.4 it does not. To go on: start with `LUVAR_TRACE_WINDOWS=1`, and ask KWin with `queryWindowInfo` for its layer
-  - [ ] With *View > Always on top* enabled, too: the editor of AVS opens above the player, and stays there after a click on it
+  - [ ] With *View > Always on Top* enabled, too: the editor of AVS opens above the player, and stays there after a click on it
         (Plasma 6 only)
   - [ ] The same after moving the player to the other monitor
   - [ ] Geiss can save a preset, and still has it after a restart
@@ -460,14 +466,14 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [x] After `tools/build-worker.sh`: MilkDrop 2 no longer stops now and then with `worker crashed: 0xC0000417`. When a preset with a very
       long path comes, the console says "a component made a mistake, such as with a very long path, and goes on", and it draws on (2026-12-27)
 - [x] After `tools/build-worker.sh`: MilkDrop 2 no longer freezes for good while going through many presets, in a panel and in the window of
-      *View > Visualisations*. It may stand still for some seconds at a preset that Wine cannot compile; the console then says "a shader of a
+      *View > Visualizations*. It may stand still for some seconds at a preset that Wine cannot compile; the console then says "a shader of a
       component takes too long to compile, and is left out" (2026-12-28: three
       such shaders, a long pause, and it went on)
 - [ ] After `tools/build-worker.sh`: MilkDrop 2 in a panel: Scroll Lock keeps the preset, and lets it go again. Also in our full screen (F11)
       and in its own, which are not tried yet
 - [ ] After `tools/build-worker.sh`: Shpeck can be installed and is no longer "Cannot be used". So far tried in a VM with a test plugin:
   - [ ] Its preferences open, and take the folder of a Winamp installation (one with `Plugins/vis_*.dll`)
-  - [ ] After a restart, the plugins are in *View > Visualisations*, and in the panel under right-click > *Autostart Plugin*
+  - [ ] After a restart, the plugins are in *View > Visualizations*, and in the panel under right-click > *Autostart Plugin*
   - [ ] A real plugin draws in the panel, in time with the music. The buttons above it work
 - [x] AVS works well on the desktop (2026-12-28). These were not reported one by one:
   - [ ] It draws in the panel, in time with the music, and smoothly with a large panel
@@ -484,7 +490,7 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [ ] After `tools/build-worker.sh`: allow a component to change the tags of the track that plays. The new title is at once in the title bar,
       the tooltip of the tray icon and the playlist, playback goes on, and open panels of components show it, too
 - [ ] After `tools/build-worker.sh`: a component with a visualisation. So far tried with test components, and Geiss as a panel:
-  - [ ] It is in View > Visualisations, and moves smoothly and in time with the music
+  - [ ] It is in View > Visualizations, and moves smoothly and in time with the music
   - [ ] As a panel (View > Layout > Enable layout editing mode, right-click > Replace UI element): it fills its place, also after moving a
         splitter, without flicker
   - [ ] Its right-click menu opens where you clicked, submenus work, and what you choose there is kept after a restart; two panels can differ
@@ -548,7 +554,7 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [ ] Copying with "Only the files" on
 - [ ] *Preferences > Advanced > Tools > ReplayGain scan*, true peak: a loud album gets peaks a little higher than before, often above 1,
       and the scan of an album is still quick
-- [ ] Right-click > ReplayGain > "Scan selection as albums (by tags)" on a copied album: the values look right, "Update
+- [ ] Right-click > ReplayGain > "Scan as albums (by tags)" on a copied album: the values look right, "Update
       file tags" saves them, and with ReplayGain on (Preferences > Playback) albums are about equally loud
 - [ ] What feels out of place compared with the original: menus, keys, columns
 - [ ] File > Load playlist... with an `.fpl` saved by the original, best by version 2: the same tracks in the same order,

@@ -1,4 +1,5 @@
 #include "gain_scan.h"
+#include "verify.h"
 #include "audio/cue.h"
 #include "audio/loudness.h"
 #include "core/text.h"
@@ -68,8 +69,7 @@ bool scanGain(std::vector<ScannedTrack>& tracks, const Open& open, size_t thread
                             measured[n].add(b);
                         }
                         if (stopped()) break;
-                        // Decoders skip damaged parts; see convert()
-                        if (seconds < source->info().length * 0.99 - 0.5) throw audio::Error("is damaged or cut short: only " + core::formatTime(seconds) + " of " + core::formatTime(source->info().length) + " could be read");
+                        checkLength(seconds, source->info().length);
                         if (measured[n].empty()) throw audio::Error("holds no audio");
                         t.gain.trackGain = audio::replayGain(audio::Loudness::of({&measured[n]}));
                         t.gain.trackPeak = measured[n].peak();

@@ -226,7 +226,7 @@ struct VideoRender::Work {
             while (!changed.wait_for(lock, std::chrono::milliseconds(100), next)) {} // nobody tells when its worker ends
             if (waits) drawing += since(began);
             if (over()) return;
-            if (drawings.empty() && !opened->alive()) throw audio::Error("the visualisation stopped working");
+            if (drawings.empty() && !opened->alive()) throw audio::Error("the visualization stopped working");
             if (all && from >= have && made == asked) {
                 if (!made) throw audio::Error("there is no sound in it");
                 music = double(have) / f.rate;
@@ -246,7 +246,7 @@ struct VideoRender::Work {
                 ++asked;
             }
             if (!p) continue;
-            if (p->data() && (int(p->width) != settings.video.width || int(p->height) != settings.video.height)) throw audio::Error("the visualisation cannot be that large");
+            if (p->data() && (int(p->width) != settings.video.width || int(p->height) != settings.video.height)) throw audio::Error("the visualization cannot be that large");
             lock.lock();
             ++made;
             ++pictures;
@@ -363,7 +363,7 @@ VideoRender::State VideoRender::go(double seconds) {
         if (!hearing_) {
             hearing_ = std::make_unique<FileHearing>(format, 1.0 / rate);
             picture_.reset(Visualisation::make(w.settings.kind, hearing_.get()));
-            if (!picture_) throw audio::Error("no such visualisation: " + w.settings.kind.toStdString());
+            if (!picture_) throw audio::Error("no such visualization: " + w.settings.kind.toStdString());
             picture_->setOptions(w.settings.options);
         }
         while (hearing_->have() < end && !w.sound.empty()) {
@@ -420,7 +420,7 @@ RenderDialog::RenderDialog(Controller* controller, std::vector<core::TrackRef> t
       options_(new QWidget), folder_(new QLineEdit), beside_(new QCheckBox("Same folder as the original files")), overwrite_(new QCheckBox("Replace existing files")), place_(new QWidget), hint_(new QLabel("The video begins as this looks now. Right-click it for its settings; F11 shows it on the whole screen.")), play_(new QPushButton("Play")) {
     setAttribute(Qt::WA_DeleteOnClose);
     setObjectName("render");
-    setWindowTitle("Video of a visualisation");
+    setWindowTitle("Video of a visualization");
     resize(1000, 420);
     kind_->setObjectName("kind");
     for (auto& k : Visualisation::kinds()) kind_->addItem(k.name, k.id);
@@ -451,7 +451,7 @@ RenderDialog::RenderDialog(Controller* controller, std::vector<core::TrackRef> t
     row->addWidget(folder_, 1);
     row->addWidget(choose);
     auto* form = new QFormLayout;
-    form->addRow("Visualisation", kind_);
+    form->addRow("Visualization", kind_);
     form->addRow(options_);
     form->addRow("Size", size_);
     form->addRow("Speed", rate_);
