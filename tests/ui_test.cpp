@@ -6350,6 +6350,10 @@ static void files() {
     m.findChild<QLineEdit*>("pattern")->setText("x/%filename%");
     m.preview();
     CHECK(!m.start());
+    { // The files are listed before there is a folder, too
+        auto* l = m.findChild<QTreeWidget*>("preview");
+        CHECK(l->topLevelItemCount() == 2 && l->topLevelItem(1)->text(0) == "Not yet" && l->topLevelItem(1)->text(1) == qt(path("two.wav")) && l->topLevelItem(1)->text(2) == "Choose a destination folder.");
+    }
     CHECK(QDir(g_dir->path()).mkpath("moved/x") && QFile::copy(qt(path("one.wav")), qt(path("moved/x/two.wav"))));
     m.findChild<QLineEdit*>("folder")->setText(qt(path("moved")));
     m.preview();

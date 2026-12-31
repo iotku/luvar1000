@@ -18,6 +18,7 @@ Changes to files (on a copied album):
        and the files still play from their playlist
 - [ ] *ReplayGain > Scan selection as albums*, *Update file tags*: with ReplayGain on, a loud and a quiet album are about equally loud
 - [ ] *Convert* to MP3 V0: tags and cover are right, and the tracks join without a gap
+- [ ] *Move to...* and *Copy to...* list all selected files, also before a folder is chosen
 - [ ] After copying, moving, renaming or converting: *Open folder* shows the new files in the file manager
 - [x] A component that changes tags asks first, and after *Don't allow* the file is as it was (2026-12-30)
 
@@ -37,8 +38,8 @@ The interface:
 - [ ] The toolbar: *Customize buttons*, drag parts, lock, reset. The same with a toolbar above the playlist. All is kept after a restart
 - [ ] Colours and fonts: change, *Apply*, restart, back to *Default*
 - [ ] Playlists: drag tracks and files into the list and onto tabs, cut, copy and paste, move and hide columns, sort a grouped one by a column
-- [ ] Dragging from an empty place in the playlist (right of the columns, below the tracks, below a cover) draws a rectangle that selects
-      the tracks it touches; with Ctrl or Shift those are added. Held above or below the list, it scrolls
+- [x] Dragging from an empty place in the playlist (right of the columns, below the tracks, below a cover) draws a rectangle that selects
+      the tracks it touches; with Ctrl or Shift those are added. Held above or below the list, it scrolls (2026-12-30)
 - [ ] Album list and Facets with the whole library: filtering and choosing follow without a wait
 - [ ] Ctrl+W and *Restore removed playlist*, a key of your own for *Selection / Properties*, and one that works in all programs
 - [ ] The options of the spectrum, oscilloscope and spectrogram, and a double-click for the full screen of the right monitor

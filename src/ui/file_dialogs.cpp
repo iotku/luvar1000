@@ -923,6 +923,7 @@ void FileOperationsDialog::preview() {
     const auto sheets = c_->library().sheets();
     const core::TitleFormat pattern(kind_ != Kind::Rename && flat_->isChecked() ? "%filename%" : std8(pattern_->text()));
     const std::string folder = std8(folder_->text().trimmed());
+    QString missing; // what has to be set first. The files are listed all the same
     try {
         if (kind_ == Kind::Rename) { // each stays in its folder
             std::map<std::string, std::vector<core::Track>> by;
@@ -935,9 +936,8 @@ void FileOperationsDialog::preview() {
         } else if (folder.empty() || folder[0] != '/') throw std::runtime_error("Choose a destination folder.");
         else plan_ = library::planMoves(copies(tracks_), *sheets, folder, pattern, others_->isChecked(), portable_->isChecked());
     } catch (const std::exception& e) {
-        note_->setText(qt(e.what()));
-        run_->setEnabled(false);
-        return;
+        plan_.clear();
+        missing = qt(e.what());
     }
     size_t good = 0;
     QList<QTreeWidgetItem*> rows;
@@ -954,10 +954,10 @@ void FileOperationsDialog::preview() {
     }
     const size_t skipped = plan_.size() - good, before = listed.size();
     for (auto& t : tracks_) // those that the plan leaves out. They are shown, as they would seem to be forgotten
-        if (listed.insert(t->path).second) add("Unchanged", t->path, "Already matches, not moving or overwriting this file");
+        if (listed.insert(t->path).second) missing.isEmpty() ? add("Unchanged", t->path, "Already matches, not moving or overwriting this file") : add("Not yet", t->path, missing);
     const size_t same = listed.size() - before;
     list_->addTopLevelItems(rows);
-    note_->setText(!good && !skipped ? QString("All files already match. Nothing is moved or overwritten.") : QString("%1 files, %2 unchanged, %3 skipped").arg(good).arg(same).arg(skipped));
+    note_->setText(!missing.isEmpty() ? missing : !good && !skipped ? QString("All files already match. Nothing is moved or overwritten.") : QString("%1 files, %2 unchanged, %3 skipped").arg(good).arg(same).arg(skipped));
     run_->setEnabled(good > 0);
 }
 
