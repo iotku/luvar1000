@@ -5,7 +5,10 @@
 A native Linux music player for people who miss foobar2000: the same things in the same places,
 bit-perfect output, and your existing Windows DSP and decoder components.
 
-![The main window: library tree, playlist with ratings, spectrum and waveform seekbar](docs/images/main-window.png)
+<p>
+  <a href="docs/images/main-window.png"><img src="docs/images/main-window.png" width="49%" alt="The main window in light colours: library tree, playlist with ratings, spectrum and waveform seekbar"></a>
+  <a href="docs/images/albums-dark.png"><img src="docs/images/albums-dark.png" width="49%" alt="Dark colours, albums grouped with their covers, ratings, and a larger spectrum"></a>
+</p>
 
 - Gapless playback through ALSA, PipeWire or JACK, untouched all the way to the DAC when nothing alters the sound
 - An 18-band equalizer, a parametric one that loads AutoEq's headphone corrections, crossfader, limiter, SoX resampler and other DSPs of its own, and internet radio stations to search, built in
@@ -14,8 +17,6 @@ bit-perfect output, and your existing Windows DSP and decoder components.
   foo_navidrome: see [below](#navidrome)
 - Library, playlists, searches, title formatting, play counts and ratings, converter and file operations
 - Layouts you can rearrange, light or dark, with playlists grouped by album if you like
-
-![Dark colours, albums grouped with their covers, ratings, and a larger spectrum](docs/images/albums-dark.png)
 
 ## Why luvar1000?
 
