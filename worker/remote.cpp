@@ -107,9 +107,14 @@ public:
     t_filestats2 get_stats2(uint32_t, abort_callback&) override { return filestats2_invalid; }
 };
 
-SourceAnswer askWeb(const SourceQuestion& q, bool any, abort_callback& abort) { // any: also if the server refuses
+void check(const SourceAnswer& a, bool any) { // any: also if the server refuses
+    if (any || a.status.rfind("2", 0) == 0) return;
+    if (a.status.rfind("404", 0) == 0) throw exception_io_not_found(a.status.c_str());
+    throw exception_io_data(a.status.c_str());
+}
+SourceAnswer askWeb(const SourceQuestion& q, bool any, abort_callback& abort) {
     SourceAnswer a = ask(q, abort);
-    if (!any && a.status.rfind("2", 0) != 0) throw exception_io_data(a.status.c_str());
+    check(a, any);
     return a;
 }
 
@@ -121,9 +126,16 @@ public:
 };
 const GUID RemoteFile::class_guid = {0x5d0a3c86, 0x2f41, 0x4be9, {0x9b, 0x1e, 0x37, 0xc4, 0x0d, 0x82, 0x6a, 0xf5}};
 
-class RemoteFileImpl : public Contents<RemoteFile> {
+// It is read in parts, as it may be larger than a message, and than what should be in memory. So only the last part of what was
+// read stays. Who goes back further has it sent once more
+class RemoteFileImpl : public Contents<service_multi_inherit<RemoteFile, http_reply>> {
+    static constexpr size_t kKept = 32 << 20;
     const Elsewhere where_;
     const bool web_, any_;
+    uint32_t source_ = 0; // for the next parts; none at the end
+    Bytes kept_;
+    t_filesize from_ = 0; // where that is
+
     void need(abort_callback& abort) override {
         abort.check();
         if (got_) return;
@@ -133,12 +145,83 @@ class RemoteFileImpl : public Contents<RemoteFile> {
         q.method = "GET";
         q.path = where_.where;
         q.headers = where_.headers;
-        got_ = askWeb(q, any_, abort);
+        q.parts = true;
+        SourceAnswer a = ask(q, abort);
+        source_ = a.number;
+        try { check(a, any_); } catch (...) { giveUp(); throw; }
+        kept_ = std::exchange(a.body, {});
+        if (!kept_.empty()) source_ = 0; // all at once
+        from_ = 0;
+        got_ = std::move(a);
+    }
+    void giveUp() { // the next time it begins anew
+        if (const uint32_t source = std::exchange(source_, 0)) {
+            SourceQuestion q;
+            q.kind = SourceQuestion::Close;
+            q.source = source;
+            Writer w;
+            put(w, q);
+            sendEvent(Msg::Question, w.data);
+        }
+        got_.reset();
+        kept_ = {};
+    }
+    bool more(abort_callback& abort) { // false at the end
+        if (!source_) return false;
+        SourceQuestion q;
+        q.kind = SourceQuestion::More;
+        q.source = source_;
+        try {
+            const Bytes part = ask(q, abort).body;
+            if (part.empty()) { source_ = 0; return false; }
+            if (kept_.size() + part.size() > kKept && at_ > from_) { // half of it goes, so that this is seldom
+                const size_t gone = size_t(std::min<t_filesize>(at_ - from_, std::max(kept_.size() / 2, part.size())));
+                const size_t n = std::min(gone, kept_.size());
+                kept_.erase(kept_.begin(), kept_.begin() + ptrdiff_t(n));
+                from_ += n;
+            }
+            kept_.insert(kept_.end(), part.begin(), part.end());
+        } catch (...) { giveUp(); throw; } // what was on its way is lost
+        return true;
     }
 
 public:
     explicit RemoteFileImpl(Elsewhere w, bool web = false, bool any = false) : where_(std::move(w)), web_(web), any_(any) {}
+    ~RemoteFileImpl() { giveUp(); }
     const Elsewhere& where() override { return where_; }
+    void start(abort_callback& abort) { need(abort); }
+
+    t_size read(void* to, t_size most, abort_callback& abort) override {
+        t_size done = 0;
+        while (done < most) {
+            need(abort);
+            if (at_ < from_) { giveUp(); continue; }
+            const t_filesize end = from_ + kept_.size();
+            if (at_ >= end) { if (!more(abort)) break; continue; }
+            const auto n = t_size(std::min<t_filesize>(end - at_, most - done));
+            memcpy(static_cast<uint8_t*>(to) + done, kept_.data() + (at_ - from_), n);
+            at_ += n;
+            done += n;
+        }
+        return done;
+    }
+    t_filesize get_size(abort_callback& abort) override {
+        if (!got_) return filesize_invalid; // nobody has asked yet
+        pfc::string8 text;
+        if (source_ && !header("content-encoding", text, false) && header("content-length", text, false) && pfc::char_is_numeric(text[0])) return pfc::atoui64_ex(text, SIZE_MAX);
+        while (kept_.size() < kKept / 2 && more(abort)) {} // many answers do not say, but are short
+        return source_ ? filesize_invalid : from_ + kept_.size();
+    }
+    void seek(t_filesize at, abort_callback& abort) override {
+        if (at) {
+            need(abort);
+            if (const t_filesize size = get_size(abort); size != filesize_invalid && at > size) throw exception_io_seek_out_of_range();
+        }
+        at_ = at;
+    }
+    void get_status(pfc::string_base& out) override { out = got_ ? got_->status.c_str() : ""; }
+    bool get_http_header(const char* name, pfc::string_base& out) override { return header(name, out, false); }
+    bool get_http_header_multi(const char* name, pfc::string_base& out) override { return header(name, out, true); }
 };
 
 // What a POST returns
@@ -154,7 +237,11 @@ class Web : public http_client {
     template <class Base> class Request : public Base {
     protected:
         std::string headers_;
-        virtual file::ptr start(const char* url, bool any, abort_callback& abort) { (void)abort; return new service_impl_t<RemoteFileImpl>(Elsewhere{url, headers_}, true, any); }
+        virtual file::ptr start(const char* url, bool any, abort_callback& abort) {
+            const auto f = fb2k::service_new<RemoteFileImpl>(Elsewhere{url, headers_}, true, any);
+            if (kTellsAll) f->start(abort);
+            return f;
+        }
 
     public:
         void add_header(const char* line) override { if (line && *line && !strpbrk(line, "\r\n")) headers_ += std::string(line) + "\r\n"; }
@@ -384,6 +471,7 @@ bool isStandIn(const file::ptr& f) {
     RemoteFile::ptr remote;
     return f.is_valid() && (remote &= f) && !onWeb(remote->where().where.c_str());
 }
+bool& leavesToPlayer() { static thread_local bool leaves = false; return leaves; }
 std::optional<Elsewhere> takeElsewhere() { return std::exchange(t_elsewhere, std::nullopt); }
 
 service_ptr leaveToPlayer(file::ptr hint, const char* path, bool decodable, abort_callback& abort) {

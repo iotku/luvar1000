@@ -38,11 +38,18 @@ namespace pfc {
 
 #else
 
+#include <memory>
+#include <string>
+
+// luvar: they can be made with a message, as on Windows
 #define PFC_DECLARE_EXCEPTION(NAME,BASECLASS,DEFAULTMSG)	\
 class NAME : public BASECLASS { \
+	std::shared_ptr<const std::string> m_luvarMessage; \
 public:	\
+	NAME() {} \
+	NAME(const char * p_msg) : m_luvarMessage(std::make_shared<const std::string>(p_msg)) {} \
 	static const char * g_what() {return DEFAULTMSG;}	\
-	const char* what() const throw() {return DEFAULTMSG;}	\
+	const char* what() const throw() {return m_luvarMessage ? m_luvarMessage->c_str() : DEFAULTMSG;}	\
 };
 
 namespace pfc {

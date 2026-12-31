@@ -5,6 +5,7 @@
 #include "host.h"
 
 #include <SDK/play_callback.h>
+#include <SDK/output.h>
 #include <SDK/playback_control.h>
 #include <SDK/playlist.h>
 #include <SDK/ui.h>
@@ -43,6 +44,7 @@ void tell(PlayerCommand::Kind kind, uint32_t list = 0, uint32_t index = kEnd, do
     c.kind = kind; c.list = list; c.index = index; c.seconds = seconds;
     tell(c);
 }
+} // namespace
 TrackData asTold(const metadb_handle_ptr& track) {
     TrackData t;
     t.path = playerPath(track->get_path());
@@ -50,6 +52,7 @@ TrackData asTold(const metadb_handle_ptr& track) {
     if (const auto info = track->get_info_ref(); info.is_valid()) describe(t, info->info());
     return t;
 }
+namespace {
 size_t indexOf(uint32_t key) {
     for (size_t i = 0; i < g_lists.size(); ++i) if (g_lists[i].key == key) return i;
     return SIZE_MAX;
@@ -193,7 +196,7 @@ public:
         c.list = g_nextKey++;
         c.index = uint32_t(index);
         c.name.assign(name, pfc::strlen_max(name, length));
-        g_lists.insert(g_lists.begin() + ptrdiff_t(index), List{c.list, c.name, {}, false, SIZE_MAX});
+        g_lists.insert(g_lists.begin() + ptrdiff_t(index), List{c.list, c.name, {}, false, SIZE_MAX, {}, {}});
         for (size_t* i : {&g_active, &g_start}) if (*i != SIZE_MAX && *i >= index) ++*i;
         tell(c);
         return index;
@@ -367,7 +370,7 @@ public:
     void set_callback_merit(playlist_callback_single*, fb2k::callback_merit_t) override {}
 };
 
-class Playback : public playback_control_v3 {
+class Playback : public playback_control_v4 {
 public:
     bool get_now_playing(metadb_handle_ptr& out) override {
         if (g_now.on) out = trackAt(g_now.track.path.c_str(), g_now.track.subsong);
@@ -416,6 +419,7 @@ public:
     int custom_volume_min() override { return 0; }
     int custom_volume_max() override { return 0; }
     void restart() override {}
+    service_ptr_t<volume_control> get_volume_interface() override { return nullptr; }
 };
 
 // Who wants to know what is played: what components registered, and their static ones once they listen
@@ -431,8 +435,9 @@ template <class F> void tellEach(unsigned flag, F f) {
     }
 }
 
-class PlaybackCallbacks : public play_callback_manager {
+class PlaybackCallbacks : public play_callback_manager_v2 {
 public:
+    void set_callback_merit(play_callback*, fb2k::callback_merit_t) override {}
     void register_callback(play_callback* c, unsigned flags, bool now) override {
         unregister_callback(c);
         g_listeners.push_back({c, flags});
@@ -508,7 +513,7 @@ void report(double expected) {
 }
 
 // The same for panels that show whatever is selected. Without that it is the track that plays
-class Selection : public ui_selection_manager_v2 {
+class Selection : public ui_selection_manager_v3 {
     class Holder : public ui_selection_holder { // of a component that selects something itself, which the player does not take up
         void set_selection(metadb_handle_list_cref) override {}
         void set_playlist_selection_tracking() override {}
@@ -533,6 +538,8 @@ public:
     void register_callback(ui_selection_callback* c, t_uint32 flags) override { wantSelection(); g_ofSelection.add(c, flags & flag_no_now_playing ? 2 : 1); }
     void unregister_callback(ui_selection_callback* c) override { g_ofSelection.remove(c); }
     ui_selection_holder::ptr acquire() override { return fb2k::service_new<Holder>(); }
+    void add_callback_scope(ui_selection_callback*, const GUID&) override {}
+    bool is_scope_watched(const GUID&) override { return false; }
 };
 service_factory_single_t<Selection> g_selection;
 

@@ -400,7 +400,7 @@ void handleOnMain(const Request& q) {
         send(Msg::Hello, q.id, w.data);
         return;
     case Msg::ListDsps: {
-        auto& entries = component(r.str()).dsps;
+        auto& entries = componentIn(r).dsps;
         w.u32(uint32_t(entries.size()));
         for (auto& e : entries) {
             GUID g = e->get_guid();
@@ -456,7 +456,7 @@ void handleOnMain(const Request& q) {
         return;
     }
     case Msg::ListInputs: {
-        auto& c = component(r.str());
+        auto& c = componentIn(r);
         w.u32(uint32_t(c.inputs.size()));
         for (auto& e : c.inputs) {
             GUID g = e->get_guid_();
@@ -477,7 +477,7 @@ void handleOnMain(const Request& q) {
         return;
     }
     case Msg::ListCommands: {
-        const auto all = component(r.str()).commands.list();
+        const auto all = componentIn(r).commands.list();
         r.end();
         w.u32(uint32_t(all.size()));
         for (auto& c : all) put(w, c);
@@ -485,7 +485,7 @@ void handleOnMain(const Request& q) {
         return;
     }
     case Msg::ListEntries: {
-        const auto& c = component(r.str());
+        const auto& c = componentIn(r);
         const std::string id = r.str();
         const metadb_handle_list tracks = readTracks(r);
         r.end();
@@ -495,7 +495,7 @@ void handleOnMain(const Request& q) {
         return;
     }
     case Msg::RunCommand: { // others may run meanwhile, each inside the message loop of the one before
-        const auto& c = component(r.str());
+        const auto& c = componentIn(r);
         const std::string id = r.str();
         const metadb_handle_list tracks = readTracks(r);
         MenuWay way;
@@ -511,7 +511,7 @@ void handleOnMain(const Request& q) {
         return;
     }
     case Msg::ListVersions: {
-        const auto& versions = component(r.str()).versions;
+        const auto& versions = componentIn(r).versions;
         r.end();
         w.u32(uint32_t(versions.size()));
         for (auto& v : versions) {
@@ -541,14 +541,14 @@ void handleOnMain(const Request& q) {
         return; // no reply
     }
     case Msg::Listens: {
-        const bool any = !component(r.str()).listeners.empty();
+        const bool any = !componentIn(r).listeners.empty();
         r.end();
         if (!any) throw RequestError("the component does not care what is played");
         send(Msg::Ok, q.id);
         return;
     }
     case Msg::Listen: {
-        const auto& c = component(r.str());
+        const auto& c = componentIn(r);
         r.end();
         announceStart();
         listenToPlayer(c.listeners);
@@ -556,7 +556,7 @@ void handleOnMain(const Request& q) {
         return;
     }
     case Msg::Plays: {
-        auto& inputs = component(r.str()).inputs;
+        auto& inputs = componentIn(r).inputs;
         const std::string path = r.str();
         r.end();
         const auto extension = pfc::string_extension(path.c_str());
@@ -566,11 +566,11 @@ void handleOnMain(const Request& q) {
     }
     case Msg::ListFolder:
     case Msg::OpenInput: // components load on this thread, files open on the decode thread
-        component(r.str());
+        componentIn(r);
         toOwnThread(q);
         return;
     case Msg::FindArtwork:
-        component(r.str());
+        componentIn(r);
         toOwnThread(q);
         return;
     default:
@@ -645,6 +645,7 @@ template <class Reader> service_ptr_t<Reader> openInput(const std::vector<input_
     if (!matches.get_count()) throw RequestError("the component does not handle this kind of file");
     redirects = false;
     for (size_t i = 0; i < matches.get_count(); ++i) redirects |= matches[i]->is_redirect();
+    leavesToPlayer() = redirects;
     service_ptr_t<Reader> d;
     d ^= input_entry::g_open_from_list(matches, Reader::class_guid, nullptr, path, nullptr, fb2k::noAbort);
     return d;
@@ -685,6 +686,7 @@ public:
         t.known = true;
         try {
             bool redirects;
+            struct Guard { ~Guard() { leavesToPlayer() = false; } } guard;
             const auto reader = openInput<input_info_reader>(inputs, t.path.c_str(), redirects);
             file_info_impl info;
             reader->get_info(reader->get_subsong(0), info, fb2k::noAbort);
@@ -727,6 +729,7 @@ void decodeThread() {
                 filesystem::g_get_canonical_path(file.c_str(), path);
                 bool redirects = false;
                 takeElsewhere();
+                struct Guard { ~Guard() { leavesToPlayer() = false; } } guard;
                 auto d = explainMissing([&] { return openInput<input_decoder>(job.inputs, path, redirects); });
                 const uint32_t count = d->get_subsong_count();
                 if (subsong >= count) throw RequestError("no such subsong");

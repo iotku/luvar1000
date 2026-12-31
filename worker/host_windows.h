@@ -143,6 +143,8 @@ void keepPanel();             // tells the player its settings, and saves those 
 void seePanel(bool on);       // whether anybody sees it
 void recolourPanel(bool dark);
 
+constexpr bool kTellsAll = false; // what a component notes about tracks, to all that listen. And a server is asked at once, so that a component learns what it says: components for Windows have been used with a player that only does the necessary
+
 struct ComponentWindows {
     Settings settings;
     Viewers viewers;

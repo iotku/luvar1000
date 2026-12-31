@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "../src/bridge/protocol.h"
+#include "../src/core/track.h"
 #include "platform.h"
 
 struct RequestError : std::runtime_error { using std::runtime_error::runtime_error; }; // the player gets its text
@@ -37,6 +38,7 @@ std::string playerPath(const char* path); // Linux's name of a file; other addre
 // Music that a component leaves to the player's own decoders. remote.cpp
 struct Elsewhere { std::string where, headers; };
 std::optional<Elsewhere> takeElsewhere(); // what this thread opened last, since the previous call
+bool& leavesToPlayer(); // whether this thread opens a track for the player, with an input that may only know the way to it
 // Null if a component is to open it here. decodable: whether one can
 service_ptr leaveToPlayer(file::ptr hint, const char* path, bool decodable, abort_callback& abort);
 bool isStandIn(const file::ptr& f); // for an address that is no file. It says nothing about what is there
@@ -48,6 +50,7 @@ void answered(lv::bridge::SourceAnswer answer);       // of the player. Any thre
 
 // formatting.cpp
 void formatTitle(pfc::string_base& out, const playable_location& location, const file_info* info, const t_filestats& stats, const titleformat_object::ptr& script, titleformat_hook* hook, titleformat_text_filter* filter);
+lv::core::Track describeTrack(const playable_location& location, const file_info* info, const t_filestats& stats); // info may be null
 class PlayingFields : public titleformat_hook { // of what is played, after those of another hook
     titleformat_hook* const hook_;
     const bool paused_;
@@ -66,6 +69,7 @@ void learn(const metadb_handle_ptr& track, const file_info& info); // what get_i
 void relearn(const std::vector<std::pair<metadb_handle_ptr, file_info_impl>>& tracks, bool alsoNew = false); // alsoNew: of those whose tags were not known, too
 void describe(lv::bridge::TrackData& out, const file_info& info);
 void fill(file_info& out, const lv::bridge::TrackData& track); // the other way round. host_playlists.cpp
+lv::bridge::TrackData asTold(const metadb_handle_ptr& track); // with its address, for the player. host_playlists.cpp
 
 // The player's playlists and playback, as components see them. host_playlists.cpp, main thread only
 void sendCommand(const lv::bridge::PlayerCommand& command); // to the player; worker.cpp. Only for tellPlayer()
@@ -105,6 +109,11 @@ void soundOver(); // nothing plays any more
 // Whether messages of components are shown rather than logged. Only while the user works in a window of theirs.
 struct Talking { Talking(); ~Talking(); };
 
+// Where preferences are in the player's tree of them, themselves included. places.cpp
+struct PlacedPage { GUID id, parent; std::string name; };
+std::vector<std::string> placeAmong(const std::vector<PlacedPage>& all, size_t which); // all: of the component, as one may be below another
+std::vector<std::string> placeOfAdvanced(const std::vector<advconfig_entry::ptr>& all);
+
 #ifdef _WIN32
 #include "host_windows.h"
 #else
@@ -137,6 +146,7 @@ template <class Service> void collect(foobar2000_client* client, std::vector<ser
 }
 void collectWindows(ComponentWindows& to, foobar2000_client* client); // main.cpp, described.cpp
 const Component& component(const std::string& path); // loads it, if it is not. Main thread only
+inline const Component& componentIn(lv::bridge::Reader& r) { return component(r.str()); } // which a request begins with
 void eachComponent(const std::function<void(const std::string& path, const Component& c)>& what);
 std::string folderOf(const std::string& path); // how addresses of its own folders begin, or empty
 GUID lastMissing(); // the service that was asked for last of those that are not here

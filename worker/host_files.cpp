@@ -97,6 +97,8 @@ public:
         input_entry::g_find_inputs_by_path_ex(list, path, [&](input_entry::ptr e) { return usable(e, flags); });
         if (what == input_decoder::class_guid && (flags & flagFromRedirect))
             if (service_ptr left = leaveToPlayer(hint, path, list.get_count() > 0, abort); left.is_valid()) return left;
+        if (kTellsAll && !list.get_count() && what == input_decoder::class_guid && leavesToPlayer()) // also without that flag
+            if (service_ptr left = leaveToPlayer(hint, path, false, abort); left.is_valid()) return left;
         if (!list.get_count() && (what == input_decoder::class_guid || what == input_info_reader::class_guid)) return playersDecoder(path); // for those that work on the sound of any track
         return input_entry::g_open_from_list(list, what, hint, path, log, abort, used);
     }

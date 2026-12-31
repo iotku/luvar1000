@@ -19,6 +19,7 @@
 #include <SDK/playable_location.h>
 #include <SDK/metadb_info_container_impl.h>
 #include <SDK/tag_processor.h>
+#include <SDK/threaded_process.h>
 
 #include "../src/tags/tags.h"
 
@@ -93,7 +94,7 @@ public:
 
 std::mutex Track::mutex_;
 
-class Database : public metadb {
+class Database : public metadb_v2 {
     struct Before {
         using is_transparent = void;
         static const playable_location& of(const playable_location& l) { return l; }
@@ -117,10 +118,50 @@ public:
         if (at == tracks_.end()) at = tracks_.insert(metadb_handle_ptr(new service_impl_t<Track>(l))).first;
         out = *at;
     }
+
+    // Version 2
+    static rec_t record(const metadb_handle_ptr& t) { rec_t r; r.info = t->get_info_ref(); return r; }
+    rec_t query(playable_location const& l) override { metadb_handle_ptr t; handle_create(t, l); return record(t); }
+    void queryMulti(metadb_handle_list_cref tracks, queryMultiCallback_t& to) override { for (size_t i = 0; i < tracks.get_count(); ++i) to.onInfo(i, record(tracks[i])); }
+    void queryMultiParallel(metadb_handle_list_cref tracks, queryMultiParallelCallback_t& to) override { // nothing here takes long enough for several threads
+        void* const context = to.initThreadContext();
+        for (size_t i = 0; i < tracks.get_count(); ++i) to.onInfo(i, record(tracks[i]), context);
+        to.clearThreadContext(context);
+    }
+    void formatTitle_v2(const metadb_handle_ptr& t, const rec_t& r, Hook* hook, pfc::string_base& out, const Script& script, Filter* filter) override {
+        formatTitle(out, t->get_location(), r.info.is_valid() ? &r.info->info() : nullptr, r.info.is_valid() ? r.info->stats() : filestats_invalid, script, hook, filter);
+    }
 };
 
+std::vector<metadb_io_callback_dynamic*> g_ofTags; // who wants to know of tags that change
+std::vector<metadb_io_callback_v2_dynamic*> g_ofTags2;
+void tellOfTags(const std::set<metadb_handle_ptr>& sorted) { // by address, as listeners expect it. The SDK's own sorting brings in parts that clash with pfc's
+    if (sorted.empty()) return;
+    metadb_handle_list changed;
+    for (auto& t : sorted) changed.add_item(t);
+    struct Records : metadb_io_callback_v2_data {
+        metadb_handle_list_cref all;
+        explicit Records(metadb_handle_list_cref a) : all(a) {}
+        metadb_v2_rec_t get(size_t i) override { return Database::record(all[i]); }
+    } records(changed);
+    const auto safely = [](auto f) { try { f(); } catch (std::exception const& e) { fprintf(stderr, "listener for tags: %s\n", e.what()); } };
+    for (auto c : metadb_io_callback::enumerate()) {
+        metadb_io_callback_v2::ptr v2;
+        safely([&] { if (v2 &= c) v2->on_changed_sorted_v2(changed, records, false); else c->on_changed_sorted(changed, false); });
+    }
+    const auto each = [&](auto& list, auto f) {
+        const auto all = list; // they may come and go meanwhile
+        for (auto* c : all) if (std::find(list.begin(), list.end(), c) != list.end()) safely([&] { f(*c); });
+    };
+    each(g_ofTags, [&](auto& c) { c.on_changed_sorted(changed, false); });
+    each(g_ofTags2, [&](auto& c) { c.on_changed_sorted_v2(changed, records, false); });
+}
+
+bool differs(const file_info& a, const file_info& b) { return !file_info::g_is_meta_equal(a, b) || a.get_replaygain() != b.get_replaygain(); }
+
 // What components say of tracks, mostly of those that only they can read
-class Hints : public metadb_hint_list_v3 {
+class Hints : public metadb_hint_list_v4 {
+    std::set<metadb_handle_ptr> changed_;
     static Info keep(const file_info& info, const t_filestats& stats) {
         auto c = fb2k::service_new<metadb_info_container_const_impl>();
         c->m_info = info;
@@ -138,18 +179,25 @@ public:
             add_hint(metadb::get()->handle_create(path, subsong), info, reader->get_file_stats(abort), true);
         }
     }
-    void on_done() override {}
+    void on_done() override {
+        if (!kTellsAll || changed_.empty()) return;
+        fb2k::inMainThread([all = std::exchange(changed_, {})] { tellOfTags(all); });
+    }
     void add_hint_browse(metadb_handle_ptr const&, const file_info&, t_filetimestamp) override {}
-    void add_hint_v3(metadb_handle_ptr const& t, Info info, bool) override { if (t.is_valid()) static_cast<Track*>(t.get_ptr())->learn(info); } // all are ours
+    void add_hint_v3(metadb_handle_ptr const& t, Info info, bool) override {
+        if (t.is_empty()) return;
+        if (kTellsAll) if (const Info before = t->get_info_ref(); before.is_empty() || differs(before->info(), info->info())) changed_.insert(t);
+        static_cast<Track*>(t.get_ptr())->learn(info); // all are ours
+    }
     void add_hint_browse_v3(metadb_handle_ptr const&, Info) override {}
     void add_hint_forced(metadb_handle_ptr const& t, const file_info& info, const t_filestats& stats, bool fresh) override { add_hint(t, info, stats, fresh); }
     void add_hint_forced_v3(metadb_handle_ptr const& t, Info info, bool fresh) override { add_hint_v3(t, info, fresh); }
     void add_hint_forced_reader(const char* path, service_ptr_t<input_info_reader> const& reader, abort_callback& abort) override { add_hint_reader(path, reader, abort); }
+    void before_edit(const char*, service_ptr_t<input_info_reader>, abort_callback&) override {}
+    void after_edit(const char* path, service_ptr_t<input_info_reader> reader, abort_callback& abort) override { add_hint_reader(path, reader, abort); }
 };
 
-std::vector<metadb_io_callback_dynamic*> g_ofTags; // who wants to know of tags that change
-
-class DatabaseAccess : public metadb_io_v3 {
+class DatabaseAccess : public metadb_io_v5 {
     using Tracks = metadb_handle_list_cref;
     using Notify = completion_notify_ptr;
     using Stats = pfc::list_base_const_t<t_filestats>;
@@ -193,6 +241,18 @@ public:
     metadb_hint_list::ptr create_hint_list() override { return new service_impl_t<Hints>(); }
     void register_callback(metadb_io_callback_dynamic* c) override { if (std::find(g_ofTags.begin(), g_ofTags.end(), c) == g_ofTags.end()) g_ofTags.push_back(c); }
     void unregister_callback(metadb_io_callback_dynamic* c) override { g_ofTags.erase(std::remove(g_ofTags.begin(), g_ofTags.end(), c), g_ofTags.end()); }
+
+    // Versions 4 and 5
+    using Work = service_ptr_t<threaded_process_callback>;
+    static Work inBackground(std::function<void()> start, Notify n) { // the player shows how far it is
+        return threaded_process_callback_lambda::create([start = std::move(start)](fb2k::hwnd_t) { if (start) start(); }, [](threaded_process_status&, abort_callback&) {},
+                                                        [n, none = !start](fb2k::hwnd_t, bool) { if (none) fail(n); });
+    }
+    Work spawn_update_info(Tracks t, service_ptr_t<file_info_filter> f, uint32_t flags, Notify n) override { return inBackground([this, t = metadb_handle_list(t), f, flags, n] { update_info_async(t, f, nullptr, flags, n); }, n); }
+    Work spawn_remove_info(Tracks t, uint32_t flags, Notify n) override { return inBackground([this, t = metadb_handle_list(t), flags, n] { remove_info_async(t, nullptr, flags, n); }, n); }
+    Work spawn_load_info(Tracks, t_load_info_type, uint32_t, Notify n) override { return inBackground(nullptr, n); }
+    void register_callback_v2(metadb_io_callback_v2_dynamic* c) override { if (std::find(g_ofTags2.begin(), g_ofTags2.end(), c) == g_ofTags2.end()) g_ofTags2.push_back(c); }
+    void unregister_callback_v2(metadb_io_callback_v2_dynamic* c) override { g_ofTags2.erase(std::remove(g_ofTags2.begin(), g_ofTags2.end(), c), g_ofTags2.end()); }
 };
 
 // The version whose services components may expect
@@ -218,7 +278,7 @@ std::vector<uint8_t> readAt(const file::ptr& f, t_filesize at, size_t size, abor
     return data;
 }
 
-class Id3v2 : public tag_processor_id3v2 {
+class Id3v2 : public tag_processor_id3v2_v3 {
 public:
     void read(const file::ptr& f, file_info& info, abort_callback& abort) override {
         auto data = readAt(f, 0, lv::tags::kId3v2HeaderSize, abort);
@@ -231,9 +291,14 @@ public:
     }
     void write(const file::ptr&, const file_info&, abort_callback&) override { throw exception_tagging_unsupported(); }
     void write_ex(tag_write_callback&, const file::ptr&, const file_info&, abort_callback&) override { throw exception_tagging_unsupported(); }
+    bool read_v2(file::ptr const& f, file_info& info, abort_callback& abort) override {
+        try { read(f, info, abort); } catch (exception_tag_not_found const&) { return false; }
+        return true;
+    }
+    bool read_v3(file::ptr const& f, file_info& info, event_logger::ptr const&, abort_callback& abort) override { return read_v2(f, info, abort); }
 };
 
-class TrailingTags : public tag_processor_trailing {
+class TrailingTags : public tag_processor_trailing_v3 {
 public:
     void read(const file::ptr& f, file_info& info, abort_callback& abort) override { t_filesize at; read_ex(f, info, at, abort); }
     // APEv2 wins over ID3v1, which may follow it.
@@ -267,6 +332,12 @@ public:
     void remove(const file::ptr&, abort_callback&) override { throw exception_tagging_unsupported(); }
     bool is_id3v1_sufficient(const file_info&) override { return false; }
     void truncate_to_id3v1(file_info&) override {}
+    t_filesize read_v2(const file::ptr& f, file_info& info, abort_callback& abort) override {
+        t_filesize at = filesize_invalid;
+        try { read_ex(f, info, at, abort); } catch (exception_tag_not_found const&) { return filesize_invalid; }
+        return at;
+    }
+    t_filesize read_v3(const file::ptr& f, file_info& info, event_logger::ptr const&, abort_callback& abort) override { return read_v2(f, info, abort); }
 };
 
 class Console : public console_receiver {
@@ -339,22 +410,14 @@ metadb_handle_ptr trackAt(const char* path, uint32_t subsong) {
 }
 void learn(const metadb_handle_ptr& track, const file_info& info) { metadb_io_v2::get()->create_hint_list()->add_hint(track, info, filestats_invalid, true); }
 void relearn(const std::vector<std::pair<metadb_handle_ptr, file_info_impl>>& tracks, bool alsoNew) {
-    std::set<metadb_handle_ptr> sorted; // by address, as listeners expect it. The SDK's own sorting brings in parts that clash with pfc's
+    std::set<metadb_handle_ptr> changed;
     for (auto& [track, info] : tracks) {
         file_info_impl before;
         const bool known = track->get_info(before);
         learn(track, info);
-        if (known ? !file_info::g_is_meta_equal(before, info) || before.get_replaygain() != info.get_replaygain() : alsoNew) sorted.insert(track);
+        if (known ? differs(before, info) : alsoNew) changed.insert(track);
     }
-    if (sorted.empty()) return;
-    metadb_handle_list changed;
-    for (auto& t : sorted) changed.add_item(t);
-    const auto tell = [&](auto& c) {
-        try { c.on_changed_sorted(changed, false); } catch (std::exception const& e) { fprintf(stderr, "listener for tags: %s\n", e.what()); }
-    };
-    for (auto c : metadb_io_callback::enumerate()) tell(*c);
-    const auto all = g_ofTags; // they may come and go meanwhile
-    for (auto* c : all) if (std::find(g_ofTags.begin(), g_ofTags.end(), c) != g_ofTags.end()) tell(*c);
+    tellOfTags(changed);
 }
 
 void describe(lv::bridge::TrackData& t, const file_info& info) {
