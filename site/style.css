@@ -45,13 +45,17 @@ section, footer { padding-block: clamp(48px, 7vw, 96px); }
 .floor { background: var(--floor); padding-block: 40px; }
 figure { margin: 0; }
 figure img, .pictures img { border: 3px solid var(--ink); border-radius: 8px; }
-figcaption { margin-top: 12px; }
+.show { width: min(1720px, 100% - 24px); margin-inline: auto; }
+.show figcaption { width: min(1160px, 100% - 16px); margin: 0 auto 24px; }
+.show h2 { font-size: clamp(2rem, 4.4vw, 3.2rem); line-height: 1.05; }
+.show p { margin: 0; font-size: 1.15rem; }
+.show img { width: 100%; }
 .facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 40px; margin-top: 56px; }
 .facts p, .pair p:last-child { margin-bottom: 0; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 32px 56px; }
 .middle .pair + .wide, .middle .wide + .wide { margin-top: clamp(48px, 7vw, 88px); }
 .middle .wide + .pair { margin-top: clamp(48px, 7vw, 88px); }
-.pictures { gap: 20px; margin-block: 24px 12px; }
+.pictures { gap: 20px; margin-block: 24px 0; max-width: 900px; }
 ul { margin: 0; padding: 0; list-style: none; }
 li + li { margin-top: .7em; }
 .deep .pair { grid-template-columns: 1.4fr 1fr; }

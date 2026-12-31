@@ -73,7 +73,6 @@ other panels can be part of the layout. If one that you rely on fails, [open an 
 
 It is young and developed quickly. Themes of the default interface (`.fth`) and layouts of Columns UI (`.fcl`) can be imported, but not every part of them [is taken over](docs/interface.md#themes-of-the-originals-default-interface).
 [Scripted panels](docs/scripted-panels.md) are new, need QuickJS from 2025 or later when building (`tools/build-quickjs.sh` builds it where the system's is older), and were not tried with scripts by others.
-The music and covers in the first two pictures are made up.
 
 This project is independent. It is not affiliated with, endorsed by, or derived from
 foobar2000 or its author. That name is used here only to state compatibility.
