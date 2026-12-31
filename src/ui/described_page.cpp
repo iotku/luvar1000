@@ -711,6 +711,7 @@ DescribedDialog::DescribedDialog(std::unique_ptr<DescribedView> view, const QStr
         resize(wanted.boundedTo(most));
         QDialog::show();
         page_->focusFirst();
+        fit();
     };
     connect(page_, &DescribedPage::filledFirst, this, appear);
     connect(page_, &DescribedPage::closed, this, [this](const QString& problem) {
@@ -720,6 +721,12 @@ DescribedDialog::DescribedDialog(std::unique_ptr<DescribedView> view, const QStr
     });
     if (page_->filled()) appear();
 }
+void DescribedDialog::fit() {
+    QTimer::singleShot(0, this, [this] { // once all of it has its place
+        const int most = screen()->availableSize().height() * 4 / 5;
+        if (const int hidden = page_->area_->verticalScrollBar()->maximum(); hidden > 0 && height() < most) resize(width(), std::min(height() + hidden, most));
+    });
+}
 void DescribedDialog::ok() {
     auto* button = buttons_->button(QDialogButtonBox::Ok);
     button->setEnabled(false); // until it is known
@@ -727,8 +734,7 @@ void DescribedDialog::ok() {
         if (!self) return;
         if (problem.isEmpty()) return self->accept();
         self->buttons_->button(QDialogButtonBox::Ok)->setEnabled(!self->page_->view_->closed());
-        // The reason needs room, too
-        self->resize(self->size().expandedTo({0, self->page_->sizeHint().height() + self->buttons_->sizeHint().height()}));
+        self->fit(); // the reason needs room, too
     }, true);
 }
 

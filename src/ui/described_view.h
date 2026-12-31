@@ -5,14 +5,17 @@
 
 #include <QColor>
 #include <QObject>
+#include <QPoint>
 #include <QPointer>
 #include <QString>
+#include <QTimer>
 
 #include <functional>
 #include <map>
 #include <memory>
 #include <vector>
 
+class QMenu;
 class QPalette;
 class QThreadPool;
 
@@ -85,6 +88,29 @@ private:
     std::vector<StateRef> opening_;
     std::map<uint32_t, StateRef> views_;
     std::map<uint32_t, std::vector<bridge::ViewEvent>> early_; // of those whose number is not known yet
+};
+
+// A menu with entries of the player and, after them, those of the component, which come later
+class DescribedMenu : public QObject {
+    Q_OBJECT
+
+public:
+    DescribedMenu(DescribedView* view, QWidget* on);
+    ~DescribedMenu() override;
+    // menu: with our entries, or none. It is shown once the component has answered or takes too long for that. ids: what it is for
+    void open(QMenu* menu, const std::vector<std::string>& ids, const QPoint& at);
+    void take(const bridge::ViewEvent& event); // those of the kind Menu
+
+private:
+    void show();
+    void end();
+    DescribedView* const view_;
+    QWidget* const on_;
+    QPointer<QMenu> menu_;
+    std::vector<std::string> ids_;
+    QPoint at_;
+    QTimer late_;
+    uint32_t number_ = 0; // that is not answered. 0: none
 };
 
 QColor warningColour(const QPalette& palette); // for text
