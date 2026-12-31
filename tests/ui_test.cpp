@@ -6291,7 +6291,24 @@ static void albumSections() {
     play(5, 10, 1000);
     CHECK(until([&] { return inside(row("Most"))[0] == "Artist - Album 5 (2)"; }) && row("Most")->isExpanded());
 
-    // All Music is each track once, also along with a section
+    // All Music stays closed when the library changes, until something else is looked for
+    const auto changed = [&] { emit c->libraryChanged(); CHECK(top().endsWith("All Music (240)")); };
+    CHECK(row("All Music")->isExpanded());
+    changed();
+    CHECK(row("All Music")->isExpanded());
+    row("All Music")->setExpanded(false);
+    changed();
+    changed();
+    CHECK(!row("All Music")->isExpanded() && row("Most")->isExpanded());
+    row("All Music")->setExpanded(true);
+    changed();
+    CHECK(row("All Music")->isExpanded() && row("All Music")->childCount() == 120);
+    row("All Music")->setExpanded(false);
+    a->findChild<QLineEdit*>("album_filter")->setText("ALL");
+    CHECK(until([&] { return !a->busy(); }) && row("All Music")->isExpanded());
+    a->findChild<QLineEdit*>("album_filter")->clear();
+
+    // It is each track once, also along with a section
     a->tree()->clearSelection();
     row("All Music")->setSelected(true);
     CHECK(a->selectedTracks().size() == 240);

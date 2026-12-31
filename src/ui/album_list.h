@@ -85,6 +85,7 @@ private:
     QTimer wait_, send_;   // while something is typed, or the selection changes
     uint64_t sectionsVersion_ = 0;
     bool same_ = false;    // items are only made anew
+    bool closed_ = false;  // All Music, by the user. Stays so when the library changes
     uint64_t version_ = 0, shown_ = 0; // of what was asked for last, and of what is there
     QThreadPool pool_;     // last, so that it is waited for first
 };

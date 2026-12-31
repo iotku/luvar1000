@@ -146,7 +146,7 @@ AlbumList::AlbumList(Controller* controller, QWidget* parent) : QWidget(parent),
     below->setColumnStretch(1, 1);
     for (auto* w : std::initializer_list<QWidget*>{view_, filter_}) { w->setMinimumWidth(40); w->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed); }
     layout->addLayout(below);
-    connect(view_, &QComboBox::currentIndexChanged, this, [this](int i) { c_->settings().setValue(kView, i); rebuild(); });
+    connect(view_, &QComboBox::currentIndexChanged, this, [this](int i) { closed_ = false; c_->settings().setValue(kView, i); rebuild(); });
     connect(c_, &Controller::styleChanged, this, [this] {
         const auto before = std::tuple(format(), counts_, wanted_);
         loadOptions();
@@ -155,7 +155,7 @@ AlbumList::AlbumList(Controller* controller, QWidget* parent) : QWidget(parent),
     filter_->setObjectName("album_filter");
     wait_.setSingleShot(true);
     wait_.setInterval(100);
-    connect(filter_, &QLineEdit::textChanged, &wait_, qOverload<>(&QTimer::start));
+    connect(filter_, &QLineEdit::textChanged, this, [this] { closed_ = false; wait_.start(); }); // to see what is found
     connect(&wait_, &QTimer::timeout, this, &AlbumList::rebuild);
     pool_.setMaxThreadCount(1);
     connect(c_, &Controller::libraryChanged, this, &AlbumList::rebuild);
@@ -166,7 +166,10 @@ AlbumList::AlbumList(Controller* controller, QWidget* parent) : QWidget(parent),
         rebuild();
     });
     // Children are made when first shown: a large library has far more tracks than anyone opens.
-    connect(tree_, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem* item) {
+    const auto isMusic = [](const QTreeWidgetItem* item) { return !item->parent() && item->data(0, Qt::UserRole).toUInt() == 0; };
+    connect(tree_, &QTreeWidget::itemCollapsed, this, [this, isMusic](QTreeWidgetItem* item) { if (isMusic(item)) closed_ = true; });
+    connect(tree_, &QTreeWidget::itemExpanded, this, [this, isMusic](QTreeWidgetItem* item) {
+        if (isMusic(item)) closed_ = false;
         if (!item->childCount()) fill(item, item->data(0, Qt::UserRole).toUInt());
     });
     connect(tree_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) {
@@ -524,7 +527,7 @@ void AlbumList::show(BuiltRef all, BuiltRef built, BuiltRef sections) {
     tree_->addTopLevelItem(music);
     c_->giveBackMemory();
     if (!c_->libraryLoaded()) music->setText(0, "Loading...");
-    music->setExpanded(true);
+    if (!closed_) music->setExpanded(true);
     for (int i = 0; i < tree_->topLevelItemCount(); ++i) restore(open, tree_->topLevelItem(i), "");
 }
 

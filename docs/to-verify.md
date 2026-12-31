@@ -535,6 +535,7 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
   - [ ] The album list has *Starred*, *Recently Added*, *Most Played*, *Recently Played* and *Random Albums* above *All Music*. *Starred* is
         there after a scan and has what is starred on the server. The number at *All Music* is as before, and adding it adds each
         track once. With the whole server, the list is still quick
+  - [ ] *All Music* in the album list, once closed, stays closed when the library is updated from the server
   - [ ] Seeking, the next track without a gap, and the playlist after a restart
   - [ ] With scrobbling on in the component's settings: the server shows a song as now playing, and counts
         it once after about half of it, also with the library's window closed. With last.fm or ListenBrainz
