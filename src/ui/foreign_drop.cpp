@@ -9,6 +9,7 @@
 #include <QTimer>
 
 #include <memory>
+#include <type_traits>
 
 namespace lv::ui {
 
@@ -37,7 +38,8 @@ void ForeignDrop::drop(QWidget* window, const QPoint& at) {
     if (QWidget* modal = QApplication::activeModalWidget(); modal && modal != window) return;
     QWidget* const child = window->childAt(at);
     QWidget* const to = child ? child : window;
-    const QPoint p = to->mapFrom(window, at);
+    // Later versions of Qt want QPointF
+    const std::conditional_t<std::is_constructible_v<QDragMoveEvent, QPointF, Qt::DropActions, const QMimeData*, Qt::MouseButtons, Qt::KeyboardModifiers>, QPointF, QPoint> p(to->mapFrom(window, at));
     const std::unique_ptr<QMimeData> data(dragged(tracks_));
     const auto keys = QApplication::keyboardModifiers();
     // The same that comes with a drag of Qt's own. QApplication looks for whoever takes it, from there outwards
