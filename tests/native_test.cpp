@@ -814,6 +814,7 @@ int main(int argc, char** argv) {
     CHECK(argc == 4);
     WorkerOptions opt;
     opt.command = {std::filesystem::absolute(argv[1])};
+    opt.native = true;
     opt.callTimeout = 30s; // sanitizers are slow
     const std::string so = std::filesystem::absolute(argv[2]), test = argv[3];
     g_dsps = WorkerClient(opt).listDsps(so);

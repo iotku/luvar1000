@@ -380,6 +380,7 @@ int main(int argc, char** argv) {
     opt.settingsFolder = argv[2];
     opt.workingDir = argv[3];
     opt.command.assign(argv + 4, argv + argc);
+    opt.native = std::string(argv[1]).ends_with(".so");
     opt.callTimeout = std::chrono::minutes(2); // Wine may be emulated
 
     Player player;
