@@ -1,36 +1,26 @@
 An early version. It works, but expect rough edges, and keep backups of files you move or convert with it.
 
-With this version the Default User Interface has nearly everything it is meant to have. Still to come there: the rest of the submenus and the Help menu.
-
 ## New
 
-- **Files**:
-  - *Copy to...* saves the original files of tracks from a server, such as those of `foo_navidrome`, along with the album's cover as `cover.jpg`.
-  - *Run* stays off while there are file conflicts, and the preview shows which files they are.
-  - The preview lists all selected files, also those that stay as they are.
-  - *Open folder* once files were copied, moved, renamed or converted.
-- **Converter**: several files at once with DSPs, too.
-- **Playlist**: dragging from an empty place draws a rectangle that selects the tracks it touches.
-- **Menus and keys**:
-  - Ctrl+W removes the playlist, and Alt+A keeps the window on top.
-  - Keys of your own for commands of the selected tracks and for playlists.
-  - *Sort* has all ways to sort, for the selected tracks and for the whole playlist.
-- **Toolbar**: nearly all buttons have an icon.
-- **Spectrum and spectrogram**: more options, such as an area or a line, how fast it falls, and how finely notes are told apart.
+- **Album list**: *Starred*, *Recently Added*, *Most Played*, *Recently Played* and *Random Albums* above *All Music*, which they do not change.
+  They are there if the library has a server, and otherwise can be turned on under *Preferences > Media Library > Album List*. *Starred* needs
+  `foo_navidrome`; what is played most goes by what was played in this player.
+- **Menus**: submenus, names and marks are as in the original, and *Help* explains title formatting and search queries.
+- **Converter**: warns before files that have lost sound already, such as MP3s, are converted to such a format again.
 
 ## Fixed
 
-- **Very large playlists**: adding, removing and moving tracks holds up the window far less.
-- **Moving many files** is faster with a large library.
-- **ReplayGain scans** need much less memory.
-- **Windows of components**, such as the settings of Geiss, no longer fall behind the player when you click on it.
-- **Starting a component** no longer fails now and then because another program ends at that moment.
+- **Navidrome browser** (`foo_navidrome` 1.53 or newer): dragging something out of it no longer crashes the component. Dropping it into a playlist
+  is new and little tried so far, above all on Wayland.
+- **Navidrome browser**: with a large library, a click no longer takes seconds.
+- **Memory**: large playlists that were removed, and large steps of *Undo*, leave memory after a minute. A track in several playlists is loaded once.
+- **Spectrum**: needs a third less of the CPU.
 
 What is known of components is in the [list of tested components](https://github.com/iotku/luvar1000/blob/main/docs/components.md).
 
 If you build it yourself, build the worker again, too, with `tools/build-worker.sh`. The player does not work with that of an older version.
 
-For what came before, see the notes of [0.1.10](https://github.com/iotku/luvar1000/releases/tag/v0.1.10).
+For what came before, see the notes of [0.2.0](https://github.com/iotku/luvar1000/releases/tag/v0.2.0).
 
 ## Known
 
