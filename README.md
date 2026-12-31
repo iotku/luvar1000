@@ -201,6 +201,11 @@ Or install it in the player, under *Preferences > Components*. Components run in
 
 Licensed under MIT. See `THIRD-PARTY-NOTICES.md` for the worker's dependencies.
 
+## Contributing
+
+Issues and pull requests are welcome. AI may help to write them, but the discussion that follows is between people:
+see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Support
 
 I'm an underemployed software engineer, and I work on luvar1000 in my own time. If you'd like to help cover expenses,

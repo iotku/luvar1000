@@ -50,6 +50,7 @@ figcaption { margin-top: 12px; }
 .facts p, .pair p:last-child { margin-bottom: 0; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 32px 56px; }
 .middle .pair + .wide, .middle .wide + .wide { margin-top: clamp(48px, 7vw, 88px); }
+.middle .wide + .pair { margin-top: clamp(48px, 7vw, 88px); }
 .pictures { gap: 20px; margin-block: 24px 12px; }
 ul { margin: 0; padding: 0; list-style: none; }
 li + li { margin-top: .7em; }
