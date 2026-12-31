@@ -1,7 +1,8 @@
 # Playlists
 
 Kept in `playlists.db` beside the library. Each entry carries what was known about its track, so
-playlists open without reading any file and may hold files outside the library.
+playlists open without reading any file and may hold files outside the library. A track that is in
+several of them is in memory once.
 
 - Every edit of an ordinary playlist can be undone, 100 steps back. Removed playlists can be restored
   until the program ends. After a minute, large ones (5000 entries, with what can be undone in them) go from
