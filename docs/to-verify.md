@@ -669,6 +669,8 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
       their size changes
 - [x] With the window minimised for some seconds, their workers use little of the CPU and the graphics card (2026-12-29)
 - [ ] The same in a tab that is not shown, and on another virtual desktop. The picture goes on at once when they are seen again
+- [ ] With the seekbar and the spectrum in the toolbar, `btop` at 200 ms shows 10 % less often than in 0.2.0. It counts in steps of 5 %
+      there. In a VM the player went from 7.4 to 5.6 %, and none of the parts explains every peak
 - [ ] The preview in that window: MilkDrop, Geiss and Matrix move in it with the music, their right-click menus and keys work, and the
       video begins with the preset that was shown. With *Lock Preset*, MilkDrop keeps it to the end. The same with two tracks at once
 - [ ] Shpeck with a plugin: the video shows it

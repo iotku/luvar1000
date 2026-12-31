@@ -7,12 +7,21 @@
 #include <cmath>
 #include <complex>
 #include <numbers>
+#include <utility>
 
 namespace lv::ui {
 
 namespace {
 constexpr double kFloor = -60;
 
+const std::vector<std::complex<float>>& turns() {
+    static const std::vector<std::complex<float>> all = [] {
+        std::vector<std::complex<float>> t(kMostFrames); // for each size those of its own beside each other, from half of it on
+        for (size_t half = 1; half < kMostFrames; half *= 2) for (size_t i = 0; i < half; ++i) t[half + i] = std::polar(1.0f, float(-std::numbers::pi * double(i) / double(half)));
+        return t;
+    }();
+    return all;
+}
 void transform(std::vector<std::complex<float>>& x) {
     const size_t n = x.size();
     for (size_t i = 1, j = 0; i < n; ++i) {
@@ -21,15 +30,11 @@ void transform(std::vector<std::complex<float>>& x) {
         j ^= bit;
         if (i < j) std::swap(x[i], x[j]);
     }
-    static const std::vector<std::complex<float>> turns = [] {
-        std::vector<std::complex<float>> t(kMostFrames); // for each size those of its own beside each other, from half of it on
-        for (size_t half = 1; half < kMostFrames; half *= 2) for (size_t i = 0; i < half; ++i) t[half + i] = std::polar(1.0f, float(-std::numbers::pi * double(i) / double(half)));
-        return t;
-    }();
+    const auto& turn = turns();
     for (size_t size = 2; size <= n; size *= 2)
         for (size_t from = 0; from < n; from += size)
             for (size_t i = 0; i < size / 2; ++i) {
-                const auto a = x[from + i], b = x[from + i + size / 2] * turns[size / 2 + i];
+                const auto a = x[from + i], b = x[from + i + size / 2] * turn[size / 2 + i];
                 x[from + i] = a + b;
                 x[from + i + size / 2] = a - b;
             }
@@ -44,23 +49,39 @@ std::vector<double> spectrum(const std::vector<float>& samples, uint32_t rate, i
     std::vector<double> out(size_t(count), -200);
     const size_t n = samples.size();
     if (n < 4 || n > kMostFrames || (n & (n - 1)) || !rate) return out;
-    std::vector<std::complex<float>> x(n);
-    for (size_t i = 0; i < x.size(); ++i) x[i] = samples[i] * float(0.5 - 0.5 * std::cos(2 * std::numbers::pi * double(i) / double(n)));
+    static const std::vector<float> window = [] { // for smaller sizes every second one, every fourth and so on
+        std::vector<float> w(kMostFrames);
+        for (size_t i = 0; i < w.size(); ++i) w[i] = float(0.5 - 0.5 * std::cos(2 * std::numbers::pi * double(i) / double(w.size())));
+        return w;
+    }();
+    // As sound has no imaginary part, two samples go into each number, and half the size will do
+    const size_t half = n / 2, apart = kMostFrames / n;
+    std::vector<std::complex<float>> x(half);
+    for (size_t i = 0; i < half; ++i) x[i] = {samples[2 * i] * window[2 * i * apart], samples[2 * i + 1] * window[(2 * i + 1) * apart]};
     transform(x);
+    const auto power = [&](size_t bin) {
+        const auto one = x[bin], other = std::conj(x[(half - bin) % half]);
+        const auto odd = (one - other) * turns()[half + bin];
+        return std::norm(one + other + std::complex<float>(odd.imag(), -odd.real())) / 4;
+    };
     // A full-scale tone gives 0 dB: half of it is in this half, and the window halves it again
-    const auto level = [&](size_t bin) { return 20 * std::log10(std::max(1e-10, double(std::abs(x[bin])) * 4 / double(n))); };
+    const auto level = [&](float p) { return 10 * std::log10(std::max(1e-20, double(p) * 16 / (double(n) * double(n)))); };
     const double bins = double(n) / rate;
+    double high = notes.hertz(0) * bins;
     for (int b = 0; b < count; ++b) {
-        const double low = notes.hertz(double(b) / count) * bins, high = notes.hertz(double(b + 1) / count) * bins;
-        if (low >= double(n / 2 - 1)) break; // above what this rate has
-        const size_t first = size_t(std::ceil(low)), last = std::min(size_t(high), n / 2 - 1);
+        const double low = std::exchange(high, notes.hertz(double(b + 1) / count) * bins);
+        if (low >= double(half - 1)) break; // above what this rate has
+        const size_t first = size_t(std::ceil(low)), last = std::min(size_t(high), half - 1);
         if (first > last) { // narrower than a bin: between its neighbours
             const double at = (low + high) / 2;
             const size_t i = size_t(at);
-            out[size_t(b)] = level(i) + (level(i + 1) - level(i)) * (at - double(i));
+            const double before = level(power(i));
+            out[size_t(b)] = before + (level(power(i + 1)) - before) * (at - double(i));
             continue;
         }
-        for (size_t i = first; i <= last; ++i) out[size_t(b)] = std::max(out[size_t(b)], level(i));
+        float most = 0;
+        for (size_t i = first; i <= last; ++i) most = std::max(most, power(i));
+        out[size_t(b)] = level(most);
     }
     return out;
 }

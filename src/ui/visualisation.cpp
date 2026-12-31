@@ -30,6 +30,7 @@ Visualisation* Visualisation::make(const QString& id, Hearing* from, QWidget* pa
 
 Visualisation::Visualisation(const char* id, Hearing* from, QWidget* parent) : QWidget(parent), from_(from) {
     setObjectName(id);
+    setAttribute(Qt::WA_OpaquePaintEvent); // each fills all of itself, so what is below need not be drawn for every picture
     timer_.setInterval(33);
     connect(&timer_, &QTimer::timeout, this, [this] { if (!step()) timer_.stop(); update(); });
     connect(from_, &Hearing::playingChanged, this, &Visualisation::restart);

@@ -85,6 +85,10 @@ public:
     Slider(bool wedge, int width, int least) : QSlider(Qt::Horizontal), wedge_(wedge), width_(width), least_(least) {}
     QSize sizeHint() const override { return {width_, QSlider::sizeHint().height()}; }
     QSize minimumSizeHint() const override { return {least_, QSlider::minimumSizeHint().height()}; }
+    // Without drawing it again while its handle stays at the same pixel, such as in a long track
+    void follow(int value) {
+        if (QStyle::sliderPositionFromValue(minimum(), maximum(), value, 4 * width()) != QStyle::sliderPositionFromValue(minimum(), maximum(), this->value(), 4 * width())) setValue(value);
+    }
 
 protected:
     void paintEvent(QPaintEvent*) override {
@@ -144,7 +148,7 @@ Slider* seeking(Controller* c) {
         const double length = c->state() != Controller::State::Stopped && c->track() ? c->track()->length : 0;
         s->setEnabled(length > 0);
         s->setMaximum(std::max(1, int(length * 1000)));
-        if (!s->isSliderDown()) s->setValue(int(c->status().position * 1000));
+        if (!s->isSliderDown()) s->follow(int(c->status().position * 1000));
     };
     for (auto signal : {&Controller::trackChanged, &Controller::stateChanged, &Controller::positionChanged}) QObject::connect(c, signal, s, show);
     show();
