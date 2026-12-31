@@ -1,5 +1,5 @@
-// Windows components: installing them, what they offer, and using them for playback.
-// 64-bit and 32-bit ones need different workers; everything here hides that.
+// foobar2000 components: installing them, what they offer, and using them for playback.
+// Those for Windows and those compiled for Linux need different workers; everything here hides that.
 #pragma once
 #include "audio/source.h"
 #include "core/track.h"
@@ -19,31 +19,40 @@ namespace lv::bridge { class ChainHost; }
 
 namespace lv::components {
 
+enum class Kind { Wine64, Wine32, Native }; // which worker it needs. Native: compiled for Linux, without Wine
+const char* nameOf(Kind kind);              // such as "64-bit"
+
 struct Component {
-    std::string name; // of its folder and .dll, such as foo_dsp_example
-    std::string path; // the .dll that is used
-    bool wide = true; // 64-bit
+    std::string name; // of its folder and .dll or .so, such as foo_dsp_example
+    std::string path; // the .dll or .so that is used
+    Kind kind = Kind::Wine64;
+    bool included = false; // comes with the player, so it cannot be removed
+    bool both = false;     // there is a version for Windows and a native one
 };
 
 // The installed ones, a folder each.
 class Store {
 public:
     static std::string defaultFolder(); // <APP_NAME>/components in the user's data directory
-    explicit Store(std::string folder) : folder_(std::move(folder)) {}
+    static std::vector<std::string> includedFolders(); // where those that come with the player may be
+    explicit Store(std::string folder, std::vector<std::string> included = includedFolders()) : folder_(std::move(folder)), included_(std::move(included)) {}
 
-    std::vector<Component> list() const; // by name; 64-bit versions are preferred
-    // A .fb2k-component or .zip archive, or a .dll. Replaces an older version. Throws std::runtime_error.
+    // By name. Of those for Windows, 64-bit versions are preferred. native: names of those that are to be used without Wine
+    // although there is a version for Windows, too
+    std::vector<Component> list(const std::set<std::string>& native = {}) const;
+    // A .fb2k-component or .zip archive, a .dll or a .so. Replaces an older version. Throws std::runtime_error.
     Component install(const std::string& file);
     void remove(const std::string& name);
 
 private:
     const std::string folder_;
+    const std::vector<std::string> included_;
 };
 
 // How to start a worker. $LUVAR_WORKER replaces the whole command, for tests.
-bridge::WorkerOptions workerOptions(bool wide); // throws std::runtime_error if there is no worker
+bridge::WorkerOptions workerOptions(Kind kind); // throws std::runtime_error if there is no worker
 
-// What a component provides. Asking starts Wine, so the answer is worth keeping.
+// What a component provides. Asking may start Wine, so the answer is worth keeping.
 struct Offer {
     Component component;
     std::vector<bridge::ComponentVersion> versions; // what it calls itself; a .dll may hold several components
@@ -145,7 +154,7 @@ public:
     void closeAllBut(const Chain* next); // the windows of workers that next does not have
 
 private:
-    struct Worker { std::shared_ptr<bridge::ChainHost> host; bool wide; std::map<std::string, std::filesystem::file_time_type> loaded; }; // loaded: components it has had, and how old their files were
+    struct Worker { std::shared_ptr<bridge::ChainHost> host; Kind kind; std::map<std::string, std::filesystem::file_time_type> loaded; }; // loaded: components it has had, and how old their files were
     std::vector<std::unique_ptr<bridge::Processor>> parts_;
     std::vector<Worker> workers_; // the same, unless strict
     struct Place { bridge::ChainHost* host = nullptr; uint32_t index = 0; std::function<void(const bridge::Bytes&)> set{}; }; // set: of our own

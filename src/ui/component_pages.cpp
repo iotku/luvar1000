@@ -32,7 +32,7 @@
 
 namespace lv::ui {
 
-constexpr int kModule = Qt::UserRole + 1, kDetails = Qt::UserRole + 2, kAbout = Qt::UserRole + 3; // of the list of components
+constexpr int kModule = Qt::UserRole + 1, kDetails = Qt::UserRole + 2, kAbout = Qt::UserRole + 3, kStays = Qt::UserRole + 4; // of the list of components
 static QString shown(const components::Component& component, const std::string& dsp) { return qt(dsp) + (components::isBuiltIn(component) ? " (Native)" : ""); }
 
 // Components
@@ -76,7 +76,7 @@ ComponentsPage::ComponentsPage(Controller* controller, QWidget* parent) : QWidge
     layout->addLayout(row);
     layout->addWidget(note_);
     connect(install, &QPushButton::clicked, this, [this] {
-        c_->installComponents(QFileDialog::getOpenFileNames(this, "Install components", {}, "Components (*.fb2k-component *.zip *.dll);;All files (*)"));
+        c_->installComponents(QFileDialog::getOpenFileNames(this, "Install components", {}, "Components (*.fb2k-component *.zip *.dll *.so);;All files (*)"));
     });
     const auto removeIt = [this](const QTreeWidgetItem* i) {
         if (!i) return;
@@ -94,7 +94,7 @@ ComponentsPage::ComponentsPage(Controller* controller, QWidget* parent) : QWidge
         QMenu m;
         m.addAction("About", this, [=, this] { showAbout(this, "About " + name, about); });
         QAction* gone = m.addAction("Remove");
-        gone->setEnabled(!i->isDisabled());
+        gone->setEnabled(!i->isDisabled() && !i->data(0, kStays).toBool());
         for (auto& o : c_->offers()) {
             if (i->isDisabled() || !o.listens || qt(o.component.name) != module) continue;
             m.addSeparator();
@@ -102,6 +102,19 @@ ComponentsPage::ComponentsPage(Controller* controller, QWidget* parent) : QWidge
             told->setCheckable(true);
             told->setChecked(c_->toldInBackground(o));
             connect(told, &QAction::triggered, this, [this, module](bool on) { c_->setToldInBackground(module, on); reload(); });
+            break;
+        }
+        for (auto& o : c_->offers()) {
+            if (i->isDisabled() || !o.component.both || qt(o.component.name) != module) continue;
+            m.addSeparator();
+            auto* which = m.addMenu("Version to use");
+            auto* group = new QActionGroup(which);
+            for (const bool native : {false, true}) {
+                auto* a = which->addAction(native ? "Native, without Wine" : "For Windows, with Wine", this, [this, module, native] { c_->setNative(module, native); });
+                a->setCheckable(true);
+                a->setActionGroup(group);
+                a->setChecked((o.component.kind == components::Kind::Native) == native);
+            }
             break;
         }
         if (!i->isDisabled()) {
@@ -121,7 +134,7 @@ ComponentsPage::ComponentsPage(Controller* controller, QWidget* parent) : QWidge
     connect(again, &QPushButton::clicked, c_, [this] { c_->examineComponents(); });
     connect(settings_, &QPushButton::clicked, this, [this] { if (const auto* i = list_->currentItem()) c_->openComponentSettings(i->data(0, kModule).toString()); });
     connect(list_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* i) { if (i->data(0, Qt::UserRole).toBool()) c_->openComponentSettings(i->data(0, kModule).toString()); });
-    connect(list_, &QTreeWidget::currentItemChanged, remove, [this, remove](QTreeWidgetItem* i) { remove->setEnabled(i); settings_->setEnabled(i && i->data(0, Qt::UserRole).toBool()); explain(); });
+    connect(list_, &QTreeWidget::currentItemChanged, remove, [this, remove](QTreeWidgetItem* i) { remove->setEnabled(i && !i->data(0, kStays).toBool()); settings_->setEnabled(i && i->data(0, Qt::UserRole).toBool()); explain(); });
     remove->setEnabled(false);
     settings_->setEnabled(false);
     connect(c_, &Controller::componentsChanged, this, &ComponentsPage::reload);
@@ -130,7 +143,7 @@ ComponentsPage::ComponentsPage(Controller* controller, QWidget* parent) : QWidge
 
 void ComponentsPage::explain() {
     const auto* i = list_->currentItem();
-    note_->setText(c_->examining() ? "Starting Wine to look at the components. The first time takes a minute."
+    note_->setText(c_->examining() ? "Looking at the components. Starting Wine for the first time takes a minute."
                    : i ? i->data(0, kDetails).toString()
                        : "Windows components run under Wine, in processes of their own. If one crashes, the player goes on.");
 }
@@ -151,13 +164,15 @@ void ComponentsPage::reload() {
         else if (what.isEmpty()) what = {"Nothing that is supported (DSPs, decoders, library viewers, panels and commands for tracks are)"};
         QStringList files;
         for (auto& e : o.extensions) files.append(qt(e));
-        const QString kind = o.component.wide ? "64-bit" : "32-bit", name = qt(o.component.name);
+        const bool native = o.component.kind == components::Kind::Native;
+        const QString kind = components::nameOf(o.component.kind), name = qt(o.component.name);
         auto versions = o.versions;
         if (versions.empty()) versions.push_back({}); // it does not say, or could not be asked
         for (auto& v : versions) {
-            auto* i = new QTreeWidgetItem(list_, {(v.name.empty() ? name : qt(v.name).simplified()) + (o.problem.empty() ? "" : " (cannot be used)"), qt(v.version).simplified(), name});
+            auto* i = new QTreeWidgetItem(list_, {(v.name.empty() ? name : qt(v.name).simplified()) + (native ? " (Native)" : "") + (o.problem.empty() ? "" : " (cannot be used)"), qt(v.version).simplified(), name});
             i->setData(0, Qt::UserRole, !o.settings.empty());
             i->setData(0, kModule, name);
+            i->setData(0, kStays, o.component.included && !o.component.both);
             i->setData(0, kAbout, i->text(0) + (v.version.empty() ? "" : " " + i->text(1)) + "\n" + name + ", " + kind + "\n\n" + (v.about.empty() ? "The component says nothing about itself." : qt(v.about)));
             i->setData(0, kDetails, name + ", " + kind + ". " + what.join(", "));
             for (int k = 0; k < 3; ++k) i->setToolTip(k, (kind + "\n" + what.join("\n") + (files.isEmpty() ? "" : "\nFiles: " + files.join(", "))).toHtmlEscaped().replace("\n", "<br>"));

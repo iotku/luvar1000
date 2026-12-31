@@ -859,7 +859,7 @@ static bridge::Bytes bytes(const QJsonValue& v) { const QByteArray b = QByteArra
 static qint64 stamp(const components::Component& c) { return QFileInfo(qt(c.path)).lastModified().toMSecsSinceEpoch(); }
 
 void Controller::loadComponents() {
-    const auto installed = componentStore_.list();
+    const auto installed = componentStore_.list(nativeComponents());
     std::vector<components::Offer> known;
     const QJsonArray saved = QJsonDocument::fromJson(settings_->value("components").toByteArray()).array();
     for (auto& c : installed)
@@ -894,8 +894,8 @@ void Controller::examineComponents() {
     ++examining_;
     emit componentsChanged();
     log("Asking the components what they offer");
-    componentPool_.start([this] {
-        auto offers = components::examine(componentStore_.list());
+    componentPool_.start([this, native = nativeComponents()] {
+        auto offers = components::examine(componentStore_.list(native));
         QMetaObject::invokeMethod(this, [this, offers = std::move(offers)]() mutable {
             if (--examining_) return; // another look is under way, at what is newer
             QJsonArray all;
@@ -908,7 +908,7 @@ void Controller::examineComponents() {
                     if (before == offers_.end() || std::none_of(saved.begin(), saved.end(), [&](const auto& s) { const QJsonObject b = s.toObject(); return b["path"].toString() == qt(o.component.path) && qint64(b["changed"].toDouble()) == stamp(o.component); })) continue; // tried again next time
                     o = *before;
                 }
-                log(QString("Component %1 (%2-bit): %3 DSPs, %4 decoders, %5 pages of settings, %6 library viewers, %7 visualizations and other panels, %8 commands for tracks").arg(qt(o.component.name)).arg(o.component.wide ? 64 : 32).arg(o.dsps.size()).arg(o.decoders.size()).arg(o.settings.size()).arg(o.viewers.size()).arg(o.visuals.size()).arg(o.commands.size()));
+                log(QString("Component %1 (%2): %3 DSPs, %4 decoders, %5 pages of settings, %6 library viewers, %7 visualizations and other panels, %8 commands for tracks").arg(qt(o.component.name)).arg(components::nameOf(o.component.kind)).arg(o.dsps.size()).arg(o.decoders.size()).arg(o.settings.size()).arg(o.viewers.size()).arg(o.visuals.size()).arg(o.commands.size()));
                 QJsonArray dsps;
                 for (auto& d : o.dsps) dsps.append(QJsonObject{{"guid", qt(d.guid)}, {"name", qt(d.name)}, {"config", d.hasConfig}, {"preset", QString(base64(d.defaultPreset))}});
                 QJsonArray versions;
@@ -1087,6 +1087,19 @@ void Controller::installComponents(const QStringList& files) {
         });
     });
 }
+std::set<std::string> Controller::nativeComponents() const {
+    std::set<std::string> out;
+    for (auto& name : settings_->value("native_components").toStringList()) out.insert(std8(name));
+    return out;
+}
+void Controller::setNative(const QString& name, bool on) {
+    QStringList all = settings_->value("native_components").toStringList();
+    if (all.contains(name) == on) return;
+    if (on) all.append(name); else all.removeAll(name);
+    settings_->setValue("native_components", all);
+    for (auto& o : offers_) if (qt(o.component.name) == name) restartListeners(o.component.path); // both at once would report each track twice
+    examineComponents();
+}
 void Controller::removeComponent(const QString& name) {
     for (auto& o : offers_) if (o.component.name == std8(name)) restartListeners(o.component.path);
     try { componentStore_.remove(std8(name)); }
@@ -1096,6 +1109,8 @@ void Controller::removeComponent(const QString& name) {
     useOffers(std::move(left));
     answerTags(name, TagAnswer::Refuse);
     settings_->remove("tag_changes/" + name); // if it ever comes back, it asks
+    const auto now = componentStore_.list(nativeComponents());
+    if (std::any_of(now.begin(), now.end(), [&](auto& c) { return c.name == std8(name); })) examineComponents(); // the player has one of its own
 }
 
 std::unique_ptr<audio::Source> Controller::open(const audio::Track& t, bool dsd, components::Decoders& components, const Own& own, const std::function<void(const std::string&)>& failed) {
@@ -1317,7 +1332,7 @@ std::vector<components::Dsp> Controller::readDsps(const QJsonArray& saved) const
     std::vector<components::Dsp> out;
     for (auto v : saved) {
         const QJsonObject o = v.toObject();
-        components::Dsp d{{std8(o["component"].toString()), "", true}, std8(o["guid"].toString()), std8(o["name"].toString()), o["config"].toBool(), bytes(o["preset"]), o["off"].toBool()};
+        components::Dsp d{{std8(o["component"].toString()), ""}, std8(o["guid"].toString()), std8(o["name"].toString()), o["config"].toBool(), bytes(o["preset"]), o["off"].toBool()};
         for (auto& offer : dspOffers())
             if (offer.component.name == d.component.name) for (auto& known : offer.dsps) if (known.guid == d.guid) d.component = offer.component;
         out.push_back(std::move(d));

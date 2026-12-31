@@ -92,6 +92,7 @@ struct WorkerOptions {
     std::string winePrefix;           // empty: defaultWinePrefix()
     std::chrono::milliseconds startTimeout{180000}; // first run creates the Wine prefix; stopping it midway breaks 32-bit
     std::chrono::milliseconds callTimeout{10000};
+    bool native = false;              // a Linux program: it gets paths as they are, and no Wine prefix
 };
 
 // For the windows of all workers, those that run and those that start later. May wait for them, but not for long

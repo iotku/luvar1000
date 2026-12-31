@@ -153,7 +153,7 @@ std::shared_ptr<bridge::WorkerClient> ComponentDecoders::worker() {
 const ComponentDecoders::Component* ComponentDecoders::find(const std::string& path) {
     if (components_.empty()) {
         for (auto& p : paths_) {
-            Component c{bridge::toWinePath(p), p, {}};
+            Component c{p, p, {}};
             for (auto& mask : worker()->listInputs(c.path).masks)
                 for (size_t at = 0; at < mask.size();) {
                     const size_t end = std::min(mask.find(';', at), mask.size());
@@ -190,7 +190,7 @@ std::unique_ptr<Source> ComponentDecoders::tryOpen(const Track& track, bool dsd,
     for (const bool keep : {true, false}) {
         if (keep && !dsd) continue;
         source.reset();
-        opened = worker()->openInput(c->path, bridge::toWinePath(track.path), track.subsong, (keep ? bridge::kDsd : bridge::kPlayback) | bridge::kNoLooping);
+        opened = worker()->openInput(c->path, track.path, track.subsong, (keep ? bridge::kDsd : bridge::kPlayback) | bridge::kNoLooping);
         if (!opened.elsewhere.empty()) return nullptr;
         source = std::make_unique<ComponentSource>(worker_, opened, keep);
         if (source->info().format.dop) break;

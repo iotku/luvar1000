@@ -28,6 +28,17 @@ static std::string dll(bool wide) { // as much of one as is looked at
     number(s, wide ? 0x8664 : 0x14C, 2);
     return s + std::string(500, 'x');
 }
+static std::string library(uint16_t machine = 0) { // as much of a .so as is looked at; 0: for this computer
+    std::string s("\x7F" "ELF\2\1\1", 7);
+    s.resize(16);
+    number(s, 3, 2);
+#ifdef __aarch64__
+    number(s, machine ? machine : 183, 2);
+#else
+    number(s, machine ? machine : 62, 2);
+#endif
+    return s + std::string(500, 'x');
+}
 struct Entry { std::string name, data; bool packed = true; };
 static std::string zip(const std::vector<Entry>& entries, const std::string& comment = "") {
     std::string out, list;
@@ -110,14 +121,14 @@ static void store() {
     Store s((g_dir / "components").string());
     CHECK(s.list().empty());
     const Component c = s.install(file("Some name 1.0.fb2k-component", zip({{"helper.dll", dll(false)}, {"foo_test.dll", dll(false)}, {"x64/foo_test.dll", dll(true)}, {"readme.txt", "1.0"}, {"data/a.txt", "a"}, {"x64/readme.txt", "64"}})));
-    CHECK(c.name == "foo_test" && c.wide && c.path == (g_dir / "components/foo_test/x64/foo_test.dll").string());
+    CHECK(c.name == "foo_test" && c.kind == Kind::Wine64 && !c.both && c.path == (g_dir / "components/foo_test/x64/foo_test.dll").string());
     // Its files are beside it, as with the original, unless it has its own there
     CHECK(content(g_dir / "components/foo_test/x64/data/a.txt") == "a" && content(g_dir / "components/foo_test/x64/readme.txt") == "64" && !fs::exists(g_dir / "components/foo_test/x64/helper.dll"));
     fs::remove_all(g_dir / "components/foo_test/x64/data"); // as if it moved them
     CHECK(s.list().size() == 1 && !fs::exists(g_dir / "components/foo_test/x64/data") && content(g_dir / "components/foo_test/data/a.txt") == "a");
     // A newer version takes its place, with nothing of the old one left
     const Component narrow = s.install(file("foo_test-2.zip", zip({{"foo_test.dll", dll(false)}})));
-    CHECK(!narrow.wide && s.list().size() == 1 && !fs::exists(g_dir / "components/foo_test/readme.txt"));
+    CHECK(narrow.kind == Kind::Wine32 && s.list().size() == 1 && !fs::exists(g_dir / "components/foo_test/readme.txt"));
     CHECK(s.install(file("foo_other.dll", dll(true))).name == "foo_other" && s.list().size() == 2 && s.list()[0].name == "foo_other");
     CHECK_THROWS(s.install(file("foo_none.zip", zip({{"readme.txt", "x"}}))), std::runtime_error);
     CHECK_THROWS(s.install(file("foo_text.dll", "text")), std::runtime_error);
@@ -132,8 +143,34 @@ static void store() {
     CHECK(left == 1); // no temporary folders
 }
 
+static void nativeOnes() {
+#ifdef __aarch64__
+    const std::string platform = "linux-aarch64/";
+#else
+    const std::string platform = "linux-x86_64/";
+#endif
+    fs::create_directories(g_dir / "included/foo_ours");
+    std::ofstream(g_dir / "included/foo_ours/foo_ours.so", std::ios::binary) << library();
+    Store s((g_dir / "with-native").string(), {(g_dir / "included").string(), (g_dir / "none").string()});
+    CHECK(s.list().size() == 1 && s.list()[0].name == "foo_ours" && s.list()[0].kind == Kind::Native && s.list()[0].included && !s.list()[0].both);
+    // One archive for all systems. The version for Windows is used until the user says otherwise
+    const std::string all = file("foo_all.fb2k-component", zip({{"foo_all.dll", dll(false)}, {"x64/foo_all.dll", dll(true)}, {platform + "foo_all.so", library()}, {"mac/foo_all.component", "x"}}));
+    const Component a = s.install(all);
+    CHECK(a.kind == Kind::Wine64 && a.both && !a.included && !fs::exists(g_dir / "with-native/foo_all/x64" / platform));
+    const auto chosen = s.list({"foo_all"});
+    CHECK(chosen.size() == 2 && chosen[0].kind == Kind::Native && chosen[0].both && !chosen[0].included && chosen[0].path == (g_dir / "with-native/foo_all" / (platform + "foo_all.so")).string());
+    // A version for Windows beside ours, and what is left without it
+    CHECK(s.install(file("foo_ours.dll", dll(true))).kind == Kind::Wine64 && s.list().size() == 2);
+    CHECK(s.list({"foo_ours"})[1].included && s.list({"foo_ours"})[1].both && s.list({"foo_ours"})[1].kind == Kind::Native);
+    s.remove("foo_ours");
+    CHECK(s.list()[1].kind == Kind::Native && s.list()[1].included && !s.list()[1].both);
+    // A native one that was installed goes before ours, and none for another computer is taken
+    CHECK(!s.install(file("foo_ours.so", library())).included && s.list().size() == 2);
+    CHECK_THROWS(s.install(file("foo_far.so", library(8))), std::runtime_error); // MIPS
+}
+
 static void chain() {
-    const Component wide{"foo_wide", "/c/foo_wide.dll", true}, narrow{"foo_narrow", "/c/foo_narrow.dll", false};
+    const Component wide{"foo_wide", "/c/foo_wide.dll"}, narrow{"foo_narrow", "/c/foo_narrow.dll", Kind::Wine32};
     const auto offers = examine({wide, narrow});
     CHECK(offers.size() == 2 && offers[1].problem.empty() && offers[1].dsps.size() == 1 && offers[1].dsps[0].name == "Fake Z:\\c\\foo_narrow.dll");
     CHECK(offers[0].decoders.size() == 1 && offers[0].settings.size() == 4 && offers[0].settings[2] == (bridge::SettingsPage{"Media Library", "Fake"}) && offers[0].folder == "fake://" && offers[0].extensions == std::vector<std::string>{"fake"});
@@ -211,7 +248,7 @@ static void chain() {
 }
 
 static void decoders() {
-    const auto offers = examine({{"foo_input", "/c/foo_input.dll", true}});
+    const auto offers = examine({{"foo_input", "/c/foo_input.dll"}});
     bridge::setEnvironment("LUVAR_FAKE_COVER", file("cover", "a picture").c_str());
     Decoders d(offers);
     CHECK(d.handles("/music/a.FAKE") && !d.handles("/music/a.flac") && !d.handles("/music.fake/a") && d.extensions() == std::vector<std::string>{"fake"});
@@ -234,13 +271,13 @@ static void decoders() {
     int asked = 0;
     CHECK(cover("fake://late/Artist/1", [&] { return ++asked == 3; }).empty() && asked == 3);
     CHECK(cover("fake://shelf/Artist/2.mp3") == "a picture" && d.read("fake://x").size() == 1);
-    const auto listeners = examine({{"foo_fake", "/c/foo_fake.dll", true}});
+    const auto listeners = examine({{"foo_fake", "/c/foo_fake.dll"}});
     CHECK(!offers[0].listens && listeners[0].listens);
     CHECK(offers[0].visuals.empty() && listeners[0].visuals.size() == 3 && listeners[0].visuals[0].panel && listeners[0].visuals[1].name == "Fake window");
     // One that listens has a single worker for all of that, also when the decoders are made again
     std::vector<std::shared_ptr<Host>> started;
     const auto start = [&](const Component& c) { started.push_back(std::make_shared<Host>(c)); return started.back(); };
-    auto two = examine({{"other", "/c/other.dll", true}, {"foo_fake", "/c/foo_fake.dll", true}});
+    auto two = examine({{"other", "/c/other.dll"}, {"foo_fake", "/c/foo_fake.dll"}});
     CHECK(!two[0].listens && two[1].listens);
     two[0].extensions = {"else"};
     auto shared = std::make_unique<Decoders>(two, start);
@@ -272,7 +309,7 @@ static void decoders() {
 
 // What a component does with tracks: it gets their sound from us, and says which tags are to be written
 static void commands() {
-    const auto offers = examine({{"foo_fake", "/c/foo_fake.dll", true}, {"plain", "/c/plain.dll", true}});
+    const auto offers = examine({{"foo_fake", "/c/foo_fake.dll"}, {"plain", "/c/plain.dll"}});
     CHECK(offers[0].commands.size() == 4 && offers[0].commands[3].group && offers[1].commands.empty());
     CHECK((offers[0].commands[0] == bridge::TrackCommand{"00000000000000000000000000000001", "Measure & write", "Writes down how long tracks are.", {"Fake tools"}, true}));
     struct Tone : audio::Source { // two seconds in all
@@ -349,7 +386,7 @@ int main(int argc, char** argv) {
     bridge::setEnvironment("LUVAR_WINEPREFIX", (g_dir / "wine").c_str());
     const std::string t = argv[1];
     if (t == "archive") archive();
-    else if (t == "store") store();
+    else if (t == "store") { store(); nativeOnes(); }
     else if (t == "chain") chain();
     else if (t == "decoders") decoders();
     else if (t == "commands") commands();

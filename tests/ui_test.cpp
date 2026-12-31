@@ -4573,6 +4573,38 @@ static void componentPages() {
                 CHECK(rule("Never allow") == Rule::Never && list->topLevelItem(0)->toolTip(0).contains("May not change tags"));
                 CHECK(rule("Always allow") == Rule::Always && rule("Ask me") == Rule::Ask && !list->topLevelItem(0)->toolTip(0).contains("change tags"));
             }
+            { // Compiled for Linux, too: the user chooses which is used
+                const auto folder = [&] { return QFileInfo(qt(c->offers()[0].component.path)).absolutePath(); };
+                const QString so = folder() + "/foo_fake.so";
+                QFile self(QCoreApplication::applicationFilePath()), f(so); // its header tells the kind of computer
+                CHECK(self.open(QIODevice::ReadOnly) && f.open(QIODevice::WriteOnly));
+                QByteArray header = self.read(64);
+                header[16] = 3; // a library
+                CHECK(f.write(header) == 64);
+                f.close();
+                const auto choose = [&](const char* text) {
+                    c->examineComponents();
+                    CHECK(until([&] { return !c->examining(); }));
+                    CHECK(until([&] { return list->topLevelItemCount() > 1; }));
+                    QTimer::singleShot(50, [&, text] {
+                        auto* m = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+                        CHECK(m);
+                        bool found = false;
+                        for (auto* a : m->actions()) if (a->menu()) for (auto* b : a->menu()->actions()) if (b->text() == text) { CHECK(!b->isChecked()); b->trigger(); found = true; }
+                        CHECK(found);
+                        m->close();
+                    });
+                    emit list->customContextMenuRequested(list->visualItemRect(list->topLevelItem(0)).center());
+                    CHECK(until([&] { return !c->examining(); }));
+                    return c->offers()[0].component;
+                };
+                const auto now = choose("Native, without Wine");
+                CHECK(now.kind == components::Kind::Native && qt(now.path) == so && list->topLevelItem(0)->text(0).endsWith(" (Native)"));
+                CHECK(choose("For Windows, with Wine").kind == components::Kind::Wine64 && !list->topLevelItem(0)->text(0).contains("Native"));
+                CHECK(QFile::remove(so));
+                c->examineComponents();
+                CHECK(until([&] { return !c->examining(); }) && !c->offers()[0].component.both);
+            }
             list->setCurrentItem(nullptr);
             CHECK(!removable());
             list->setCurrentItem(list->topLevelItem(0));
@@ -8562,7 +8594,7 @@ int main(int argc, char** argv) {
             for (auto& m : c->messages()) std::printf("message: %s\n", qPrintable(m));
             std::vector<components::Dsp> dsps;
             for (auto& o : c->offers()) {
-                std::printf("%s (%s) %s\n", o.component.name.c_str(), o.component.wide ? "64-bit" : "32-bit", o.problem.c_str());
+                std::printf("%s (%s) %s\n", o.component.name.c_str(), components::nameOf(o.component.kind), o.problem.c_str());
                 for (auto& d : o.dsps) { std::printf("  DSP %s\n", d.name.c_str()); dsps.push_back({o.component, d.guid, d.name, d.hasConfig, d.defaultPreset}); }
                 for (auto& d : o.decoders) std::printf("  decoder %s\n", d.c_str());
                 for (auto& e : o.extensions) std::printf("    .%s\n", e.c_str());

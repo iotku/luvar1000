@@ -100,6 +100,7 @@ public:
     void examineComponents();
     void installComponents(const QStringList& files);
     void removeComponent(const QString& name);
+    void setNative(const QString& component, bool on); // whether one that is there for both Windows and Linux is used without Wine
     // What plays files, the first one that knows a kind and is on. Those that are not in order go where they are put when new
     struct Decoder {
         QString id, name, component; // component: its name; empty for ours
@@ -316,6 +317,7 @@ private:
     void readAgain(); // what plays, if it could not be read so far
     void fill();
     void loadComponents();
+    std::set<std::string> nativeComponents() const; // as setNative() said
     void useOffers(std::vector<components::Offer> offers);
     void startChain(const std::string& changed = ""); // changed: the path of a component, which has to be loaded again
     std::shared_ptr<components::Chain> audible() const; // chain_, or null if it is not to be used or all in it are off

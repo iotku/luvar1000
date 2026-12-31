@@ -15,7 +15,7 @@ bridge::TrackData Given::add(const core::Track& t) {
     const std::string path = part && !t.sheet.empty() ? std::string(t.sheet) : std::string(t.path);
     const uint32_t subsong = part ? uint32_t(std::lround(t.start * 75)) + 1 : t.subsong;
     bridge::TrackData out = fromTrack(t);
-    out.path = bridge::toWinePath(path);
+    out.path = path;
     out.subsong = subsong;
     std::lock_guard lock(mutex_);
     tracks_.insert_or_assign({path, subsong}, t);
