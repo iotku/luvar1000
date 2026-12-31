@@ -15,6 +15,7 @@
 #include "ui/library_actions.h"
 #include "ui/covers.h"
 #include "ui/described_page.h"
+#include "ui/described_text.h"
 #include "ui/described_tree.h"
 #include "ui/dialogs.h"
 #include "ui/remote.h"
@@ -74,6 +75,8 @@
 #include <QDBusVariant>
 #include <QDBusVirtualObject>
 #include <QDialogButtonBox>
+#include <QAbstractScrollArea>
+#include <QProxyStyle>
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QFile>
@@ -8924,6 +8927,107 @@ static void describedDrag(const std::string& program) {
     }
 }
 
+static void describedText(const std::string& program) {
+    const auto wait = [](int ms) { until([] { return false; }, ms); };
+    struct Still : QProxyStyle { // for those who want nothing to move
+        int styleHint(StyleHint h, const QStyleOption* o, const QWidget* w, QStyleHintReturn* r) const override { return h == SH_Widget_Animation_Duration ? 0 : QProxyStyle::styleHint(h, o, w, r); }
+    } still;
+    Describing d(program);
+    DescribedText t(d.link.open("a3")); // a line every 2 seconds, from 2 on
+    t.resize(380, 420);
+    t.show();
+    auto* lines = t.findChild<QAbstractScrollArea*>("described_lines");
+    auto* bar = lines->verticalScrollBar();
+    CHECK(until([&] { return bar->maximum() > 0; }) && t.due() == -1 && bar->value() == 0);
+    double sought = -1;
+    QObject::connect(&t, &DescribedText::seekWanted, [&](double s) { sought = s; });
+    t.setPosition(1, false);
+    CHECK(t.due() == -1);
+    t.setPosition(50, false);
+    CHECK(t.due() == 24);
+    wait(400);
+    CHECK(bar->value() > 0);
+    // It is in the middle: a click there is one on it
+    click(lines->viewport());
+    CHECK(sought == 50);
+    inBothColours(t, "text");
+    // It goes on by itself, and smoothly
+    const int before = bar->value();
+    std::set<int> places;
+    const auto watch = QObject::connect(bar, &QScrollBar::valueChanged, [&](int v) { places.insert(v); });
+    QElapsedTimer clock;
+    clock.start();
+    t.setPosition(51.7, true);
+    CHECK(t.due() == 24 && until([&] { return t.due() == 25; }) && clock.elapsed() >= 280 && clock.elapsed() < 600);
+    wait(400);
+    CHECK(places.size() > 3 && *places.begin() >= before && bar->value() > before && bar->value() == *places.rbegin());
+    t.setPosition(52.5, false);
+    places.clear();
+    lines->setStyle(&still);
+    t.setPosition(54, false);
+    CHECK(t.due() == 26 && places.size() == 1);
+    lines->setStyle(QApplication::style());
+    QObject::disconnect(watch);
+    // The user looks at another place, and is left alone there for a while
+    QWheelEvent wheel(QPointF(50, 50), lines->viewport()->mapToGlobal(QPointF(50, 50)), {}, {0, 1200}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(lines->viewport(), &wheel);
+    CHECK(until([&] { return !t.follows(); }));
+    wait(100);
+    const int there = bar->value();
+    CHECK(there < before);
+    t.setPosition(56, false);
+    wait(400);
+    CHECK(t.due() == 27 && bar->value() == there);
+    CHECK(until([&] { return t.follows(); }, 6000));
+    wait(400);
+    CHECK(bar->value() > before);
+    // By keys as well. A click on a line ends it
+    lines->setFocus();
+    key(lines, Qt::Key_PageUp);
+    CHECK(!t.follows());
+    click(lines->viewport());
+    CHECK(t.follows() && sought > 2 && sought < 56);
+    t.setPosition(sought, false);
+    CHECK(t.due() == int(sought / 2) - 1);
+    t.setPosition(1e6, true);
+    CHECK(t.due() == 59);
+    wait(400);
+    CHECK(bar->value() == bar->maximum());
+    t.setPosition(-1, false);
+    CHECK(t.due() == -1);
+    // The menu, and then the same without times
+    t.setPosition(50, false);
+    wait(400);
+    QContextMenuEvent e(QContextMenuEvent::Mouse, lines->viewport()->rect().center(), lines->viewport()->mapToGlobal(lines->viewport()->rect().center()));
+    QApplication::sendEvent(lines->viewport(), &e);
+    CHECK(until([&] { return QApplication::activePopupWidget(); }));
+    auto* menu = static_cast<QMenu*>(QApplication::activePopupWidget());
+    CHECK(menu->actions().size() == 4 && menu->actions()[3]->text() == "Other lyrics");
+    menu->actions()[0]->trigger();
+    CHECK(QGuiApplication::clipboard()->text().startsWith("Line 25 "));
+    menu->actions()[3]->trigger();
+    menu->close();
+    CHECK(d.heard("command-other") && until([&] { return t.due() == -1; }));
+    sought = -1;
+    click(lines->viewport());
+    CHECK(sought == -1 && !t.follows());
+    { // Without times from the beginning
+        DescribedText plain(d.link.open("a4"));
+        plain.resize(380, 420);
+        plain.show();
+        auto* b = plain.findChild<QAbstractScrollArea*>("described_lines")->verticalScrollBar();
+        CHECK(until([&] { return b->maximum() > 0; }));
+        plain.setPosition(50, true);
+        CHECK(plain.due() == -1 && b->value() == 0);
+        inBothColours(plain, "text-plain");
+    }
+    CHECK(d.heard("close2"));
+    QString why;
+    QObject::connect(&t, &DescribedText::closed, [&](const QString& s) { why = s; });
+    d.link.fail("It was stopped");
+    CHECK(why == "It was stopped" && t.findChild<QLabel*>("described_note")->isVisible() && lines->isVisible());
+}
+
 int main(int argc, char** argv) {
     CHECK(argc >= 3);
     // The same on every desktop: its plugins would bring its looks, and connect to its bus before a test has one of its own
@@ -8945,6 +9049,7 @@ int main(int argc, char** argv) {
     else if (t == "web_parts") webParts();
     else if (t == "described_page") describedPage(argv[3]);
     else if (t == "described_tree") describedTree(argv[3]);
+    else if (t == "described_text") describedText(argv[3]);
     else if (t == "described_drag") describedDrag(argv[3]);
     else if (t == "secrets") return secrets();
     else if (t == "real_visuals") realVisuals();
