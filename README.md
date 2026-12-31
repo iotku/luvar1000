@@ -22,6 +22,11 @@ bit-perfect output, and your existing Windows DSP and decoder components.
 **It runs foobar2000 components as they are.** Install the same `.fb2k-component` file you would on Windows, and use
 its own settings. No port, no waiting for one.
 
+![Windows components as panels: OpenLyrics beside the playlist, MilkDrop and AVS below it, and songs starred on a Navidrome server at the left](docs/images/components.webp)
+
+*OpenLyrics, MilkDrop and AVS as panels of the main window, with a Navidrome server's starred songs in the album list.
+The status bar shows that the output is bit-perfect.*
+
 That matters because so much of what makes foobar2000 good is in its components. Many have been refined for years by
 people who know their subject, and are still actively maintained. No single new player could match that work, and this
 one does not try to: when the author of a component releases a new version, you can install it here the same day.
@@ -67,7 +72,7 @@ other panels can be part of the layout. If one that you rely on fails, [open an 
 
 It is young and developed quickly. Themes of the default interface (`.fth`) and layouts of Columns UI (`.fcl`) can be imported, but not every part of them [is taken over](docs/interface.md#themes-of-the-originals-default-interface).
 [Scripted panels](docs/scripted-panels.md) are new, need QuickJS from 2025 or later when building (`tools/build-quickjs.sh` builds it where the system's is older), and were not tried with scripts by others.
-The music and covers in the pictures are made up.
+The music and covers in the first two pictures are made up.
 
 This project is independent. It is not affiliated with, endorsed by, or derived from
 foobar2000 or its author. That name is used here only to state compatibility.
