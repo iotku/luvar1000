@@ -133,6 +133,7 @@
 #include <malloc.h>
 #include <thread>
 #include <fstream>
+#include <sstream>
 
 using namespace lv;
 using namespace lv::ui;
@@ -8669,6 +8670,113 @@ static void describedComponent() {
     CHECK(until([&] { for (auto* l : layout->findChildren<QLabel*>()) if (l->isVisible() && l->text().contains("not installed")) return true; return false; }));
 }
 
+// foo_navidrome without Wine, as it comes with the player: tests/navidrome_player_test.py has the server for it
+static void navidrome() {
+    const QStringList given = qEnvironmentVariable("LUVAR_NAVIDROME").split('\n');
+    CHECK(given.size() == 6);
+    const size_t songs = given[3].toULongLong();
+    const bool before = given[4] == "1";
+    const auto workers = [] { // that run now
+        std::vector<pid_t> out;
+        for (auto& e : std::filesystem::directory_iterator("/proc")) {
+            const pid_t id = pid_t(QString::fromStdString(e.path().filename().string()).toInt());
+            if (!id) continue;
+            std::ifstream f(e.path() / "stat");
+            const std::string line{std::istreambuf_iterator<char>(f), {}};
+            if (line.find("(luvar-host)") == line.npos) continue;
+            std::istringstream rest(line.substr(line.rfind(')') + 2));
+            char state;
+            pid_t parent;
+            rest >> state >> parent;
+            if (parent == getpid() && state != 'Z') out.push_back(id);
+        }
+        return out;
+    };
+    auto c = open();
+    CHECK(until([&] { return !c->examining() && c->offers().size() == 1; }));
+    const auto offer = [&]() -> const components::Offer& { return c->offers().at(0); };
+    CHECK(offer().component.kind == components::Kind::Native && offer().component.included && offer().problem.empty());
+    MainWindow w(c.get());
+    w.show();
+    if (!before) { // It does nothing until it is set up
+        CHECK(offer().decoders.empty() && offer().commands.empty() && offer().viewers.empty() && !offer().listens && !offer().settings.empty());
+        c->addFiles({wav("a.wav", 3)}, c->active(), 0);
+        CHECK(until([&] { return count(*c) == 1 && !c->unread(); }));
+        c->playItem(c->active(), 0);
+        CHECK(until([&] { return c->state() == State::Playing; }) && until([&] { return workers().empty(); }));
+        c->stop();
+        c->openComponentSettings("foo_navidrome");
+        PreferencesDialog* p = nullptr;
+        CHECK(until([&] { return (p = w.findChild<PreferencesDialog*>()) && p->isVisible(); }));
+        const auto page = [&] { for (auto* d : p->findChildren<DescribedPage*>()) if (d->isVisible() && d->filled()) return d; return static_cast<DescribedPage*>(nullptr); };
+        CHECK(until([&] { return page(); }));
+        inBothColours(*p, "navidrome-page");
+        for (auto [id, text] : {std::pair{"url", given[0]}, {"user", given[1]}, {"password", given[2]}}) {
+            auto* f = field<QLineEdit>(*page(), id);
+            f->selectAll();
+            f->insert(text);
+        }
+        CHECK(until([&] { return page()->changed(); }));
+        field<QPushButton>(*page(), "test")->click();
+        CHECK(until([&] { return field<QLabel>(*page(), "test_status")->text().contains("onnect") && !field<QLabel>(*page(), "test_status")->text().contains("..."); }));
+        std::printf("test: %s\n", qPrintable(field<QLabel>(*page(), "test_status")->text()));
+        p->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        c->lists().replace(c->active(), {});
+        c->edited();
+    }
+    CHECK(until([&] { return !c->examining() && offer().listens; }));
+    CHECK(offer().folder == "navidrome://" && !offer().decoders.empty() && !offer().commands.empty());
+
+    // The library
+    c->library().addFolder("navidrome://server/");
+    c->rescan();
+    CHECK(until([&] { return !c->scanning() && c->library().tracks()->size() == songs; }, 20000));
+    size_t named = 0;
+    for (auto& t : *c->library().tracks()) named += !t.values("title").empty() && !t.values("artist").empty() && t.length > 0;
+    CHECK(named > songs * 9 / 10);
+
+    // Playing, with a cover, and on to the next one
+    Tracks some; // short ones, by the address of the library. Those of its browser play, too
+    for (auto& t : *c->library().tracks()) if (some.size() < 3 && t.length >= 5 && t.length < 7 && qt(t.path).endsWith(".flac")) some.push_back(std::make_shared<core::Track>(t));
+    CHECK(some.size() == 3);
+    c->lists().insert(c->active(), 0, some);
+    c->edited();
+    c->addFiles({"navidrome://track/" + given[5]}, c->active(), 3);
+    CHECK(until([&] { return count(*c) == 4 && !c->unread(); }));
+    ArtworkPanel art(c.get());
+    std::vector<float> sound;
+    uint32_t rate = 0;
+    const auto loud = [&] { sound = c->heard(512, rate); return std::any_of(sound.begin(), sound.end(), [](float s) { return std::fabs(s) > 0.01f; }); };
+    c->playItem(c->active(), 0);
+    CHECK(until([&] { return c->state() == State::Playing && loud(); }));
+    CHECK(!c->track()->values("title").empty());
+    CHECK(until([&] { return art.image().width() > 0; }));
+    CHECK(until([&] { return c->lists().playing().index == 1 && loud(); }, 30000));
+
+    // Its worker dies: another one takes over, and what plays next is heard
+    auto now = workers();
+    CHECK(now.size() == 1); // one for all of it
+    kill(now[0], SIGKILL);
+    CHECK(until([&] { return workers() != now; }));
+    c->playItem(c->active(), 2);
+    CHECK(until([&] { return c->state() == State::Playing && c->lists().playing().index == 2 && c->status().position > 0.5 && loud(); }, 20000));
+
+    // Its windows
+    for (auto& d : offer().described) {
+        if (d.kind == bridge::Described::Page) continue;
+        emit c->describedWanted("foo_navidrome", qt(d.id));
+        CHECK(until([&] { for (auto* v : w.findChildren<ComponentVisual*>()) if (v->isVisible() && v->id() == qt(d.id) && (v->findChild<DescribedTree*>() || v->findChild<DescribedText*>())) return true; return false; }));
+        if (d.kind != bridge::Described::Tree) continue;
+        auto* tree = w.findChild<DescribedTree*>();
+        CHECK(until([&] { return tree->tree()->model()->rowCount() > 3; }));
+        inBothColours(*tree, "navidrome-tree");
+    }
+    CHECK(until([&] { return workers().size() == 1; })); // they share it
+    CHECK(until([&] { return c->lists().playing().index == 3 && c->track()->path == ("navidrome://track/" + given[5]).toStdString() && c->status().position > 0.5 && loud(); }, 30000)); // what was played before is reported
+    c->stop();
+    for (auto& m : c->messages()) std::printf("%s\n", qPrintable(m));
+}
+
 static void describedPage(const std::string& program) {
     { // Typing, while answers to what was typed before come
         Describing d(program, true);
@@ -9167,6 +9275,7 @@ int main(int argc, char** argv) {
     QTemporaryDir dir;
     g_dir = &dir;
     const std::string t = argv[1];
+    if (t != "navidrome" && !qEnvironmentVariableIsSet("LUVAR_INCLUDED_COMPONENTS")) bridge::setEnvironment("LUVAR_INCLUDED_COMPONENTS", ""); // or each would start them, whenever that is
     if (argc == 4 && (t == "unread" || t == "components" || t == "quiet_decoder" || t == "decoding" || t == "waveform" || t == "component_visuals" || t == "rendering" || t == "component_commands" || t == "inserted" || t == "background" || t == "effect_panels" || t == "dsp_switches" || t == "convert_afar" || t == "described_component")) { // the stand-in for Wine and its worker
         bridge::setEnvironment("LUVAR_WORKER", QByteArray(argv[3]) + " gain");
         bridge::setEnvironment("LUVAR_WINEPREFIX", QByteArray::fromStdString(path("wine")));
@@ -9175,6 +9284,7 @@ int main(int argc, char** argv) {
     else if (t == "network") network();
     else if (t == "ask_servers") askServers();
     else if (t == "web_parts") webParts();
+    else if (t == "navidrome") navidrome();
     else if (t == "described_component") describedComponent();
     else if (t == "described_page") describedPage(argv[3]);
     else if (t == "described_tree") describedTree(argv[3]);

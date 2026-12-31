@@ -27,8 +27,9 @@ void Controller::openComponentSettings(const QString& name, uint32_t page) {
     const auto offer = std::find_if(offers_.begin(), offers_.end(), [&](auto& o) { return o.component.name == std8(name); });
     if (offer == offers_.end() || offer->settings.empty()) return report(name + " has no settings");
     if (offer->describedPage(0)) { // only there
+        const auto& all = offer->settings; // the main one is above the others, which come in any order
         QStringList place;
-        for (auto& p : offer->settings[page < offer->settings.size() ? page : 0]) place.append(qt(p));
+        for (auto& p : page < all.size() ? all[page] : *std::min_element(all.begin(), all.end(), [](auto& a, auto& b) { return a.size() < b.size(); })) place.append(qt(p));
         return emit preferencesWanted(place.join('\n'));
     }
     openWindow(offer->component, "", page);

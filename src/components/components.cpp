@@ -130,6 +130,7 @@ std::string Store::defaultFolder() {
 }
 
 std::vector<std::string> Store::includedFolders() {
+    if (const char* set = std::getenv("LUVAR_INCLUDED_COMPONENTS")) return *set ? std::vector<std::string>{set} : std::vector<std::string>{};
     if (!environment("LUVAR_WORKER").empty()) return {}; // a test, with components of its own
     const fs::path here = programFolder();
     return {(here / "../lib/" APP_NAME "/components").string(), (here / "native/components").string()};

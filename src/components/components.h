@@ -34,7 +34,7 @@ struct Component {
 class Store {
 public:
     static std::string defaultFolder(); // <APP_NAME>/components in the user's data directory
-    static std::vector<std::string> includedFolders(); // where those that come with the player may be
+    static std::vector<std::string> includedFolders(); // where those that come with the player may be. $LUVAR_INCLUDED_COMPONENTS replaces them, for tests
     explicit Store(std::string folder, std::vector<std::string> included = includedFolders()) : folder_(std::move(folder)), included_(std::move(included)) {}
 
     // By name. Of those for Windows, 64-bit versions are preferred. native: names of those that are to be used without Wine

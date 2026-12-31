@@ -337,6 +337,11 @@ if(Python3_FOUND)
   target_link_libraries(navidrome-driver PRIVATE bridge)
   add_test(NAME navidrome.driver COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/navidrome_driver_test.py $<TARGET_FILE:navidrome-driver> $<TARGET_FILE:fake-worker>)
   set_tests_properties(navidrome.server navidrome.driver PROPERTIES TIMEOUT 60)
+  if(UI AND NATIVE_COMPONENTS)
+    add_dependencies(ui-test luvar-host foo_navidrome)
+    add_test(NAME navidrome.player COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/navidrome_player_test.py $<TARGET_FILE:ui-test> ${CMAKE_SOURCE_DIR}/docs/parity/menus.yaml)
+    set_tests_properties(navidrome.player PROPERTIES TIMEOUT 200 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  endif()
 endif()
 
 # Components compiled for Linux, in the program that runs them

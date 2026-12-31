@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 
 class QCheckBox;
 class QComboBox;
@@ -128,6 +129,7 @@ private:
         bool applied = false;
         QPointer<DescribedLink> link{};                 // of a component that describes its pages
         std::map<uint32_t, QPointer<DescribedPage>> pages{};
+        std::set<uint32_t> touched{}; // which of them, since they were applied
     };
     void presentDescribed(const components::Offer& offer);
     void hideDescribed(const QWidget* but = nullptr);

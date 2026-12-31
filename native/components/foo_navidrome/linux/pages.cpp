@@ -104,7 +104,11 @@ public:
         for (const int rate : core::maxBitrateOptions()) rates.push_back(rate ? std::to_string(rate) + " kbps" : tr("Unlimited"));
         choice("bitrate", tr("Max bitrate:"), rates);
         choice("language", tr("Language:"), labels(core::i18n::languageOptions()));
-        note(tr("Restart foobar2000 to apply."));
+        { // upstream's text, with the name of this player
+            std::string text = tr("Restart foobar2000 to apply.");
+            if (const size_t at = text.find("foobar2000"); at != text.npos) text.replace(at, 10, APP_NAME);
+            note(text);
+        }
         field(control_kind::password, "lastfm", tr("Last.fm API key:"));
         note(tr("Optional. Fills in artist biographies the server has none for."));
         choice("paths", tr("Library paths:"), labels(core::libraryPathStyleOptions()));

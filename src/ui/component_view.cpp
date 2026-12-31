@@ -441,6 +441,8 @@ void ComponentPage::presentDescribed(const components::Offer& offer) {
             for (auto i = sessions_.begin(); i != sessions_.end(); ++i) if (i->second == weak.lock()) { close(i); break; }
             present();
         });
+        // Some buttons save by themselves, such as one that tests a connection. After that nothing is changed any more, but others have to hear of it
+        connect(page, &DescribedPage::changedChanged, this, [weak = std::weak_ptr(s), n = page_](bool changed) { if (const auto s = weak.lock(); s && changed) s->touched.insert(n); });
     }
     for (QWidget* w : std::initializer_list<QWidget*>{text_, area_, again_}) w->hide();
     page->show();
@@ -455,14 +457,15 @@ void ComponentPage::apply() {
             struct Done { int left = 0; bool changed = false; QStringList problems; };
             const auto done = std::make_shared<Done>();
             std::vector<DescribedPage*> pages;
-            for (auto& [n, p] : s->pages) if (p && p->changed()) pages.push_back(p);
+            for (auto& [n, p] : s->pages) if (p && (p->changed() || s->touched.count(n))) pages.push_back(p);
+            s->touched.clear();
             done->left = int(pages.size());
             s->applied |= !pages.empty();
             for (auto* p : pages)
                 p->apply([c = c_, path = offer->component.path, done](const QString& problem) {
                     if (problem.isEmpty()) done->changed = true; else done->problems.append(problem);
                     if (!--done->left) c->settingsApplied(path, done->changed, done->problems.join('\n'));
-                });
+                }, true);
             continue;
         }
         s->applied = true;

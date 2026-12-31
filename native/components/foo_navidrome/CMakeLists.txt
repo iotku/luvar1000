@@ -49,6 +49,7 @@ file(GLOB sources CONFIGURE_DEPENDS linux/*.cpp)
 add_library(navidrome_linux OBJECT EXCLUDE_FROM_ALL ${sources})
 target_link_libraries(navidrome_linux PUBLIC navidrome_core)
 target_include_directories(navidrome_linux PUBLIC linux)
+target_compile_definitions(navidrome_linux PRIVATE APP_NAME="${APP_NAME}")
 target_compile_options(navidrome_linux PRIVATE -Wall -Wextra -Wconversion -Wno-sign-conversion)
 set_target_properties(navidrome_linux PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
