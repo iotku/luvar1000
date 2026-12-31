@@ -16,6 +16,7 @@ from navidrome_server import KEY, PASSWORD, USER, Server
 
 NOTHING = object() # what a file has where only the other has something
 def one_only(a, b): return a is NOTHING or b is NOTHING
+def nothing_new(a, b): return b is NOTHING or b == []
 def lost(value): return isinstance(value, str) and re.search(r"network|connect|winhttp|unreachable|server does not answer", value, re.I)
 
 # What may differ, and why: a pattern for the path, and perhaps what has to be true of the two values. The first that fits counts
@@ -27,6 +28,12 @@ ALLOWED = [
     (r".*/requests/agents", "the version for Windows asks servers itself, the one for Linux through the player"),
     (r"sound.*/by", "who decodes: the component, or the player from an address. The samples are compared either way"),
     (r"sound.*/(address|requests/asked/GET /rest/stream.*)", "only one side decodes itself, so only the other gives the address, and only it asks for the sound", one_only),
+    (r"basics/described/.*", "windows that the player draws: only without Wine"),
+    (r"basics/(settings|viewers|visuals)/.*", "without Wine these windows are described, see basics/described", nothing_new),
+    (r"library/requests/asked/.*search3.*|library/again/requests|(trouble|commands)/requests/asked/.*search3.*", "from 1.56 on the songs are only asked for again after a scan of the server"),
+    (r"commands/folder_afterwards.*", "the same: ratings and stars show in the library after the next scan"),
+    (r"(playing|unreachable)/requests/asked/GET /rest/stream.*", "from 1.56 on it has the server prepare the tracks that come next", one_only),
+    (r"trouble/breaks off/problem", "a connection that breaks off is noticed as such, not by what is missing in the text"),
     (r"(trouble|unreachable)/.*problem", "both say that the server was not reached, each in the words of its system", lambda a, b: lost(a) and lost(b)),
 ]
 
@@ -39,14 +46,15 @@ SETTINGS = {"url": ("s", 1, 1), "user": ("s", 1, 2), "password": ("s", 1, 3), "k
 
 
 def write_settings(folder, **values):
-    """The file "settings" of worker/host_config.cpp"""
+    """The file of worker/host_config.cpp, by both of its names"""
     text = lambda b: struct.pack("<I", len(b)) + b
     out = struct.pack("<II", 0x3143564C, len(values))
     for name, value in values.items():
         kind, group, item = SETTINGS[name]
         out += text(f"{kind}cfg_var.{guid(group, item)}".encode()) + text(value.encode() if kind == "s" else struct.pack("<q", value))
     os.makedirs(folder, exist_ok=True)
-    with open(os.path.join(folder, "settings"), "wb") as f: f.write(out)
+    for name in "settings", "native.config": # under Wine, and native
+        with open(os.path.join(folder, name), "wb") as f: f.write(out)
 
 
 class Problem(Exception):
@@ -61,6 +69,7 @@ class Session:
         os.makedirs(self.files, exist_ok=True)
         component = os.path.abspath(options.component)
         if os.path.basename(options.worker[0]).startswith("wine"): component = "Z:" + component.replace("/", "\\")
+        options.worker = [os.path.abspath(w) if os.path.exists(w) else w for w in options.worker]
         where = os.path.dirname(os.path.abspath(options.worker[-1])) if os.path.exists(options.worker[-1]) else os.getcwd()
         self.errors = open(os.path.join(folder, "..", "stderr.txt"), "ab")
         self.process = subprocess.Popen([os.path.abspath(options.driver), component, folder, where, *options.worker], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errors)
@@ -205,7 +214,7 @@ class Run:
     def basics(self):
         """What the component has: versions, decoders, pages, commands; which addresses it plays"""
         with self.session("basics") as s:
-            out = {k: s.ask(k) for k in ("versions", "inputs", "dsps", "settings", "viewers", "visuals", "commands", "listens")}
+            out = {k: s.ask(k) for k in ("versions", "inputs", "dsps", "settings", "viewers", "visuals", "commands", "listens", "described")}
             out["worker"] = f"{s.about['ident']}, {s.about['bits']} bits"
             song = self.server.library.song_id(0)
             out["plays"] = {p: s.ask("plays", p)["plays"] for p in (f"navidrome://track/{song}", "navidrome://track/", "navidrome://server/Nobody/Nothing/01. No.flac", "navidrome://", "navidrome:/x", "http://127.0.0.1:9/a.mp3",
@@ -565,9 +574,18 @@ def same(path, a, b):
     return abs(a - b) <= CLOSE.get(path.rsplit("/", 1)[-1], 1e-4)
 
 
+def plain(value):
+    """Without what differs by nature: requests that went through the player, which are compared as the server got them, and the order of commands.
+    Selection: the version for Windows asks what is selected, for its browser. What is sent after an outage comes from several threads"""
+    if isinstance(value, list):
+        value = [plain(v) for v in value if not (isinstance(v, dict) and ("web" in v or "gave_up" in v or v.get("command") == "Selection"))]
+        return sorted(value, key=lambda c: c["id"]) if value and all(isinstance(v, dict) and {"id", "menu"} <= v.keys() for v in value) else value
+    return {k: sorted(plain(v)["reports"], key=lambda r: (r["song"], r["position_seconds"])) if k == "and then" and "reports" in v else plain(v) for k, v in value.items()} if isinstance(value, dict) else value
+
+
 def compare(a, b, allowed=ALLOWED):
     """(differences that are not allowed, those that are: reason -> paths)"""
-    a, b, bad, fine = dict(flat(a)), dict(flat(b)), [], {}
+    a, b, bad, fine = dict(flat(plain(a))), dict(flat(plain(b))), [], {}
     for path in [*a, *(p for p in b if p not in a)]:
         x, y = a.get(path, NOTHING), b.get(path, NOTHING)
         if x is not NOTHING and y is not NOTHING and same(path, x, y): continue

@@ -419,6 +419,7 @@ int main(int argc, char** argv) {
             else if (what == "viewers") { const ViewerList v = worker->listViewers(component); out = "\"names\":" + json(v.names) + ",\"folder\":" + inQuotes(v.folder); }
             else if (what == "visuals") out = "\"visuals\":" + list(worker->listVisuals(component), [](auto& v) { return "[" + inQuotes(v.id) + "," + inQuotes(v.name) + "," + json(v.panel) + "," + json(v.visual) + "]"; });
             else if (what == "commands") out = "\"commands\":" + list(worker->listCommands(component), [](auto& c) { return "{\"id\":" + inQuotes(c.id) + ",\"name\":" + inQuotes(c.name) + ",\"about\":" + inQuotes(c.about) + ",\"menu\":" + json(c.menu) + ",\"usual\":" + json(c.usual) + ",\"group\":" + json(c.group) + "}"; });
+            else if (what == "described") out = "\"described\":" + list(worker->listDescribed(component), [](auto& d) { return "[" + std::to_string(d.kind) + "," + inQuotes(d.id) + "," + inQuotes(d.name) + "," + json(d.place) + "]"; });
             else if (what == "listens") out = "\"listens\":" + json(worker->listens(component));
             else if (what == "listen") worker->listen(component);
             else if (what == "plays") out = "\"plays\":" + json(worker->plays(component, a[1]));
