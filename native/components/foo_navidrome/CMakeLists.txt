@@ -55,9 +55,6 @@ set_target_properties(navidrome_linux PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 set(objects $<TARGET_OBJECTS:navidrome_core> $<TARGET_OBJECTS:navidrome_linux>)
 add_component(foo_navidrome ${objects})
-# The compiler exports the standard library's templates whatever the visibility is
-target_link_options(foo_navidrome PRIVATE "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/linux/exports.map")
-set_property(TARGET foo_navidrome APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/linux/exports.map")
 
 if(BUILD_TESTING)
   # Upstream's own tests: no SDK, no player

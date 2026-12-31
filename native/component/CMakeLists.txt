@@ -32,8 +32,9 @@ target_compile_options(component_entry PRIVATE -w)
 function(add_component name)
   add_library(${name} MODULE ${ARGN})
   target_link_libraries(${name} PRIVATE component_entry component_sdk)
-  target_link_options(${name} PRIVATE -Wl,--no-undefined -Wl,--exclude-libs,ALL)
-  set_target_properties(${name} PROPERTIES PREFIX "")
+  # exports.map: templates of the standard library would be seen in spite of the options above, and shared among components
+  target_link_options(${name} PRIVATE -Wl,--no-undefined -Wl,--exclude-libs,ALL "-Wl,--version-script=${PROJECT_SOURCE_DIR}/native/component/exports.map")
+  set_target_properties(${name} PROPERTIES PREFIX "" LINK_DEPENDS "${PROJECT_SOURCE_DIR}/native/component/exports.map")
 endfunction()
 
 # Runs them, for the player: the parts of the worker that have nothing to do with Windows, and what is different here
