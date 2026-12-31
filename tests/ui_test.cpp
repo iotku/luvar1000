@@ -8823,6 +8823,7 @@ static void describedTree(const std::string& program) {
         entry(open, "Play")->trigger();
         open->close();
         CHECK(until([&] { return t.findChild<QLabel*>("described_note")->text() == "The server does not answer"; }) && played.times == 2);
+        inBothColours(t, "tree-problem");
         // Closed before it was there
         v->expand(find(t, "Slow"));
         CHECK(d.heard("rows-slow"));
