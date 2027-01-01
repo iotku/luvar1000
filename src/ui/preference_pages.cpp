@@ -251,17 +251,18 @@ LibraryViewPage::LibraryViewPage(Controller* controller, Kind kind, QWidget* par
         in->addWidget(counts_);
         auto* above = new QHBoxLayout;
         above->addWidget(new QLabel("Above All Music:"));
-        const QStringList shown = AlbumList::sections(c_);
+        above_ = AlbumList::sections(c_);
         for (auto& one : AlbumList::usualSections()) {
             auto* b = new QCheckBox(one.title);
             b->setObjectName(QString("album_section_") + one.id);
             b->setToolTip(one.note);
-            b->setChecked(shown.contains(one.id));
+            b->setChecked(above_.contains(one.id));
             above->addWidget(b);
             sections_.push_back({one.id, b});
         }
         above->addStretch();
         in->addLayout(above);
+        connect(c_, &Controller::libraryChanged, this, &LibraryViewPage::followSections);
     }
     auto* clicks = new QGroupBox("Actions");
     auto* form = new QFormLayout(clicks);
@@ -308,6 +309,16 @@ void LibraryViewPage::reset() {
     if (counts_) counts_->setChecked(true);
     for (auto& [id, b] : sections_) b->setChecked(AlbumList::shownAtFirst(c_).contains(id));
 }
+QStringList LibraryViewPage::checkedSections() const {
+    QStringList out;
+    for (auto& [id, b] : sections_) if (b->isChecked()) out.append(id);
+    return out;
+}
+void LibraryViewPage::followSections() { // they come with the first server in the library, unless the user has chosen here
+    if (checkedSections() != above_) return;
+    above_ = AlbumList::sections(c_);
+    for (auto& [id, b] : sections_) b->setChecked(above_.contains(id));
+}
 void LibraryViewPage::apply() {
     QSettings& s = c_->settings();
     std::vector<Pattern> patterns;
@@ -320,12 +331,12 @@ void LibraryViewPage::apply() {
     store(s, key("playlist_name"), list_->text().trimmed(), "");
     store(s, key("playlist_show"), activate_->isChecked(), true);
     if (counts_) store(s, key("counts"), counts_->isChecked(), true);
-    QStringList shown;
-    for (auto& [id, b] : sections_) if (b->isChecked()) shown.append(id);
-    if (counts_ && shown != AlbumList::sections(c_)) {
+    if (sections_.empty()) return;
+    if (const QStringList shown = checkedSections(); shown != above_) {
         if (shown == AlbumList::shownAtFirst(c_)) s.remove(key("sections"));
         else s.setValue(key("sections"), shown.isEmpty() ? "none" : shown.join(' '));
-    }
+        above_ = shown;
+    } else followSections();
 }
 
 // Shell Integration

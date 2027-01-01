@@ -6483,6 +6483,24 @@ static void albumSections() {
     CHECK(top() == "All Music (0)" || top().startsWith("All Music")); // without a server, as ever
     CHECK(AlbumList::sections(c.get()).isEmpty());
 
+    { // The server comes while the preferences are open: what this page showed before was not chosen by anybody
+        PreferencesDialog p(c.get(), &w);
+        p.setAttribute(Qt::WA_DeleteOnClose, false);
+        p.show();
+        p.showPage("Album List");
+        p.showPage("Media Library");
+        auto* folders = p.findChild<QListWidget*>("folders");
+        CHECK(folders);
+        folders->addItem("fake://server");
+        const auto press = [&](auto which) { p.findChild<QDialogButtonBox*>()->button(which)->click(); CHECK(until([&] { return !c->scanning(); })); };
+        for (int i = 0; i < 2; ++i) {
+            press(QDialogButtonBox::Apply);
+            CHECK(!c->settings().contains("album_list/sections") && AlbumList::sections(c.get()).size() == 5);
+        }
+        CHECK(p.findChild<QCheckBox*>("album_section_starred")->isChecked()); // and it shows what is so now
+        press(QDialogButtonBox::Ok);
+        CHECK(!c->settings().contains("album_list/sections"));
+    }
     fill("fake://server", 120, 3);
     // Nothing was played yet. The albums are not counted again below
     CHECK(top() == "Starred (1)|Recently Added (200)|Random Albums (200)|All Music (240)");
