@@ -167,6 +167,7 @@ public:
     void answerTags(uint32_t number, TagResult result); // PlayerCommand::Tag, by its index. The same
     // Components that want to know what is played, such as those that report it to a server
     bool listens(const std::string& component);
+    void setLibrary(const LibraryPart& part); // for a PlayerCommand::Library
     void listen(const std::string& component); // from now on it is told
     void setPlayer(const PlayerState& state); // does not wait for the worker
 

@@ -57,3 +57,5 @@ void showDescribedDsp(const GUID& dsp, dsp_preset_edit_callback_v2::ptr to);
 void heardDefault(char type, const char* name, const void* data, size_t size); // a component asks for a setting, and would have this if there is none
 
 void useColours(const lv::bridge::Colours& colours); // services_linux.cpp
+
+void takeLibrary(lv::bridge::Bytes part); // from the player. library.cpp, any thread

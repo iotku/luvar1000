@@ -379,6 +379,56 @@ static void inMenus(const WorkerOptions& opt, const std::string& so) {
     CHECK(w.runMain(so, all[0].id) == all);
 }
 
+// A component asks what is in the library, and hears of what changes
+static void inLibrary(const WorkerOptions& opt, const std::string& so) {
+    char dir[] = "/tmp/luvar-library-XXXXXX";
+    CHECK(mkdtemp(dir));
+    const std::string log = std::string(dir) + "/log";
+    setenv("LUVAR_FIXTURE_LIBRARY", log.c_str(), 1);
+    std::atomic<int> asked = 0;
+    WorkerClient w(opt, {}, [&](PlayerCommand c) { asked += c.kind == PlayerCommand::Library; });
+    const auto noted = [&](const std::string& what) {
+        for (int i = 0; i < 500; ++i, std::this_thread::sleep_for(20ms)) {
+            std::ifstream f(log);
+            const std::string all{std::istreambuf_iterator<char>(f), {}};
+            if (all == what) return true;
+        }
+        return false;
+    };
+    const auto track = [](const std::string& path, const std::string& title) { TrackData t; t.path = path; t.known = true; t.length = 3; t.tags = {{"title", title}}; return t; };
+    std::string id;
+    for (auto& v : w.listVisuals(so)) if (v.name == "Fixture library") id = v.id;
+    CHECK(!asked); // nothing of it is there for those that do not care
+    std::thread answer([&] { // while the component waits
+        for (int i = 0; i < 500 && !asked; ++i) std::this_thread::sleep_for(20ms);
+        w.setLibrary({{}, {track("/m/a.flac", "One"), track("web://b", "Two")}, false});
+        std::this_thread::sleep_for(200ms);
+        w.setLibrary({{}, {track("/m/c.flac", "Three")}, true});
+    });
+    w.openVisual(so, id);
+    answer.join();
+    CHECK(asked == 1 && noted("all 3 One Three Two in it\nready\n"));
+    w.setLibrary({{trackKey("/m/a.flac", 0), trackKey("/m/unknown.flac", 0)}, {track("/m/c.flac", "Drei")}, false});
+    w.setLibrary({{}, {track("/m/d.flac", "Four")}, true});
+    CHECK(noted("all 3 One Three Two in it\nready\nremoved 1 One\nadded 1 Four\nmodified 1 Drei\n"));
+    w.openVisual(so, id); // it is at hand
+    CHECK(asked == 1 && noted("all 3 One Three Two in it\nready\nremoved 1 One\nadded 1 Four\nmodified 1 Drei\nall 3 Drei Four Two in it\n"));
+    // Many
+    LibraryPart many;
+    for (int i = 0; i < 200000; ++i) {
+        many.tracks.push_back(track("/many/" + std::to_string(i), "x"));
+        if (many.tracks.size() == 20000) { w.setLibrary(many); many = {}; }
+    }
+    many.last = true;
+    std::filesystem::remove(log);
+    const auto begun = Clock::now();
+    w.setLibrary(many);
+    CHECK(noted("added 200000 x\n"));
+    std::cout << "200000 tracks after " << std::chrono::duration<double>(Clock::now() - begun).count() << " s\n";
+    unsetenv("LUVAR_FIXTURE_LIBRARY");
+    std::filesystem::remove_all(dir);
+}
+
 static void switching(const WorkerOptions& opt, const std::string& so, Stage gain, const Stage& hold) {
     std::mutex mutex;
     std::vector<std::pair<uint32_t, bool>> told;
@@ -1096,6 +1146,7 @@ int main(int argc, char** argv) {
     }
     else if (test == "tracks") onTracks(opt, so);
     else if (test == "in_menus") inMenus(opt, so);
+    else if (test == "in_library") inLibrary(opt, so);
     else if (test == "switching") switching(opt, so, stage(Gain), stage(Hold));
     else if (test == "folders") folders(opt, so);
     else if (test == "covers") covers(opt, so);

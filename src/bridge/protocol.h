@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -32,7 +33,7 @@ enum class Msg : uint32_t {
     ShowPage = 60, PageInput, ApplyPages, ResetPage, SetColours, SetScreen,
     ListVisuals = 70, OpenVisual, ShowPanel, Sound, Film, FilmFrom, FilmStep,
     ListCommands = 80, RunCommand, Answer, ListEntries, TagsAnswered, ListMain, RunMain,
-    ListDescribed = 90, OpenDescribed, ViewInput,
+    ListDescribed = 90, OpenDescribed, ViewInput, SetLibrary,
     Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed, ViewerList, FolderList, PageShown, Artwork, VersionList, VisualList, CommandList, EntryList, DescribedList, ViewOpened, MainList,
     PresetChanged = 200, Command, Picture, Choices, Copied, Menu, PanelChanged, StageSwitched, Question, Typing, FilmDrawn, View,
 };
@@ -294,7 +295,8 @@ struct PlayerCommand {
                           Entries, // asks for all entries, now and whenever they change. Not counted in PlayerState::commands
                           Help, // on title formatting
                           Selection, // asks for what is selected, now and whenever that changes. Not counted either
-                          Dropped }; // tracks that the user dragged out of a window of a component, and let go just now
+                          Dropped, // tracks that the user dragged out of a window of a component, and let go just now
+                          Library }; // asks for all tracks of the library, now and what changes from then on. Not counted either
     uint32_t kind = 0, list = 0;
     uint32_t index = kEnd;         // of the playlist (Create) or entry. Tag: a number for the answer, TagsAnswered
     std::string name;              // Create, Rename
@@ -366,6 +368,31 @@ inline void get(Reader& r, PlayerState& s) {
     for (auto& [i, t] : s.chosen) { i = r.u32(); get(r, t); }
     s.library.resize(r.count(4));
     for (auto& f : s.library) f = r.str();
+}
+// Of the library: at first all of it, later what is different. In several parts, as it may be large
+struct LibraryPart {
+    std::vector<uint64_t> gone;    // trackKey() of those that are not there any more
+    std::vector<TrackData> tracks; // new ones, and others for those that are known
+    bool last = false;
+};
+inline uint64_t hashOf(std::string_view s, uint64_t h = 14695981039346656037u) { // FNV-1a. The end counts, too
+    for (const unsigned char c : s) h = (h ^ c) * 1099511628211u;
+    return (h ^ 0xff) * 1099511628211u;
+}
+inline uint64_t trackKey(const std::string& path, uint32_t subsong) { return hashOf(path, hashOf(std::to_string(subsong))); }
+inline void put(Writer& w, const LibraryPart& p) {
+    w.u32(uint32_t(p.gone.size()));
+    for (const uint64_t k : p.gone) { w.u32(uint32_t(k)); w.u32(uint32_t(k >> 32)); }
+    w.u32(uint32_t(p.tracks.size()));
+    for (auto& t : p.tracks) put(w, t);
+    w.u32(p.last);
+}
+inline void get(Reader& r, LibraryPart& p) {
+    p.gone.resize(r.count(8));
+    for (uint64_t& k : p.gone) { k = r.u32(); k |= uint64_t(r.u32()) << 32; }
+    p.tracks.resize(r.count(12));
+    for (auto& t : p.tracks) get(r, t);
+    p.last = r.u32() != 0;
 }
 inline void put(Writer& w, const PlayerCommand& c) {
     w.u32(c.kind); w.u32(c.list); w.u32(c.index); w.str(c.name);

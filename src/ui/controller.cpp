@@ -92,6 +92,7 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     resting_.setSingleShot(true);
     resting_.setInterval(60000);
     connect(&resting_, &QTimer::timeout, this, [this] { dropCommanders(); });
+    connect(this, &Controller::libraryChanged, this, &Controller::tellLibrary);
     tellPool_.setMaxThreadCount(1);
     tell_.setSingleShot(true);
     connect(&tell_, &QTimer::timeout, this, &Controller::tellFollowers);

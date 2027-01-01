@@ -509,6 +509,7 @@ void collectWindows(ComponentWindows& to, foobar2000_client* client) {
 }
 
 bool takeAtOnce(Request& q) {
+    if (q.type == Msg::SetLibrary) { takeLibrary(std::move(q.payload)); return true; }
     if (q.type != Msg::ViewInput) return false;
     try {
         Reader r(q.payload);

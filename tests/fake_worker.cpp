@@ -611,6 +611,7 @@ int main(int argc, char** argv) {
                 if (Msg(h.type) == Msg::RunMain) {
                     const std::string which = r.str();
                     noteInput("main" + which.substr(31));
+                    if (which.back() == '3') { PlayerCommand c; c.kind = PlayerCommand::Library; command(c); --commands; on = !on; } // which does not count
                     if (which.back() == '2') { sendError(h.id, "not now"); break; }
                     on = !on;
                 }
@@ -622,6 +623,15 @@ int main(int argc, char** argv) {
                            {std::string(31, '0') + "4", "Fake window", "", "Fake window", {"View"}, 0}}; // which it has among its visualisations
                 put(w, all);
                 send(Msg::MainList, h.id, w.data);
+                break;
+            }
+            case Msg::SetLibrary: {
+                static size_t tracks = 0;
+                LibraryPart p;
+                get(r, p);
+                r.end();
+                tracks += p.tracks.size();
+                if (p.last) noteInput("library" + std::to_string(std::exchange(tracks, 0)) + "-" + std::to_string(p.gone.size()));
                 break;
             }
             case Msg::ListEntries: { // none for a single track

@@ -2,6 +2,7 @@
 // a decoder for a trivial file format, and a library of tracks that are elsewhere.
 #include <cmath>
 #include <fstream>
+#include <set>
 #include <string>
 #include <SDK/foobar2000.h>
 #include <SDK/album_art.h>
@@ -1006,6 +1007,37 @@ struct Switch : mainmenu_commands {
     }
 };
 mainmenu_commands_factory_t<Switch> g_switch;
+
+// Writes down what is in the library, and what it hears of it from then on
+struct AsksLibrary : mainmenu_commands {
+    static void note(const std::string& what) { std::ofstream(environment("LUVAR_FIXTURE_LIBRARY"), std::ios::app) << what << "\n"; }
+    static std::string names(metadb_handle_list_cref tracks) { // in order, as far as they are few
+        std::set<std::string> all;
+        for (size_t i = 0; i < tracks.get_count() && i < 5; ++i) { const auto info = tracks[i]->get_info_ref(); all.insert(info.is_valid() && info->info().meta_get("title", 0) ? info->info().meta_get("title", 0) : "?"); }
+        std::string out = std::to_string(tracks.get_count());
+        for (auto& n : all) out += " " + n;
+        return out;
+    }
+    struct Hears : library_callback_v2_dynamic {
+        void on_items_added(metadb_handle_list_cref t) override { note("added " + names(t)); }
+        void on_items_removed(metadb_handle_list_cref t) override { note("removed " + names(t)); }
+        void on_items_modified_v2(metadb_handle_list_cref t, metadb_io_callback_v2_data& data) override { note("modified " + names(t) + (data.get(0).info.is_valid() ? "" : " without tags")); }
+        void on_library_initialized() override { note("ready"); }
+    } hears;
+    t_uint32 get_command_count() override { return 1; }
+    GUID get_command(t_uint32) override { return id(122); }
+    void get_name(t_uint32, pfc::string_base& out) override { out = "Fixture library"; }
+    bool get_description(t_uint32, pfc::string_base&) override { return false; }
+    GUID get_parent() override { return mainmenu_groups::view_visualisations; }
+    void execute(t_uint32, service_ptr_t<service_base>) override {
+        const auto library = library_manager_v4::get();
+        metadb_handle_list all;
+        library->get_all_items(all);
+        note("all " + names(all) + (all.get_count() && library->is_item_in_library(all[0]) ? " in it" : ""));
+        library->register_callback_v2(&hears);
+    }
+};
+mainmenu_commands_factory_t<AsksLibrary> g_asksLibrary;
 #endif
 
 // In the menus of the window: one that is on or off, one only for keys, one that works only once the component was started, and one of a DSP

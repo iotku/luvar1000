@@ -5776,7 +5776,7 @@ static void inserted() {
 // What components have in the menus of the window
 static void componentMenus() {
     writeDll("foo_fake.dll");
-    bridge::setEnvironment("LUVAR_FAKE_LOG", path("heard").c_str());
+    bridge::setEnvironment("LUVAR_FAKE_PAGE", path("heard").c_str());
     const auto menu = [](MainWindow& w, const QString& name) { for (auto* a : w.findChild<QMenuBar*>()->actions()) if (a->text().remove('&') == name) return a->menu(); return static_cast<QMenu*>(nullptr); };
     const auto find = [](const QMenu* m, const QString& name) -> QAction* { for (auto* x : m->actions()) if (x->text() == name && x->isVisible()) return x; return nullptr; };
     const auto place = [](const QMenu* m, const QAction* a) { return m->actions().indexOf(const_cast<QAction*>(a)); };
@@ -5814,6 +5814,20 @@ static void componentMenus() {
         CHECK(!carryOut(readRequest({"--command", "playback/fake tools/fake switch"}), c.get(), &w).failed && until([&] { return toggle()->text() == "Switch it on"; }));
         toggle()->trigger();
         CHECK(until([&] { return toggle()->text() == "Switch it off" && !c->commandsRunning(); }));
+        // One asks what is in the library, and hears what changes
+        const QString music = qt(path("music"));
+        CHECK(QDir().mkpath(music));
+        const auto into = [&](const char* name) { CHECK(QFile::copy(wav(name, 1), music + "/" + name)); };
+        const auto heard = [&](const QString& what) { return until([&] { QFile f(qt(path("heard"))); return f.open(QIODevice::ReadOnly) && QString::fromUtf8(f.readAll()).contains(what); }); };
+        into("one.wav"); into("two.wav");
+        c->library().addFolder(std8(music));
+        c->rescan();
+        CHECK(until([&] { return !c->scanning() && c->library().tracks()->size() == 2; }));
+        CHECK(!carryOut(readRequest({"--command", hidden}), c.get(), &w).failed && heard("library2-0"));
+        into("three.wav");
+        CHECK(QFile::remove(music + "/one.wav"));
+        c->rescan();
+        CHECK(heard("library1-1"));
         // Keys
         ShortcutsPage page(c.get(), &w, nullptr);
         page.assign(keyed, QKeySequence("Ctrl+Alt+F"));
@@ -5836,7 +5850,7 @@ static void componentMenus() {
     auto c = open(); // it is not asked again, and knows how they were
     MainWindow w(c.get());
     CHECK(!c->examining() && find(menu(w, "Playback"), "Fake tools")->menu()->actions()[0]->text() == "Switch it off" && key(w, keyed) == "Ctrl+Alt+F");
-    bridge::setEnvironment("LUVAR_FAKE_LOG", nullptr);
+    bridge::setEnvironment("LUVAR_FAKE_PAGE", nullptr);
 }
 
 static void componentCommands() {

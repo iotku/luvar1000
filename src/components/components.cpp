@@ -304,6 +304,41 @@ std::vector<bridge::TrackData> Host::give(const std::vector<std::shared_ptr<cons
     for (auto& t : tracks) if (t) all.push_back(given_->add(*t));
     return all;
 }
+void Host::tellLibrary(const std::shared_ptr<const std::vector<core::Track>>& tracks) {
+    constexpr size_t kPart = 4u << 20;
+    std::vector<std::pair<uint64_t, uint64_t>> now;
+    now.reserve(tracks->size());
+    bridge::LibraryPart part;
+    size_t size = 0;
+    const auto send = [&](bool last) {
+        part.last = last;
+        worker_.setLibrary(part);
+        part = {};
+        size = 0;
+    };
+    const auto before = [&](uint64_t key) { const auto i = std::lower_bound(toldLibrary_.begin(), toldLibrary_.end(), key, [](auto& e, uint64_t k) { return e.first < k; }); return i == toldLibrary_.end() || i->first != key ? nullptr : &*i; };
+    for (auto& t : *tracks) {
+        uint64_t all = bridge::hashOf(std::to_string(t.length));
+        size_t letters = 64;
+        for (auto* fields : {&t.info, &t.tags}) {
+            for (auto& [name, value] : *fields) { all = bridge::hashOf(value, bridge::hashOf(name, all)); letters += name.size() + value.size() + 8; }
+            all = bridge::hashOf("", all);
+        }
+        const uint64_t key = bridge::trackKey(t.path, t.subsong);
+        now.emplace_back(key, all);
+        if (const auto* b = before(key); b && b->second == all) continue;
+        part.tracks.push_back(fromTrack(t));
+        if ((size += letters + part.tracks.back().path.size()) > kPart) send(false);
+    }
+    std::sort(now.begin(), now.end());
+    for (auto& [key, all] : toldLibrary_) {
+        const auto i = std::lower_bound(now.begin(), now.end(), key, [](auto& e, uint64_t k) { return e.first < k; });
+        if (i == now.end() || i->first != key) part.gone.push_back(key);
+    }
+    const bool first = toldLibrary_.empty();
+    toldLibrary_ = std::move(now);
+    if (first || size || !part.gone.empty() || !part.tracks.empty()) send(true);
+}
 std::vector<bridge::MenuEntry> Host::listEntries(const std::string& id, const std::vector<std::shared_ptr<const core::Track>>& tracks) { return worker_.listEntries(component_.path, id, give(tracks)); }
 void Host::runCommand(const std::string& id, const std::vector<std::shared_ptr<const core::Track>>& tracks, const bridge::MenuWay& way) { worker_.runCommand(component_.path, id, give(tracks), way); }
 std::vector<bridge::MainCommand> Host::runMain(const std::string& id) { return worker_.runMain(component_.path, id); }

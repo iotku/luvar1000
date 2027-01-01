@@ -791,6 +791,18 @@ void WorkerClient::setPlayer(const PlayerState& state) {
     if (const std::string problem = write(Msg::SetPlayer, 0, w.data); !problem.empty()) fail(problem);
 }
 
+void WorkerClient::setLibrary(const LibraryPart& part) {
+    if (!alive()) return;
+    Writer w;
+    if (opt_.native) put(w, part);
+    else {
+        LibraryPart with = part;
+        for (auto& t : with.tracks) t.path = path(t.path);
+        put(w, with);
+    }
+    if (const std::string problem = write(Msg::SetLibrary, 0, w.data); !problem.empty()) fail(problem);
+}
+
 bool WorkerClient::listens(const std::string& component) {
     Writer w;
     w.str(path(component));

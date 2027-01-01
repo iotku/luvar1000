@@ -357,6 +357,7 @@ private:
         std::map<uint64_t, uint32_t> keys; // of playlists, by id
         std::map<uint64_t, uint64_t> told; // their revisions
         std::set<uint64_t> unsure;         // told, but perhaps ignored
+        bool library = false;              // a component there wants to know what is in the library
         bool selection = false;            // a component there wants to know what is selected
         uint64_t chosen = 0;               // the number of what it was told
     };
@@ -414,6 +415,7 @@ private:
     void useDecoders(const components::Decoders* before); // as they are set; before: whose workers go on
     void renewDecoders();
     void tellFollowers();
+    void tellLibrary();
     std::string readers(const std::string& path) const; // for the library
     void loadLibrary();
     void scan(const Scope& scope);

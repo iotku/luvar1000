@@ -565,6 +565,10 @@ void Controller::obey(uint64_t from, const QString& component, const bridge::Pla
         w.chosen = 0;
         return tellFollowers();
     }
+    if (c.kind == Kind::Library) {
+        w.library = true;
+        return tellLibrary();
+    }
     if (c.kind == Kind::Selection) {
         w.selection = true;
         w.chosen = 0;
@@ -628,7 +632,7 @@ void Controller::obey(uint64_t from, const QString& component, const bridge::Pla
         unpack();
         if (!tracks.empty()) emit tracksDropped(tracks, [this, unread = std::move(unread)] { read(unread); });
         return;
-    case Kind::Entries: case Kind::Selection: return; // above
+    case Kind::Entries: case Kind::Selection: case Kind::Library: return; // above
     }
 }
 
@@ -689,6 +693,7 @@ void Controller::follow(uint64_t id, const HostRef& host, uint32_t skip, const s
     f.skip = skip;
     f.listensFor = listensFor;
     tell_.start();
+    if (f.library) tellLibrary(); // it asked before we knew of it
 }
 
 void Controller::followPlayback() { // between other events, time goes on there by itself
@@ -703,6 +708,19 @@ void Controller::setChosen(uint64_t list, std::vector<uint32_t> entries) {
     if (!p || (chosen_.list == list && chosen_.revision == p->revision && chosen_.entries == entries)) return;
     chosen_ = {list, p->revision, chosen_.number + 1, std::move(entries)};
     if (std::any_of(followers_.begin(), followers_.end(), [](auto& f) { return f.second.selection; })) tell_.start();
+}
+
+void Controller::tellLibrary() {
+    for (auto& [id, f] : followers_) {
+        if (!f.library) continue;
+        tellPool_.start([this, host = f.host, tracks = library_.tracks()]() mutable {
+            const auto h = host.lock();
+            if (!h) return;
+            try { h->tellLibrary(tracks); } catch (const std::exception&) {} // it ended
+            tracks.reset();
+            giveBackMemory();
+        });
+    }
 }
 
 void Controller::tellFollowers() {

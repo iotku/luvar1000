@@ -106,6 +106,8 @@ public:
     void listen();                                // what tell() says of playback goes to the component from now on
     void answerTags(uint32_t number, bridge::TagResult result) { worker_.answerTags(number, result); }
     void tell(const bridge::PlayerState& state) { worker_.setPlayer(state); }
+    // What is in the library, or what is different since the last time. One after the other
+    void tellLibrary(const std::shared_ptr<const std::vector<core::Track>>& tracks);
     void raise(uint32_t page) { worker_.raiseWindow(0, page); }     // the open window, to the front
     void close() { worker_.closeWindow(); }       // it, as the user does, so what it remembers is kept
     void kill() { worker_.kill(); }               // an open window then throws
@@ -117,6 +119,7 @@ private:
     friend class Decoders;
     std::vector<bridge::TrackData> give(const std::vector<std::shared_ptr<const core::Track>>& tracks);
     const Component component_;
+    std::vector<std::pair<uint64_t, uint64_t>> toldLibrary_; // the trackKey() of each track, sorted, and a number for all that is known of it
     const std::shared_ptr<Given> given_;
     Sources sources_;
     bridge::WorkerClient worker_;
