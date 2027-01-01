@@ -247,7 +247,7 @@ class DescribedWindows {
         all.push_back(control(5, "tags", "Genres to leave out", p.tags));
         all.push_back(control(2, "", "One on each line. Tracks of these are not in the library, but those in playlists are still played.", "", p.extra ? 32 : 0));
         all.push_back(control(12, "folder", "Downloads", p.folder));
-        all.push_back(control(1, "", "Other servers"));
+        all.push_back(control(1, "others", p.https ? "Other servers" : "Other servers, without https", "", p.https ? 0 : 1));
         all.push_back(control(11, "table", "", p.selected, 4 | 8));
         all.back().options = {"Name", "Address"};
         for (auto& [name, address] : p.rows) { all.back().cells.push_back(name); all.back().cells.push_back(address); }

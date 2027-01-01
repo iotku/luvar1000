@@ -9,5 +9,6 @@ port_component(foo_input_pmd
   WITHOUT_FILES Preferences.cpp
   INCLUDE . PMD PMD/ymfm
   EXTRA linux.cpp
+  DESCRIPTION page.qml
   CODE_PAGE 932) # the files are Japanese
 add_component_package(foo_input_pmd)

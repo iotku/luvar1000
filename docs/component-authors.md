@@ -13,8 +13,8 @@ It stays yours: in your repository, under your license.
 | Decoders, DSPs, tag readers, services such as a scrobbler | Mostly none but what GCC or Clang finds |
 | Settings in `cfg_var` and `advconfig` | None. Advanced settings appear in *Preferences > Advanced* |
 | `http_client`, `playback_control`, `playlist_manager`, `metadb`, title formatting, menus of tracks | None |
-| Settings pages and dialogs made with Win32, WTL or ATL | Described anew, see *Windows* |
-| Lists and trees, such as a browser for a server | Described anew |
+| Settings pages and dialogs made with Win32, WTL or ATL | Described in a file, without code, see *Windows without code* |
+| Lists and trees, such as a browser for a server | Made anew in C++, see *Windows* |
 | Panels that draw themselves, visualisations, DirectX | Not possible. They stay with Wine |
 
 ## Start
@@ -64,13 +64,39 @@ of components. Settings are not taken over between the two.
 - Link libraries of your own into it. Only the C and C++ libraries are sure to be there. Build on a system no newer than
   Ubuntu 24.04, so that it also loads in the Flatpak.
 
+## Windows without code
+
+Most settings pages only show settings. Such a page is a file, `add_component_description(foo_mine page.qml)`, which goes beside the `.so`:
+
+```qml
+import luvar 1.0
+
+Page {
+    name: "Mine"; guid: "{01234567-89ab-cdef-0123-456789abcdef}"; parent: "tools"
+
+    Toggle { id: on; label: "Use it"; setting: "{...}" }
+    Number { label: "For:"; setting: "{...}"; from: 1; to: 60; suffix: "seconds"; enabled: on.checked }
+}
+```
+
+`setting` is the GUID of a `cfg_var`. The component needs nothing else for this: defaults, *Apply* and *Reset page* work by themselves, and the running
+component has the new values at once. `Dialog` does the same for the preset of a DSP. All elements are in
+[Porting a component with an AI](porting-with-ai.md#2-the-description), which is also the text to give to one that writes the file for you. The syntax is that of QML, but
+this is not Qt Quick, and there is no JavaScript.
+
+```
+build/bridge-cli --worker build/native/component/luvar-host -- describe foo_mine.so page.qml
+```
+
+prints what is in the page, and names mistakes with their lines. The player shows the same mistakes as a page of their own.
+
 ## Windows
 
 `#include <luvar_ui.h>`. A component says what is in a window, and the player draws it in its own colours. There are no window handles.
 
 | Service | For |
 |---|---|
-| `luvar::page` | A page of the preferences: text, password, number, switch, choice, list, button, table |
+| `luvar::page` | A page of the preferences that does more than keep settings: text, password, number, switch, choice, list, button, table |
 | `luvar::player_windows::show_dialog` | A dialog with the same parts, also for the settings of a DSP (`show_config_popup`) |
 | `luvar::tree` | Rows that are loaded when somebody opens them, with a search, a menu, and dragging tracks out |
 | `luvar::text_panel` | Lines that may have times, such as lyrics |
@@ -81,20 +107,37 @@ The header explains each. Examples: `native/component/example` for a dialog, `na
 
 - A component runs in a process of its own, and is started again after a crash. It may run more than once at a time: for playback,
   while the library is read, and for a page of the preferences. Settings are shared and saved when a page is applied.
-- Only `luvar_ui.h` shows windows. `popup_message` is shown by the player; the clipboard and dialogs for files are not available.
+- Only `luvar_ui.h` shows windows. `popup_message` is shown by the player; the clipboard and dialogs for files are not available, except for `Folder` and `control_kind::folder`, a text with a button to pick a folder.
 - These services are missing: `contextmenu_manager`, `mainmenu_manager`, `playlist_incoming_item_filter`, `search_index_manager`,
   `library_search_ui`, `fileDialog`, `imageLoader`, `imageViewer`, `replaygain_scanner`, `resampler_manager` and `progress_meter`. Autoplaylists are
   refused, and `library_manager` knows whether a track is in a folder of the library, and does not list the library. `X::get()` of a service that is missing ends the process, as in foobar2000; `X::tryGet()` does not.
 - Commands of the main menu are only reached if they are under *View > Visualisations*.
 
-## Two examples
+## Porting a component of somebody else
 
-Both were compiled and tried here by us, not by their authors, and are not part of the player. They are not in this repository.
+If its license allows it, its source can stay as it is, so that an update is only a new checkout. `port_component` takes the place of `add_component`:
 
-| | Changes to existing files | New |
+```cmake
+port_component(foo_example
+  SOURCE ${SOURCE}                  # only read
+  WITHOUT_CLASSES example_page      # what shows windows
+  DESCRIPTION page.qml)
+add_component_package(foo_example)
+```
+
+It compiles a copy in the build folder, in which includes have `/` and the right letters, and from which the classes you name are gone. Lines keep their
+numbers, and errors name the original files. Headers of Windows that are about files, paths and texts have stand-ins in
+[`native/component/windows`](../native/component/windows). If a class is not found, or a patch does not fit, it stops and says so. Python 3 is needed. All parts are explained above
+`port_component` in [`component.cmake`](../native/component/component.cmake).
+
+What only code can do stays with that: a page with a button that asks a server, or a list that changes, is a `luvar::page` in a file of yours, after `EXTRA`.
+
+Two examples are in [`native/recipes`](../native/recipes). We compiled and tried both here, not their authors. They are not part of the player, and nothing of them is in this repository.
+
+| | Their source | Ours |
 |---|---|---|
-| A scrobbler, [foo_listenbrainz2](https://github.com/phw/foo_listenbrainz2) | 7 lines: `#ifdef _WIN32` around its page and ATL, one `#include` | Its page, 90 lines |
-| A decoder, [foo_input_pmd](https://github.com/stuerp/foo_input_pmd), 15,000 lines | 35 lines: 34 names in `#include`, one `constexpr` | Its page, 72 lines, and 141 for the few functions of Windows that it reads files and names with |
+| A scrobbler, [foo_listenbrainz2](https://github.com/phw/foo_listenbrainz2) | Unchanged | The recipe, and a page of 30 lines |
+| A decoder, [foo_input_pmd](https://github.com/stuerp/foo_input_pmd), 15,000 lines | Unchanged | The recipe, a page of 24 lines, and one line of C++ |
 
 ## Trying it
 

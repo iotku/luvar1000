@@ -21,6 +21,8 @@ foo_navidrome, *Version to use > Native, without Wine*. The same place leads bac
 - [ ] Offline copies, if you use them: a song plays without the server
 - [ ] A day of use: `luvar-host` keeps running, and nothing appears in the console that worries you
 - [ ] The other components still work with the new worker (OpenLyrics, MilkDrop, AVS)
+- [ ] A component whose page is described in a file (`native/recipes/`, both can be built as its README says): its page in the preferences looks right, and *Apply* and *Reset page* work
+- [ ] There, foo_input_pmd: the button in *drum samples* opens the folder dialog of the desktop, on Wayland
 
 ## For 0.2.0
 

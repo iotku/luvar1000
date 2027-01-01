@@ -81,6 +81,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
+#include <QGroupBox>
 #include <QFontDialog>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -8812,8 +8813,11 @@ static void describedPage(const std::string& program) {
         CHECK(d.heard("https=0"));
         until([] { return false; }, 100);
         CHECK(!field<QCheckBox>(p, "https")->isChecked() && server->selectedText() == "cdefg");
+        const auto others = [&] { return static_cast<QGroupBox*>(field<QTreeView>(p, "table")->parentWidget()); }; // a group follows, too
+        CHECK(until([&] { return !others()->isEnabled() && others()->title() == "Other servers, without https"; }));
         click(field<QCheckBox>(p, "https"), {8, field<QCheckBox>(p, "https")->height() / 2});
         CHECK(d.heard("https=1") && field<QCheckBox>(p, "https")->isChecked());
+        CHECK(until([&] { return others()->isEnabled() && others()->title() == "Other servers"; }));
         // What was typed goes before a button, in this order, and the button brings a field that was not there
         click(server);
         key(server, Qt::Key_End);

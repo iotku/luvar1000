@@ -197,7 +197,7 @@ def port(o):
                 os.makedirs(os.path.dirname(os.path.join(folder, n)), exist_ok=True)
                 shutil.copyfile(os.path.join(source, n), os.path.join(folder, n))
             for p in o.patch:
-                done = subprocess.run(['patch', '-p1', '--forward', '--batch', '--no-backup-if-mismatch', '-i', os.path.abspath(p)], cwd=folder, capture_output=True, text=True)
+                done = subprocess.run(['git', 'apply', os.path.abspath(p)], cwd=folder, capture_output=True, text=True)
                 if done.returncode:
                     raise Problem(f'{p} does not fit:\n{done.stdout}{done.stderr}')
             names = list(files_in(folder))

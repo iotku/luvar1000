@@ -31,6 +31,7 @@ So the interface of our own is dropped, unless somebody needs plugins in another
 ## Open
 
 - [x] Two components by other people, compiled with little change: 7 and 35 lines, and their settings pages anew (2026-12-31, see
-      [Two examples](component-authors.md#two-examples))
+      [the examples](component-authors.md#porting-a-component-of-somebody-else))
+- [x] The same two without any change to their source, and their pages described in a file instead of C++ (2026-12-31)
 - [ ] One build that runs on the desktop, in the Flatpak, and with a player from another compiler
 - [ ] Somebody who did not write this makes a component from the guide alone

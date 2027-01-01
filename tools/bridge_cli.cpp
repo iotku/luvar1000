@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -79,10 +80,12 @@ double peakDb(const std::vector<double>& s) {
         "  bridge-cli --worker CMD... -- configure STAGE OUT.preset\n"
         "  bridge-cli --worker CMD... -- settings DLL [FOLDER]\n"
         "  bridge-cli --worker CMD... -- inputs DLL\n"
+        "  bridge-cli --worker luvar-host -- describe SO [FILE.qml]\n"
         "  bridge-cli --worker CMD... -- decode DLL FILE[#SUBSONG] OUT.wav [dsd]\n"
         "CMD is wine .../luvar-worker64.exe, or luvar-host for a .so compiled for Linux.\n"
         "STAGE is DLL[#N][@FILE.preset]; #N picks the Nth DSP in a component (default 0).\n"
         "settings opens the component's preferences and keeps them in FOLDER.\n"
+        "describe checks the description of a component's windows, which is beside it or FILE, and prints its pages.\n"
         "dsd keeps DSD files as DoP in a 24-bit file instead of converting them.\n"
         "Several inputs play as consecutive tracks. LUVAR_WINEPREFIX overrides the Wine prefix.\n";
     std::exit(2);
@@ -120,6 +123,58 @@ Stage resolve(WorkerClient& c, std::string spec) {
     return {path, Bytes((std::istreambuf_iterator<char>(f)), {})};
 }
 
+// The pages that a component describes, as text. Whether there is nothing wrong with them
+bool describe(const WorkerOptions& opt, std::string so, const std::string& file) {
+    struct Passing { // the component beside another description
+        std::string folder;
+        ~Passing() { std::error_code none; if (!folder.empty()) std::filesystem::remove_all(folder, none); }
+    } passing;
+    if (!file.empty()) {
+        std::string folder = (std::filesystem::temp_directory_path() / "luvar-describe-XXXXXX").string();
+        if (!mkdtemp(folder.data())) throw std::runtime_error("cannot write in " + folder);
+        passing.folder = folder;
+        const auto name = std::filesystem::path(so).filename();
+        const std::filesystem::path in = folder;
+        std::filesystem::copy_file(so, in / name);
+        std::filesystem::copy_file(file, (in / name).replace_extension(".qml"));
+        so = (in / name).string();
+    }
+    std::mutex mutex;
+    std::condition_variable came;
+    std::vector<ViewEvent> events;
+    WorkerClient c(opt, {}, {}, {}, {}, {}, [&](ViewEvent e) { { std::lock_guard lock(mutex); events.push_back(std::move(e)); } came.notify_all(); });
+    bool good = true, any = false;
+    static const char* const kKinds[] = {"?", "Group", "Note", "Status", "Text", "Lines", "Password", "Number", "Toggle", "Choice", "Button", "Table", "Folder"};
+    for (auto& d : c.listDsps(so)) if (d.hasConfig) { any = true; std::cout << "Settings of the DSP " << d.name << "\n"; }
+    for (auto& d : c.listDescribed(so)) {
+        if (d.kind != Described::Page) continue;
+        any = true;
+        const bool problems = d.name.rfind("Problems in ", 0) == 0;
+        good &= !problems;
+        std::string place;
+        for (auto& p : d.place) place += (place.empty() ? "" : " > ") + p;
+        std::cout << (problems ? d.name : place) << "\n";
+        const uint32_t view = c.openDescribed(so, d.id);
+        std::unique_lock lock(mutex);
+        const auto at = [&] { return std::find_if(events.begin(), events.end(), [&](auto& e) { return e.view == view && (e.kind == ViewEvent::Controls || e.kind == ViewEvent::Closed); }); };
+        if (!came.wait_for(lock, std::chrono::seconds(10), [&] { return at() != events.end(); })) throw std::runtime_error("the page does not open");
+        for (auto& k : at()->controls) {
+            if (problems) { std::cout << "  " << k.label << "\n"; continue; }
+            std::cout << (k.kind == 1 ? "  " : "    ") << (k.kind < std::size(kKinds) ? kKinds[k.kind] : "?") << "  " << k.label;
+            if (k.kind == 9) {
+                const size_t which = size_t(std::atoi(k.value.c_str()));
+                std::cout << (k.value != "-1" && which < k.options.size() ? " = " + k.options[which] : " = none of these") << "  [";
+                for (size_t i = 0; i < k.options.size(); ++i) std::cout << (i ? ", " : "") << k.options[i];
+                std::cout << "]";
+            } else if (k.kind == 8) std::cout << (k.value == "1" ? " = on" : " = off");
+            else if (!k.value.empty()) std::cout << " = " << k.value << (k.suffix.empty() ? "" : " " + k.suffix);
+            std::cout << (k.flags & 1 ? "  (off)" : "") << "\n";
+        }
+    }
+    if (!any) std::cout << "It has no pages and no dialogs.\n";
+    return good;
+}
+
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -132,6 +187,8 @@ int main(int argc, char** argv) try {
     opt.native = !opt.command.empty() && std::filesystem::path(opt.command[0]).filename() == "luvar-host";
 
     if (a[0] == "settings" && a.size() == 3) opt.settingsFolder = std::filesystem::absolute(a[2]).string();
+
+    if (a[0] == "describe" && (a.size() == 2 || a.size() == 3)) return describe(opt, wholePath(a[1]), a.size() == 3 ? a[2] : "") ? 0 : 1;
 
     auto t0 = Clock::now();
     auto seconds = [](auto d) { return std::chrono::duration<double>(d).count(); };
