@@ -211,7 +211,8 @@ size_t Controller::commandsRunning() const {
 bool Controller::withCommander(const QString& component, const QString& id, std::function<void(components::Host&)> work, std::function<void(const QString&)> done) {
     const auto offer = std::find_if(offers_.begin(), offers_.end(), [&](auto& o) { return o.component.name == std8(component); });
     if (offer == offers_.end()) return done(component + " is not installed any more"), false;
-    if (std::none_of(offer->commands.begin(), offer->commands.end(), [&](auto& c) { return c.id == std8(id); })) return done(component + " has no such command"), false;
+    const auto is = [id = std8(id)](auto& c) { return c.id == id; };
+    if (std::none_of(offer->commands.begin(), offer->commands.end(), is) && std::none_of(offer->main.begin(), offer->main.end(), is)) return done(component + " has no such command"), false;
     HostRef host;
     for (auto& [n, c] : commanders_) if (c.first == offer->component.path && !c.second.old && c.second.host->alive()) host = c.second.host;
     // One that talks to a server does so from a single worker
@@ -253,6 +254,16 @@ void Controller::runCommand(const QString& component, const QString& id, const s
     if (way.empty()) for (auto& o : offers_) if (o.component.name == std8(component)) for (auto& c : o.commands) if (c.id == std8(id)) name = qt(c.name);
     withCommander(component, id, [id = std8(id), tracks, way](components::Host& h) { h.runCommand(id, tracks, way); },
                   [this, name](const QString& problem) { if (!problem.isEmpty()) report(name.isEmpty() ? problem : name + ": " + problem); });
+}
+void Controller::runMain(const QString& component, const QString& id) {
+    QString name;
+    for (auto& o : offers_) if (o.component.name == std8(component)) for (auto& c : o.main) if (c.id == std8(id)) name = qt(c.name);
+    const auto now = std::make_shared<std::vector<bridge::MainCommand>>();
+    withCommander(component, id, [now, id = std8(id)](components::Host& h) { *now = h.runMain(id); }, [this, component, name, now](const QString& problem) {
+        if (!problem.isEmpty()) report(name.isEmpty() ? problem : name + ": " + problem);
+        else for (auto& o : offers_) if (o.component.name == std8(component) && o.main != *now) { o.main = *now; keepMainCommands(o); }
+        emit mainCommandsChanged(); // in any case, as the click has changed the tick
+    });
 }
 void Controller::listEntries(const QString& component, const QString& id, const std::vector<core::TrackRef>& tracks, std::function<void(const std::vector<bridge::MenuEntry>&, const QString&)> ready) {
     struct Asked {

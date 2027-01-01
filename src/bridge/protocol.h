@@ -19,7 +19,7 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 29;
+constexpr uint32_t kVersion = 30;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
@@ -31,9 +31,9 @@ enum class Msg : uint32_t {
     ListViewers = 40, OpenViewer, SetPlayer, Plays, CloseWindow, Listens, Listen, ListFolder, FindArtwork, ListVersions,
     ShowPage = 60, PageInput, ApplyPages, ResetPage, SetColours, SetScreen,
     ListVisuals = 70, OpenVisual, ShowPanel, Sound, Film, FilmFrom, FilmStep,
-    ListCommands = 80, RunCommand, Answer, ListEntries, TagsAnswered,
+    ListCommands = 80, RunCommand, Answer, ListEntries, TagsAnswered, ListMain, RunMain,
     ListDescribed = 90, OpenDescribed, ViewInput,
-    Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed, ViewerList, FolderList, PageShown, Artwork, VersionList, VisualList, CommandList, EntryList, DescribedList, ViewOpened,
+    Ok = 100, Error, DspList, Audio, Preset, InputList, InputOpened, SettingsList, SettingsClosed, ViewerList, FolderList, PageShown, Artwork, VersionList, VisualList, CommandList, EntryList, DescribedList, ViewOpened, MainList,
     PresetChanged = 200, Command, Picture, Choices, Copied, Menu, PanelChanged, StageSwitched, Question, Typing, FilmDrawn, View,
 };
 
@@ -407,6 +407,32 @@ inline void get(Reader& r, TrackCommand& c) {
     c.id = r.str(); c.name = r.str(); c.about = r.str(); c.usual = r.u32() != 0; c.group = r.u32() != 0;
     c.menu.resize(r.count(4));
     for (auto& m : c.menu) m = r.str();
+}
+
+// What a component has in the menus of the player's window
+struct MainCommand {
+    std::string id;                // 32 hex digits
+    std::string name, about;       // the name stays the same, for keys
+    std::string text;              // as the menu has it now
+    std::vector<std::string> menu; // "File", "Edit", "View", "Playback", "Library" or "Help", then the menus in it
+    uint32_t flags = 0;            // MenuEntry::Checked, Radio, and Hidden: only for keys
+    bool operator==(const MainCommand& o) const { return id == o.id && name == o.name && about == o.about && text == o.text && menu == o.menu && flags == o.flags; }
+};
+inline void put(Writer& w, const std::vector<MainCommand>& all) {
+    w.u32(uint32_t(all.size()));
+    for (auto& c : all) {
+        w.str(c.id); w.str(c.name); w.str(c.about); w.str(c.text); w.u32(c.flags);
+        w.u32(uint32_t(c.menu.size()));
+        for (auto& m : c.menu) w.str(m);
+    }
+}
+inline void get(Reader& r, std::vector<MainCommand>& all) {
+    all.resize(r.count(24));
+    for (auto& c : all) {
+        c.id = r.str(); c.name = r.str(); c.about = r.str(); c.text = r.str(); c.flags = r.u32();
+        c.menu.resize(r.count(4));
+        for (auto& m : c.menu) m = r.str();
+    }
 }
 
 // Components that work on the sound of a track, of whatever kind, get it from the player's decoders. It also asks servers for them

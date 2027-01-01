@@ -97,6 +97,12 @@ struct Commands {
     std::vector<lv::bridge::MenuEntry> entries(const std::string& id, metadb_handle_list_cref tracks) const; // of one that is a group; throws
     void run(const std::string& id, metadb_handle_list_cref tracks, const lv::bridge::MenuWay& way) const; // throws
 };
+// What they have in the menus of the player's window. The same file and thread
+struct MainMenu {
+    std::vector<mainmenu_commands::ptr> items;
+    std::vector<lv::bridge::MainCommand> list() const;
+    void run(const std::string& id) const; // throws
+};
 // Has the player change the files of those for which change() returns true. done: later, or at once if there is nothing to change.
 // The user may refuse, and the tags of some may not be known
 void changeTags(metadb_handle_list_cref tracks, const std::function<bool(size_t track, file_info& info)>& change, std::function<void(metadb_io::t_update_info_state)> done);
@@ -132,6 +138,7 @@ struct Component {
     std::vector<input_file_type::ptr> fileTypes;
     ComponentWindows windows;
     Commands commands;
+    MainMenu menu;
     std::vector<componentversion::ptr> versions;
     std::vector<play_callback_static::ptr> listeners;
     std::vector<album_art_extractor::ptr> pictures;

@@ -213,6 +213,7 @@ const Component& component(const std::string& path) {
     collect(client, c.inputs);
     collect(client, c.fileTypes);
     collect(client, c.commands.items);
+    collect(client, c.menu.items);
     collect(client, c.listeners);
     collect(client, c.pictures);
     collect(client, c.versions);
@@ -508,6 +509,28 @@ void handleOnMain(const Request& q) {
         opening.finish([id = q.id] {
             saveConfig();
             send(Msg::Ok, id);
+        });
+        return;
+    }
+    case Msg::ListMain: {
+        const auto all = componentIn(r).menu.list();
+        r.end();
+        put(w, all);
+        send(Msg::MainList, q.id, w.data);
+        return;
+    }
+    case Msg::RunMain: {
+        const auto& c = componentIn(r);
+        const std::string id = r.str();
+        r.end();
+        Opening opening;
+        announceStart();
+        c.menu.run(id);
+        opening.finish([id = q.id, &menu = c.menu] {
+            saveConfig();
+            Writer w;
+            put(w, menu.list());
+            send(Msg::MainList, id, w.data);
         });
         return;
     }

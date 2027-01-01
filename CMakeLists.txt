@@ -171,7 +171,7 @@ if(AUDIO)
     find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets DBus Network)
     add_library(ui STATIC src/ui/controller.cpp src/ui/component_windows.cpp src/ui/component_view.cpp src/ui/component_visual.cpp src/ui/playlist_view.cpp src/ui/playlist_columns.cpp src/ui/dialogs.cpp src/ui/properties.cpp src/ui/album_list.cpp src/ui/facets.cpp src/ui/library_actions.cpp
                           src/ui/panels.cpp src/ui/covers.cpp src/ui/web.cpp src/ui/described_view.cpp src/ui/described_page.cpp src/ui/described_tree.cpp src/ui/described_text.cpp src/ui/described_panel.cpp src/ui/spectrum.cpp src/ui/visualisation.cpp src/ui/hearing.h src/ui/render.cpp src/ui/waveform.cpp src/ui/on_top.cpp src/ui/remote.cpp src/ui/radio_window.cpp src/ui/fuzzy_box.cpp src/ui/equalizer_window.cpp src/ui/resampler_window.cpp src/ui/dsp_windows.cpp src/ui/native_dsp_window.cpp src/ui/component_pages.cpp src/ui/tag_question.cpp
-                          src/ui/file_dialogs.cpp src/ui/foreign_drop.cpp src/ui/file_history.cpp src/ui/file_pictures.cpp src/ui/gain_page.cpp src/ui/context_menu.cpp src/ui/menus.cpp src/ui/shortcuts.cpp src/ui/layout.cpp src/ui/main_window.cpp src/ui/toolbar_header.cpp src/ui/toolbar_parts.cpp src/ui/icons.cpp
+                          src/ui/file_dialogs.cpp src/ui/foreign_drop.cpp src/ui/file_history.cpp src/ui/file_pictures.cpp src/ui/gain_page.cpp src/ui/context_menu.cpp src/ui/component_menus.cpp src/ui/menus.cpp src/ui/shortcuts.cpp src/ui/layout.cpp src/ui/main_window.cpp src/ui/toolbar_header.cpp src/ui/toolbar_parts.cpp src/ui/icons.cpp
                           src/ui/places.cpp src/ui/mpris.cpp src/ui/tray.cpp src/ui/global_keys.cpp src/ui/look.cpp src/ui/theme.cpp src/ui/notifications.cpp src/ui/awake.cpp src/ui/advanced.cpp src/ui/preference_pages.cpp src/ui/file_types.cpp src/ui/secrets.cpp
                           src/ui/columns/fcl.cpp src/ui/columns/frame.cpp src/ui/columns/import.cpp src/ui/columns/interface.cpp src/ui/columns/item_details.cpp
                           src/ui/columns/styling.cpp src/ui/fth.cpp src/ui/fth_import.cpp)
@@ -273,7 +273,7 @@ if(AUDIO AND UI AND NOT SANITIZE_THREAD)
     set_tests_properties(ui.default_${t} PROPERTIES TIMEOUT 60 ENVIRONMENT
       "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")
   endforeach()
-  foreach(t menus renamed utilities rendering arrows radio stations equalizer network ask_servers web_parts described_component described_page described_tree described_text unread foreign_playlist playlists removed_lists opening filtering playback output_failure resuming awake folders typing toolbar more_toolbars toolbar_header attached own_buttons format_help counts same_album_list album_sections facets more_panels waveform library layout panels groups gaps visualisation components component_visuals component_commands inserted background effect_panels dsp_switches quiet_decoder files convert_afar convert_dsps undo_files context_menu statistics preferences decoding device_options gain places containing_folder look advanced tagging shortcuts global_keys on_top mpris tray notifications secrets)
+  foreach(t menus renamed utilities rendering arrows radio stations equalizer network ask_servers web_parts described_component described_page described_tree described_text unread foreign_playlist playlists removed_lists opening filtering playback output_failure resuming awake folders typing toolbar more_toolbars toolbar_header attached own_buttons format_help counts same_album_list album_sections facets more_panels waveform library layout panels groups gaps visualisation components component_visuals component_commands component_menus inserted background effect_panels dsp_switches quiet_decoder files convert_afar convert_dsps undo_files context_menu statistics preferences decoding device_options gain places containing_folder look advanced tagging shortcuts global_keys on_top mpris tray notifications secrets)
     add_test(NAME ui.${t} COMMAND ui-test ${t} ${CMAKE_SOURCE_DIR}/docs/parity/menus.yaml $<TARGET_FILE:fake-worker>)
     set_tests_properties(ui.${t} PROPERTIES TIMEOUT 60 ENVIRONMENT
       "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=print_suppressions=0:suppressions=${CMAKE_SOURCE_DIR}/tests/leaks.txt")
@@ -356,7 +356,7 @@ if(NATIVE_COMPONENTS)
   add_executable(description-test tests/description_test.cpp native/component/description.cpp)
   target_include_directories(description-test PRIVATE native/component)
   add_test(NAME native.description COMMAND description-test)
-  foreach(t dsps decoding tracks switching folders covers listening configuring pages library crashes ending)
+  foreach(t dsps decoding tracks switching in_menus folders covers listening configuring pages library crashes ending)
     add_test(NAME native.${t} COMMAND native-test $<TARGET_FILE:luvar-host> $<TARGET_FILE:foo_dsp_fixture> ${t})
     set_tests_properties(native.${t} PROPERTIES TIMEOUT 120)
   endforeach()

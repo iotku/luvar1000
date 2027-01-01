@@ -1008,6 +1008,34 @@ struct Switch : mainmenu_commands {
 mainmenu_commands_factory_t<Switch> g_switch;
 #endif
 
+// In the menus of the window: one that is on or off, one only for keys, one that works only once the component was started, and one of a DSP
+mainmenu_group_popup_factory g_mainGroup(id(130), mainmenu_groups::playback, mainmenu_commands::sort_priority_dontcare, "Fixture tools");
+struct MainCommands : mainmenu_commands {
+    bool on = false;
+    t_uint32 get_command_count() override { return 3; }
+    GUID get_command(t_uint32 i) override { return id(uint8_t(131 + i)); }
+    void get_name(t_uint32 i, pfc::string_base& out) override { out = i == 0 ? "Fixture toggle" : i == 1 ? "Fixture for keys" : "Fixture later"; }
+    bool get_description(t_uint32 i, pfc::string_base& out) override { out = "Turns something on and off"; return i == 0; }
+    GUID get_parent() override { return id(130); }
+    bool get_display(t_uint32 i, pfc::string_base& text, t_uint32& flags) override {
+        if (i == 0) { text = on ? "Turn it off" : "Turn it on"; flags = on ? flag_checked : 0; return true; }
+        get_name(i, text);
+        flags = i == 1 ? flag_defaulthidden : on ? 0 : flag_disabled;
+        return true;
+    }
+    void execute(t_uint32 i, service_ptr_t<service_base>) override { if (i == 0) on = !on; else if (i == 2) popup_message::g_show("used", "Fixture later"); }
+};
+mainmenu_commands_factory_t<MainCommands> g_mainCommands;
+struct DspCommand : mainmenu_commands {
+    t_uint32 get_command_count() override { return 1; }
+    GUID get_command(t_uint32) override { return id(135); }
+    void get_name(t_uint32, pfc::string_base& out) override { out = "Fixture gain"; }
+    bool get_description(t_uint32, pfc::string_base&) override { return false; }
+    GUID get_parent() override { return mainmenu_groups::view_dsp; }
+    void execute(t_uint32, service_ptr_t<service_base>) override {}
+};
+mainmenu_commands_factory_t<DspCommand> g_dspCommand;
+
 // Asks a server in each way there is, and says what came of it
 std::string askServer(abort_callback& abort) {
     std::string out;

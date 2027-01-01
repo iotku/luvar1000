@@ -20,7 +20,7 @@ namespace lv::ui {
 void nameCommands(QMenuBar* menus) {
     const std::function<void(const QList<QAction*>&, const QString&)> visit = [&](const QList<QAction*>& actions, const QString& before) {
         for (auto* a : actions) {
-            if (a->isSeparator()) continue;
+            if (a->isSeparator() || a->property("command").isValid()) continue; // those of components have theirs
             const QString name = before + a->text().remove('&').remove("...");
             if (a->menu()) { visit(a->menu()->actions(), name + " / "); continue; }
             a->setProperty("command", name);
@@ -140,8 +140,9 @@ void ShortcutsPage::assign(const QString& command, const QKeySequence& key) {
     reload();
 }
 void ShortcutsPage::apply() {
-    QJsonObject changed;
-    for (auto& i : commands(window_)) if (keys_[i.name] != i.standard) changed[i.name] = keys_[i.name].toString(QKeySequence::PortableText);
+    QJsonObject changed = QJsonDocument::fromJson(c_->settings().value("shortcuts").toByteArray()).object(); // some may be for a component that is not here now
+    for (auto& [name, key] : keys_) changed.remove(name);
+    for (auto& i : commands(window_)) if (keys_.count(i.name) && keys_[i.name] != i.standard) changed[i.name] = keys_[i.name].toString(QKeySequence::PortableText);
     c_->settings().setValue("shortcuts", QJsonDocument(changed).toJson(QJsonDocument::Compact));
     loadShortcuts(window_, c_);
     if (!global_) return;

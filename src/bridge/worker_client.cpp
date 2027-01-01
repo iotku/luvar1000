@@ -722,6 +722,23 @@ std::vector<TrackCommand> WorkerClient::listCommands(const std::string& componen
     r.end();
     return out;
 }
+static std::vector<MainCommand> mainCommands(const Bytes& b) {
+    Reader r(b);
+    std::vector<MainCommand> out;
+    get(r, out);
+    r.end();
+    return out;
+}
+std::vector<MainCommand> WorkerClient::listMain(const std::string& component) {
+    Writer w;
+    w.str(path(component));
+    return mainCommands(call(Msg::ListMain, w.data, Msg::MainList, opt_.callTimeout));
+}
+std::vector<MainCommand> WorkerClient::runMain(const std::string& component, const std::string& id) {
+    Writer w;
+    w.str(path(component)); w.str(id);
+    return mainCommands(call(Msg::RunMain, w.data, Msg::MainList, kNoTimeout));
+}
 Writer WorkerClient::onTracks(const std::string& component, const std::string& id, const std::vector<TrackData>& tracks) const {
     Writer w;
     w.str(path(component)); w.str(id); w.u32(uint32_t(tracks.size()));

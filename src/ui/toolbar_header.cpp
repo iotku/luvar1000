@@ -37,6 +37,7 @@ QString nameOf(const QToolBar* bar) { return bar->property("bar").toString(); }
 ToolbarHeader::ToolbarHeader(Controller* controller, QWidget* content, const QJsonObject& node) : c_(controller), buttonBar_(new QToolBar("Buttons")),
     bare_(node["bare"].toBool() && node["children"][0]["type"] == "empty" && node["children"][0]["wanted"].toString().isEmpty()), empty_(new QToolBar) {
     setWindowFlags(Qt::Widget);
+    connect(c_, &Controller::componentsChanged, this, [this] { if (!buttonBar_->actions().isEmpty()) fillButtons(); }); // their commands come and go
     for (auto b : node["buttons"].toArray()) buttons_ << commandNow(b.toString());
     buttonBar_->setProperty("bar", kButtons);
     bars_.push_back(buttonBar_);

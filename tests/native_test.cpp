@@ -363,6 +363,22 @@ static void onTracks(const WorkerOptions& opt, const std::string& so) {
     CHECK(chosen(all[3], {{0, "Careless"}}) == "Careless");
 }
 
+// What it has in the menus of the window
+static void inMenus(const WorkerOptions& opt, const std::string& so) {
+    WorkerClient w(opt);
+    auto all = w.listMain(so);
+    CHECK(all.size() == 3); // the settings of a DSP and visualisations are elsewhere
+    CHECK(all[0].name == "Fixture toggle" && all[0].text == "Turn it on" && all[0].about == "Turns something on and off" && all[0].flags == 0);
+    CHECK((all[0].menu == std::vector<std::string>{"Playback", "Fixture tools"}));
+    CHECK(all[1].flags == MenuEntry::Hidden && all[2].flags == 0 && all[2].text == "Fixture later");
+    CHECK_THROWS(w.runMain(so, all[2].id), WorkerError);
+    CHECK_THROWS(w.runMain(so, std::string(32, '0')), WorkerError);
+    const auto now = w.runMain(so, all[0].id);
+    CHECK(now.size() == 3 && now[0].text == "Turn it off" && now[0].flags == MenuEntry::Checked && now[0].name == all[0].name);
+    w.runMain(so, all[1].id);
+    CHECK(w.runMain(so, all[0].id) == all);
+}
+
 static void switching(const WorkerOptions& opt, const std::string& so, Stage gain, const Stage& hold) {
     std::mutex mutex;
     std::vector<std::pair<uint32_t, bool>> told;
@@ -1079,6 +1095,7 @@ int main(int argc, char** argv) {
         decoding(c, so);
     }
     else if (test == "tracks") onTracks(opt, so);
+    else if (test == "in_menus") inMenus(opt, so);
     else if (test == "switching") switching(opt, so, stage(Gain), stage(Hold));
     else if (test == "folders") folders(opt, so);
     else if (test == "covers") covers(opt, so);

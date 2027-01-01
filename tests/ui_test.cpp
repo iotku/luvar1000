@@ -5773,6 +5773,72 @@ static void inserted() {
     bridge::setEnvironment("LUVAR_FAKE_MANY", nullptr);
 }
 
+// What components have in the menus of the window
+static void componentMenus() {
+    writeDll("foo_fake.dll");
+    bridge::setEnvironment("LUVAR_FAKE_LOG", path("heard").c_str());
+    const auto menu = [](MainWindow& w, const QString& name) { for (auto* a : w.findChild<QMenuBar*>()->actions()) if (a->text().remove('&') == name) return a->menu(); return static_cast<QMenu*>(nullptr); };
+    const auto find = [](const QMenu* m, const QString& name) -> QAction* { for (auto* x : m->actions()) if (x->text() == name && x->isVisible()) return x; return nullptr; };
+    const auto place = [](const QMenu* m, const QAction* a) { return m->actions().indexOf(const_cast<QAction*>(a)); };
+    const QString keyed = "Playback / Fake tools / Fake switch", hidden = "Library / Fake for keys";
+    const auto key = [](MainWindow& w, const QString& name) { for (auto& i : commands(&w)) if (i.name == name) return i.action->shortcut().toString(QKeySequence::PortableText); return QString("none"); };
+    {
+        auto c = open();
+        MainWindow w(c.get());
+        w.show();
+        QStringList messages;
+        QObject::connect(c.get(), &Controller::message, [&](const QString& m) { messages.append(m); });
+        CHECK(!find(menu(w, "Playback"), "Fake tools") && key(w, keyed) == "none");
+        c->installComponents({qt(path("foo_fake.dll"))});
+        CHECK(until([&] { return !c->examining() && !c->offers().empty() && c->offers()[0].main.size() == 4; }));
+        const auto toggle = [&] { const auto* m = find(menu(w, "Playback"), "Fake tools"); CHECK(m && m->menu()->actions().size() == 1); return m->menu()->actions()[0]; };
+        CHECK(toggle()->text() == "Switch it on" && !toggle()->isCheckable() && toggle()->statusTip() == "Turns it on and off.");
+        const auto* file = menu(w, "File");
+        const auto* save = find(file, "Save && close");
+        CHECK(save && place(file, save) < place(file, find(file, "&Preferences")) && place(file, save) > place(file, find(file, "&Save playlist...")));
+        CHECK(file->actions()[place(file, save) - 1]->isSeparator() && file->actions()[place(file, save) + 1]->isSeparator());
+        CHECK(!find(menu(w, "Library"), "Fake for keys") && key(w, hidden).isEmpty()); // not in the menu, but it can have a key
+        int windows = 0;
+        for (auto* a : menu(w, "View")->actions()) windows += a->text() == "Fake window";
+        for (auto* a : find(menu(w, "View"), "&Visualizations")->menu()->actions()) windows += a->text() == "Fake window";
+        CHECK(windows == 1); // not once more as a command
+        auto* const before = toggle();
+        before->trigger();
+        CHECK(until([&] { return toggle()->text() == "Switch it off"; }) && toggle()->isChecked() && toggle() == before);
+        toggle()->trigger(); // the same worker
+        CHECK(until([&] { return toggle()->text() == "Switch it on"; }) && !toggle()->isChecked());
+        toggle()->trigger();
+        CHECK(until([&] { return toggle()->text() == "Switch it off"; }));
+        const_cast<QAction*>(save)->trigger();
+        CHECK(until([&] { return messages.contains("Save & close: not now"); }));
+        CHECK(!carryOut(readRequest({"--command", "playback/fake tools/fake switch"}), c.get(), &w).failed && until([&] { return toggle()->text() == "Switch it on"; }));
+        toggle()->trigger();
+        CHECK(until([&] { return toggle()->text() == "Switch it off" && !c->commandsRunning(); }));
+        // Keys
+        ShortcutsPage page(c.get(), &w, nullptr);
+        page.assign(keyed, QKeySequence("Ctrl+Alt+F"));
+        page.assign(hidden, QKeySequence("Ctrl+Alt+K"));
+        page.apply();
+        CHECK(key(w, keyed) == "Ctrl+Alt+F" && key(w, hidden) == "Ctrl+Alt+K");
+        // They outlast that it is away for a while, also if others are changed meanwhile
+        c->removeComponent("foo_fake");
+        CHECK(until([&] { return !c->examining() && c->offers().empty(); }));
+        CHECK(!find(menu(w, "Playback"), "Fake tools") && !find(file, "Save && close") && key(w, keyed) == "none");
+        ShortcutsPage other(c.get(), &w, nullptr);
+        other.assign("Library / Search", QKeySequence("Ctrl+Alt+S"));
+        other.apply();
+        c->installComponents({qt(path("foo_fake.dll"))});
+        CHECK(until([&] { return !c->examining() && !c->offers().empty() && c->offers()[0].main.size() == 4; }));
+        CHECK(key(w, keyed) == "Ctrl+Alt+F" && key(w, "Library / Search") == "Ctrl+Alt+S");
+        toggle()->trigger();
+        CHECK(until([&] { return toggle()->text() == "Switch it off" && !c->commandsRunning(); }));
+    }
+    auto c = open(); // it is not asked again, and knows how they were
+    MainWindow w(c.get());
+    CHECK(!c->examining() && find(menu(w, "Playback"), "Fake tools")->menu()->actions()[0]->text() == "Switch it off" && key(w, keyed) == "Ctrl+Alt+F");
+    bridge::setEnvironment("LUVAR_FAKE_LOG", nullptr);
+}
+
 static void componentCommands() {
     writeDll("foo_fake.dll");
     const std::string a = std8(wav("a.wav", 1)), b = std8(wav("b.wav", 2));
@@ -8820,6 +8886,19 @@ static void navidrome() {
     CHECK(until([&] { return workers().size() == 1; })); // they share it
     CHECK(until([&] { return c->lists().playing().index == 3 && c->track()->path == ("navidrome://track/" + given[5]).toStdString() && c->status().position > 0.5 && loud(); }, 30000)); // what was played before is reported
     c->stop();
+
+    // Its commands in the menus of the window: what is in the playlist goes to the server, and comes back into another one
+    for (auto& m : offer().main) { std::string in; for (auto& part : m.menu) in += part + " > "; std::printf("%s%s%s\n", in.c_str(), m.text.c_str(), m.flags & bridge::MenuEntry::Hidden ? " (only for keys)" : ""); }
+    const auto choose = [&](const QString& name) { for (auto& i : commands(&w)) if (i.name == name) return i.action->trigger(); CHECK(!"there"); };
+    const auto restored = [&]() -> const core::Playlist* { for (auto& p : c->lists().all()) if (p.name == "Navidrome Play Queue") return &p; return nullptr; };
+    choose("File / Save Play Queue to Navidrome");
+    QDialog* said = nullptr; // how many there were
+    CHECK(until([&] { for (auto* d : QApplication::topLevelWidgets()) if (auto* q = qobject_cast<QDialog*>(d); q && q->isVisible() && q->windowTitle() == "Save Play Queue") said = q; return said; }));
+    said->close();
+    CHECK(until([&] { return !c->commandsRunning(); }) && !restored());
+    choose("File / Restore Play Queue from Navidrome");
+    CHECK(until([&] { return restored() && restored()->items.size() == 4 && c->state() == State::Playing && loud(); }, 20000));
+    c->stop();
     for (auto& m : c->messages()) std::printf("%s\n", qPrintable(m));
 }
 
@@ -9338,7 +9417,7 @@ int main(int argc, char** argv) {
     g_dir = &dir;
     const std::string t = argv[1];
     if (t != "navidrome" && !qEnvironmentVariableIsSet("LUVAR_INCLUDED_COMPONENTS")) bridge::setEnvironment("LUVAR_INCLUDED_COMPONENTS", ""); // or each would start them, whenever that is
-    if (argc == 4 && (t == "unread" || t == "components" || t == "quiet_decoder" || t == "decoding" || t == "waveform" || t == "component_visuals" || t == "rendering" || t == "component_commands" || t == "inserted" || t == "background" || t == "effect_panels" || t == "dsp_switches" || t == "convert_afar" || t == "described_component")) { // the stand-in for Wine and its worker
+    if (argc == 4 && (t == "unread" || t == "components" || t == "quiet_decoder" || t == "decoding" || t == "waveform" || t == "component_visuals" || t == "rendering" || t == "component_commands" || t == "component_menus" || t == "inserted" || t == "background" || t == "effect_panels" || t == "dsp_switches" || t == "convert_afar" || t == "described_component")) { // the stand-in for Wine and its worker
         bridge::setEnvironment("LUVAR_WORKER", QByteArray(argv[3]) + " gain");
         bridge::setEnvironment("LUVAR_WINEPREFIX", QByteArray::fromStdString(path("wine")));
     }
@@ -9436,6 +9515,7 @@ int main(int argc, char** argv) {
     else if (t == "components") componentPages();
     else if (t == "component_visuals") componentVisuals();
     else if (t == "component_commands") componentCommands();
+    else if (t == "component_menus") componentMenus();
     else if (t == "inserted") inserted();
     else if (t == "background") background();
     else if (t == "gaps") gaps();

@@ -1,4 +1,4 @@
-# Bridge protocol, version 29
+# Bridge protocol, version 30
 
 Framed messages over the worker's stdin (requests) and stdout (replies, events).
 stderr is free-form diagnostics. The single source of truth for constants is
@@ -62,6 +62,8 @@ payload gets an `Error` reply and the stream carries on.
 | ListCommands | string component | CommandList: u32 n, n × (string id, string name, string description, u32 k, k × string: the menus that it is in, from the outside, u32 1 if it is to be shown at first, u32 1 if it is a menu that depends on the tracks, or may be one) |
 | ListEntries | string component, string id, u32 n, n × track (`TrackData`) | EntryList: what is in that menu for these tracks, as in Menu; nothing if it is not offered. Entries with the flag Hidden only count |
 | RunCommand | string component, string id, u32 n, n × track (`TrackData`), u32 k, k × (u32 number, string name): the way to an entry of a menu, from the outside; 0 for a command | Ok, once its windows are closed and its work in the background is done. Others may run meanwhile |
+| ListMain | string component | MainList: u32 n, n × (string id, string name, string description, string text as the menu has it now, u32 flags as in Menu: Checked, Radio, and Hidden if it is only for keys, u32 k, k × string: the menus that it is in, from the outside. The first is File, Edit, View, Playback, Library or Help) |
+| RunMain | string component, string id | MainList, as all of them are then. Comes when that of RunCommand would |
 | Answer | u32 number of the Question, string problem (empty if it went well), u32 1 if it can seek, track, chunks, blob picture, string status, string headers, blob body (`SourceAnswer`). No chunks after a Read means the end | none |
 | TagsAnswered | u32 number, the index of the Command of kind Tag, u32 result: 0 written, 1 refused by the user, 2 failed | none |
 | ListViewers | string component | ViewerList: u32 n, n × string name of a library it can show, string how addresses begin that ListFolder takes (empty if unknown) |

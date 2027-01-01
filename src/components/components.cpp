@@ -252,6 +252,8 @@ std::vector<Offer> examine(const std::vector<Component>& which) {
             catch (const bridge::WorkerError&) {}
             try { o.commands = worker->listCommands(path); }
             catch (const bridge::WorkerError&) {}
+            try { o.main = worker->listMain(path); }
+            catch (const bridge::WorkerError&) {}
             o.listens = worker->listens(path);
             if (c.kind == Kind::Native) { // it has no other pages than those described
                 o.described = worker->listDescribed(path);
@@ -304,6 +306,7 @@ std::vector<bridge::TrackData> Host::give(const std::vector<std::shared_ptr<cons
 }
 std::vector<bridge::MenuEntry> Host::listEntries(const std::string& id, const std::vector<std::shared_ptr<const core::Track>>& tracks) { return worker_.listEntries(component_.path, id, give(tracks)); }
 void Host::runCommand(const std::string& id, const std::vector<std::shared_ptr<const core::Track>>& tracks, const bridge::MenuWay& way) { worker_.runCommand(component_.path, id, give(tracks), way); }
+std::vector<bridge::MainCommand> Host::runMain(const std::string& id) { return worker_.runMain(component_.path, id); }
 void Host::showPage(uint32_t page, uint32_t width, uint32_t height) { worker_.showPage(component_.path, page, width, height); }
 bool Host::openSettings(uint32_t page) { return worker_.openSettings(component_.path, component_.name + " settings", page); }
 void Host::openViewer(const std::string& viewer) { worker_.openViewer(component_.path, viewer, viewer); }

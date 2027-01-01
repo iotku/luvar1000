@@ -15,6 +15,7 @@ class QToolButton;
 
 namespace lv::ui {
 
+class ComponentMenus;
 class GlobalKeys;
 class LayoutView;
 class OnTop;
@@ -107,6 +108,7 @@ private:
     QToolButton *decoder_, *output_; // in the status bar
     QPointer<PreferencesDialog> preferences_; // while it is open
     std::vector<QAction*> orders_;
+    ComponentMenus* componentMenus_ = nullptr;
     QList<QAction*> viewers_, visuals_; // libraries and visualisations that components show
     QAction *alwaysOnTop_, *stopAfter_, *followCursor_, *follow_, *undo_, *redo_, *editLayout_;
     QAction *pause_ = nullptr, *play_ = nullptr;

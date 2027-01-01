@@ -163,6 +163,7 @@ public:
     void openViewer(const QString& component, const QString& viewer); // a library that the component shows. What is chosen there goes into playlists
     void openVisual(const QString& component, const QString& id); // a visualisation that opens a window itself
     void runCommand(const QString& component, const QString& id, const std::vector<core::TrackRef>& tracks, const bridge::MenuWay& way = {}); // of a component, from the menu of tracks
+    void runMain(const QString& component, const QString& id); // one of its commands in the menus of the window
     // What is in a command that is a group, for these tracks. ready() gets that or what is wrong: before this returns if a worker runs and is
     // quick, so that menus open complete, or later in this thread
     void listEntries(const QString& component, const QString& id, const std::vector<core::TrackRef>& tracks, std::function<void(const std::vector<bridge::MenuEntry>&, const QString& problem)> ready);
@@ -274,6 +275,7 @@ signals:
     void tagsChanged(); // of tracks here, maybe of the one that plays, which goes on. Before listsChanged()
     void selectionChanged();
     void componentsChanged();
+    void mainCommandsChanged(); // how they look in the menus
     void componentSettingsChanged(const QString& path); // of its .dll. Workers that run have the old ones
     void dspsChanged();
     void dspPresetChanged(size_t index); // by setDspPreset()
@@ -399,6 +401,7 @@ private:
     void changeTags(uint64_t from, const QString& component, const bridge::PlayerCommand& command, const components::Given& given);
     void settle(TagRequest request, bool allowed);
     std::vector<TagRequest> tagRequests_;
+    void keepMainCommands(const components::Offer& offer);
     void dropCommanders(const std::string& path = ""); // of this component, or all, once they are done
     void followPlayback();
     // Folders of the library that only components know. In the thread of a scan

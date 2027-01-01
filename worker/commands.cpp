@@ -245,6 +245,87 @@ void Commands::run(const std::string& id, metadb_handle_list_cref tracks, const 
     node->execute(tracks, kCaller);
 }
 
+// ---- The menus of the window ----
+
+// The menus that a group is in, from the outside. Nothing if the player has them elsewhere: visualisations, and the settings of DSPs
+static std::vector<std::string> mainMenu(GUID group) {
+    using G = mainmenu_groups;
+    static const std::pair<GUID, const char*> ours[] = {
+        {G::file, "File"}, {G::file_open, "File"}, {G::file_add, "File"}, {G::file_playlist, "File"}, {G::file_etc, "File"}, {G::file_etc_preferences, "File"}, {G::file_etc_exit, "File"},
+        {G::edit, "Edit"}, {G::edit_part1, "Edit"}, {G::edit_part2, "Edit"}, {G::edit_part3, "Edit"}, {G::edit_part2_selection, "Edit"}, {G::edit_part2_sort, "Edit"}, {G::edit_part2_selection_sort, "Edit"},
+        {G::view, "View"}, {G::view_alwaysontop, "View"}, {G::playback, "Playback"}, {G::playback_controls, "Playback"}, {G::playback_etc, "Playback"},
+        {G::library, "Library"}, {G::library_refresh, "Library"}, {G::help, "Help"}, {G::help_about, "Help"}};
+    std::vector<std::string> out;
+    for (int depth = 0; depth < kDeepestMenu; ++depth) {
+        for (auto& [id, name] : ours) if (id == group) { out.insert(out.begin(), name); return out; }
+        mainmenu_group::ptr found;
+        for (auto g : mainmenu_group::enumerate()) if (g->get_guid() == group) { found = g; break; }
+        if (found.is_empty()) return {};
+        if (mainmenu_group_popup::ptr popup; popup &= found) {
+            pfc::string8 name;
+            popup->get_display_string(name);
+            out.insert(out.begin(), name.c_str());
+        }
+        group = found->get_parent();
+    }
+    return {};
+}
+namespace {
+struct Shown { mainmenu_commands* item; t_uint32 number; pfc::string8 text = {}; t_uint32 flags = 0; bool there = false; };
+}
+// Some do not expect to be asked before they are started, which must not be the end of the worker
+static bool look(Shown& s) {
+    s.there = false;
+    const bool ok = runGuarded([](void* p) {
+        auto& s = *static_cast<Shown*>(p);
+        s.flags = 0;
+        try { s.there = s.item->get_display(s.number, s.text, s.flags); } catch (...) { return false; }
+        return true;
+    }, &s, false);
+    if (!ok) { s.flags = 0; s.text = ""; s.there = true; }
+    return ok;
+}
+static bool dependsOnTime(mainmenu_commands::ptr item, t_uint32 number) { // a menu of its own, whose entries are made when it opens
+    mainmenu_commands_v2::ptr v2;
+    return (v2 &= item) && v2->is_command_dynamic(number);
+}
+
+std::vector<MainCommand> MainMenu::list() const {
+    std::vector<std::pair<t_uint32, MainCommand>> all;
+    for (auto& item : items) {
+        const auto menu = mainMenu(item->get_parent());
+        if (menu.empty()) continue;
+        for (t_uint32 i = 0, n = item->get_command_count(); i < n; ++i) {
+            if (dependsOnTime(item, i)) continue;
+            Shown s{item.get_ptr(), i};
+            look(s);
+            pfc::string8 name, about;
+            item->get_name(i, name);
+            if (!item->get_description(i, about)) about = "";
+            MainCommand c{idOf(item->get_command(i)), name.c_str(), about.c_str(), s.text.is_empty() ? name.c_str() : s.text.c_str(), menu};
+            if (!s.there || (s.flags & mainmenu_commands::flag_defaulthidden)) c.flags |= MenuEntry::Hidden;
+            if (s.flags & mainmenu_commands::flag_checked) c.flags |= MenuEntry::Checked;
+            if (s.flags & mainmenu_commands::flag_radiochecked) c.flags |= MenuEntry::Checked | MenuEntry::Radio;
+            all.emplace_back(item->get_sort_priority(), std::move(c));
+        }
+    }
+    std::stable_sort(all.begin(), all.end(), [](auto& a, auto& b) { return a.first < b.first; });
+    std::vector<MainCommand> out;
+    for (auto& [order, c] : all) out.push_back(std::move(c));
+    return out;
+}
+void MainMenu::run(const std::string& id) const {
+    for (auto& item : items)
+        for (t_uint32 i = 0, n = item->get_command_count(); i < n; ++i) {
+            if (idOf(item->get_command(i)) != id) continue;
+            Shown s{item.get_ptr(), i};
+            look(s);
+            if (s.there && (s.flags & mainmenu_commands::flag_disabled)) throw exception_io_data("this cannot be used now");
+            return item->execute(i, nullptr);
+        }
+    throw exception_io_data("the component has no such command");
+}
+
 static std::map<uint32_t, std::function<void(uint32_t result)>> g_tagsAsked; // by the number of the command
 
 void changeTags(metadb_handle_list_cref tracks, const std::function<bool(size_t, file_info&)>& change, std::function<void(metadb_io::t_update_info_state)> done) {

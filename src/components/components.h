@@ -62,6 +62,7 @@ struct Offer {
     std::vector<std::string> viewers;    // names of the libraries it can show
     std::vector<bridge::VisualInfo> visuals; // visualisations and other panels
     std::vector<bridge::TrackCommand> commands; // for the menu of tracks
+    std::vector<bridge::MainCommand> main;      // in the menus of the window
     std::string folder;                  // how addresses of its own folders begin, for the library; empty if unknown
     bool listens = false;                // wants to know what is played
     std::vector<std::string> extensions; // that these play, in lower case
@@ -91,6 +92,7 @@ public:
     void play(const core::Track& track) { given_->play(track); } // before tell() says so
     std::vector<bridge::MenuEntry> listEntries(const std::string& id, const std::vector<std::shared_ptr<const core::Track>>& tracks); // of a command that is a group
     void runCommand(const std::string& id, const std::vector<std::shared_ptr<const core::Track>>& tracks, const bridge::MenuWay& way = {}); // until its windows are closed and its work is done
+    std::vector<bridge::MainCommand> runMain(const std::string& id); // the same for one of the menus of the window. All of them as they are then
     void showPanel(const std::string& id, const bridge::Bytes& settings, uint32_t width, uint32_t height); // any other, inside a window of ours
     void sound(const bridge::SoundData& sound) { worker_.sound(sound); }
     // Windows that it describes, see WorkerClient

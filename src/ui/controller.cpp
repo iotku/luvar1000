@@ -872,6 +872,22 @@ static qint64 stamp(const components::Component& c) { // another one if the file
     return *i;
 }
 
+static QJsonArray mainCommands(const std::vector<bridge::MainCommand>& all) {
+    QJsonArray out;
+    for (auto& c : all) out.append(QJsonObject{{"id", qt(c.id)}, {"name", qt(c.name)}, {"about", qt(c.about)}, {"text", qt(c.text)}, {"menu", strings(c.menu)}, {"flags", int(c.flags)}});
+    return out;
+}
+void Controller::keepMainCommands(const components::Offer& offer) {
+    QJsonArray saved = QJsonDocument::fromJson(settings_->value("components").toByteArray()).array();
+    for (auto v : saved) {
+        QJsonObject o = v.toObject();
+        if (o["path"].toString() != qt(offer.component.path)) continue;
+        o["main"] = mainCommands(offer.main);
+        v = o;
+    }
+    settings_->setValue("components", QJsonDocument(saved).toJson(QJsonDocument::Compact));
+}
+
 void Controller::loadComponents() {
     const auto installed = componentStore_.list(nativeComponents());
     std::vector<components::Offer> known;
@@ -889,8 +905,9 @@ void Controller::loadComponents() {
             for (auto v : o["visuals"].toArray()) offer.visuals.push_back({std8(v.toObject()["id"].toString()), std8(v.toObject()["name"].toString()), v.toObject()["panel"].toBool(), v.toObject()["visual"].toBool()});
             for (auto v : o["commands"].toArray()) offer.commands.push_back({std8(v.toObject()["id"].toString()), std8(v.toObject()["name"].toString()), std8(v.toObject()["about"].toString()), strings(v.toObject()["menu"]), v.toObject()["usual"].toBool(), v.toObject()["group"].toBool()});
             const auto commands = o["commands"].toArray();
-            if (!o.contains("versions") || !o.contains("panels") || !o.contains("commands") || std::any_of(commands.begin(), commands.end(), [](const auto& c) { return !c.toObject().contains("group"); })) continue; // from an older version, which did not ask
+            if (!o.contains("versions") || !o.contains("panels") || !o.contains("commands") || !o.contains("main") || std::any_of(commands.begin(), commands.end(), [](const auto& c) { return !c.toObject().contains("group"); })) continue; // from an older version, which did not ask
             for (auto p : o["settings"].toArray()) offer.settings.push_back(strings(p));
+            for (auto v : o["main"].toArray()) offer.main.push_back({std8(v.toObject()["id"].toString()), std8(v.toObject()["name"].toString()), std8(v.toObject()["about"].toString()), std8(v.toObject()["text"].toString()), strings(v.toObject()["menu"]), uint32_t(v.toObject()["flags"].toInt())});
             offer.folder = std8(o["folder"].toString());
             offer.viewers = strings(o["viewers"]);
             offer.listens = o["listens"].toBool();
@@ -945,7 +962,7 @@ void Controller::examineComponents() {
                     if (before == offers_.end() || std::none_of(saved.begin(), saved.end(), [&](const auto& s) { const QJsonObject b = s.toObject(); return b["path"].toString() == qt(o.component.path) && qint64(b["changed"].toDouble()) == stamp(o.component); })) continue; // tried again next time
                     o = *before;
                 }
-                log(QString("Component %1 (%2): %3 DSPs, %4 decoders, %5 pages of settings, %6 library viewers, %7 visualizations and other panels, %8 commands for tracks").arg(qt(o.component.name)).arg(components::nameOf(o.component.kind)).arg(o.dsps.size()).arg(o.decoders.size()).arg(o.settings.size()).arg(o.viewers.size()).arg(o.visuals.size()).arg(o.commands.size()));
+                log(QString("Component %1 (%2): %3 DSPs, %4 decoders, %5 pages of settings, %6 library viewers, %7 visualizations and other panels, %8 commands for tracks, %9 in menus").arg(qt(o.component.name)).arg(components::nameOf(o.component.kind)).arg(o.dsps.size()).arg(o.decoders.size()).arg(o.settings.size()).arg(o.viewers.size()).arg(o.visuals.size()).arg(o.commands.size()).arg(o.main.size()));
                 QJsonArray dsps;
                 for (auto& d : o.dsps) dsps.append(QJsonObject{{"guid", qt(d.guid)}, {"name", qt(d.name)}, {"config", d.hasConfig}, {"preset", QString(base64(d.defaultPreset))}});
                 QJsonArray versions;
@@ -958,7 +975,7 @@ void Controller::examineComponents() {
                 for (auto& d : o.described) described.append(QJsonObject{{"kind", int(d.kind)}, {"id", qt(d.id)}, {"name", qt(d.name)}, {"place", strings(d.place)}});
                 QJsonArray pages;
                 for (auto& p : o.settings) pages.append(strings(p));
-                all.append(QJsonObject{{"path", qt(o.component.path)}, {"changed", double(stamp(o.component))}, {"versions", versions}, {"dsps", dsps}, {"decoders", strings(o.decoders)}, {"extensions", strings(o.extensions)}, {"settings", pages}, {"folder", qt(o.folder)}, {"viewers", strings(o.viewers)}, {"visuals", visuals}, {"panels", true}, {"commands", commands}, {"listens", o.listens}, {"described", described}});
+                all.append(QJsonObject{{"path", qt(o.component.path)}, {"changed", double(stamp(o.component))}, {"versions", versions}, {"dsps", dsps}, {"decoders", strings(o.decoders)}, {"extensions", strings(o.extensions)}, {"settings", pages}, {"folder", qt(o.folder)}, {"viewers", strings(o.viewers)}, {"visuals", visuals}, {"panels", true}, {"commands", commands}, {"main", mainCommands(o.main)}, {"listens", o.listens}, {"described", described}});
             }
             settings_->setValue("components", QJsonDocument(all).toJson(QJsonDocument::Compact));
             useOffers(offers);

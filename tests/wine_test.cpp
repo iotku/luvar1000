@@ -739,6 +739,22 @@ static void onTracks(const WorkerOptions& opt, const std::string& dll) {
     CHECK(chosen(all[3], {{0, "Careless"}}) == "Careless");
 }
 
+// What it has in the menus of the window
+static void inMenus(const WorkerOptions& opt, const std::string& dll) {
+    WorkerClient w(opt);
+    auto all = w.listMain(dll);
+    CHECK(all.size() == 3); // the settings of a DSP and visualisations are elsewhere
+    CHECK(all[0].name == "Fixture toggle" && all[0].text == "Turn it on" && all[0].about == "Turns something on and off" && all[0].flags == 0);
+    CHECK((all[0].menu == std::vector<std::string>{"Playback", "Fixture tools"}));
+    CHECK(all[1].flags == MenuEntry::Hidden && all[2].flags == 0 && all[2].text == "Fixture later");
+    CHECK_THROWS(w.runMain(dll, all[2].id), WorkerError);
+    CHECK_THROWS(w.runMain(dll, std::string(32, '0')), WorkerError);
+    const auto now = w.runMain(dll, all[0].id);
+    CHECK(now.size() == 3 && now[0].text == "Turn it off" && now[0].flags == MenuEntry::Checked && now[0].name == all[0].name);
+    w.runMain(dll, all[1].id);
+    CHECK(w.runMain(dll, all[0].id) == all);
+}
+
 static void switching(const WorkerOptions& opt, const std::string& dll, Stage gain, const Stage& hold) {
     std::mutex mutex;
     std::vector<std::pair<uint32_t, bool>> told;
@@ -978,6 +994,8 @@ int main(int argc, char** argv) {
     pass("a visualisation that stands still is told, and where");
     switching(opt, dll, stage(0), stage(2));
     pass("DSPs are switched off and on, also by components");
+    inMenus(opt, dll);
+    pass("commands in the menus of the window");
     selecting(opt, dll);
     pass("a panel hears what is selected, and tells where text goes");
     if (std::getenv("LUVAR_ONLY_VISUALS")) return 0;

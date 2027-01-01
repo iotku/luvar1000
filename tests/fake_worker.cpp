@@ -604,6 +604,26 @@ int main(int argc, char** argv) {
                 put(w, TrackCommand{"00000000000000000000000000000004", "Pick", "", {"Fake tools"}, true, true});
                 send(Msg::CommandList, h.id, w.data);
                 break;
+            case Msg::ListMain:
+            case Msg::RunMain: {
+                static bool on = false;
+                const std::string dll = r.str();
+                if (Msg(h.type) == Msg::RunMain) {
+                    const std::string which = r.str();
+                    noteInput("main" + which.substr(31));
+                    if (which.back() == '2') { sendError(h.id, "not now"); break; }
+                    on = !on;
+                }
+                std::vector<MainCommand> all;
+                if (dll.find("foo_fake") != std::string::npos && dll.find("only") == std::string::npos)
+                    all = {{std::string(31, '0') + "1", "Fake switch...", "Turns it on and off.", on ? "Switch it off" : "Switch it on", {"Playback", "Fake tools"}, on ? uint32_t(MenuEntry::Checked) : 0},
+                           {std::string(31, '0') + "2", "Save & close", "", "Save & close", {"File"}, 0},
+                           {std::string(31, '0') + "3", "Fake for keys", "", "Fake for keys", {"Library"}, MenuEntry::Hidden},
+                           {std::string(31, '0') + "4", "Fake window", "", "Fake window", {"View"}, 0}}; // which it has among its visualisations
+                put(w, all);
+                send(Msg::MainList, h.id, w.data);
+                break;
+            }
             case Msg::ListEntries: { // none for a single track
                 r.str(); r.str();
                 std::vector<TrackData> tracks(r.count(12));

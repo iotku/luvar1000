@@ -1,4 +1,5 @@
 #include "main_window.h"
+#include "component_menus.h"
 #include "icons.h"
 #include "tag_question.h"
 #include "look.h"
@@ -97,6 +98,13 @@ MainWindow::MainWindow(Controller* controller)
     fillButtons();
     for (auto& i : commands(this)) addAction(i.action); // so that keys also work while the menus are hidden
     loadShortcuts(this, c_);
+    connect(componentMenus_, &ComponentMenus::changed, this, [this] {
+        for (auto& i : commands(this)) addAction(i.action);
+        loadShortcuts(this, c_);
+        drawIcons();
+        fillButtons();
+        if (globalKeys_) globalKeys_->update();
+    });
     hidden_->setObjectName("hidden");
     hidden_->hide();
     hidden_->resting = [this] { return layout_->findChild<TrackView*>("playlist") != nullptr; };
@@ -308,7 +316,7 @@ void MainWindow::makeMenus() {
         }
     });
     add(file, "&Save playlist...", "Ctrl+S", [this] { savePlaylist(c_, c_->active(), this); });
-    file->addSeparator();
+    QAction* beforePreferences = file->addSeparator();
     add(file, "&Preferences", "Ctrl+P", [this] { showPreferences(); });
     file->addSeparator();
     add(file, "E&xit", "", &MainWindow::quit);
@@ -458,11 +466,14 @@ void MainWindow::makeMenus() {
     QMenu* help = menus_->addMenu("&Help");
     add(help, "&Title formatting help", "", [this] { showFormatHelp(this); });
     add(help, "&Search query syntax", "", [this] { showQueryHelp(this); });
-    help->addSeparator();
+    QAction* beforeAbout = help->addSeparator();
     add(help, "&About", "", [this] {
         QMessageBox::about(this, "About " APP_NAME, "<b>" APP_NAME "</b> " APP_VERSION "<p>A music player for Linux. MIT license.<p>"
             "This is an independent project, not affiliated with or endorsed by the maker of any other player.");
     });
+
+    componentMenus_ = new ComponentMenus(c_, {{"File", {file, beforePreferences, true}}, {"Edit", {edit, nullptr, true}}, {"View", {view, afterPanels}},
+                                              {"Playback", {playback, nullptr, true}}, {"Library", {library, after}}, {"Help", {help, beforeAbout, true}}}, this);
 
     // Without a menu entry
     const auto key = [this](const char* keys, auto action) { auto* a = new QAction(this); a->setShortcut(QKeySequence(keys)); connect(a, &QAction::triggered, this, action); addAction(a); };

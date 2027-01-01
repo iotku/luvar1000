@@ -155,6 +155,8 @@ public:
     void filmStep(uint32_t number, const SoundData& sound); // does not wait
     // What components do with tracks
     std::vector<TrackCommand> listCommands(const std::string& component);
+    std::vector<MainCommand> listMain(const std::string& component); // in the menus of the player's window
+    std::vector<MainCommand> runMain(const std::string& component, const std::string& id); // as runCommand(). All of them as they are then
     std::vector<MenuEntry> listEntries(const std::string& component, const std::string& id, const std::vector<TrackData>& tracks); // of a command that is a group, for these tracks. The text has no letters to press
     void runCommand(const std::string& component, const std::string& id, const std::vector<TrackData>& tracks, const MenuWay& way = {}); // way: to an entry of a group. Blocks until that is done, and its windows are closed.
     // Windows that a component describes and we draw, see Described. What is in one comes to the ViewCallback, perhaps before openDescribed() returns
