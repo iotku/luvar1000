@@ -63,11 +63,13 @@ GUID id(unsigned char n) { return {0x9f1c02ad, 0x51b7, 0x4c0e, {0x8d, 0x33, 0x6a
 #define SLASH "\\"
 #define PAGE_SHOWN 115
 bool asked(const char* name) { return GetEnvironmentVariableA(name, nullptr, 0) != 0; }
+std::string environment(const char* name) { char value[MAX_PATH]; const DWORD n = GetEnvironmentVariableA(name, value, MAX_PATH); return n < MAX_PATH ? std::string(value, n) : ""; }
 #else
 #define FILES "/tmp/"
 #define SLASH "/"
 #define PAGE_SHOWN 113
 bool asked(const char* name) { return std::getenv(name) != nullptr; }
+std::string environment(const char* name) { const char* value = std::getenv(name); return value ? value : ""; }
 #endif
 
 void sleepFor(int milliseconds) { std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds)); }
@@ -464,7 +466,7 @@ class Init : public initquit {
     void on_init() override {
         g_started = true;
         if (!asked("LUVAR_FIXTURE_END")) return; // a file that a task writes after it was asked to stop
-        fb2k::splitTask([to = std::string(std::getenv("LUVAR_FIXTURE_END"))] {
+        fb2k::splitTask([to = environment("LUVAR_FIXTURE_END")] {
             while (!fb2k::mainAborter().is_aborting()) sleepFor(5);
             sleepFor(asked("LUVAR_FIXTURE_HANG") ? 1000000 : 200);
             std::ofstream(to) << "finished";
