@@ -9,9 +9,12 @@
 #include <SDK/cfg_var.h>
 #include <SDK/configStore.h>
 #include <SDK/filesystem_helper.h>
+#include <SDK/initquit.h>
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
+#include <condition_variable>
 #include <cmath>
 #include <fstream>
 #include <limits>
@@ -19,7 +22,9 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <sstream>
+#include <thread>
 
 #include "description.h"
 
@@ -187,6 +192,77 @@ public:
     }
 };
 
+// ---- What buttons do ----
+
+using Code = std::map<std::string, luvar::window_code::ptr>; // by the id of the button. "": after Apply
+class Instance;
+struct Link { Instance* to; }; // null once the window is closed. Main thread only
+using LinkPtr = std::shared_ptr<Link>;
+
+// A function of the component while it runs. It keeps nothing of the window, which can close meanwhile
+class Run : public luvar::button_run, public std::enable_shared_from_this<Run> {
+    const LinkPtr window_;
+    const size_t button_;
+    std::mutex mutex_;
+    std::map<std::string, std::string> values_;
+    abort_callback_impl abort_;
+
+    static inline std::mutex g_mutex;
+    static inline std::condition_variable g_ended;
+    static inline std::set<Run*> g_all;
+
+    void tell(std::function<void(Instance&)> f) { fb2k::inMainThread([w = window_, f = std::move(f)] { if (w->to) f(*w->to); }); }
+    void work(const luvar::window_code::ptr& code);
+
+public:
+    Run(LinkPtr window, size_t button, std::map<std::string, std::string> values) : window_(std::move(window)), button_(button), values_(std::move(values)) {}
+    void start(luvar::window_code::ptr code) {
+        { std::lock_guard<std::mutex> lock(g_mutex); g_all.insert(this); }
+        try {
+            std::thread([self = shared_from_this(), code] {
+                self->work(code);
+                std::lock_guard<std::mutex> lock(g_mutex);
+                g_all.erase(self.get());
+                g_ended.notify_all();
+            }).detach();
+        } catch (...) { std::lock_guard<std::mutex> lock(g_mutex); g_all.erase(this); throw; }
+    }
+    static void endAll() {
+        std::unique_lock<std::mutex> lock(g_mutex);
+        for (auto* r : g_all) r->abort_.abort();
+        g_ended.wait_for(lock, std::chrono::milliseconds(800), [] { return g_all.empty(); });
+    }
+    void stop() { abort_.abort(); }
+
+    void say(const char* text) override;
+    void get(const char* id, pfc::string_base& out) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto at = values_.find(id);
+        if (at == values_.end()) throw std::runtime_error(std::string("this window has no value with the id ") + id);
+        out = at->second.c_str();
+    }
+    void set(const char* id, const char* value) override;
+    abort_callback& abort() override { return abort_; }
+};
+class EndOfRuns : public initquit { void on_quit() override { Run::endAll(); } };
+initquit_factory_t<EndOfRuns> g_endOfRuns;
+
+// Yes or no, before a button does something
+class Question : public luvar::page_instance {
+    const std::string text_;
+    std::function<void(bool)> then_;
+
+public:
+    Question(std::string text, std::function<void(bool)> then) : text_(std::move(text)), then_(std::move(then)) {}
+    ~Question() { if (then_) then_(false); }
+    void describe(luvar::control_sink& to) override { luvar::control c; c.id = "question"; c.label = text_.c_str(); to.add(c); }
+    void changed(const char*, const char*) override {}
+    void pressed(const char*) override {}
+    bool has_changes() override { return true; }
+    void apply() override { if (const auto then = std::exchange(then_, nullptr)) then(true); }
+    void reset() override {}
+};
+
 // ---- A window ----
 
 class Instance : public luvar::page_instance {
@@ -194,6 +270,11 @@ class Instance : public luvar::page_instance {
     const luvar::window_host::ptr host_;
     const std::unique_ptr<Values> values_;
     const std::function<void(bool)> done_; // of a dialog: what it changes is heard at once
+    const Code code_;
+    const LinkPtr link_ = std::make_shared<Link>(Link{this});
+    struct Said { std::string text; bool warning = false; };
+    std::map<size_t, Said> said_;                   // beside buttons, by the first element of their row
+    std::map<size_t, std::shared_ptr<Run>> busy_;   // buttons, and what runs. Null: it still asks
     bool ok_ = false, depends_ = false;
     std::vector<std::string> now_, saved_;
 
@@ -221,31 +302,79 @@ class Instance : public luvar::page_instance {
         for (size_t i = 0; i < now_.size(); ++i) if (what_->elements[i].stored) saved_[i] = values_->get(what_->elements[i]);
         now_ = saved_;
     }
+    size_t rowOf(size_t i) const { while (i && what_->elements[i].sameRow) --i; return i; }
+    void take(size_t i, const std::string& value) {
+        now_[i] = value;
+        if (done_) values_->set(what_->elements[i], now_[i]);
+    }
+    void start(size_t i) {
+        said_.erase(rowOf(i));
+        try {
+            if (what_->elements[i].saves) { apply(); saveConfig(); }
+            std::map<std::string, std::string> values;
+            for (size_t k = 0; k < now_.size(); ++k) if (what_->elements[k].stored) values[idOf(k)] = now_[k];
+            const auto run = std::make_shared<Run>(link_, i, std::move(values));
+            busy_[i] = run;
+            run->start(code_.at(what_->elements[i].id));
+        } catch (std::exception const& e) { ended(i, e.what(), true); }
+        host_->refresh();
+    }
 
 public:
-    Instance(std::shared_ptr<const Window> what, luvar::window_host::ptr host, std::unique_ptr<Values> values, std::function<void(bool)> done = {})
-        : what_(std::move(what)), host_(host), values_(std::move(values)), done_(std::move(done)), now_(what_->elements.size()), saved_(what_->elements.size()) {
+    void say(size_t i, std::string text, bool warning = false) { said_[rowOf(i)] = {std::move(text), warning}; host_->refresh(); }
+    void ended(size_t i, std::string text, bool failed) { busy_.erase(i); say(i, std::move(text), failed); }
+    void set(const std::string& id, const std::string& value) {
+        const size_t i = find(id);
+        if (i >= now_.size() || !what_->elements[i].stored) return;
+        const Element& e = what_->elements[i];
+        if (e.kind == Kind::Number) {
+            double v = number(value);
+            if (e.to > e.from) v = std::clamp(v, e.from, e.to);
+            take(i, print(v));
+        } else take(i, value);
+        host_->refresh();
+    }
+    Instance(std::shared_ptr<const Window> what, luvar::window_host::ptr host, std::unique_ptr<Values> values, Code code, std::function<void(bool)> done = {})
+        : what_(std::move(what)), host_(host), values_(std::move(values)), done_(std::move(done)), code_(std::move(code)), now_(what_->elements.size()), saved_(what_->elements.size()) {
         for (auto& e : what_->elements) depends_ |= e.enabled.kind != Expression::Constant || e.visible.kind != Expression::Constant;
         load();
     }
-    ~Instance() { if (done_) done_(ok_); }
+    ~Instance() {
+        link_->to = nullptr;
+        for (auto& [i, run] : busy_) if (run) run->stop();
+        if (done_) done_(ok_);
+    }
 
     void describe(luvar::control_sink& to) override {
         static const std::map<Kind, luvar::control_kind> kKinds{
             {Kind::Group, luvar::control_kind::group}, {Kind::Note, luvar::control_kind::note}, {Kind::Link, luvar::control_kind::note}, {Kind::Text, luvar::control_kind::text}, {Kind::Lines, luvar::control_kind::lines},
-            {Kind::Password, luvar::control_kind::password}, {Kind::Folder, luvar::control_kind::folder}, {Kind::Number, luvar::control_kind::number}, {Kind::Toggle, luvar::control_kind::toggle}, {Kind::Choice, luvar::control_kind::choice}};
-        bool groupOff = false, groupHidden = false;
+            {Kind::Password, luvar::control_kind::password}, {Kind::Folder, luvar::control_kind::folder}, {Kind::Number, luvar::control_kind::number}, {Kind::Toggle, luvar::control_kind::toggle}, {Kind::Choice, luvar::control_kind::choice}, {Kind::Button, luvar::control_kind::button}};
+        bool groupOff = false, groupHidden = false, buttons = false;
+        const auto endRow = [&](size_t next) { // what buttons said is at its end
+            if (!std::exchange(buttons, false)) return;
+            const size_t row = rowOf(next - 1);
+            const auto at = said_.find(row);
+            const std::string id = "#said" + std::to_string(row);
+            luvar::control c;
+            c.kind = luvar::control_kind::status;
+            c.id = id.c_str();
+            c.flags = luvar::control_same_row;
+            if (at != said_.end()) { c.label = at->second.text.c_str(); if (at->second.warning) c.flags |= luvar::control_warning; }
+            to.add(c);
+        };
         for (size_t i = 0; i < now_.size(); ++i) {
             const Element& e = what_->elements[i];
+            if (!e.sameRow) endRow(i);
             const bool on = holds(e.enabled), seen = holds(e.visible);
             if (e.kind == Kind::Group) { groupOff = !on; groupHidden = !seen; }
             if (!seen || groupHidden) continue;
             const std::string id = idOf(i);
             std::string value = now_[i];
+            buttons |= e.kind == Kind::Button;
             std::vector<const char*> options;
             luvar::control c;
             c.kind = kKinds.at(e.kind);
-            c.flags = (on && !groupOff ? 0u : uint32_t(luvar::control_off)) | (e.sameRow ? uint32_t(luvar::control_same_row) : 0u) | (e.warning ? uint32_t(luvar::control_warning) : 0u);
+            c.flags = (on && !groupOff && !busy_.count(i) ? 0u : uint32_t(luvar::control_off)) | (e.sameRow ? uint32_t(luvar::control_same_row) : 0u) | (e.warning ? uint32_t(luvar::control_warning) : 0u);
             if (e.kind == Kind::Link) { c.flags |= luvar::control_link; value = e.url; }
             if (e.kind == Kind::Choice) {
                 for (auto& o : e.options) options.push_back(o.c_str());
@@ -257,24 +386,38 @@ public:
             c.options = options.data(); c.option_count = options.size();
             to.add(c);
         }
+        endRow(now_.size());
     }
     void changed(const char* id, const char* value) override {
         const size_t i = find(id);
         if (i >= now_.size() || !what_->elements[i].stored) return;
         const Element& e = what_->elements[i];
-        if (e.kind == Kind::Number) now_[i] = print(number(value)); // it may have zeros at its end
-        else if (e.kind != Kind::Choice) now_[i] = value;
-        else if (const double at = number(value); at >= 0 && at < double(e.options.size())) now_[i] = option(e, size_t(at));
-        if (done_) values_->set(e, now_[i]);
+        if (e.kind == Kind::Number) take(i, print(number(value))); // it may have zeros at its end
+        else if (e.kind != Kind::Choice) take(i, value);
+        else if (const double at = number(value); at >= 0 && at < double(e.options.size())) take(i, option(e, size_t(at)));
         if (depends_) host_->refresh();
     }
-    void pressed(const char*) override {}
+    void pressed(const char* id) override {
+        const size_t i = find(id);
+        if (i >= now_.size() || what_->elements[i].kind != Kind::Button || busy_.count(i)) return;
+        const std::string& question = what_->elements[i].question;
+        if (question.empty()) return start(i);
+        busy_[i] = nullptr;
+        showDialog(what_->name, [&](luvar::window_host::ptr) {
+            return fb2k::service_new<Question>(question, [link = link_, i](bool yes) {
+                if (!link->to) return;
+                link->to->busy_.erase(i);
+                if (yes) link->to->start(i); else link->to->host_->refresh();
+            });
+        });
+    }
     bool has_changes() override { return now_ != saved_; }
     void apply() override {
         ok_ = true;
         if (done_) return;
         for (size_t i = 0; i < now_.size(); ++i) if (what_->elements[i].stored && now_[i] != saved_[i]) { values_->set(what_->elements[i], now_[i]); saved_[i] = now_[i]; }
         load(); // as it is kept
+        if (const auto at = code_.find(""); at != code_.end()) { pfc::string8 none; at->second->run(nullptr, none); }
     }
     void reset() override {
         for (size_t i = 0; i < now_.size(); ++i) {
@@ -287,14 +430,38 @@ public:
     }
 };
 
+void Run::say(const char* text) { tell([i = button_, s = std::string(text)](Instance& w) { w.say(i, s); }); }
+void Run::set(const char* id, const char* value) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto at = values_.find(id);
+        if (at == values_.end()) throw std::runtime_error(std::string("this window has no value with the id ") + id);
+        at->second = value;
+    }
+    tell([id = std::string(id), v = std::string(value)](Instance& w) { w.set(id, v); });
+}
+void Run::work(const luvar::window_code::ptr& code) {
+    std::string result;
+    bool failed = true;
+    try {
+        pfc::string8 out;
+        code->run(this, out);
+        result = out.c_str();
+        failed = false;
+    } catch (std::exception const& e) { result = *e.what() ? e.what() : "unknown error"; }
+    catch (...) { result = "unknown error"; }
+    tell([i = button_, result, failed](Instance& w) { w.ended(i, result, failed); });
+}
+
 class Page : public luvar::page {
     const std::shared_ptr<const Window> what_;
     foobar2000_client* const client_;
     const std::map<Id, Setting> settings_;
+    const Code code_;
     GUID parent_;
 
 public:
-    Page(std::shared_ptr<const Window> what, foobar2000_client* client, std::map<Id, Setting> settings) : what_(std::move(what)), client_(client), settings_(std::move(settings)) {
+    Page(std::shared_ptr<const Window> what, foobar2000_client* client, std::map<Id, Setting> settings, Code code) : what_(std::move(what)), client_(client), settings_(std::move(settings)), code_(std::move(code)) {
         static const std::map<std::string, GUID> kPlaces{{"tools", preferences_page::guid_tools}, {"input", preferences_page::guid_input}, {"output", preferences_page::guid_output}, {"display", preferences_page::guid_display},
             {"playback", preferences_page::guid_playback}, {"dsp", preferences_page::guid_dsp}, {"library", preferences_page::guid_media_library}, {"tagging", preferences_page::guid_tagging},
             {"visualisations", preferences_page::guid_visualisations}, {"root", preferences_page::guid_root}};
@@ -304,7 +471,7 @@ public:
     const char* get_name() override { return what_->name.c_str(); }
     GUID get_guid() override { return guidOf(what_->guid); }
     GUID get_parent_guid() override { return parent_; }
-    luvar::page_instance::ptr open(luvar::window_host::ptr host) override { return fb2k::service_new<Instance>(what_, host, std::make_unique<Settings>(client_, settings_)); }
+    luvar::page_instance::ptr open(luvar::window_host::ptr host) override { return fb2k::service_new<Instance>(what_, host, std::make_unique<Settings>(client_, settings_), code_); }
 };
 
 // What is wrong with a description, for who writes it
@@ -349,7 +516,8 @@ public:
 struct Description { std::string file; File read; std::optional<Older> before; };
 std::map<foobar2000_client*, Description> g_descriptions; // of those whose windows were not collected yet
 struct Before { bool operator()(const GUID& a, const GUID& b) const { return memcmp(&a, &b, sizeof a) < 0; } };
-std::map<GUID, std::shared_ptr<const Window>, Before> g_dialogs;
+struct Dialog { std::shared_ptr<const Window> what; Code code; };
+std::map<GUID, Dialog, Before> g_dialogs;
 
 // The type of a setting, or what is wrong
 std::string typeOf(const Element& e, const Kept& k, Type& to) {
@@ -401,6 +569,10 @@ void collectDescribed(ComponentWindows& to, foobar2000_client* client) {
     auto& problems = d.read.problems;
     std::vector<dsp_entry::ptr> dsps;
     collect(client, dsps);
+    std::vector<luvar::window_code::ptr> all;
+    collect(client, all);
+    const bool complete = problems.empty(); // or some windows and buttons may be missing
+    const auto nameOfCode = [](auto& c) { const std::string b = c->get_button(); return b.empty() ? std::string("after_apply") : "the function for the button " + b; };
     for (auto& w : d.read.windows) {
         std::map<Id, Setting> settings;
         size_t size = 0;
@@ -410,7 +582,20 @@ void collectDescribed(ComponentWindows& to, foobar2000_client* client) {
             if (dsp == dsps.end() || !(*dsp)->get_default_preset(standard)) { problems.push_back({w.line, "the component has no DSP with this GUID"}); continue; }
             size = standard.get_data_size();
         }
+        Code code; // of this window
+        std::erase_if(all, [&](auto& c) {
+            if (c->get_guid() != guidOf(w.guid) || (w.dialog && !*c->get_button())) return false;
+            if (!code.emplace(c->get_button(), c).second) problems.push_back({0, nameOfCode(c) + " is there twice"});
+            return true;
+        });
+        std::set<std::string> used{""};
         std::erase_if(w.elements, [&](const Element& e) {
+            if (e.kind == Kind::Button) {
+                used.insert(e.id);
+                if (code.count(e.id)) return false;
+                problems.push_back({e.line, "the component has no luvar::button for " + e.id});
+                return true;
+            }
             if (!e.stored) return false;
             if (w.dialog) {
                 if (e.at + sizeOf(e.type) <= size) return false;
@@ -425,19 +610,21 @@ void collectDescribed(ComponentWindows& to, foobar2000_client* client) {
             if (!settings.emplace(e.setting, s).second) { problems.push_back({e.line, "another element has the same setting"}); return true; }
             return false;
         });
+        if (complete) for (auto& [id, c] : code) if (!used.count(id)) problems.push_back({0, nameOfCode(c) + " has no such button in " + w.name});
         const auto what = std::make_shared<const Window>(std::move(w));
-        if (what->dialog) g_dialogs[guidOf(what->guid)] = what;
+        if (what->dialog) g_dialogs[guidOf(what->guid)] = {what, std::move(code)};
         else {
             std::erase_if(to.pages, [&](auto& p) { return p->get_guid() == guidOf(what->guid); }); // it is described better
-            to.pages.push_back(fb2k::service_new<Page>(what, client, std::move(settings)));
+            to.pages.push_back(fb2k::service_new<Page>(what, client, std::move(settings), std::move(code)));
         }
     }
+    if (complete) for (auto& c : all) problems.push_back({0, nameOfCode(c) + " belongs to no page or dialog with the GUID " + std::string(pfc::print_guid(c->get_guid()))});
     if (problems.empty()) return;
     std::stable_sort(problems.begin(), problems.end(), [](auto& a, auto& b) { return a.line < b.line; });
     std::vector<std::string> lines;
     for (auto& p : problems) {
         if (lines.size() == 100) break;
-        lines.push_back(d.file + ", line " + std::to_string(p.line) + ": " + p.text);
+        lines.push_back(d.file + (p.line ? ", line " + std::to_string(p.line) : "") + ": " + p.text);
         fprintf(stderr, "%s\n", lines.back().c_str());
     }
     to.pages.push_back(fb2k::service_new<Problems>(d.file, std::move(lines)));
@@ -445,10 +632,10 @@ void collectDescribed(ComponentWindows& to, foobar2000_client* client) {
 
 bool describesDsp(const GUID& dsp) { return g_dialogs.count(dsp) != 0; }
 void showDescribedDsp(const GUID& dsp, dsp_preset_edit_callback_v2::ptr to) {
-    const auto what = g_dialogs.at(dsp);
+    const auto& [what, code] = g_dialogs.at(dsp);
     dsp_preset_impl standard;
     dsp_entry::g_get_interface(dsp)->get_default_preset(standard);
     showDialog(what->name, [&](luvar::window_host::ptr host) {
-        return fb2k::service_new<Instance>(what, host, std::make_unique<Preset>(to, standard), [to](bool ok) { to->dsp_dialog_done(ok); });
+        return fb2k::service_new<Instance>(what, host, std::make_unique<Preset>(to, standard), code, [to](bool ok) { to->dsp_dialog_done(ok); });
     });
 }

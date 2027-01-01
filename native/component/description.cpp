@@ -308,7 +308,7 @@ class Meaning {
 
     void element(Object& o, Window& to, bool sameRow, int depth) {
         static const std::map<std::string, Kind> kKinds{{"Group", Kind::Group}, {"Note", Kind::Note}, {"Link", Kind::Link}, {"Text", Kind::Text}, {"Lines", Kind::Lines}, {"Password", Kind::Password},
-                                                       {"Folder", Kind::Folder}, {"Number", Kind::Number}, {"Toggle", Kind::Toggle}, {"Choice", Kind::Choice}};
+                                                       {"Folder", Kind::Folder}, {"Number", Kind::Number}, {"Toggle", Kind::Toggle}, {"Choice", Kind::Choice}, {"Button", Kind::Button}};
         if (o.kind == "Row") {
             { Taker t{*this, o}; }
             bool first = true;
@@ -319,7 +319,7 @@ class Meaning {
             return;
         }
         const auto kind = kKinds.find(o.kind);
-        if (kind == kKinds.end()) return problem(o.line, "there is no element called " + o.kind + ". There are Group, Row, Note, Link, Text, Lines, Password, Folder, Number, Toggle and Choice");
+        if (kind == kKinds.end()) return problem(o.line, "there is no element called " + o.kind + ". There are Group, Row, Note, Link, Text, Lines, Password, Folder, Number, Toggle, Choice and Button");
         Element e;
         e.kind = kind->second;
         e.line = o.line;
@@ -333,6 +333,15 @@ class Meaning {
             if (e.kind == Kind::Group) t.need("title", t.text("title", e.label));
             else if (e.kind == Kind::Note) { t.need("text", t.text("text", e.label)); t.flag("warning", e.warning); }
             else if (e.kind == Kind::Link) { t.need("text", t.text("text", e.label)); t.need("url", t.text("url", e.url)); }
+            else if (e.kind == Kind::Button) {
+                t.need("id", !e.id.empty());
+                t.need("label", t.text("label", e.label));
+                t.text("help", e.help);
+                t.text("question", e.question);
+                if (to.dialog && t.find("saves")) problem(t.find("saves")->line, "saves is for a Page. In a Dialog everything is heard at once");
+                else t.flag("saves", e.saves);
+                good = !e.id.empty();
+            }
             else {
                 t.text("label", e.label);
                 t.text("help", e.help);

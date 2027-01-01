@@ -33,11 +33,25 @@ Windows {
             Number { label: "Too short"; setting: "{5e771265-0000-4000-8000-000000000015}"; type: "double" }
         }
     }
+    Page {
+        name: "Buttons"; guid: "{5e771265-0000-4000-8000-000000000030}"; parent: "input"
+
+        Text { id: server; label: "Server:"; setting: "{5e771265-0000-4000-8000-000000000007}" }
+        Number { id: times; label: "Times:"; setting: "{5e771265-0000-4000-8000-000000000002}"; from: 0; to: 99 }
+        Row {
+            Button { id: test; label: "Test"; saves: true }
+            Button { id: broken; label: "Broken"; question: "Break it?" }
+        }
+        Button { id: slow; label: "Slow" }
+        Button { id: change; label: "Change"; enabled: server.value != "" }
+        Button { id: nobody; label: "Nobody" }
+    }
     Dialog {
         title: "Described DSP"; dsp: "{5e771265-0000-4000-8000-000000000020}"
         Number { id: gain; label: "Gain:"; at: 0; type: "float"; from: 0; to: 2; stepSize: 0.1 }
         Toggle { id: off; label: "Off"; at: 4 }
         Choice { id: channel; label: "Channel:"; at: 5; type: "int32"; options: ["All", "Left"]; values: [-1, 0]; enabled: !off.checked }
+        Button { id: louder; label: "Louder" }
         Number { at: 6; type: "int32" } // ends behind the preset
     }
 }

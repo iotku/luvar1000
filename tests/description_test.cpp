@@ -82,6 +82,18 @@ int main() {
         expect(page("Group { title: \"A\" }\nNote { text: \"B\" }"), "5: what is in no Group comes before all Groups");
         expect(page("Group { title: \"A\"; Group { title: \"B\" } }"), "cannot be inside of another one");
         expect(page("Row { Group { title: \"B\" } }"), "only single elements");
+        expect(page("Button { label: \"A\" }"), "4: Button needs id");
+        expect(page("Button { id: a }"), "4: Button needs label");
+        expect(page("Button { id: a; label: \"A\"; " + kSetting + " }"), "4: Button has no setting. It has");
+        expect(page("Button { id: a; label: \"A\"; saves: 1 }"), "4: saves is true or false");
+        expect(page("Button { id: a; label: \"A\" }\nNote { text: \"B\"; visible: a.checked }"), "5: there is no element with id: a");
+        expect("Dialog { title: \"D\"; dsp: \"{00112233-4455-6677-8899-aabbccddeeff}\"\nButton { id: a; label: \"A\"; saves: true } }", "2: saves is for a Page");
+        {
+            const File f = read(page("Row { Button { id: a; label: \"A\"; saves: true }\nButton { id: b; label: \"B\"; help: \"h\"; question: \"Q?\" } }"));
+            CHECK(f.problems.empty());
+            const auto& e = f.windows.at(0).elements;
+            CHECK(e.size() == 2 && e[0].kind == Kind::Button && e[0].saves && e[0].question.empty() && !e[0].stored && !e[0].sameRow && !e[1].saves && e[1].question == "Q?" && e[1].help == "h" && e[1].sameRow);
+        }
         expect(page("Note { text: \"no end }"), "4: this text has no closing quotation mark");
         expect(page("/* no end"), "4: this comment has no end");
         expect(page("Note { text: \"A\" ").substr(0, 120), "'}'");

@@ -15,6 +15,9 @@
 //    end. size is for that, and is right without doing anything.
 #pragma once
 #include <SDK/foobar2000.h>
+#include <functional>
+#include <string>
+#include <utility>
 
 namespace luvar {
 
@@ -217,6 +220,68 @@ public:
     virtual void show(const GUID& which) = 0; // a page, tree or text panel, in its own window if it is not shown yet
 };
 
+// ---- Code for windows that a file describes ----
+//
+// foo_x.qml beside foo_x.so says what is in a window, and keeps its settings. What a button in it does is said here:
+//
+//   static luvar::button g_test(kPageGuid, "test", [](luvar::button_run& run) -> std::string {
+//       if (!answers(run.value("server"), run.abort())) throw std::runtime_error("The server does not answer");
+//       return "Connected";
+//   });
+//
+// It runs in a thread of its own, so it may wait for a server. What belongs to the main thread, such as playback_control, is
+// reached with fb2k::inMainThreadSynchronous(..., run.abort()). What it returns is shown beside the button, and what it throws, too.
+
+class NOVTABLE button_run { // of the host, as long as the function runs. Any thread
+public:
+    virtual void say(const char* text) = 0; // shown beside the button, until there is something else
+    virtual void get(const char* id, pfc::string_base& out) = 0; // what an element had as the button was pressed
+    virtual void set(const char* id, const char* value) = 0; // as if the user had changed it. A toggle has "1" or "0"
+    virtual abort_callback& abort() = 0; // the window was closed, or the player ends
+
+    std::string value(const char* id) { pfc::string8 out; get(id, out); return out.c_str(); }
+
+protected:
+    ~button_run() = default;
+};
+
+class NOVTABLE window_code : public service_base {
+    FB2K_MAKE_SERVICE_INTERFACE_ENTRYPOINT(window_code);
+
+public:
+    virtual GUID get_guid() = 0;         // of the page, or of the DSP whose dialog it is
+    virtual const char* get_button() = 0; // its id. "": this runs after Apply
+    virtual void run(button_run* with, pfc::string_base& result) = 0; // after Apply: nullptr, in the main thread
+};
+
+class button_code : public window_code {
+public:
+    using function = std::function<std::string(button_run&)>;
+    button_code(const GUID& window, const char* id, function f) : window_(window), id_(id), f_(std::move(f)) {}
+    GUID get_guid() override { return window_; }
+    const char* get_button() override { return id_.c_str(); }
+    void run(button_run* with, pfc::string_base& result) override { result = f_(*with).c_str(); }
+
+private:
+    const GUID window_;
+    const std::string id_;
+    const function f_;
+};
+class apply_code : public window_code {
+public:
+    apply_code(const GUID& page, std::function<void()> f) : page_(page), f_(std::move(f)) {}
+    GUID get_guid() override { return page_; }
+    const char* get_button() override { return ""; }
+    void run(button_run*, pfc::string_base&) override { f_(); }
+
+private:
+    const GUID page_;
+    const std::function<void()> f_;
+};
+using button = service_factory_single_t<button_code>;     // button(window, id, function)
+using after_apply = service_factory_single_t<apply_code>; // after_apply(page, function): once its settings are saved
+
+FOOGUIDDECL inline const GUID window_code::class_guid = {0x8c2d51e6, 0x47fa, 0x4b03, {0x9e, 0xd8, 0x15, 0x6a, 0xf3, 0x70, 0xbc, 0x49}};
 FOOGUIDDECL inline const GUID window_host::class_guid = {0x2f7a6c14, 0x8d3e, 0x4b51, {0x9a, 0x07, 0x5e, 0xc1, 0x38, 0xd4, 0x72, 0xb6}};
 FOOGUIDDECL inline const GUID page_instance::class_guid = {0x71b0e95d, 0x3c28, 0x4f6a, {0xb4, 0x1e, 0x06, 0x9d, 0xa7, 0x53, 0xf8, 0x2c}};
 FOOGUIDDECL inline const GUID page::class_guid = {0xc46d18a3, 0x05f7, 0x49e2, {0x86, 0xbb, 0xd1, 0x3f, 0x60, 0x2a, 0x9e, 0x74}};

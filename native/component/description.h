@@ -29,7 +29,7 @@ bool isTrue(const Value& v);
 // of: what an element with that id has now
 Value evaluate(const Expression& e, const std::function<Value(const std::string& id)>& of);
 
-enum class Kind { Group, Note, Link, Text, Lines, Password, Folder, Number, Toggle, Choice };
+enum class Kind { Group, Note, Link, Text, Lines, Password, Folder, Number, Toggle, Choice, Button };
 enum class Type { Unknown, Bool, Uint8, Int32, Int64, Float, Double, Text }; // how a value is kept
 size_t sizeOf(Type t); // in a preset; 0 if it has none
 
@@ -37,7 +37,9 @@ struct Element {
     Kind kind = Kind::Note;
     int line = 0;
     std::string id, label, help, url, suffix;
+    std::string question; // of a Button, before it does anything
     bool sameRow = false, warning = false;
+    bool saves = false; // a Button: the page is applied first
     bool stored = false; // it has a value: in the setting, or in the preset from byte `at` on
     Id setting{};
     size_t at = 0;

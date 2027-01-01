@@ -879,13 +879,14 @@ static void described(WorkerOptions opt, const std::string& so) {
         Raw h(opt);
         const auto all = h.described(so);
         CHECK(knows(h, before)); // nothing changed while it was found out what there is
-        CHECK(all.size() == 2 && all[0].name == "Described" && all[0].place == (SettingsPage{"Playback", "Decoding", "Described"}) && all[1].name == "Problems in foo_described_settings.qml");
-        const auto problems = h.event(ViewEvent::Controls, h.open(so, all[1].name));
+        CHECK(all.size() == 3 && all[0].name == "Described" && all[0].place == (SettingsPage{"Playback", "Decoding", "Described"}) && all[1].name == "Buttons" && all[2].name == "Problems in foo_described_settings.qml");
+        const auto problems = h.event(ViewEvent::Controls, h.open(so, all[2].name));
         std::string said;
         for (auto& c : problems.controls) said += c.label + "\n";
         std::cout << said;
-        for (const char* p : {"line 10: another element has the same setting", "line 31: the component has no setting with the GUID", "line 32: this setting is a text", "line 33: this setting has 4 bytes, and its type has 8", "line 41: the preset of this DSP has only 9 bytes"}) CHECK(said.find(p) != std::string::npos);
-        CHECK(problems.controls.size() == 5);
+        for (const char* p : {"line 10: another element has the same setting", "line 31: the component has no setting with the GUID", "line 32: this setting is a text", "line 33: this setting has 4 bytes, and its type has 8", "line 47: the component has no luvar::button for nobody", "line 55: the preset of this DSP has only 9 bytes",
+                "qml: the function for the button unused is there twice", "qml: the function for the button unused has no such button in Buttons", "qml: after_apply belongs to no page or dialog with the GUID"}) CHECK(said.find(p) != std::string::npos);
+        CHECK(problems.controls.size() == 9);
 
         const uint32_t page = h.open(so, "Described");
         auto e = h.event(ViewEvent::Controls, page);
@@ -928,6 +929,79 @@ static void described(WorkerOptions opt, const std::string& so) {
     { Raw h(opt); const auto all = h.described(other); CHECK(all.size() == 1 && h.event(ViewEvent::Controls, h.open(other, all[0].name)).controls.size() == 2); }
     std::filesystem::remove_all(folder);
 }
+static void describedButtons(WorkerOptions opt, const std::string& so) {
+    char folder[] = "/tmp/luvar-described-XXXXXX";
+    CHECK(mkdtemp(folder));
+    opt.settingsFolder = folder;
+    const auto until = [](Raw& h, uint32_t view, auto is) { for (;;) { auto e = h.event(ViewEvent::Controls, view); if (is(e)) return e; } }; // or h.event() ends the test
+    const auto says = [](const ViewEvent& e, const char* id, const std::string& text, bool warning = false) { const ViewControl c = controlIn(e, id); return c.kind == 3 && c.label == text && c.flags == (warning ? 34u : 2u); };
+    const auto off = [](const ViewEvent& e, const char* id) { return (controlIn(e, id).flags & 1) != 0; };
+    const auto knows = [&](Raw& h, const std::string& what) { const Bytes b = h.call(Msg::ListDsps, Msg::DspList, so); const std::string s(b.begin(), b.end()); const bool yes = s.find(what) != std::string::npos; if (!yes) std::cerr << s << "\n"; return yes; };
+    {
+        Raw h(opt);
+        h.described(so);
+        uint32_t page = h.open(so, "Buttons");
+        auto e = h.event(ViewEvent::Controls, page);
+        std::vector<std::string> ids;
+        for (auto& c : e.controls) ids.push_back(c.id);
+        CHECK(ids == (std::vector<std::string>{"server", "times", "test", "broken", "#said2", "slow", "#said4", "change", "#said5"}) && says(e, "#said2", "") && controlIn(e, "broken").flags == 2 && !e.changes);
+
+        // It saves first, which also runs what comes after Apply
+        h.input(page, ViewInput::Changed, 0, "server", "other");
+        h.input(page, ViewInput::Pressed, 0, "test");
+        e = until(h, page, [&](auto& e) { return says(e, "#said2", "kept other, shown other"); });
+        CHECK(!e.changes && !off(e, "test") && knows(h, "| other applied 1 "));
+        // If that fails, it does not run
+        h.input(page, ViewInput::Changed, 0, "server", "refused");
+        h.input(page, ViewInput::Pressed, 0, "test");
+        e = until(h, page, [&](auto& e) { return says(e, "#said2", "This server is refused", true); });
+        CHECK(!off(e, "test"));
+        h.input(page, ViewInput::Apply, 7);
+        CHECK(h.event(ViewEvent::Applied, page).problem == "This server is refused");
+
+        // A question: no, and yes
+        for (const bool yes : {false, true}) {
+            h.input(page, ViewInput::Pressed, 0, "broken");
+            const auto dialog = h.event(ViewEvent::Dialog);
+            CHECK(dialog.title == "Buttons" && h.event(ViewEvent::Controls, dialog.view).controls.at(0).label == "Break it?");
+            until(h, page, [&](auto& e) { return off(e, "broken"); });
+            h.input(dialog.view, yes ? ViewInput::Apply : ViewInput::Close, 8);
+            e = until(h, page, [&](auto& e) { return !off(e, "broken"); });
+            CHECK(says(e, "#said2", yes ? "It is broken" : "This server is refused", true));
+        }
+
+        // What it sets is a change like one of the user, and within the limits. An element that is not there is a mistake
+        h.input(page, ViewInput::Pressed, 0, "change");
+        e = until(h, page, [&](auto& e) { return says(e, "#said5", "this window has no value with the id gone", true); });
+        CHECK(e.changes && controlOf(e, "server") == "second" && controlOf(e, "times") == "99" && knows(h, "| refused "));
+
+        // Another press changes nothing while it runs. Others go on, and closing the window stops it
+        h.input(page, ViewInput::Pressed, 0, "slow");
+        h.input(page, ViewInput::Pressed, 0, "slow");
+        e = until(h, page, [&](auto& e) { return says(e, "#said4", "Working"); });
+        CHECK(off(e, "slow") && !off(e, "test"));
+        h.input(page, ViewInput::Pressed, 0, "test");
+        until(h, page, [&](auto& e) { return says(e, "#said2", "kept second, shown second"); });
+        h.input(page, ViewInput::Close);
+        for (int i = 0; !knows(h, " aborted 1"); ++i) { CHECK(i < 500); std::this_thread::sleep_for(10ms); }
+        // A question that outlives its window
+        page = h.open(so, "Buttons");
+        h.input(page, ViewInput::Pressed, 0, "broken");
+        const auto dialog = h.event(ViewEvent::Dialog);
+        h.input(page, ViewInput::Close);
+        h.input(dialog.view, ViewInput::Apply, 9);
+        CHECK(h.event(ViewEvent::Applied, dialog.view).problem.empty() && knows(h, " aborted 1"));
+        // And the end of the process
+        const std::string mark = std::string(folder) + "/stopped";
+        page = h.open(so, "Buttons");
+        h.input(page, ViewInput::Changed, 0, "server", mark);
+        h.input(page, ViewInput::Pressed, 0, "slow");
+        until(h, page, [&](auto& e) { return says(e, "#said4", "Working"); });
+        h.call(Msg::ListDsps, Msg::DspList, so);
+        CHECK(!h.end() && std::filesystem::exists(mark));
+    }
+    std::filesystem::remove_all(folder);
+}
 static void describedDialog(const WorkerOptions& opt, const std::string& so) {
     CHECK(g_dsps.size() == 1 && g_dsps[0].hasConfig);
     const auto in = noise(44100, 2, 512);
@@ -952,7 +1026,10 @@ static void describedDialog(const WorkerOptions& opt, const std::string& so) {
         const uint32_t open = h.post(Msg::Configure, first.data);
         const auto dialog = h.event(ViewEvent::Dialog);
         auto e = h.event(ViewEvent::Controls, dialog.view);
-        CHECK(dialog.title == "Described DSP" && e.controls.size() == 3 && controlOf(e, "gain") == "1" && controlOf(e, "off") == "0" && controlOf(e, "channel") == "0");
+        CHECK(dialog.title == "Described DSP" && e.controls.size() == 5 && controlOf(e, "gain") == "1" && controlOf(e, "off") == "0" && controlOf(e, "channel") == "0");
+        h.input(dialog.view, ViewInput::Pressed, 0, "louder");
+        CHECK(becomes(2, 2));
+        while (controlOf(e, "gain") != "2" || controlIn(e, "#said3").label != "Louder") e = h.event(ViewEvent::Controls, dialog.view);
         h.input(dialog.view, ViewInput::Changed, 0, "gain", "0.50");
         CHECK(becomes(0.5, 0.5));
         h.input(dialog.view, ViewInput::Changed, 0, "channel", "1");
@@ -999,6 +1076,7 @@ int main(int argc, char** argv) {
     else if (test == "ending") ending(opt, so);
     else if (test == "example") example(opt, so);
     else if (test == "described") described(opt, so);
+    else if (test == "described_buttons") describedButtons(opt, so);
     else if (test == "described_dialog") describedDialog(opt, so);
     else CHECK(!"no such test");
     std::cout << "ok   " << test << std::endl;
