@@ -105,7 +105,12 @@ int main() {
         CHECK(wrong(good).empty());
         for (size_t n = 0; n < good.size(); ++n) CHECK(!read(good.substr(0, n)).problems.empty());
         std::mt19937 random(7);
-        for (int i = 0; i < 30000; ++i) {
+#ifdef __SANITIZE_ADDRESS__
+        constexpr int kTimes = 2000; // each exception costs it some milliseconds. 30000 were fine on 2026-12-31
+#else
+        constexpr int kTimes = 30000;
+#endif
+        for (int i = 0; i < kTimes; ++i) {
             std::string s = good;
             for (auto k = random() % 6 + 1; k; --k) {
                 const size_t at = random() % s.size();
