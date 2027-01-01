@@ -186,6 +186,7 @@ public:
 
     void kill() { fail("stopped"); } // ends the process at once; whoever waits for it gets WorkerGone
     bool alive() const;
+    std::chrono::steady_clock::time_point ended() const; // when that was noticed
     const std::string& ident() const { return ident_; }
     uint32_t pointerBits() const { return bits_; }
     pid_t pid() const { return pid_; }
@@ -230,6 +231,7 @@ private:
     std::set<uint32_t> views_; // that are open
     uint32_t nextId_ = 1;
     std::string dead_; // reason; empty while the worker is usable
+    std::chrono::steady_clock::time_point ended_;
     std::mutex filmMutex_; // for these
     std::shared_ptr<const uint8_t> filmPlaces_; // the file for its pictures, if any
     uint32_t filmWidth_ = 0, filmHeight_ = 0;

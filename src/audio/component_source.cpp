@@ -184,6 +184,16 @@ bool ComponentDecoders::handles(const std::string& path) {
 
 std::unique_ptr<Source> ComponentDecoders::tryOpen(const Track& track, bool dsd, bridge::OpenedInput& opened) {
     std::lock_guard lock(mutex_);
+    const auto before = worker_;
+    const auto start = std::chrono::steady_clock::now();
+    try { return tryOnce(track, dsd, opened); }
+    catch (const bridge::WorkerGone&) { // perhaps it was about to end anyway, for another reason than this track. A new one tells
+        if (!before || worker_ != before || std::chrono::steady_clock::now() - start > std::chrono::seconds(1)) throw;
+    }
+    return tryOnce(track, dsd, opened);
+}
+
+std::unique_ptr<Source> ComponentDecoders::tryOnce(const Track& track, bool dsd, bridge::OpenedInput& opened) {
     const Component* c = find(track.path);
     if (!c) throw Error("no component plays " + track.path);
     std::unique_ptr<ComponentSource> source;

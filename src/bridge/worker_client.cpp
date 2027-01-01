@@ -377,6 +377,7 @@ void WorkerClient::fail(const std::string& why) {
     std::lock_guard lock(mutex_);
     if (dead_.empty()) {
         dead_ = why.empty() ? "worker failed" : why;
+        ended_ = Clock::now();
         if (pid_ > 0) ::kill(-pid_, SIGKILL);
     }
     for (auto& [id, p] : pending_) p->cv.notify_one();
@@ -402,6 +403,10 @@ void WorkerClient::shutdown() {
     closeFd(in_); closeFd(out_);
 }
 
+Clock::time_point WorkerClient::ended() const {
+    std::lock_guard lock(mutex_);
+    return ended_;
+}
 bool WorkerClient::alive() const {
     std::lock_guard lock(mutex_);
     return dead_.empty();

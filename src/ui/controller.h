@@ -368,6 +368,8 @@ private:
         HostRef host;                     // null while it starts
         std::vector<std::string> waiting; // libraries to open then
         uint32_t reported = 0;            // the track it was told of last
+        std::chrono::steady_clock::time_point at; // when
+        bool missed() const { return host && !host->alive() && host->ended() - at < std::chrono::seconds(1); } // it ended then, or had already, which does not show at once. The next one is to hear of it
         std::vector<DescribedReady> asked; // who wants it then
         int failures = 0;
         bool renew = false;               // with the next track, as it may know of too little

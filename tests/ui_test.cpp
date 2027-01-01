@@ -972,8 +972,8 @@ static void webParts() {
         const size_t size = 200u << 20;
         const uint32_t file = ask(("file?" + std::to_string(size)).c_str());
         const auto head = there(file);
-        CHECK(head && head->problem.empty() && head->status == "200 OK" && head->headers.find("Content-Length: 209715200") != std::string::npos && head->body.empty());
-        CHECK(head->headers.find("X-Encoding: none") != std::string::npos);
+        CHECK(head && head->problem.empty() && head->status == "200 OK" && qt(head->headers).contains("Content-Length: 209715200", Qt::CaseInsensitive) && head->body.empty());
+        CHECK(qt(head->headers).contains("X-Encoding: none", Qt::CaseInsensitive)); // newer versions of Qt change the case
         std::this_thread::sleep_for(std::chrono::milliseconds(700));
         const size_t before = memoryInUse(), ahead = server.sent;
         CHECK(ahead < (24u << 20)); // with what the system holds for both sockets
@@ -8761,7 +8761,9 @@ static void navidrome() {
     kill(now[0], SIGKILL);
     CHECK(until([&] { return workers() != now; }));
     c->playItem(c->active(), 2);
-    CHECK(until([&] { return c->state() == State::Playing && c->lists().playing().index == 2 && c->status().position > 0.5 && loud(); }, 20000));
+    const bool next = until([&] { return c->state() == State::Playing && c->lists().playing().index == 2 && c->status().position > 0.5 && loud(); }, 20000);
+    if (!next) for (auto& m : c->messages()) std::printf("%s\n", qPrintable(m));
+    CHECK(next);
 
     // Its windows
     for (auto& d : offer().described) {

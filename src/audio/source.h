@@ -131,6 +131,7 @@ private:
     const Component* find(const std::string& path);
     std::optional<bridge::OpenedInput> known(const Track& track);
     std::unique_ptr<Source> tryOpen(const Track& track, bool dsd, bridge::OpenedInput& opened); // null if it is to be opened elsewhere
+    std::unique_ptr<Source> tryOnce(const Track& track, bool dsd, bridge::OpenedInput& opened);
 
     const Start start_;
     const std::vector<std::string> paths_;

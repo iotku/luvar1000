@@ -108,6 +108,7 @@ public:
     void close() { worker_.closeWindow(); }       // it, as the user does, so what it remembers is kept
     void kill() { worker_.kill(); }               // an open window then throws
     bool alive() const { return worker_.alive(); }
+    std::chrono::steady_clock::time_point ended() const { return worker_.ended(); }
     pid_t pid() const { return worker_.pid(); }
     uint64_t id = 0; // for whoever makes it
 private:

@@ -427,6 +427,7 @@ void Controller::listenAll() {
         if (std::exchange(l.renew, false) && l.host) componentPool_.start([old = std::exchange(l.host, nullptr)]() mutable { old.reset(); }), emit listenerReplaced(qt(o.component.path));
         if (l.host && l.host->alive()) continue;
         if (l.host) { // it crashed
+            if (l.missed()) l.reported = 0;
             l.host.reset();
             if (++l.failures == 3) report(qt(o.component.name) + " stopped working several times, so it is not told any more what is played");
         }
@@ -437,6 +438,7 @@ void Controller::listenAll() {
 void Controller::listen(const components::Component& component) {
     Listener& now = listeners_[component.path];
     if (std::exchange(now.starting, true)) return;
+    if (now.missed()) now.reported = 0;
     componentPool_.start([this, component, decoders = decoders()] {
         HostRef host;
         QString problem;
@@ -680,6 +682,7 @@ void Controller::follow(uint64_t id, const HostRef& host, uint32_t skip, const s
 
 void Controller::followPlayback() { // between other events, time goes on there by itself
     if (followers_.empty()) return;
+    if (std::any_of(listeners_.begin(), listeners_.end(), [this](auto& l) { return !l.second.starting && l.second.reported == started_ && l.second.missed(); })) listenAll();
     const double passed = status_.state == State::Playing ? std::chrono::duration<double>(Clock::now() - told_.at).count() : 0;
     if (told_.canSeek != status_.info.canSeek || std::abs(told_.position + passed - status_.position) > 1) tell_.start();
 }
@@ -694,7 +697,6 @@ void Controller::setChosen(uint64_t list, std::vector<uint32_t> entries) {
 void Controller::tellFollowers() {
     told_ = {status_.info.canSeek, status_.position, Clock::now()};
     std::erase_if(followers_, [](auto& f) { return f.second.known && f.second.host.expired(); });
-    if (playing_) for (auto& [path, l] : listeners_) if (l.host) l.reported = started_;
     for (auto& [id, f] : followers_) {
         if (f.host.expired()) continue;
         std::erase_if(f.keys, [&](auto& k) { return !lists_.find(k.first); });
@@ -733,6 +735,7 @@ void Controller::tellFollowers() {
             const auto l = listeners_.find(f.listensFor);
             const bool replaced = !f.listensFor.empty() && (l == listeners_.end() || l->second.host != f.host.lock()); // it only stays for its window
             s.reported = replaced || f.skip == started_;
+            if (!replaced && l != listeners_.end() && std::exchange(l->second.reported, started_) != started_) l->second.at = Clock::now();
             s.track = components::fromTrack(*track());
         }
         std::vector<std::pair<uint32_t, core::TrackRef>> chosen;
