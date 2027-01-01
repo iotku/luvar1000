@@ -18,7 +18,7 @@ Win32 do not. A component describes them instead, and the player draws them.
   They reach the player as `Described`, `ViewInput` and `ViewEvent` in `src/bridge/protocol.h`.
 - **The network** is the player's: `http_client` of the SDK asks it, so proxy, certificates and passwords are the same.
 
-Components that come with the player are in `native/components/`, each in its folder with a `CMakeLists.txt`.
+Components that come with the player are in `native/components/`, each in its folder with a `CMakeLists.txt`. For authors of others: [Your component on Linux](component-authors.md).
 
 ## Those that come with the player
 

@@ -1,4 +1,4 @@
-// Runs a WAV file through Windows DSP components and reports speed and correctness.
+// Runs a WAV file through DSP components and reports speed and correctness.
 #include "bridge/chain_host.h"
 
 #include <algorithm>
@@ -80,6 +80,7 @@ double peakDb(const std::vector<double>& s) {
         "  bridge-cli --worker CMD... -- settings DLL [FOLDER]\n"
         "  bridge-cli --worker CMD... -- inputs DLL\n"
         "  bridge-cli --worker CMD... -- decode DLL FILE[#SUBSONG] OUT.wav [dsd]\n"
+        "CMD is wine .../luvar-worker64.exe, or luvar-host for a .so compiled for Linux.\n"
         "STAGE is DLL[#N][@FILE.preset]; #N picks the Nth DSP in a component (default 0).\n"
         "settings opens the component's preferences and keeps them in FOLDER.\n"
         "dsd keeps DSD files as DoP in a 24-bit file instead of converting them.\n"
@@ -87,9 +88,9 @@ double peakDb(const std::vector<double>& s) {
     std::exit(2);
 }
 
-std::string winePath(const std::string& path) {
+std::string wholePath(const std::string& path) {
     char* full = realpath(path.c_str(), nullptr);
-    std::string result = toWinePath(full ? full : path);
+    std::string result = full ? full : path.find("://") != path.npos ? path : std::filesystem::absolute(path).string();
     std::free(full);
     return result;
 }
@@ -108,7 +109,7 @@ Stage resolve(WorkerClient& c, std::string spec) {
     std::string presetFile;
     if (auto at = spec.rfind('@'); at != std::string::npos) { presetFile = spec.substr(at + 1); spec.resize(at); }
     auto hash = spec.rfind('#');
-    std::string path = winePath(spec.substr(0, hash));
+    std::string path = wholePath(spec.substr(0, hash));
     size_t index = hash == std::string::npos ? 0 : std::stoul(spec.substr(hash + 1));
     auto dsps = c.listDsps(path);
     if (index >= dsps.size()) throw std::runtime_error(spec + ": component has " + std::to_string(dsps.size()) + " DSPs");
@@ -128,6 +129,7 @@ int main(int argc, char** argv) try {
     while (i < argc && std::string(argv[i]) != "--") opt.command.emplace_back(argv[i++]);
     std::vector<std::string> a(argv + std::min(i + 1, argc), argv + argc);
     if (a.empty()) usage();
+    opt.native = !opt.command.empty() && std::filesystem::path(opt.command[0]).filename() == "luvar-host";
 
     if (a[0] == "settings" && a.size() == 3) opt.settingsFolder = std::filesystem::absolute(a[2]).string();
 
@@ -137,18 +139,18 @@ int main(int argc, char** argv) try {
     std::cout << "worker: " << c.ident() << ", started in " << seconds(Clock::now() - t0) << " s\n";
 
     if (a[0] == "list" && a.size() == 2) {
-        for (auto& d : c.listDsps(winePath(a[1]))) std::cout << d.guid << "  " << d.name << (d.hasConfig ? "  [configurable]" : "") << "\n";
+        for (auto& d : c.listDsps(wholePath(a[1]))) std::cout << d.guid << "  " << d.name << (d.hasConfig ? "  [configurable]" : "") << "\n";
     } else if (a[0] == "settings" && (a.size() == 2 || a.size() == 3)) {
-        const auto pages = c.listSettings(winePath(a[1]));
+        const auto pages = c.listSettings(wholePath(a[1]));
         for (auto& p : pages) {
             std::cout << "page: ";
             for (size_t i = 0; i < p.size(); ++i) std::cout << (i ? " > " : "") << p[i];
             std::cout << "\n";
         }
         std::cout.flush();
-        if (!pages.empty()) std::cout << (c.openSettings(winePath(a[1]), "Component settings") ? "changed\n" : "not changed\n");
+        if (!pages.empty()) std::cout << (c.openSettings(wholePath(a[1]), "Component settings") ? "changed\n" : "not changed\n");
     } else if (a[0] == "inputs" && a.size() == 2) {
-        auto list = c.listInputs(winePath(a[1]));
+        auto list = c.listInputs(wholePath(a[1]));
         for (auto& n : list.inputs) std::cout << n.guid << "  " << n.name << "\n";
         for (auto& m : list.masks) std::cout << m << "\n";
     } else if (a[0] == "decode" && (a.size() == 4 || (a.size() == 5 && a[4] == "dsd"))) {
@@ -159,7 +161,7 @@ int main(int argc, char** argv) try {
             subsong = uint32_t(std::stoul(file.substr(hash + 1)));
             file.resize(hash);
         }
-        auto o = c.openInput(winePath(a[1]), winePath(file), subsong, (dsd ? kDsd : kPlayback) | kNoLooping);
+        auto o = c.openInput(wholePath(a[1]), wholePath(file), subsong, (dsd ? kDsd : kPlayback) | kNoLooping);
         std::cout << "subsong " << subsong << " of " << o.subsongs << ", " << o.length << " s" << (o.canSeek ? "" : ", cannot seek") << "\n";
         for (auto* fields : {&o.tech, &o.tags}) for (auto& [name, value] : *fields) std::cout << "  " << name << " = " << value << "\n";
         Chunk out;
