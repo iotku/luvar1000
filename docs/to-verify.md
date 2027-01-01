@@ -16,8 +16,8 @@ foo_navidrome, *Version to use > Native, without Wine*. The same place leads bac
 - [ ] An album plays without gaps, with covers and seeking
 - [ ] Each song is counted once on the server, also after the server could not be reached for a while
 - [ ] Ratings and stars from the context menu arrive on the server
-- [ ] The *File* menu has *Save Play Queue to Navidrome*, *Restore Play Queue from Navidrome* and *Bookmark Current Position*, and they work. They can have a key
-      under *Keyboard Shortcuts*. The version for Windows has them as well
+- [ ] *Library > Navidrome* has *Save Play Queue to Navidrome*, *Restore Play Queue from Navidrome* and *Bookmark Current Position*, and they work. They can have a key
+      under *Keyboard Shortcuts*. Nothing of Navidrome is in *File* any more. The version for Windows still has them there
 - [ ] *Copy Diagnostics* on Navidrome's page: the text can be pasted into another program
 - [ ] *Library > Navidrome Browser*: sections open quickly, search, double-click, and dragging songs into a playlist
 - [ ] There: the line at the bottom says how many artists there are, and what an action did (*Star*, *Add to Navidrome Playlist*, a download).

@@ -523,7 +523,11 @@ class audiomuse_page : public form {
 public:
     explicit audiomuse_page(luvar::window_host::ptr host) : form(std::move(host)) { reload(); }
     void draw() override {
-        note(tr("AudioMuse-AI analyses your Navidrome library for Text Search, Instant Playlist, Song Alchemy and Smart Fade (File › AudioMuse-AI, track context menu)."));
+        std::string about = tr("AudioMuse-AI analyses your Navidrome library for Text Search, Instant Playlist, Song Alchemy and Smart Fade (File › AudioMuse-AI, track context menu).");
+        if (const auto menu = about.find(" › AudioMuse-AI"); menu != about.npos) // "File", in any language. Here they are elsewhere, and the player's menus are in English
+            for (const std::string_view open : {"(", "（"})
+                if (const auto at = about.rfind(open, menu); at != about.npos) { about.replace(at + open.size(), menu - at - open.size(), "Library › Navidrome"); break; }
+        note(about);
         field(control_kind::text, "url", tr("Server URL:"));
         field(control_kind::password, "token", tr("API token:"));
         field(control_kind::text, "server", tr("Server name:"));

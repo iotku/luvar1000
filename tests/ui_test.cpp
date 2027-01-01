@@ -8914,12 +8914,17 @@ static void navidrome() {
     for (auto& m : offer().main) { std::string in; for (auto& part : m.menu) in += part + " > "; std::printf("%s%s%s\n", in.c_str(), m.text.c_str(), m.flags & bridge::MenuEntry::Hidden ? " (only for keys)" : ""); }
     const auto choose = [&](const QString& name) { for (auto& i : commands(&w)) if (i.name == name) return i.action->trigger(); CHECK(!"there"); };
     const auto restored = [&]() -> const core::Playlist* { for (auto& p : c->lists().all()) if (p.name == "Navidrome Play Queue") return &p; return nullptr; };
-    choose("File / Save Play Queue to Navidrome");
+    QStringList inLibrary; // in a submenu there, and nothing of it in File
+    for (auto* m : w.findChildren<QMenu*>()) if (m->title() == "Navidrome") for (auto* a : m->actions()) inLibrary << a->text();
+    CHECK(inLibrary == QStringList({"Bookmark Current Position", "Save Play Queue to Navidrome", "Restore Play Queue from Navidrome", "AudioMuse-AI"}));
+    for (auto& i : commands(&w)) CHECK(!(i.name.startsWith("File") && i.name.contains("Navidrome")));
+    for (auto* m : w.findChildren<QMenu*>()) for (auto* a : m->actions()) CHECK(a->text() != "Open Navidrome Browser"); // it is Library > Navidrome Browser
+    choose("Library / Navidrome / Save Play Queue to Navidrome");
     QDialog* said = nullptr; // how many there were
     CHECK(until([&] { for (auto* d : QApplication::topLevelWidgets()) if (auto* q = qobject_cast<QDialog*>(d); q && q->isVisible() && q->windowTitle() == "Save Play Queue") said = q; return said; }));
     said->close();
     CHECK(until([&] { return !c->commandsRunning(); }) && !restored());
-    choose("File / Restore Play Queue from Navidrome");
+    choose("Library / Navidrome / Restore Play Queue from Navidrome");
     CHECK(until([&] { return restored() && restored()->items.size() == 4 && c->state() == State::Playing && loud(); }, 20000));
     c->stop();
     for (auto& m : c->messages()) std::printf("%s\n", qPrintable(m));

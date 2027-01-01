@@ -6,8 +6,8 @@ The component works as it is, and nothing here should cause its author work.
 
 It is about version 1.56.0. Our part is in `native/components/foo_navidrome`: `upstream/` has the author's files, unmodified, and
 `linux/` what the author has once for Windows and once for the Mac. The core compiled for Linux without a patch.
-CMake makes three small changes in a copy in the build folder, and stops if it no longer finds their places: see *Threads* and
-`platformName()` below.
+CMake makes a few small changes in a copy in the build folder, and stops if it no longer finds their places: see *Threads*,
+`platformName()` and *Menus* below.
 
 ## What could be different, so that Linux needs less
 
@@ -25,6 +25,9 @@ Each is small. None but the first changes anything for Windows or the Mac.
 | `NavidromeDebugLog.h` | Reads settings for debugging with `getenv()`, which is not safe beside threads that change the environment | Read them once, at the start | Nothing: it only matters if something calls `setenv()` |
 | `tests/ScrobbleQueueTests.cpp` | Its files are always the same ones in the folder for temporary files, so two runs at once disturb each other | A folder with a random name | The test has a `TMPDIR` of its own |
 
+*Menus* is only our own taste, and nothing for upstream: its commands are in *File*, and we have them in *Library > Navidrome*. *Open Navidrome
+Browser* is only for keys here, as *Library > Navidrome Browser* does the same. CMake changes where they are.
+
 Seen in passing, and of no concern for Linux: *Album Info* in `src/platform/win/BrowserWindow.cpp` opens a fixed Last.fm address, the
 one of "Back in Black", in place of `info.lastFmUrl`. Our browser shows the album's own.
 
@@ -36,7 +39,7 @@ rating or star that was just set shows in playlists at once, but in the library 
 `tools/update-navidrome.sh VERSION` fetches a version and replaces `upstream/`. Then:
 
 1. **Build.** A new function that the platforms have to provide shows as an undefined symbol: components are linked with `--no-undefined`.
-   They are declared in `NavidromeLibraryPlatform.h` and `NavidromeAudioMuse.h`. CMake stops if one of its three changes finds no place: see whether it is still needed.
+   They are declared in `NavidromeLibraryPlatform.h` and `NavidromeAudioMuse.h`. CMake stops if one of its changes finds no place: see whether it is still needed.
 2. **Unit tests.** `tests/*.cpp` is built with the few core files that it needs. If one more is needed, add it to `CMakeLists.txt`.
 3. **Compare `src/platform/win` of the two versions.** The build cannot notice what is new there:
 

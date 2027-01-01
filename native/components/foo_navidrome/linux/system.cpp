@@ -253,6 +253,9 @@ bool navidrome::promptForText(const char* title, const char* label, std::string&
     return false;
 }
 
+// For its commands, which CMakeLists.txt puts there
+static mainmenu_group_popup_factory g_menu(core::guids::mainmenuNavidrome, mainmenu_groups::library, mainmenu_commands::sort_priority_dontcare, "Navidrome");
+
 void navidrome::showBrowserWindow() {
     fb2k::inMainThread([] { lv::navidrome::show_window(guids::winUiElementBrowser); });
 }

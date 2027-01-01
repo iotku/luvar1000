@@ -24,6 +24,14 @@ change(SubsonicCore.h "    Error                    m_lastError;" "    static in
 change(SubsonicCore.cpp "::refreshMusicFolders() {\n" "::refreshMusicFolders() {\n    std::lock_guard<std::mutex> lock(m_folderMutex);\n")
 change(SubsonicCore.cpp "    if (!m_folderFetched) {\n" "    std::unique_lock<std::mutex> lock(m_folderMutex);\n    if (!m_folderFetched) {\n        lock.unlock();\n")
 change(SubsonicCore.cpp "        auto folders = getMusicFolders(err);\n" "        auto folders = getMusicFolders(err);\n        lock.lock();\n")
+# - Its commands are in a submenu of Library here. In File they are among those for files. Its browser has an entry in Library already, so the
+#   command for it is only for keys
+change(NavidromeGuids.h "inline constexpr GUID mainmenuOpenBrowser" "inline constexpr GUID mainmenuNavidrome = { 0x6b1f2a94, 0x3d57, 0x4c0e, { 0x9a, 0x21, 0x5e, 0xc8, 0x07, 0xd4, 0xb3, 0x6f } }; // in linux/system.cpp\ninline constexpr GUID mainmenuOpenBrowser")
+change(NavidromeMenus.cpp "GUID get_parent() override { return mainmenu_groups::file; }" "GUID get_parent() override { return navidrome::guids::mainmenuNavidrome; }")
+change(NavidromeMenus.cpp "        get_name(i, out);\n        flags = 0;\n" "        get_name(i, out);\n        flags = i == 0 ? flag_defaulthidden : 0;\n")
+change(NavidromePlayQueue.cpp "GUID get_parent() override { return mainmenu_groups::file; }" "GUID get_parent() override { return navidrome::guids::mainmenuNavidrome; }")
+change(NavidromeAudioMuse.cpp "navidrome::guids::mainmenuAudioMuseGroup, mainmenu_groups::file," "navidrome::guids::mainmenuAudioMuseGroup, navidrome::guids::mainmenuNavidrome,")
+change(main.cpp "Browse: File > Open Navidrome Browser" "Browse: Library > Navidrome Browser")
 foreach(file ${files})
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${upstream}/${file}")
   if(DEFINED text_${file})
