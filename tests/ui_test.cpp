@@ -8714,9 +8714,14 @@ static void navidrome() {
         inBothColours(*p, "navidrome-page");
         for (auto [id, text] : {std::pair{"url", given[0]}, {"user", given[1]}, {"password", given[2]}}) {
             auto* f = field<QLineEdit>(*page(), id);
+            f->setFocus(); // and the one before loses it
             f->selectAll();
             f->insert(text);
+            until([] { return false; }, 300);
         }
+        field<QPushButton>(*page(), "test")->setFocus();
+        until([] { return false; }, 1300); // it only answers the first of these. All stay as they were typed
+        for (auto [id, text] : {std::pair{"url", given[0]}, {"user", given[1]}, {"password", given[2]}}) CHECK(field<QLineEdit>(*page(), id)->text() == text);
         CHECK(until([&] { return page()->changed(); }));
         field<QPushButton>(*page(), "test")->click();
         CHECK(until([&] { return field<QLabel>(*page(), "test_status")->text().contains("onnect") && !field<QLabel>(*page(), "test_status")->text().contains("..."); }));

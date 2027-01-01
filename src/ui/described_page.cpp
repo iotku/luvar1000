@@ -186,6 +186,7 @@ struct DescribedPage::Field {
     QLabel* label = nullptr;        // before it, or null
     std::deque<std::string> sent;   // after that, of what is typed
     bool waits = false;             // there is something that was not sent yet
+    bool doubted = false;           // the component has said something else since it was sent
     std::function<std::string()> value; // in the widget
 
     ~Field() {
@@ -201,10 +202,11 @@ struct DescribedPage::Field {
     bool news(const std::string& v, bool trust) {
         if (waits) return false; // the answer to that will come
         const std::string there = value();
-        if (v == there) { sent.clear(); return false; }
+        if (v == there) { sent.clear(); doubted = false; return false; }
         if (const auto at = std::find(sent.begin(), sent.end(), v); at != sent.end()) { sent.erase(sent.begin(), at + 1); return false; }
-        if (!trust && !sent.empty() && v == now.value && widget->hasFocus()) return false; // it was said before that arrived
+        if (!trust && !sent.empty() && v == now.value && widget->hasFocus()) { doubted = true; return false; } // it was said before that arrived, or it was not taken
         sent.clear();
+        doubted = false;
         return true;
     }
 };
@@ -300,11 +302,13 @@ bool DescribedPage::eventFilter(QObject* watched, QEvent* e) {
     if (e->type() == QEvent::Wheel && !static_cast<QWidget*>(watched)->hasFocus()) { e->ignore(); return true; } // it scrolls the page, and changes nothing by the way
     if (e->type() == QEvent::FocusOut) {
         if (typed_.isActive()) flush();
-        // If the component did not take what was typed, that is to be seen. Its answer may be on the way
+        // If the component did not take what was typed, that is to be seen. Its answer may be on the way. One that says nothing has taken it:
+        // it only answers if something else changes, too
         for (auto& f : order_)
             if (f->widget == watched && !f->sent.empty()) QTimer::singleShot(kSettle, this, [this, weak = std::weak_ptr(f)] {
                 const auto f = weak.lock();
                 if (!f || f->waits || f->widget->hasFocus() || f->sent.empty()) return;
+                if (!std::exchange(f->doubted, false)) f->now.value = f->sent.back();
                 f->sent.clear();
                 const ViewControl now = f->now;
                 quiet_ = true;
@@ -336,6 +340,7 @@ void DescribedPage::flush() {
         i.text = f->value();
         if (f->sent.empty() ? i.text == f->now.value : i.text == f->sent.back()) continue; // changed, and back
         f->sent.push_back(i.text);
+        f->doubted = false;
         if (f->sent.size() > 100) f->sent.pop_front();
         touched_ |= f->now.kind != kTable;
         send(std::move(i));
