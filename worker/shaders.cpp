@@ -13,7 +13,7 @@
 namespace {
 
 constexpr LONGLONG kLimit = 3000, kPatience = 15000;  // ms: of work, and in all
-constexpr UINT kTooLong = 2;                         // what the process then ends with
+constexpr UINT kTooLong = 2, kStuck = 3;             // what the process then ends with
 constexpr uint32_t kMost = 64u << 20;                 // bytes of one part of a message
 const wchar_t kArgument[] = L"--shaders";
 
@@ -99,18 +99,34 @@ public:
     bool compile(const Question& q, const std::string& text, HRESULT& result, std::string& code, std::string& errors) {
         std::lock_guard lock(mutex_);
         if (tooLong_.count(text)) { result = E_FAIL; return true; }
-        if (!start()) return false;
-        Answer a = {};
-        if (put(to_, &q, sizeof q) && put(to_, text.data(), text.size()) && take(from_, &a, sizeof a) && take(from_, code, a.code) && take(from_, errors, a.errors)) {
-            result = a.result;
-            return true;
-        }
-        // It has ended itself, or crashed: the next shader gets a new one
+        const std::string target = text.substr(text.size() - q.target);
+        // Presets have pixel shaders. Those for vertices are a component's own, and without them it may not start at all
+        const bool own = !target.compare(0, 3, "vs_");
         DWORD end = 0;
-        WaitForSingleObject(process_, 1000);
-        GetExitCodeProcess(process_, &end);
-        close();
-        if (end == kTooLong) fprintf(stderr, "worker: a shader of a component takes too long to compile, and is left out%s\n", atPreset().c_str());
+        // Twice, each time in a new process if something was wrong: that may have been by chance
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            code.clear();
+            errors.clear();
+            result = E_FAIL;
+            if (!start()) return false;
+            Answer a = {};
+            if (put(to_, &q, sizeof q) && put(to_, text.data(), text.size()) && take(from_, &a, sizeof a) && take(from_, code, a.code) && take(from_, errors, a.errors)) {
+                result = a.result;
+                if (SUCCEEDED(result) || !own) return true;
+                fprintf(stderr, "worker: a shader that a component needs (%s) does not compile (0x%08lX)%s: %s\n", target.c_str(), result, attempt ? "" : ", trying again",
+                        errors.substr(0, errors.find_first_of(std::string("\r\n\0", 3))).c_str());
+                if (attempt) return true;
+                close(); // it ends as its pipe does
+                continue;
+            }
+            // It has ended itself, or crashed
+            WaitForSingleObject(process_, 1000);
+            GetExitCodeProcess(process_, &end);
+            close();
+            if (end == kTooLong) break; // it would again
+            if (!attempt) fprintf(stderr, "worker: the compiler for shaders has ended (0x%08lX) at one for %s, trying again\n", end, target.c_str());
+        }
+        if (end == kTooLong || end == kStuck) fprintf(stderr, "worker: a shader of a component takes too long to compile, and is left out%s\n", atPreset().c_str());
         else fprintf(stderr, "worker: a shader of a component ends the compiler (0x%08lX), and is left out%s\n", end, atPreset().c_str());
         tooLong_.insert(text);
         code.clear();
@@ -175,7 +191,8 @@ int compileShaders() {
         for (;; Sleep(100)) {
             std::lock_guard lock(mutex);
             // The compiler cannot be stopped in any other way
-            if (busy && (worked() - before > kLimit || LONGLONG(GetTickCount64()) - began > kPatience)) TerminateProcess(GetCurrentProcess(), kTooLong);
+            if (busy && worked() - before > kLimit) TerminateProcess(GetCurrentProcess(), kTooLong);
+            if (busy && LONGLONG(GetTickCount64()) - began > kPatience) TerminateProcess(GetCurrentProcess(), kStuck); // the computer may have been busy with something else
         }
     }).detach();
     Question q;

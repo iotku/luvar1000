@@ -19,7 +19,7 @@ foo_navidrome, *Version to use > Native, without Wine*. The same place leads bac
 - [ ] *Library > Navidrome Browser*: sections open quickly, search, double-click, and dragging songs into a playlist
 - [ ] The lyrics panel, from *View* and in the layout: the line that is due is marked, and a click goes there
 - [ ] Offline copies, if you use them: a song plays without the server
-- [ ] With Preferences open, change foo_navidrome between *Native* and *For Windows* a few times and open its pages each time, also *Media Library >
+- [x] (2027-01-01) With Preferences open, change foo_navidrome between *Native* and *For Windows* a few times and open its pages each time, also *Media Library >
       Navidrome*: they show, instead of "..." or the player ending. A window of the version that was in use closes
 - [ ] In the Flatpak, with Wine and foo_navidrome's version for Windows installed beside it: changing between the two versions, and playing with
       each. Automated testing in a container: all of it without Wine, on ARM (2027-01-01)
@@ -493,6 +493,8 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
       *View > Visualizations*. It may stand still for some seconds at a preset that Wine cannot compile; the console then says "a shader of a
       component takes too long to compile, and is left out" (2026-12-28: three
       such shaders, a long pause, and it went on)
+- [ ] MilkDrop 2 starts each time, without "Error compiling vs_4_0_level_9_1 warp shader", in the Flatpak, too. If it comes again, *View > Console*
+      has lines with "a shader that a component needs" or "the compiler for shaders", which say why
 - [ ] After `tools/build-worker.sh`: MilkDrop 2 in a panel: Scroll Lock keeps the preset, and lets it go again. Also in our full screen (F11)
       and in its own, which are not tried yet
 - [ ] After `tools/build-worker.sh`: Shpeck can be installed and is no longer "Cannot be used". So far tried in a VM with a test plugin:

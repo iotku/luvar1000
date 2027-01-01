@@ -858,7 +858,19 @@ void Controller::filesMoved(const std::map<std::string, std::string>& paths) {
 
 static QByteArray base64(const bridge::Bytes& b) { return QByteArray(reinterpret_cast<const char*>(b.data()), qsizetype(b.size())).toBase64(); }
 static bridge::Bytes bytes(const QJsonValue& v) { const QByteArray b = QByteArray::fromBase64(v.toString().toLatin1()); return {b.begin(), b.end()}; }
-static qint64 stamp(const components::Component& c) { return QFileInfo(qt(c.path)).lastModified().toMSecsSinceEpoch(); }
+static qint64 stamp(const components::Component& c) { // another one if the file was replaced
+    const qint64 date = QFileInfo(qt(c.path)).lastModified().toMSecsSinceEpoch();
+    if (date > 1000) return date;
+    // All files of a Flatpak are from 1970, also after an update
+    static QHash<QString, qint64> known; // what comes with the player stays as it is while it runs
+    auto i = known.find(qt(c.path));
+    if (i == known.end()) {
+        QFile file(qt(c.path));
+        const QByteArray all = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        i = known.insert(qt(c.path), all.size() * 65536 + qChecksum(all));
+    }
+    return *i;
+}
 
 void Controller::loadComponents() {
     const auto installed = componentStore_.list(nativeComponents());

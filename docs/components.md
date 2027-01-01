@@ -199,6 +199,8 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
   practically for ever, and all of MilkDrop waited for it. A second MilkDrop that came to such a preset stood still, too. Now each shader
   gets 3 seconds of computing time. After that it is left out, the console says so, and MilkDrop goes on without it. Tried in a VM with
   made-up presets.
+- Now and then it may start with "MILKDROP ERROR: Error compiling vs_4_0_level_9_1 warp shader" (seen in the Flatpak, 2027-01-01; the cause is
+  not known). That shader is its own, not a preset's. The player now tries such a shader twice, and the console says why it did not compile.
 - Up to version 0.1.9 it froze for minutes when the selection or the playlist changed while a very long playlist was shown.
 - Should it freeze again, the console (*View > Console*) says "a visualisation stands still at the preset ..." after 5 seconds without a
   picture during playback, and in the lines below where it is. These lines are what a report needs. The preset is the one that was shown,
