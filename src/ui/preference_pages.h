@@ -78,10 +78,7 @@ private:
     PatternTable* patterns_;
     QComboBox *double_, *middle_;
     QCheckBox *send_, *activate_, *counts_ = nullptr;
-    QStringList checkedSections() const;
-    void followSections();
     std::vector<std::pair<QString, QCheckBox*>> sections_; // above All Music
-    QStringList above_; // those that were checked, before the user changed any
     QLineEdit* list_;
 };
 

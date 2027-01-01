@@ -48,18 +48,16 @@ std::span<const AlbumList::Section> AlbumList::usualSections() {
                                       {"random", "Random Albums", "Others at each start, and with a right-click"}};
     return all;
 }
-QStringList AlbumList::shownAtFirst(Controller* c) {
-    const auto folders = c->library().folders();
+QStringList AlbumList::sections(const QSettings& s) {
+    const QString v = s.value(kAbove).toString();
+    const bool all = v.isEmpty() || v == "none"; // up to 0.2.1 "none" was also stored when nobody had chosen it
     QStringList out;
-    if (std::any_of(folders.begin(), folders.end(), library::isAddress)) for (auto& s : usualSections()) out.append(s.id);
+    for (auto& one : usualSections()) if (all || v.split(' ').contains(one.id)) out.append(one.id);
     return out;
 }
-QStringList AlbumList::sections(Controller* c) {
-    const QVariant v = c->settings().value(kAbove);
-    if (!v.isValid()) return shownAtFirst(c);
-    QStringList out;
-    for (auto& s : usualSections()) if (v.toString().split(' ').contains(s.id)) out.append(s.id);
-    return out;
+void AlbumList::storeSections(QSettings& s, const QStringList& shown) {
+    if (size_t(shown.size()) == usualSections().size()) s.remove(kAbove);
+    else s.setValue(kAbove, shown.isEmpty() ? "off" : shown.join(' '));
 }
 
 const std::vector<Pattern>& AlbumList::usualViews() { return kViews; }
@@ -201,7 +199,7 @@ void AlbumList::loadOptions() {
         view_->setCurrentIndex(at);
     }
     counts_ = s.value("album_list/counts", true).toBool();
-    wanted_ = sections(c_);
+    wanted_ = sections(c_->settings());
     tree_->setExpandsOnDoubleClick(s.value("album_list/double_click").toString().isEmpty());
 }
 void AlbumList::setView(const QString& name) {
@@ -231,7 +229,7 @@ void AlbumList::rebuild() {
     if (stop_) *stop_ = true;
     stop_ = std::make_shared<std::atomic<bool>>(false);
     const auto library = c_->library().tracks();
-    wanted_ = sections(c_); // a server may be new
+    wanted_ = sections(c_->settings());
     struct Work { BuiltRef all, shown, sections; };
     const auto work = [library, last = all_, stop = stop_, filter = std8(filter_->text().trimmed()), format = format(), folders = c_->library().folders(), wanted = wanted_, seed = seed_] {
         Work out;

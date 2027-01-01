@@ -52,7 +52,7 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     mallopt(M_ARENA_MAX, 2); // each thread would get its own store of memory, most of it unused
     mallopt(M_MMAP_THRESHOLD, 128 * 1024); // large pieces, as of pictures, always go back to the system when freed
 #endif
-    library_.setTypes(std8(settings_->value("library/restrict").toString()), std8(settings_->value("library/exclude").toString()));
+    library_.setTypes(std8(settings_->value("library/restrict").toString()), std8(excludedTypes()));
     try {
         statistics_ = std::make_unique<library::StatisticsStore>((fs::path(playlistsPath).parent_path() / "statistics.db").string());
         core::statistics().load(statistics_->load());
@@ -658,7 +658,8 @@ void Controller::showFolders() {
 }
 void Controller::setFileTypes(const QString& restrict, const QString& exclude) {
     settings_->setValue("library/restrict", restrict);
-    settings_->setValue("library/exclude", exclude);
+    if (exclude == kExcluded) settings_->remove("library/exclude");
+    else settings_->setValue("library/exclude", exclude); // also if it is empty: then sheets are wanted
     library_.setTypes(std8(restrict), std8(exclude));
     later([this] { // what is left out goes before the scan, which may take long
         QString problem;

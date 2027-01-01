@@ -31,8 +31,8 @@ public:
     // Lists of albums above All Music, such as those played most. They count for nothing there
     struct Section { const char *id, *title, *note; };
     static std::span<const Section> usualSections();
-    static QStringList shownAtFirst(Controller* c); // all, but only if there is a server in the library
-    static QStringList sections(Controller* c);     // the ids of those that are shown
+    static QStringList sections(const QSettings& s); // the ids of those that are shown, at first all
+    static void storeSections(QSettings& s, const QStringList& shown);
     bool busy() const { return shown_ != version_ || wait_.isActive(); } // what is shown is not what was asked for last
 
 private:

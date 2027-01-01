@@ -42,7 +42,8 @@ share one, which starts with the first file that needs it. Preferences and scans
 - If a library folder is missing, empty or partly unreadable, none of its tracks are removed. It is
   probably a drive that is not connected.
 - *File types* in *Preferences > Media Library* leave files out by name, such as `*.cue;*.ogg`. *Restrict to*
-  names the only ones wanted. Without `.cue` files, an album is there as its audio file. Which files
+  names the only ones wanted. At first `*.cue` is excluded, so an album that is one file with a sheet beside it is there
+  as that one file. Empty *Exclude* to have its tracks. Cue sheets that are opened or added to a playlist are not affected. Which files
   such a sheet names is still known, so that moving them without it is noticed.
 - The tracks of a folder that is removed are hidden at once. The next scan deletes them from the database.
 - A file with a cue sheet in its tags gives one entry per track.

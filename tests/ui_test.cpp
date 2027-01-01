@@ -526,9 +526,14 @@ static void counts() {
     MainWindow w(c.get());
     c->library().addFolder(path("music"));
     c->rescan();
-    CHECK(until([&] { return !c->scanning(); }) && c->library().tracks()->size() == 3 && library::countFiles(*c->library().tracks()) == 2);
-    auto* root = albums(w)->tree()->topLevelItem(0);
-    CHECK(root->text(0) == "All Music (2)");
+    // Sheets are left out at first, but what they name is known
+    CHECK(until([&] { return !c->scanning(); }) && c->library().tracks()->size() == 2 && c->library().sheets()->size() == 1);
+    { PreferencesDialog p(c.get(), &w); CHECK(p.findChild<QLineEdit*>("exclude")->text() == "*.cue"); p.reject(); }
+    c->setFileTypes("", "");
+    CHECK(c->excludedTypes().isEmpty());
+    CHECK(until([&] { return !c->scanning() && c->library().tracks()->size() == 3; }) && library::countFiles(*c->library().tracks()) == 2);
+    CHECK(until([&] { return !albums(w)->busy() && allMusic(albums(w))->text(0) == "All Music (2)"; }));
+    auto* root = allMusic(albums(w));
     QStringList names;
     for (int i = 0; i < root->childCount(); ++i) names.append(root->child(i)->text(0));
     CHECK(names.contains("P (1)"));
@@ -555,7 +560,7 @@ static void counts() {
         for (auto* b : p.findChildren<QPushButton*>()) if (b->text() == "Remove" && b->parentWidget() == folders->parentWidget()) b->click();
         CHECK(folders->count() == 0);
         p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
-        CHECK(c->library().tracks()->empty() && !albums(w)->tree()->topLevelItem(0)->childCount()); // the scan has not even begun
+        CHECK(c->library().tracks()->empty() && !allMusic(albums(w))->childCount()); // the scan has not even begun
         p.reject();
     }
     CHECK(until([&] { return !c->scanning(); }) && c->library().tracks()->empty());
@@ -2902,9 +2907,8 @@ static void media() {
     c->library().addFolder(path("music"));
     c->watchFolders();
     c->rescan();
-    QTreeWidget* tree = albums(w)->tree();
-    CHECK(until([&] { return tree->topLevelItem(0)->text(0) == "All Music (2)"; }) && tree->topLevelItem(0)->isExpanded());
-    const auto folder = [&] { return tree->topLevelItem(0)->child(0); };
+    CHECK(until([&] { return allMusic(albums(w))->text(0) == "All Music (2)"; }) && allMusic(albums(w))->isExpanded());
+    const auto folder = [&] { return allMusic(albums(w))->child(0); };
     CHECK(folder()->text(0) == "music (2)");
     folder()->setExpanded(true);
     CHECK(folder()->childCount() == 2);
@@ -6400,7 +6404,7 @@ static void statisticsOfTracks() {
         c->settings().setValue("album_list/views", QStringList{"r", "$if2(%rating%,none)|%title%"});
         AlbumList a(c.get());
         a.QWidget::show();
-        const auto groups = [&] { QStringList out; for (int i = 0; i < a.tree()->topLevelItem(0)->childCount(); ++i) out.append(a.tree()->topLevelItem(0)->child(i)->text(0)); return out.join('|'); };
+        const auto groups = [&] { QStringList out; for (int i = 0; i < allMusic(&a)->childCount(); ++i) out.append(allMusic(&a)->child(i)->text(0)); return out.join('|'); };
         CHECK(until([&] { return groups().startsWith("4") && groups().contains("none"); }));
         c->rate({item(0)}, 2);
         CHECK(until([&] { return groups().startsWith("2"); }));
@@ -6481,26 +6485,9 @@ static void albumSections() {
     const auto row = [&](const QString& name) -> QTreeWidgetItem* { for (int i = 0; i < a->tree()->topLevelItemCount(); ++i) if (auto* t = a->tree()->topLevelItem(i); t->text(0).startsWith(name)) return t; return nullptr; };
     const auto inside = [&](QTreeWidgetItem* i) { CHECK(i); i->setExpanded(true); QStringList out; for (int n = 0; n < i->childCount(); ++n) out.append(i->child(n)->text(0)); return out; };
     CHECK(top() == "All Music (0)" || top().startsWith("All Music")); // without a server, as ever
-    CHECK(AlbumList::sections(c.get()).isEmpty());
-
-    { // The server comes while the preferences are open: what this page showed before was not chosen by anybody
-        PreferencesDialog p(c.get(), &w);
-        p.setAttribute(Qt::WA_DeleteOnClose, false);
-        p.show();
-        p.showPage("Album List");
-        p.showPage("Media Library");
-        auto* folders = p.findChild<QListWidget*>("folders");
-        CHECK(folders);
-        folders->addItem("fake://server");
-        const auto press = [&](auto which) { p.findChild<QDialogButtonBox*>()->button(which)->click(); CHECK(until([&] { return !c->scanning(); })); };
-        for (int i = 0; i < 2; ++i) {
-            press(QDialogButtonBox::Apply);
-            CHECK(!c->settings().contains("album_list/sections") && AlbumList::sections(c.get()).size() == 5);
-        }
-        CHECK(p.findChild<QCheckBox*>("album_section_starred")->isChecked()); // and it shows what is so now
-        press(QDialogButtonBox::Ok);
-        CHECK(!c->settings().contains("album_list/sections"));
-    }
+    CHECK(AlbumList::sections(c->settings()).size() == 5); // on at first, and seen once there is something in them
+    c->settings().setValue("album_list/sections", "none"); // as 0.2.1 stored it without being asked
+    CHECK(AlbumList::sections(c->settings()).size() == 5);
     fill("fake://server", 120, 3);
     // Nothing was played yet. The albums are not counted again below
     CHECK(top() == "Starred (1)|Recently Added (200)|Random Albums (200)|All Music (240)");
@@ -6578,7 +6565,7 @@ static void albumSections() {
     CHECK(until([&] { return top() == "Recently Played (4)|All Music (240)"; }));
     box("recent")->setChecked(false);
     apply();
-    CHECK(until([&] { return top() == "All Music (240)"; }) && AlbumList::sections(c.get()).isEmpty());
+    CHECK(until([&] { return top() == "All Music (240)"; }) && AlbumList::sections(c->settings()).isEmpty() && c->settings().value("album_list/sections") == "off");
     p.findChild<QPushButton*>("reset_page")->click();
     apply();
     CHECK(until([&] { return top().startsWith("Starred (1)|"); }) && !c->settings().contains("album_list/sections"));
@@ -6794,7 +6781,7 @@ static void preferences() {
     p.findChild<QLineEdit*>("window_title")->setText("%title%");
     radio("viewers_playing")->setChecked(true);
     box("check_certificates")->setChecked(false);
-    p.findChild<QLineEdit*>("exclude")->setText("*.cue");
+    p.findChild<QLineEdit*>("exclude")->setText("*.ogg");
     apply();
     CHECK(c->settings().value("window_title") == "%title%");
     const auto answer = [&](QMessageBox::StandardButton b) { QTimer::singleShot(50, &p, [&p, b] { auto* ask = p.findChild<QMessageBox*>("ask_reset"); CHECK(ask); ask->button(b)->click(); }); p.findChild<QPushButton*>("reset_all")->click(); };
@@ -8116,7 +8103,7 @@ static void sameAlbumList() {
     c->rescan();
     CHECK(until([&] { return !c->scanning(); }));
     AlbumList* a = albums(w);
-    const auto* top = a->tree()->topLevelItem(0);
+    const auto* top = allMusic(a);
     CHECK(top->text(0) == "All Music (2)");
     LayoutView* l = w.layout();
     const QJsonObject list{{"type", "album_list"}}, empty{{"type", "empty"}};
@@ -8124,7 +8111,7 @@ static void sameAlbumList() {
     const auto shown = [&](const QJsonObject& layout) {
         l->setLayout(layout);
         QApplication::processEvents();
-        return a->isVisible() && a->width() > 50 && a->tree()->topLevelItem(0) == top && l->isAncestorOf(a);
+        return a->isVisible() && a->width() > 50 && allMusic(a) == top && l->isAncestorOf(a);
     };
     for (auto& p : presets()) {
         const bool has = shape(p.layout).contains("album_list");

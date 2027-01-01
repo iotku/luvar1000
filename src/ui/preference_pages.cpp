@@ -244,25 +244,27 @@ LibraryViewPage::LibraryViewPage(Controller* controller, Kind kind, QWidget* par
     in->addWidget(patterns_);
     in->addWidget(note(facets ? "A pattern that is only a field, such as %genre%, gives each of its values a row."
                               : "| separates the levels of the tree. The pattern " + QString(AlbumList::kFolders) + " stands for the folders on the disk."));
+    QGroupBox* more = nullptr;
     if (!facets) {
         counts_ = new QCheckBox("Show how many files are inside");
         counts_->setObjectName("album_counts");
         counts_->setChecked(s.value(key("counts"), true).toBool());
         in->addWidget(counts_);
+        more = new QGroupBox("Additional Sections");
+        auto* around = new QVBoxLayout(more);
         auto* above = new QHBoxLayout;
-        above->addWidget(new QLabel("Above All Music:"));
-        above_ = AlbumList::sections(c_);
+        const QStringList shown = AlbumList::sections(s);
         for (auto& one : AlbumList::usualSections()) {
             auto* b = new QCheckBox(one.title);
             b->setObjectName(QString("album_section_") + one.id);
             b->setToolTip(one.note);
-            b->setChecked(above_.contains(one.id));
+            b->setChecked(shown.contains(one.id));
             above->addWidget(b);
             sections_.push_back({one.id, b});
         }
         above->addStretch();
-        in->addLayout(above);
-        connect(c_, &Controller::libraryChanged, this, &LibraryViewPage::followSections);
+        around->addLayout(above);
+        around->addWidget(note("Lists of albums above All Music. One with nothing in it is not shown."));
     }
     auto* clicks = new QGroupBox("Actions");
     auto* form = new QFormLayout(clicks);
@@ -293,6 +295,7 @@ LibraryViewPage::LibraryViewPage(Controller* controller, Kind kind, QWidget* par
     for (QWidget* w : std::initializer_list<QWidget*>{list_, activate_}) { w->setEnabled(send_->isChecked()); connect(send_, &QCheckBox::toggled, w, &QWidget::setEnabled); }
     auto* layout = new QVBoxLayout(this);
     layout->addWidget(what, 1);
+    if (more) layout->addWidget(more);
     layout->addWidget(clicks);
     layout->addWidget(selection);
     patterns_->setRows(rowsOf(facets ? Facets::stored(s) : AlbumList::views(s)));
@@ -307,17 +310,7 @@ void LibraryViewPage::reset() {
     list_->clear();
     activate_->setChecked(true);
     if (counts_) counts_->setChecked(true);
-    for (auto& [id, b] : sections_) b->setChecked(AlbumList::shownAtFirst(c_).contains(id));
-}
-QStringList LibraryViewPage::checkedSections() const {
-    QStringList out;
-    for (auto& [id, b] : sections_) if (b->isChecked()) out.append(id);
-    return out;
-}
-void LibraryViewPage::followSections() { // they come with the first server in the library, unless the user has chosen here
-    if (checkedSections() != above_) return;
-    above_ = AlbumList::sections(c_);
-    for (auto& [id, b] : sections_) b->setChecked(above_.contains(id));
+    for (auto& [id, b] : sections_) b->setChecked(true);
 }
 void LibraryViewPage::apply() {
     QSettings& s = c_->settings();
@@ -332,11 +325,9 @@ void LibraryViewPage::apply() {
     store(s, key("playlist_show"), activate_->isChecked(), true);
     if (counts_) store(s, key("counts"), counts_->isChecked(), true);
     if (sections_.empty()) return;
-    if (const QStringList shown = checkedSections(); shown != above_) {
-        if (shown == AlbumList::shownAtFirst(c_)) s.remove(key("sections"));
-        else s.setValue(key("sections"), shown.isEmpty() ? "none" : shown.join(' '));
-        above_ = shown;
-    } else followSections();
+    QStringList shown;
+    for (auto& [id, b] : sections_) if (b->isChecked()) shown.append(id);
+    AlbumList::storeSections(s, shown);
 }
 
 // Shell Integration

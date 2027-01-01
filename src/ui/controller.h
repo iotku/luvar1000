@@ -136,6 +136,8 @@ public:
     std::vector<components::Offer> dspOffers() const; // ours, then those of components
     void setEqualizing(bool on);     // while DSPs of ours are being changed, that is to be heard soon. Each one who turns it on turns it off again
     const components::Offer* decoder() const; // the component that decodes what is heard; null for the built-in decoder
+    static constexpr char kExcluded[] = "*.cue"; // at first
+    QString excludedTypes() const { return settings_->value("library/exclude", kExcluded).toString(); }
     void setFileTypes(const QString& restrict, const QString& exclude); // of the library, as Library::setTypes() takes them
     void showFolders(); // after folders were added or removed: what was in them goes at once
     size_t openWindows() const { return windows_.size(); } // of components: preferences and libraries

@@ -75,7 +75,7 @@ The interface:
 Library and components:
 
 - [ ] Add, rename and delete files in a music folder: the library follows by itself. *Rescan* and *Exclude* work
-- [ ] An album with a `.cue` file: each track once, with the right title and length, and without gaps
+- [ ] An album with a `.cue` file, once *Exclude* in Preferences > Media Library is emptied: each track once, with the right title and length, and without gaps
 - [ ] The page of a component in Preferences: *OK* keeps a change, *Cancel* does not
 - [ ] OpenLyrics finds lyrics for a new song by itself
 - [ ] Navidrome: an album plays without gaps, with covers and seeking, and each song is counted once
@@ -156,7 +156,7 @@ Menus as in the original (after 0.2.0):
 - [ ] A second `scan` right after is quick and says everything is unchanged.
 - [ ] `search` finds what you expect, including names with accents or in other scripts.
 - [ ] With music on a removable or network drive: a scan while it is disconnected keeps its tracks.
-- [ ] An album with a separate `.cue` file shows its tracks with the right titles and lengths, and each
+- [ ] With *Exclude* emptied, an album with a separate `.cue` file shows its tracks with the right titles and lengths, and each
       only once: in the album list, and when added from there or as a folder.
 - [ ] `build/luvar-library watch`: copying an album in, renaming a folder and deleting a file each show
       up a few seconds later, on the drive your music is really on.
@@ -184,7 +184,7 @@ Menus as in the original (after 0.2.0):
 - [x] It starts under your desktop (Wayland or X11), and text and icons look right (2026-12-24)
 - [x] Preferences > Media Library: add your music folder; the album list fills (2026-12-24)
 - [x] With the large library: choosing layouts in Quick setup is quick, and the album list stays filled (2026-12-24)
-- [ ] Preferences > Media Library > Exclude: `*.cue`. Albums with a cue sheet show as their audio files,
+- [ ] Preferences > Media Library > Exclude has `*.cue` at first. Albums with a cue sheet show as their audio files,
       and clearing it brings the sheets back
 - [ ] Removing a large music folder in the preferences empties the album list as soon as you press Apply
 - [ ] The number next to "All Music" is that of your music files, `.cue` files not included
@@ -556,6 +556,7 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
   - [ ] The album list has *Starred*, *Recently Added*, *Most Played*, *Recently Played* and *Random Albums* above *All Music*. *Starred* is
         there after a scan and has what is starred on the server. The number at *All Music* is as before, and adding it adds each
         track once. With the whole server, the list is still quick
+  - [ ] Preferences > Album List has a group *Additional Sections*, with all of them on, also in the Flatpak where they were off
   - [ ] *All Music* in the album list, once closed, stays closed when the library is updated from the server
   - [ ] Seeking, the next track without a gap, and the playlist after a restart
   - [ ] With scrobbling on in the component's settings: the server shows a song as now playing, and counts
