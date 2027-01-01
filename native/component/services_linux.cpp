@@ -304,23 +304,39 @@ public:
 };
 service_factory_single_t<FileOperations> g_fileOperations;
 
-// ---- The library: the player's, and not known here ----
+// ---- The library: the player's. Its folders are known here, and not its tracks ----
 
 class Library : public library_manager_v6 {
     using Tracks = const pfc::list_base_const_t<metadb_handle_ptr>&;
 
+    // Where in the library: after the name of the folder. Null if it is in none
+    static const char* within(const std::string& path) {
+        for (auto& f : playersLibrary()) {
+            if (f.empty() || path.compare(0, f.size(), f)) continue;
+            const char* rest = path.c_str() + f.size();
+            if (f.back() == '/' || *rest == '/' || !*rest) return *rest == '/' ? rest + 1 : rest;
+        }
+        return nullptr;
+    }
+
 public:
-    bool is_item_in_library(const metadb_handle_ptr&) override { return false; }
+    // Also says yes to a file there that the player leaves out of its library
+    bool is_item_in_library(const metadb_handle_ptr& t) override { return within(playerPath(t->get_path())) != nullptr; }
     bool is_item_addable(const metadb_handle_ptr&) override { return false; }
     bool is_path_addable(const char*) override { return false; }
-    bool get_relative_path(const metadb_handle_ptr&, pfc::string_base&) override { return false; }
+    bool get_relative_path(const metadb_handle_ptr& t, pfc::string_base& out) override {
+        const std::string path = playerPath(t->get_path());
+        const char* const rest = within(path);
+        if (rest) out = rest;
+        return rest;
+    }
     void enum_items(enum_callback&) override {}
     void add_items(Tracks) override {}
     void remove_items(Tracks) override {}
     void add_items_async(Tracks) override {}
     void on_files_deleted_sorted(const pfc::list_base_const_t<const char*>&) override {}
     void get_all_items(pfc::list_base_t<metadb_handle_ptr>& out) override { out.remove_all(); }
-    bool is_library_enabled() override { return false; }
+    bool is_library_enabled() override { return !playersLibrary().empty(); }
     void show_preferences() override { ui_control::get()->show_preferences(preferences_page::guid_media_library); }
     void rescan() override {}
     void check_dead_entries(const pfc::list_base_t<metadb_handle_ptr>&) override {}

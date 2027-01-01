@@ -195,11 +195,7 @@ struct PresetGain : Base {
 
 // Settings of each kind. The page presses OK the first time and Cancel from then on.
 cfg_var_modern::cfg_int g_setting(id(110), 0);
-#ifdef _WIN32
-cfg_var_legacy::cfg_int_t<int> g_older(id(111), 0), g_olderToo(id(117), 0);
-#else // where there never were any
-cfg_var_modern::cfg_int g_older(id(111), 0), g_olderToo(id(117), 0);
-#endif // files with these names change them: older3.lvt, too5.lvt
+cfg_var_legacy::cfg_int_t<int> g_older(id(111), 0), g_olderToo(id(117), 0); // files with these names change them: older3.lvt, too5.lvt
 advconfig_checkbox_factory g_advanced("Fixture: Check", id(112), advconfig_entry::guid_branch_decoding, 0, true);
 advconfig_string_factory g_text("Fixture: Text", id(114), advconfig_entry::guid_branch_decoding, 1, "some text");
 #ifndef _WIN32
@@ -529,6 +525,10 @@ public:
         const bool known = t->get_info(info);
         last_ = -1;
         note(pfc::format("new ", t->get_path(), "|", known && info.meta_get_count_by_name("title") ? info.meta_get("title", 0) : "?", "|", int(t->get_length() + 0.5)));
+        if (library_manager::ptr l; library_manager::tryGet(l) && l->is_item_in_library(t)) {
+            pfc::string8 place;
+            note(pfc::format("in the library: ", l->get_relative_path(t, place) ? place.c_str() : "?"));
+        }
     }
     void on_playback_stop(play_control::t_stop_reason) override { note("stop"); }
     void on_playback_seek(double t) override { note(pfc::format("seek ", int(t + 0.5))); }

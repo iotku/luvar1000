@@ -8,7 +8,7 @@ bypasses the desktop volume.
 
 ## foo_navidrome without Wine (branch `native-components`)
 
-Build the branch, and also `tools/build-worker.sh`, as the protocol has changed. Then *Preferences > Components*, right-click
+Build the branch, and also `tools/build-worker.sh`, as the protocol has changed. (Again on 2026-12-31: it is version 29 now.) Then *Preferences > Components*, right-click
 foo_navidrome, *Version to use > Native, without Wine*. The same place leads back to the version for Windows, whose settings stay.
 
 - [ ] The server, user name and other settings are there without typing them again, and *Test Connection* says "Connected!"

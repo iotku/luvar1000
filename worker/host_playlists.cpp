@@ -623,6 +623,8 @@ void usePlayer(PlayerState state) {
     if (!told && g_chosen.empty() && wasStarted != (g_now.on ? g_now.started : 0)) tellSelection(true);
 }
 
+const std::vector<std::string>& playersLibrary() { return g_now.library; }
+
 bool takeEntries(lv::bridge::Bytes& state) {
     const EntriesLock lock(g_arrival);
     if (!g_waiting || state.size() < 4 || !lv::bridge::Reader(state).u32()) return false; // the first number in it: whether they are there

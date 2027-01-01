@@ -76,6 +76,7 @@ void sendCommand(const lv::bridge::PlayerCommand& command); // to the player; wo
 void dropOnPlayer(metadb_handle_list_cref tracks);          // the user let them go somewhere outside of all windows here
 void tellPlayer(const lv::bridge::PlayerCommand& command);  // the same, and counts it
 void usePlayer(lv::bridge::PlayerState state);              // what the player says of itself. Tells components what is new
+const std::vector<std::string>& playersLibrary();           // its folders, as the player named them last. Main thread
 bool takeEntries(lv::bridge::Bytes& state);                // a SetPlayer, in the reader's thread: whether a component waits for just that
 std::vector<std::string> placeOfPage(const GUID& page);    // of a component's preferences, in the tree; empty if there is none. main.cpp, described.cpp
 void postState(const lv::bridge::PlayerState& state);      // as if the player had sent it; worker.cpp

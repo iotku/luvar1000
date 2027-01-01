@@ -28,6 +28,7 @@
 #endif
 
 #if defined(__linux__) && !defined(__ANDROID__) // luvar: components are .so files
+#define FOOBAR2000_HAVE_CFG_VAR_LEGACY
 #define FOOBAR2000_SUPPORT_DLLS 1
 #define FOOBAR2000_HAVE_KEYBOARD_SHORTCUTS
 #endif

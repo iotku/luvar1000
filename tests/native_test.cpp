@@ -441,6 +441,17 @@ static void listening(WorkerOptions opt, const std::string& so) {
         s.track.path = "fixture://web/a";
         w.setPlayer(s);
         hears("starting\nnew fixture://web/a|Other song|10\n");
+        const auto next = [&](const char* path, std::vector<std::string> library, const std::string& place) {
+            ++s.started;
+            s.track.path = path;
+            s.library = std::move(library);
+            w.setPlayer(s);
+            hears("new " + std::string(*path == '/' ? "file://" : "") + path + "|Other song|10\n" + (place.empty() ? "" : "in the library: " + place + "\n"));
+        };
+        next("/music/new/b.flac", {"/other", "/music"}, "new/b.flac");
+        next("/music/new/b.flac", {"/music/ne"}, ""); // only the name begins like it
+        next("fixture://web/a", {"fixture://web"}, "a");
+        s.library.clear();
     }
     hears("stop\n"); // as the worker ended
     {   // Another worker takes over, which is only told of the next track
@@ -451,7 +462,7 @@ static void listening(WorkerOptions opt, const std::string& so) {
         w.setPlayer(s);
         std::this_thread::sleep_for(2500ms);
         s.reported = false;
-        s.started = 4;
+        ++s.started;
         s.position = 0;
         w.setPlayer(s);
         hears("new fixture://web/a|Other song|10\n");

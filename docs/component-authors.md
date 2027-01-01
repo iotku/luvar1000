@@ -53,7 +53,13 @@ of components. Settings are not taken over between the two.
 - Include `<SDK/foobar2000.h>` and single files of `<helpers/...>`. `foobar2000+atl.h` has no ATL here, and there is no libPPUI.
 - `#ifdef _WIN32` around what is for Windows. What is not Windows is not always a Mac: ask for `__APPLE__` or `__linux__`.
 - Names of files: small and capital letters differ, and folders are separated by `/`. Paths and all texts are UTF-8.
+- `#include <sdk\cfg_var.h>` needs `/`, and the same letters as the file: `<SDK/cfg_var.h>`. This was the most frequent change in a
+  component we tried.
 - `wchar_t` has 4 bytes, `long` has 8.
+- A `static const` member whose address is taken needs `constexpr`. Names such as `M_PI` are macros.
+- If settings are made with the `cfg_var` from before foobar2000 2.0 (`get_data_raw()`, or `cfg_string::get_ptr()`):
+  `target_compile_definitions(foo_mine PRIVATE LUVAR_CFG_VAR_LEGACY)`.
+- Texts that are not UTF-8, such as Shift-JIS in old formats, go through `iconv`.
 - A component exports nothing but its entry point; `add_component` sees to that. Do not rely on finding symbols of another component.
 - Link libraries of your own into it. Only the C and C++ libraries are sure to be there. Build on a system no newer than
   Ubuntu 24.04, so that it also loads in the Flatpak.
@@ -78,8 +84,17 @@ The header explains each. Examples: `native/component/example` for a dialog, `na
 - Only `luvar_ui.h` shows windows. `popup_message` is shown by the player; the clipboard and dialogs for files are not available.
 - These services are missing: `contextmenu_manager`, `mainmenu_manager`, `playlist_incoming_item_filter`, `search_index_manager`,
   `library_search_ui`, `fileDialog`, `imageLoader`, `imageViewer`, `replaygain_scanner`, `resampler_manager` and `progress_meter`. Autoplaylists are
-  refused, and `library_manager` has no tracks. `X::get()` of a service that is missing ends the process, as in foobar2000; `X::tryGet()` does not.
+  refused, and `library_manager` knows whether a track is in a folder of the library, and does not list the library. `X::get()` of a service that is missing ends the process, as in foobar2000; `X::tryGet()` does not.
 - Commands of the main menu are only reached if they are under *View > Visualisations*.
+
+## Two examples
+
+Both were compiled and tried here by us, not by their authors, and are not part of the player. They are not in this repository.
+
+| | Changes to existing files | New |
+|---|---|---|
+| A scrobbler, [foo_listenbrainz2](https://github.com/phw/foo_listenbrainz2) | 7 lines: `#ifdef _WIN32` around its page and ATL, one `#include` | Its page, 90 lines |
+| A decoder, [foo_input_pmd](https://github.com/stuerp/foo_input_pmd), 15,000 lines | 35 lines: 34 names in `#include`, one `constexpr` | Its page, 72 lines, and 141 for the few functions of Windows that it reads files and names with |
 
 ## Trying it
 

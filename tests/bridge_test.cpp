@@ -72,6 +72,7 @@ static void codec() {
     state.chooses = true;
     state.chosen = {{6, {}}};
     state.chosen[0].second.path = "there://three";
+    state.library = {"/music", "there://"};
     Writer told;
     put(told, state);
     Reader told_(told.data);
@@ -82,7 +83,7 @@ static void codec() {
     CHECK(got.size() == 3 && got[0].first == 1 && got[0].second.path == "there://one" && got[1].first == 3 && got[1].second.path == "there://two" && got[1].second.subsong == 4);
     CHECK(back.entries && back.number == 9 && back.lists[1].more && !back.lists[0].more);
     CHECK(got[2].first == 7 && got[2].second.path.empty() && back.lists[1].name == "After it" && back.lists[1].addresses.empty() && back.position == 5);
-    CHECK(back.chooses && back.chosen.size() == 1 && back.chosen[0].first == 6 && back.chosen[0].second.path == "there://three");
+    CHECK(back.chooses && back.chosen.size() == 1 && back.chosen[0].first == 6 && back.chosen[0].second.path == "there://three" && back.library == state.library);
     // A picture never says that it is where the page is not
     const auto fits = [](PagePicture p) {
         Writer out;

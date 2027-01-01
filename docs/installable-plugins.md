@@ -30,6 +30,7 @@ So the interface of our own is dropped, unless somebody needs plugins in another
 
 ## Open
 
-- [ ] Two components by other people, compiled with little or no change
+- [x] Two components by other people, compiled with little change: 7 and 35 lines, and their settings pages anew (2026-12-31, see
+      [Two examples](component-authors.md#two-examples))
 - [ ] One build that runs on the desktop, in the Flatpak, and with a player from another compiler
 - [ ] Somebody who did not write this makes a component from the guide alone

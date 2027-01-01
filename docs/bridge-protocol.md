@@ -1,4 +1,4 @@
-# Bridge protocol, version 28
+# Bridge protocol, version 29
 
 Framed messages over the worker's stdin (requests) and stdout (replies, events).
 stderr is free-form diagnostics. The single source of truth for constants is

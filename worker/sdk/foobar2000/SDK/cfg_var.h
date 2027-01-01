@@ -149,7 +149,7 @@ namespace cfg_var_modern {
 	};
 }
 
-#if FOOBAR2000_TARGET_VERSION < 81
+#if FOOBAR2000_TARGET_VERSION < 81 || defined(LUVAR_CFG_VAR_LEGACY) // luvar: for components from before foobar2000 2.0
 using namespace cfg_var_legacy;
 #else
 using namespace cfg_var_modern;

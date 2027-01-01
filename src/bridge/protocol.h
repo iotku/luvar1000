@@ -19,7 +19,7 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 #endif
 
 constexpr uint32_t kMagic = 0x3252564C; // "LVR2"
-constexpr uint32_t kVersion = 28;
+constexpr uint32_t kVersion = 29;
 constexpr uint32_t kMaxPayload = 64u << 20;
 constexpr uint32_t kMaxChannels = 32;
 constexpr size_t kGuidSize = 16;
@@ -282,6 +282,7 @@ struct PlayerState {
     TrackData track; // a file has its Windows path here
     bool chooses = false; // what follows is told; otherwise it is as before
     std::vector<std::pair<uint32_t, TrackData>> chosen; // the entries of the active playlist that are selected
+    std::vector<std::string> library; // its folders, which may be addresses
 };
 
 // What became of a PlayerCommand::Tag. The values are those of the SDK
@@ -347,6 +348,8 @@ inline void put(Writer& w, const PlayerState& s) {
     w.u32(s.chooses);
     w.u32(uint32_t(s.chosen.size()));
     for (auto& [i, t] : s.chosen) { w.u32(i); put(w, t); }
+    w.u32(uint32_t(s.library.size()));
+    for (auto& f : s.library) w.str(f);
 }
 inline void get(Reader& r, PlayerState& s) {
     s.entries = r.u32() != 0; s.number = r.u32(); s.commands = r.u32(); s.active = r.u32();
@@ -361,6 +364,8 @@ inline void get(Reader& r, PlayerState& s) {
     s.chooses = r.u32() != 0;
     s.chosen.resize(r.count(16));
     for (auto& [i, t] : s.chosen) { i = r.u32(); get(r, t); }
+    s.library.resize(r.count(4));
+    for (auto& f : s.library) f = r.str();
 }
 inline void put(Writer& w, const PlayerCommand& c) {
     w.u32(c.kind); w.u32(c.list); w.u32(c.index); w.str(c.name);

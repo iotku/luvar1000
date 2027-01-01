@@ -705,6 +705,7 @@ void Controller::tellFollowers() {
         s.entries = f.entries;
         s.number = ++f.number;
         s.commands = f.commands;
+        s.library = library_.folders();
         std::vector<std::pair<size_t, std::vector<core::Item>>> changed; // of s.lists: what is in them. Told from there on in the background, as they may be large
         for (auto& p : lists_.all()) {
             if (!f.keys.count(p.id)) f.keys[p.id] = f.nextKey++;
