@@ -75,6 +75,7 @@ constexpr inline bool operator!=(REFGUID guidOne, REFGUID guidOther) { return !_
 #else // not Windows
 
 #include <stdint.h>
+#include <limits.h> // luvar: the SDK uses UINT_MAX, which GCC 16 no longer brings along
 #include <stdlib.h>
 #include <stdarg.h>
 #include <string.h> // memcmp

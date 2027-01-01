@@ -821,6 +821,40 @@ static void library(const WorkerOptions& opt, const std::string& so) {
     CHECK(h.end() == 0 && Clock::now() - t < 3s);
 }
 
+// What authors begin with
+static void example(const WorkerOptions& opt, const std::string& so) {
+    CHECK(g_dsps.size() == 1 && g_dsps[0].name == "Example gain" && g_dsps[0].hasConfig);
+    const auto in = noise(44100, 2, 512);
+    Raw h(opt);
+    Writer chain, first, block;
+    chain.u32(1); chain.str(so); chain.blob(g_dsps[0].defaultPreset); chain.u32(0);
+    first.u32(0);
+    block.u32(0);
+    block.chunks(in);
+    const auto level = [&] {
+        h.reply(h.post(Msg::Process, block.data), Msg::Audio);
+        const Bytes b = h.reply(h.post(Msg::Process, block.data), Msg::Audio);
+        Reader r(b);
+        r.f64();
+        return r.chunks()[0].samples[7] / in[0].samples[7];
+    };
+    const auto near = [](double a, double b) { return std::fabs(a - b) < 1e-4; };
+    h.reply(h.post(Msg::SetChain, chain.data), Msg::Ok);
+    CHECK(level() == 1);
+    for (const bool ok : {false, true}) {
+        const uint32_t open = h.post(Msg::Configure, first.data);
+        const auto dialog = h.event(ViewEvent::Dialog);
+        const auto shown = h.event(ViewEvent::Controls, dialog.view);
+        CHECK(shown.controls.size() == 1 && shown.controls[0].value == "0.0" && shown.controls[0].least == -20);
+        h.input(dialog.view, ViewInput::Changed, 0, "gain", "-6");
+        int tries = 0; // what is heard does not wait for the dialog
+        while (!near(level(), 0.501187)) { CHECK(++tries < 500); std::this_thread::sleep_for(10ms); }
+        h.input(dialog.view, ok ? ViewInput::Apply : ViewInput::Close, 5);
+        h.reply(open, Msg::Preset);
+        CHECK(near(level(), ok ? 0.501187 : 1)); // by now it is settled
+    }
+}
+
 int main(int argc, char** argv) {
     CHECK(argc == 4);
     WorkerOptions opt;
@@ -852,6 +886,7 @@ int main(int argc, char** argv) {
     else if (test == "library") library(opt, so);
     else if (test == "crashes") crashes(opt, so);
     else if (test == "ending") ending(opt, so);
+    else if (test == "example") example(opt, so);
     else CHECK(!"no such test");
     std::cout << "ok   " << test << std::endl;
 }

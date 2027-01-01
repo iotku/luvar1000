@@ -1,4 +1,6 @@
 #pragma once
+#include <condition_variable> // luvar: for GCC
+#include <mutex>
 #include <pfc/pool.h>
 #include <functional>
 #include "rethrow.h"

@@ -348,11 +348,17 @@ endif()
 if(NATIVE_COMPONENTS)
   add_executable(native-test tests/native_test.cpp)
   target_link_libraries(native-test PRIVATE bridge)
-  add_dependencies(native-test luvar-host foo_dsp_fixture)
+  add_dependencies(native-test luvar-host foo_dsp_fixture foo_dsp_example)
   foreach(t dsps decoding tracks switching folders covers listening configuring pages library crashes ending)
     add_test(NAME native.${t} COMMAND native-test $<TARGET_FILE:luvar-host> $<TARGET_FILE:foo_dsp_fixture> ${t})
     set_tests_properties(native.${t} PROPERTIES TIMEOUT 120)
   endforeach()
+  add_test(NAME native.example COMMAND native-test $<TARGET_FILE:luvar-host> $<TARGET_FILE:foo_dsp_example> example)
+  if(NOT SANITIZE AND NOT SANITIZE_THREAD) # as an author does it, with nothing of this build
+    add_test(NAME native.outside COMMAND ${CMAKE_COMMAND} -DSOURCE=${CMAKE_SOURCE_DIR} -DBUILD=${CMAKE_BINARY_DIR}/outside -DGENERATOR=${CMAKE_GENERATOR}
+      -DLAUNCHER=${CMAKE_CXX_COMPILER_LAUNCHER} -P ${CMAKE_SOURCE_DIR}/tests/outside.cmake)
+    set_tests_properties(native.outside PROPERTIES TIMEOUT 400)
+  endif()
 endif()
 
 add_executable(tags-test tests/tags_test.cpp src/tags/tags.cpp)
