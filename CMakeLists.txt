@@ -336,6 +336,10 @@ endforeach()
 # A made-up music server, and what drives components against it. The comparison itself needs a component, see tests/navidrome_test.py
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
+  find_package(Git QUIET)
+  if(Git_FOUND) # worker/sdk is the original with luvar.patch, see docs/sdk.md
+    add_test(NAME sdk.patch COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/update-sdk.py --check)
+  endif()
   add_test(NAME navidrome.server COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/navidrome_server_test.py)
   add_executable(navidrome-driver tests/navidrome_driver.cpp)
   target_link_libraries(navidrome-driver PRIVATE bridge)

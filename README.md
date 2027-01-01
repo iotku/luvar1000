@@ -127,6 +127,7 @@ To set it up:
 - `src/convert/` the converter, described in `docs/converter.md`
 - `src/audio/` decoding, gapless playback and output, described in `docs/audio.md`
 - `worker/` the Windows side, a separate CMake project
+- `docs/sdk.md` our copy of the foobar2000 SDK, what we changed in it and how to update it
 - `docs/bridge-protocol.md` wire format, `docs/bridge-findings.md` test results,
   `docs/components.md` the components that were tried
 

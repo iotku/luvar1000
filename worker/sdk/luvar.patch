@@ -1,0 +1,257 @@
+diff --git a/foobar2000/SDK/abort_callback_impl.h b/foobar2000/SDK/abort_callback_impl.h
+index b06e79603341054b4506db44e27be9d8973cb6c4..c0716603a033d04480b6f0ad3ccd409bdb30634b 100644
+--- a/foobar2000/SDK/abort_callback_impl.h
++++ b/foobar2000/SDK/abort_callback_impl.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include <atomic>
+ #include <unordered_set>
+ #include <optional>
+ 
+@@ -23,7 +24,7 @@ namespace foobar2000_io {
+ 		void remove_notify(_abort_notify* n) noexcept override;
+ 
+ 
+-		volatile bool m_aborting = false;
++		std::atomic<bool> m_aborting = false; // luvar: it was volatile, though several threads use it
+ 		mutable std::optional<pfc::event> m_event;
+ 		mutable pfc::mutex m_mutex;
+ 		std::unordered_set<_abort_notify*> m_notify;
+diff --git a/foobar2000/SDK/cfg_var.h b/foobar2000/SDK/cfg_var.h
+index 7a5207b06120d2d95e1b04536392c77a18f8e6ad..0ded1424299fd54144f6b91037d30d6bb8d56b41 100644
+--- a/foobar2000/SDK/cfg_var.h
++++ b/foobar2000/SDK/cfg_var.h
+@@ -149,7 +149,7 @@ namespace cfg_var_modern {
+ 	};
+ }
+ 
+-#if FOOBAR2000_TARGET_VERSION < 81
++#if FOOBAR2000_TARGET_VERSION < 81 || defined(LUVAR_CFG_VAR_LEGACY) // luvar: for components from before foobar2000 2.0
+ using namespace cfg_var_legacy;
+ #else
+ using namespace cfg_var_modern;
+diff --git a/foobar2000/SDK/filesystem_helper.h b/foobar2000/SDK/filesystem_helper.h
+index a62b59e6ea86f2844a685c245a70ab7ccdf24528..ce007ed96e978a7fc027dfd5fb86ff39c3d59494 100644
+--- a/foobar2000/SDK/filesystem_helper.h
++++ b/foobar2000/SDK/filesystem_helper.h
+@@ -413,7 +413,11 @@ template<bool isBigEndian,typename TVal,size_t Count> stream_writer_formatter<is
+ 	template<bool isBigEndian> stream_writer_formatter<isBigEndian> & operator<<(stream_writer_formatter<isBigEndian> & stream,const type & value)
+ 
+ FB2K_STREAM_READER_OVERLOAD(GUID) {
+-	return stream >> value.Data1 >> value.Data2 >> value.Data3 >> value.Data4;
++	// luvar: GCC binds no reference to fields of a packed structure, which GUID is outside Windows
++	decltype(value.Data1) d1; decltype(value.Data2) d2; decltype(value.Data3) d3;
++	stream >> d1 >> d2 >> d3 >> value.Data4;
++	value.Data1 = d1; value.Data2 = d2; value.Data3 = d3;
++	return stream;
+ }
+ 
+ FB2K_STREAM_WRITER_OVERLOAD(GUID) {
+diff --git a/foobar2000/SDK/foobar2000-winver.h b/foobar2000/SDK/foobar2000-winver.h
+index ba81c49d60799366c6e891c0a4def53b4512304d..5ecf841ed31aaafdede99541eaae8f727631ed00 100644
+--- a/foobar2000/SDK/foobar2000-winver.h
++++ b/foobar2000/SDK/foobar2000-winver.h
+@@ -27,6 +27,12 @@
+ #define FOOBAR2000_HAVE_KEYBOARD_SHORTCUTS
+ #endif
+ 
++#if defined(__linux__) && !defined(__ANDROID__) // luvar: components are .so files
++#define FOOBAR2000_HAVE_CFG_VAR_LEGACY
++#define FOOBAR2000_SUPPORT_DLLS 1
++#define FOOBAR2000_HAVE_KEYBOARD_SHORTCUTS
++#endif
++
+ #ifndef FOOBAR2000_SUPPORT_DLLS
+ #define FOOBAR2000_SUPPORT_DLLS 0
+ #endif
+diff --git a/foobar2000/SDK/metadb_handle_list.cpp b/foobar2000/SDK/metadb_handle_list.cpp
+index b42f850bc9c7ca9f7dba67cba1b7b50076126a02..27877845fc135eb7a4fc83beb22590585fc874bf 100644
+--- a/foobar2000/SDK/metadb_handle_list.cpp
++++ b/foobar2000/SDK/metadb_handle_list.cpp
+@@ -8,6 +8,7 @@
+ #include "genrand.h"
+ #include <atomic>
+ #include <optional>
++#include <memory> // luvar: for GCC
+ 
+ namespace {
+ 
+diff --git a/foobar2000/foobar2000_component_client/component_client.cpp b/foobar2000/foobar2000_component_client/component_client.cpp
+index 243ec4b24b05e83c7a6d039631964f27735d3f6e..bd1a889f89a75ea6dc7dcfe67a209a9921e6f869 100644
+--- a/foobar2000/foobar2000_component_client/component_client.cpp
++++ b/foobar2000/foobar2000_component_client/component_client.cpp
+@@ -127,7 +127,7 @@ extern "C"
+ }
+ #endif
+ 
+-#ifdef __APPLE__
++#if defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__)) // luvar: Linux
+ extern "C" {
+     __attribute__ ((visibility ("default"))) foobar2000_client * foobar2000_get_interface(foobar2000_api * p_api, void * /*reserved*/) {
+         g_foobar2000_api = p_api;
+diff --git a/foobar2000/helpers/COM_utils.h b/foobar2000/helpers/COM_utils.h
+index 7c46ec5e141b85810aaada0e2e29de635443767d..4f5b871435ead71759aee24bd9406519abac2239 100644
+--- a/foobar2000/helpers/COM_utils.h
++++ b/foobar2000/helpers/COM_utils.h
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+-
++#ifdef _WIN32 // luvar: helpers.h includes this on all systems
+ #include <libPPUI/pp-COM-macros.h>
+ 
+ #define FB2K_COM_CATCH PP_COM_CATCH
++#endif
+diff --git a/foobar2000/helpers/CmdThread.h b/foobar2000/helpers/CmdThread.h
+index 7aa3e8948f93fcee5e7dc453680de63b83694aa9..737f8e5db40b8c2718b5945e105ae465863c56f1 100644
+--- a/foobar2000/helpers/CmdThread.h
++++ b/foobar2000/helpers/CmdThread.h
+@@ -1,4 +1,6 @@
+ #pragma once
++#include <condition_variable> // luvar: for GCC
++#include <mutex>
+ #include <pfc/pool.h>
+ #include <functional>
+ #include "rethrow.h"
+diff --git a/foobar2000/shared/filedialogs_vista.cpp b/foobar2000/shared/filedialogs_vista.cpp
+index 7bcf92bbd221aa4fa17b68f1b7a8e75b85dd9035..84f990de16db12fd648a0461cb136c1547412127 100644
+--- a/foobar2000/shared/filedialogs_vista.cpp
++++ b/foobar2000/shared/filedialogs_vista.cpp
+@@ -3,8 +3,7 @@
+ #include <shlobj.h>
+ #include <shobjidl.h>
+ #include <shtypes.h>
+-#include <atlbase.h>
+-#include <atlcom.h>
++// luvar: no ATL, which only comes with Visual Studio. pfc::com_ptr_t is used here in place of its CComPtr
+ 
+ #define dTEXT(X) pfc::stringcvt::string_os_from_utf8(X)
+ 
+@@ -451,9 +450,9 @@ puGetOpenFileNameMultiResult SHARED_EXPORT uEvalKnownFolder(REFKNOWNFOLDERID id)
+ 
+ 
+ 	try {
+-		CComPtr<IKnownFolderManager> mgr; CComPtr<IKnownFolder> folder; CoTaskMemObject<wchar_t*> path;
+-		EH << CoCreateInstance(__uuidof(KnownFolderManager), nullptr, CLSCTX_ALL, IID_IKnownFolderManager, (void**)&mgr.p);
+-		EH << mgr->GetFolder(id, &folder.p);
++		pfc::com_ptr_t<IKnownFolderManager> mgr; pfc::com_ptr_t<IKnownFolder> folder; CoTaskMemObject<wchar_t*> path;
++		EH << CoCreateInstance(__uuidof(KnownFolderManager), nullptr, CLSCTX_ALL, IID_IKnownFolderManager, (void**)mgr.receive_ptr());
++		EH << mgr->GetFolder(id, folder.receive_ptr());
+ 		EH << folder->GetPath(0, &path.m_ptr);
+ 
+ 		pfc::ptrholder_t<uGetOpenFileNameMultiResult_impl> result = new uGetOpenFileNameMultiResult_impl;
+diff --git a/foobar2000/shared/shared-nix.cpp b/foobar2000/shared/shared-nix.cpp
+index a5f7aaba6172850674948152a368d4dd8b389a6b..060002c9a2cff6e0896a55ee79c80a88ea03769d 100644
+--- a/foobar2000/shared/shared-nix.cpp
++++ b/foobar2000/shared/shared-nix.cpp
+@@ -152,7 +152,7 @@ void fb2kDebugSelfTest() {
+ 
+ bool uGetTempPath(pfc::string_base & out) {
+     auto var = getenv("TMPDIR");
+-    if ( var == nullptr ) uBugCheck();
++    if ( var == nullptr || *var == 0 ) var = "/tmp"; // luvar: seldom set on Linux, and no reason to crash
+     out = var;
+     return true;
+ }
+diff --git a/foobar2000/shared/shared-nix.h b/foobar2000/shared/shared-nix.h
+index 4f3220e47147af920e98bb8e8d69d34b1db98d37..054ad3ea8d76e9cc737fa13a3cfa56e08a8c6326 100644
+--- a/foobar2000/shared/shared-nix.h
++++ b/foobar2000/shared/shared-nix.h
+@@ -26,3 +26,7 @@ pfc::string8 uGetTempFileName();
+ 
+ bool uSetCurrentDirectory(const char * path);
+ bool uGetCurrentDirectory(pfc::string_base & out);
++
++// luvar: as on the Mac. In native/component/shared_linux.cpp
++bool uSetClipboardString(const char * ptr);
++bool uGetClipboardString(pfc::string_base & out);
+diff --git a/pfc/audio_math.cpp b/pfc/audio_math.cpp
+index b912036ae8625e2e697c5edbcfadb3ebd07397a1..4af0fc6def6f042ff9ddc5a113786271a674e337 100644
+--- a/pfc/audio_math.cpp
++++ b/pfc/audio_math.cpp
+@@ -560,6 +560,9 @@ inline float sse_calculate_peak( const float * src, size_t count ) {
+ }
+ 
+ #if allowAVX
++#if defined (__clang__) || defined (__llvm__) // luvar: missing here, unlike at the others
++__attribute__((__target__("avx")))
++#endif
+ inline double avx_calculate_peak(const double* src, size_t count) {
+     size_t num = count / 8;
+     size_t rem = count % 8;
+diff --git a/pfc/filetimetools.cpp b/pfc/filetimetools.cpp
+index dddc2458ec1327844966dbf2ba1225ad92ec2ca7..6c7e6430ccc6fa514106161bb283546a93a5db4e 100644
+--- a/pfc/filetimetools.cpp
++++ b/pfc/filetimetools.cpp
+@@ -5,6 +5,7 @@
+ #include "timers.h"
+ 
+ #include <math.h>
++#include <time.h> // luvar: for GCC
+ 
+ namespace {
+     class exception_time_error {};
+diff --git a/pfc/nix-objects.cpp b/pfc/nix-objects.cpp
+index 8accd999e054c6f7c9afd136768c2a0369fa0cab..447b395f0734767ae42bf85e438e28fef21dcee9 100644
+--- a/pfc/nix-objects.cpp
++++ b/pfc/nix-objects.cpp
+@@ -27,8 +27,12 @@
+ namespace pfc {
+     void nixFormatError( string_base & str, int code ) {
+         char buffer[512] = {};
++#ifdef _GNU_SOURCE // luvar: this one returns the text, and need not use the buffer
++        str = strerror_r(code, buffer, sizeof(buffer));
++#else
+         strerror_r(code, buffer, sizeof(buffer));
+         str = buffer;
++#endif
+     }
+ 
+     void setNonBlocking( int fd, bool bNonBlocking ) {
+diff --git a/pfc/pathUtils.cpp b/pfc/pathUtils.cpp
+index 82119b0d23af3439beb0ecd5ceab6ccede7a3aef..7cdd35a9dbbef0138ee79c3f46b37c28d19b8fc1 100644
+--- a/pfc/pathUtils.cpp
++++ b/pfc/pathUtils.cpp
+@@ -1,5 +1,6 @@
+ ﻿#include "pfc-lite.h"
+ #include "pathUtils.h"
++#include <limits.h> // luvar: NAME_MAX on Linux
+ 
+ static_assert(L'Ö' == 0xD6, "Compile as Unicode!!!");
+ 
+diff --git a/pfc/pfc-lite.h b/pfc/pfc-lite.h
+index ed4148f01757f75cecca23f5ef4b7262b4820926..d61828f273e8ee5ce1bd2c19e9a3977abe1ca390 100644
+--- a/pfc/pfc-lite.h
++++ b/pfc/pfc-lite.h
+@@ -75,6 +75,7 @@ constexpr inline bool operator!=(REFGUID guidOne, REFGUID guidOther) { return !_
+ #else // not Windows
+ 
+ #include <stdint.h>
++#include <limits.h> // luvar: the SDK uses UINT_MAX, which GCC 16 no longer brings along
+ #include <stdlib.h>
+ #include <stdarg.h>
+ #include <string.h> // memcmp
+diff --git a/pfc/primitives.h b/pfc/primitives.h
+index cf7c2d8ba4ba33e1513f3a1b86f39fa96312f378..6c0af53b97fa63217af71ef1b0beda8942a866b6 100644
+--- a/pfc/primitives.h
++++ b/pfc/primitives.h
+@@ -38,11 +38,18 @@ namespace pfc {
+ 
+ #else
+ 
++#include <memory>
++#include <string>
++
++// luvar: they can be made with a message, as on Windows
+ #define PFC_DECLARE_EXCEPTION(NAME,BASECLASS,DEFAULTMSG)	\
+ class NAME : public BASECLASS { \
++	std::shared_ptr<const std::string> m_luvarMessage; \
+ public:	\
++	NAME() {} \
++	NAME(const char * p_msg) : m_luvarMessage(std::make_shared<const std::string>(p_msg)) {} \
+ 	static const char * g_what() {return DEFAULTMSG;}	\
+-	const char* what() const throw() {return DEFAULTMSG;}	\
++	const char* what() const throw() {return m_luvarMessage ? m_luvarMessage->c_str() : DEFAULTMSG;}	\
+ };
+ 
+ namespace pfc {

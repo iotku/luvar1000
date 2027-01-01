@@ -13,8 +13,9 @@ Used by the component worker for Wine (`worker/`), and by components compiled fo
 The SDK copy is that of 2026-12-03 from https://www.foobar2000.org/downloads/SDK-2026-12-03.7z, whose SHA-256 is
 `76c028ca824ef3ffd8f1339ea98c9cceebfce7f47aa5416ae0cdee7277e26150`. Left out are its libraries and other binaries, the
 project files for Xcode, the samples, libPPUI and `helpers-mac`; line breaks are those of Unix, and the project files for
-Visual Studio are those of an earlier version, adapted. What we changed in its sources is marked with `luvar:`. No ATL is
-needed, clang accepts all AVX functions, and it compiles and works on Linux.
+Visual Studio are those of an earlier version, adapted. What we changed in its sources is marked with `luvar:` and
+collected in `worker/sdk/luvar.patch`, see `docs/sdk.md`. No ATL is needed, clang accepts all AVX functions, and it compiles
+and works on Linux.
 
 ## In the Flatpak
 
