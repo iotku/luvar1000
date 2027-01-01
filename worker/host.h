@@ -152,6 +152,14 @@ void eachComponent(const std::function<void(const std::string& path, const Compo
 std::string folderOf(const std::string& path); // how addresses of its own folders begin, or empty
 GUID lastMissing(); // the service that was asked for last of those that are not here
 bool callbacksWait();
+class OneAtATime { // while it exists, no other worker starts its components. Only if they have files to move. files_windows.cpp
+    void* mutex_ = nullptr;
+    bool mine_ = false;
+public:
+    OneAtATime();
+    ~OneAtATime();
+    OneAtATime(const OneAtATime&) = delete;
+};
 void announceStart(); // components that show something expect to be told that the player has started
 void sendPreset(lv::bridge::Msg type, uint32_t id, uint32_t stage, const dsp_preset& preset);
 dsp_preset_impl stagePreset(uint32_t stage);

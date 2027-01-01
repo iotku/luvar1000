@@ -52,6 +52,7 @@ class Compiler {
     std::mutex mutex_;
     HANDLE process_ = nullptr, to_ = nullptr, from_ = nullptr;
     std::set<std::string> tooLong_;
+    bool works_ = false; // whether such a process has ever answered
 
     void close() {
         for (HANDLE* h : {&to_, &from_, &process_}) if (*h) { CloseHandle(*h); *h = nullptr; }
@@ -112,8 +113,9 @@ public:
             Answer a = {};
             if (put(to_, &q, sizeof q) && put(to_, text.data(), text.size()) && take(from_, &a, sizeof a) && take(from_, code, a.code) && take(from_, errors, a.errors)) {
                 result = a.result;
+                works_ = true;
                 if (SUCCEEDED(result) || !own) return true;
-                fprintf(stderr, "worker: a shader that a component needs (%s) does not compile (0x%08lX)%s: %s\n", target.c_str(), result, attempt ? "" : ", trying again",
+                fprintf(stderr, "worker: a shader that a component needs (%s) does not compile (0x%08lX, %u characters)%s: %s\n", target.c_str(), result, q.source, attempt ? "" : ", trying again",
                         errors.substr(0, errors.find_first_of(std::string("\r\n\0", 3))).c_str());
                 if (attempt) return true;
                 close(); // it ends as its pipe does
@@ -125,6 +127,11 @@ public:
             close();
             if (end == kTooLong) break; // it would again
             if (!attempt) fprintf(stderr, "worker: the compiler for shaders has ended (0x%08lX) at one for %s, trying again\n", end, target.c_str());
+        }
+        // These are short. And if none was ever compiled there, it is hardly the shader: without the process, rather than not at all
+        if ((own || !works_) && end != kTooLong) {
+            fprintf(stderr, "worker: the compiler for shaders has ended again (0x%08lX), so this one is compiled without it\n", end);
+            return false;
         }
         if (end == kTooLong || end == kStuck) fprintf(stderr, "worker: a shader of a component takes too long to compile, and is left out%s\n", atPreset().c_str());
         else fprintf(stderr, "worker: a shader of a component ends the compiler (0x%08lX), and is left out%s\n", end, atPreset().c_str());

@@ -344,6 +344,7 @@ template <class F> void guarded(F f) { try { f(); } catch (std::exception const&
 } // namespace
 void announceStart() {
     if (g_started.exchange(true)) return;
+    const OneAtATime turn;
     for (const uint32_t stage : {init_stages::before_config_read, init_stages::after_config_read, init_stages::before_library_init, init_stages::after_library_init, init_stages::before_ui_init})
         for (auto s : init_stage_callback::enumerate()) guarded([&] { s->on_init_stage(stage); });
     for (auto s : initquit::enumerate()) guarded([&] { s->on_init(); });

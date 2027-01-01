@@ -463,8 +463,32 @@ service_factory_single_t<Covers> g_covers;
 // A library that is shown in a window, and there does what a user might: plays two of its tracks in a new
 // playlist, seeks, works in the background, and closes. Each step has a reason to wait.
 class Init : public initquit {
+#ifdef _WIN32
+    // As MilkDrop does: what came along is moved on the first start, and then read. What it read goes into a file of this process
+    static void move(const std::string& to) {
+        wchar_t dll[MAX_PATH] = {};
+        GetModuleFileNameW(core_api::get_my_instance(), dll, MAX_PATH - 1);
+        const std::wstring folder = std::wstring(dll).substr(0, std::wstring(dll).rfind(L'\\')) + L"\\data", from = folder + L"\\moved.txt";
+        if (GetFileAttributesW(from.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            {
+                std::ofstream out(to);
+                sleepFor(700);
+                out << "whole";
+            }
+            sleepFor(700);
+            DeleteFileW(from.c_str());
+            RemoveDirectoryW(folder.c_str());
+        }
+        std::string read;
+        std::ifstream(to) >> read;
+        std::ofstream(to + "." + std::to_string(GetCurrentProcessId())) << (read.empty() ? "nothing" : read);
+    }
+#endif
     void on_init() override {
         g_started = true;
+#ifdef _WIN32
+        if (asked("LUVAR_FIXTURE_MOVE")) move(environment("LUVAR_FIXTURE_MOVE"));
+#endif
         if (!asked("LUVAR_FIXTURE_END")) return; // a file that a task writes after it was asked to stop
         fb2k::splitTask([to = environment("LUVAR_FIXTURE_END")] {
             while (!fb2k::mainAborter().is_aborting()) sleepFor(5);

@@ -229,3 +229,6 @@ std::string takeMissingFile() {
     std::lock_guard<std::mutex> lock(g_missingMutex);
     return std::exchange(g_missing, {});
 }
+
+OneAtATime::OneAtATime() {} // what comes with a component for Linux stays where it is
+OneAtATime::~OneAtATime() {}

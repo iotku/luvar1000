@@ -293,3 +293,26 @@ void addComponentFolder(const char* dll) {
     std::lock_guard lock(g_foldersMutex);
     g_folders.push_back(std::move(folder));
 }
+
+// A component may move what it brought along on its first start (see isCopied), and a second worker that starts meanwhile
+// would read half of it: MilkDrop then has no shaders. So they take turns as long as there is something to move.
+OneAtATime::OneAtATime() {
+    bool any = false;
+    {
+        std::lock_guard lock(g_foldersMutex);
+        for (auto& f : g_folders) {
+            WIN32_FIND_DATAW d;
+            const HANDLE h = FindFirstFileW((f + L"*").c_str(), &d);
+            if (h == INVALID_HANDLE_VALUE) continue;
+            do any |= (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && wcscmp(d.cFileName, L".") && wcscmp(d.cFileName, L".."); while (FindNextFileW(h, &d));
+            FindClose(h);
+        }
+    }
+    if (!any || !(mutex_ = CreateMutexW(nullptr, FALSE, L"Local\\ComponentWorkerStart"))) return;
+    const DWORD got = WaitForSingleObject(mutex_, 5000); // one may be asking something meanwhile
+    mine_ = got == WAIT_OBJECT_0 || got == WAIT_ABANDONED;
+}
+OneAtATime::~OneAtATime() {
+    if (mine_) ReleaseMutex(mutex_);
+    if (mutex_) CloseHandle(mutex_);
+}

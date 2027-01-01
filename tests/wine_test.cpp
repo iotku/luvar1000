@@ -842,6 +842,33 @@ static void viewing(const WorkerOptions& opt, const std::string& dll) {
 }
 
 // What a component hears of playback, for reporting it to a server
+// Two workers start at once, and the component moves its files meanwhile: neither may read half of them
+static void moving(const WorkerOptions& opt, const std::string& dll) {
+    namespace fs = std::filesystem;
+    char dir[] = "/tmp/luvar-move-XXXXXX";
+    CHECK(mkdtemp(dir));
+    const fs::path root = dir, mine = root / "foo_fixture/x64";
+    fs::create_directories(mine / "data");
+    fs::copy_file(dll.substr(0, 2) == "Z:" ? [&] { std::string p = dll.substr(2); std::replace(p.begin(), p.end(), '\\', '/'); return p; }() : dll, mine / "foo_dsp_fixture.dll");
+    std::ofstream(mine / "data/moved.txt") << "whole";
+    std::ofstream(root / "foo_fixture/.copied"); // the player has another copy
+    setEnvironment("LUVAR_FIXTURE_MOVE", toWinePath((root / "to.txt").string()).c_str());
+    const std::string moved = toWinePath((mine / "foo_dsp_fixture.dll").string());
+    {
+        WorkerClient first(opt), second(opt);
+        std::thread other([&] { first.listen(moved); });
+        std::this_thread::sleep_for(1000ms); // the first has copied it, and not read it yet
+        second.listen(moved);
+        other.join();
+    }
+    setEnvironment("LUVAR_FIXTURE_MOVE", nullptr);
+    CHECK(!fs::exists(mine / "data"));
+    size_t whole = 0;
+    for (auto& e : fs::directory_iterator(root)) if (e.path().filename().string().starts_with("to.txt.")) { std::string read; std::ifstream(e.path()) >> read; CHECK(read == "whole"); ++whole; }
+    CHECK(whole == 2);
+    fs::remove_all(root);
+}
+
 static void listening(WorkerOptions opt, const std::string& dll) {
     char folder[] = "/tmp/luvar-listen-XXXXXX";
     CHECK(mkdtemp(folder));
@@ -954,6 +981,9 @@ int main(int argc, char** argv) {
     selecting(opt, dll);
     pass("a panel hears what is selected, and tells where text goes");
     if (std::getenv("LUVAR_ONLY_VISUALS")) return 0;
+    moving(opt, dll);
+    pass("a component moves its files while another worker starts");
+    if (std::getenv("LUVAR_ONLY_MOVING")) return 0;
     onTracks(opt, dll);
     pass("commands on tracks get their sound, and their tags are changed");
     decoding(c, dll);
