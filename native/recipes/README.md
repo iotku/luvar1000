@@ -7,7 +7,7 @@ from its author, and give its folder.
 ```bash
 git clone https://github.com/phw/foo_listenbrainz2
 cmake -S native/recipes/foo_listenbrainz2 -B build-listenbrainz -DCMAKE_BUILD_TYPE=Release -DSOURCE=$PWD/foo_listenbrainz2
-cmake --build build-listenbrainz --target foo_listenbrainz2-package
+cmake --build build-listenbrainz -j$(nproc) --target foo_listenbrainz2-package
 ```
 
 The file to install is then `build-listenbrainz/foo_listenbrainz2.fb2k-component`.

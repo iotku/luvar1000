@@ -1,5 +1,5 @@
 # A component of your own begins as a copy of this folder:
-#   cmake -B build -DLUVAR1000=/path/to/luvar1000 && cmake --build build --target foo_dsp_example-package
+#   cmake -B build -DLUVAR1000=/path/to/luvar1000 && cmake --build build -j$(nproc) --target foo_dsp_example-package
 cmake_minimum_required(VERSION 3.22)
 project(foo_dsp_example CXX)
 if(NOT COMMAND add_component)

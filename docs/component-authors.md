@@ -25,7 +25,7 @@ You need CMake 3.22, GCC 13 or newer, and the source of this player, for the SDK
 cp -r luvar1000/native/component/example foo_dsp_mine
 cd foo_dsp_mine
 cmake -B build -DLUVAR1000=/path/to/luvar1000
-cmake --build build --target foo_dsp_example-package
+cmake --build build -j$(nproc) --target foo_dsp_example-package
 ```
 
 `build/foo_dsp_example.fb2k-component` is the file to install, under *Preferences > Components*. The example is a DSP with a dialog, in one
