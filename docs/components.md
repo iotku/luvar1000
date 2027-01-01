@@ -253,6 +253,8 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
   fetches them once the drag has begun, so it asks to drag again if that was too quick.
 - A click in its window took seconds with a large library, as the component goes through all rows of its tree each time and Wine was slow
   at that. With 15,000 made-up artists a click now takes 0.2 instead of more than 8 seconds.
+- From 1.52 on it can look for updates every day. The player turns that off: foobar2000 would install what it downloads when it restarts, and
+  the player does not. Install a new version yourself, as the first one. *Check for updates...* in its settings still says whether there is one.
 - Its sections for starred and recent music are in the album list, too: see [Album list](interface.md#album-list-and-facets).
 
 ## Other components

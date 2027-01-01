@@ -96,7 +96,12 @@ public:
 
     fb2k::objRef acquireTransactionScope() override { return fb2k::objRef(); }
     void commitBlocking() override {}
-    int64_t getConfigInt2(const char* k, int64_t d, uint32_t) override { heardDefault('i', k, &d, sizeof d); return number('i', k, d); }
+    int64_t getConfigInt2(const char* k, int64_t d, uint32_t) override {
+        // foo_navidrome and its relatives would look for updates every day, and put them where only foobar2000 installs them from
+        if (!strcmp(k, "santiagorod92.updates.auto")) d = 0;
+        heardDefault('i', k, &d, sizeof d);
+        return number('i', k, d);
+    }
     void setConfigInt2(const char* k, int64_t v, uint32_t) override { put('i', k, &v, sizeof v); }
     void deleteConfigInt2(const char* k, uint32_t) override { drop('i', k); }
     fb2k::stringRef getConfigString2(const char* k, fb2k::stringRef d, uint32_t) override {

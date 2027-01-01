@@ -8,6 +8,7 @@
 #include <SDK/album_art_helpers.h>
 #include <SDK/component.h>
 #include <SDK/config_object.h>
+#include <SDK/configStore.h>
 #include <SDK/advconfig_impl.h>
 #include <SDK/cfg_var.h>
 #include <SDK/preferences_page.h>
@@ -560,10 +561,22 @@ bool formats(const metadb_handle_ptr& track) {
     return out == "mine|PLAYED|0:07|Someone|?" && played == "mine|PLAYED|0:07|Someone|1";
 }
 
+// Whether components look for updates by themselves only if the user wants that
+bool updatesAreOff() {
+    const auto store = fb2k::configStore::get();
+    const char* const name = "santiagorod92.updates.auto";
+    if (store->getConfigBool(name, true) || !store->getConfigBool("fixture.not_set", true)) return false;
+    store->setConfigBool(name, true);
+    const bool kept = store->getConfigBool(name, true);
+    store->deleteConfigBool(name);
+    return kept;
+}
+
 // Whether there are settings of the player and, though always empty, covers
 bool asks() {
     using Settings = standard_config_objects;
     auto& a = fb2k::noAbort;
+    if (!updatesAreOff()) return false;
     if (config_object::g_get_data_bool_simple(Settings::bool_ui_always_on_top, true) || !config_object::g_get_data_bool_simple(Settings::bool_remember_window_positions, false)) return false;
     config_object::g_set_data_bool(Settings::bool_ui_always_on_top, true);
     if (!config_object::g_get_data_bool_simple(Settings::bool_ui_always_on_top, false)) return false;
