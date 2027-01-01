@@ -19,6 +19,8 @@ foo_navidrome, *Version to use > Native, without Wine*. The same place leads bac
 - [ ] *Library > Navidrome Browser*: sections open quickly, search, double-click, and dragging songs into a playlist
 - [ ] The lyrics panel, from *View* and in the layout: the line that is due is marked, and a click goes there
 - [ ] Offline copies, if you use them: a song plays without the server
+- [ ] In the Flatpak, with Wine and foo_navidrome's version for Windows installed beside it: changing between the two versions, and playing with
+      each. Automated testing in a container: all of it without Wine, on ARM (2027-01-01)
 - [ ] A day of use: `luvar-host` keeps running, and nothing appears in the console that worries you
 - [ ] The other components still work with the new worker (OpenLyrics, MilkDrop, AVS)
 - [x] A component whose page is described in a file (`native/recipes/`, both can be built as its README says): its page in the preferences looks right, and *Apply* and *Reset page* work (2026-12-31, with foo_input_pmd)

@@ -4,6 +4,10 @@
 Qt, FFmpeg and most libraries. Wine is Flathub's `org.winehq.Wine`, as the base app, so that it
 becomes part of the player. The worker is not compiled there: it comes from `worker/build`.
 
+Components compiled for Linux need no Wine: `luvar-host` and foo_navidrome are built with the player. Without
+the two `base` lines of the manifest, and without the worker, the Flatpak can also be built on ARM, with only these components. That is
+for trying things; releases are for x86-64.
+
 ## Versions
 
 - Runtime and base app have to share the same freedesktop base: KDE 6.11 and `wow64-25.08` do.

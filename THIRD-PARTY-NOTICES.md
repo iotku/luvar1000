@@ -8,7 +8,7 @@ Used by the component worker for Wine (`worker/`), and by components compiled fo
 | foobar2000 SDK 2.x, © Peter Pawlowski | `worker/sdk/foobar2000` | BSD-style, `worker/sdk/sdk-license.txt` |
 | pfc, © Peter Pawlowski | `worker/sdk/pfc` | zlib-style, `worker/sdk/pfc/pfc-license.txt` |
 | foobar-dsp-host, © 2026 Cody Williams | basis of `worker/main.cpp` | MIT, `worker/LICENSE.foobar-dsp-host` |
-| foo_navidrome 1.56.0, © Santiago Rodriguez | `native/components/foo_navidrome/upstream`, its core as a native component; the parts for Linux are ours | MIT, `native/components/foo_navidrome/upstream/LICENSE` |
+| foo_navidrome 1.56.0, © Santiago Rodriguez | `native/components/foo_navidrome/upstream`, its core as a native component; the parts for Linux are ours | MIT, `native/components/foo_navidrome/upstream/LICENSE`; in the Flatpak `foo_navidrome/LICENSE` beside this file |
 
 The SDK copy is that of 2026-12-03 from https://www.foobar2000.org/downloads/SDK-2026-12-03.7z, whose SHA-256 is
 `76c028ca824ef3ffd8f1339ea98c9cceebfce7f47aa5416ae0cdee7277e26150`. Left out are its libraries and other binaries, the

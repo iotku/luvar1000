@@ -33,5 +33,6 @@ So the interface of our own is dropped, unless somebody needs plugins in another
 - [x] Two components by other people, compiled with little change: 7 and 35 lines, and their settings pages anew (2026-12-31, see
       [the examples](component-authors.md#porting-a-component-of-somebody-else))
 - [x] The same two without any change to their source, and their pages described in a file instead of C++ (2026-12-31)
-- [ ] One build that runs on the desktop, in the Flatpak, and with a player from another compiler
+- [x] One build that runs outside and inside the Flatpak, with a player from another compiler: the example, built on Ubuntu 24.04 (GCC 13), in
+      the Flatpak (GCC 15). Both on ARM, in containers (2027-01-01)
 - [ ] Somebody who did not write this makes a component from the guide alone

@@ -186,6 +186,8 @@ jobs:
         run: |
           flatpak install --user -y --noninteractive "build-flatpak/$ID.flatpak"
           flatpak run --user --command=sh "$ID" -c 'wine --version && ls /app/lib/luvar1000/worker/x64/luvar-worker64.exe /app/lib/luvar1000/worker/Win32/luvar-worker32.exe'
+          # Components without Wine, with nothing missing that they link to, and the license of each
+          flatpak run --user --command=sh "$ID" -c 'cd /app/lib/luvar1000 && test -s /app/share/licenses/$FLATPAK_ID/foo_navidrome/LICENSE && found=$(ldd luvar-host components/*/*.so) && ! echo "$found" | grep "not found"'
           # Has to stay open until it is stopped
           code=0; dbus-run-session -- timeout 15 xvfb-run -a flatpak run --user "$ID" || code=$?; test $code = 124
       - uses: actions/upload-artifact@v7
