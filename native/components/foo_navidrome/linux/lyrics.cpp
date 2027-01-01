@@ -35,12 +35,11 @@ public:
             to.add(line);
         }
     }
-    void get_menu(luvar::menu_sink& to) override { to.add("copy", tr("Copy lyrics"), status_ == LyricsPanelStatus::Showing ? 0u : uint32_t(luvar::menu_off)); }
+    void get_menu(luvar::menu_sink& to) override { to.add("refresh", tr("Refresh"), uri_.empty() ? uint32_t(luvar::menu_off) : 0u); } // the player adds what copies
     void menu_command(const char* command) override {
-        if (std::strcmp(command, "copy")) return;
-        std::string text;
-        for (const auto& line : lyrics_.lines) text += line.text + "\n";
-        show_text(tr("Copy lyrics"), "", text);
+        if (std::strcmp(command, "refresh")) return;
+        core::lyricsCache().clear(); // or it would be the same again
+        load();
     }
 
 private:
@@ -48,10 +47,13 @@ private:
         const std::string uri = track->get_path();
         if (uri == uri_) return;
         uri_ = uri;
-        show(core::lyricsPanelStatusForTrack(uri, core::libraryCore().isConfigured()));
+        load();
+    }
+    void load() {
+        show(core::lyricsPanelStatusForTrack(uri_, core::libraryCore().isConfigured()));
         if (status_ != LyricsPanelStatus::Loading) return;
         struct result { core::Lyrics lyrics; std::string error; };
-        in_background(ref(), "lyrics", [uri] {
+        in_background(ref(), "lyrics", [uri = uri_] {
             result r;
             core::dbg::runGuarded("Lyrics", "panel fetch", [&] {
                 r.error = "failed"; // unless it comes back
@@ -61,7 +63,7 @@ private:
             });
             if (!r.error.empty()) NAVIDROME_WARN("Lyrics", "panel fetch failed: " + r.error);
             return r;
-        }, [this, uri](result r) {
+        }, [this, uri = uri_](result r) {
             if (uri != uri_) return; // another one plays by now
             lyrics_ = std::move(r.lyrics);
             show(core::lyricsPanelStatusForResult(lyrics_, r.error));

@@ -117,6 +117,7 @@ public:
             row.detail = detail.c_str();
             row.picture = node->coverArtId.c_str();
             if (!core::isLeaf(*node)) row.flags |= luvar::row_opens;
+            if (parent == "s") row.flags |= luvar::row_open;
             if (node->type == BrowserNode::Error) row.flags |= luvar::row_problem;
             else if (node->type != BrowserNode::Loading && (node->type != BrowserNode::Song || !node->id.empty())) row.flags |= luvar::row_plays;
             if (node->starred) row.flags |= luvar::row_starred;
@@ -195,7 +196,7 @@ public:
         line();
         to.add("new_playlist", tr("New Playlist…"), off(some));
         to.end();
-        to.add("remove", tr("Remove from Playlist"), off(!in_playlist(ids, count).second.empty()));
+        to.add("remove", tr("Remove from Playlist"), off(!in_playlist(ids, count).places.empty()));
         to.add("rename", tr("Rename Playlist…"), off(one(BrowserNode::Playlist)));
         to.add("delete", tr("Delete Playlist…"), off(one(BrowserNode::Playlist)));
         line();
@@ -226,10 +227,11 @@ public:
         else if (what == "subscribe") {
             ask_text(tr("Subscribe to Podcast"), tr("Podcast RSS feed URL:"), "", [self = ref(), this](const std::string& url) {
                 if (url.empty()) return fail(tr("A feed URL is required"));
-                change("subscribe to podcast", [url](std::string& error) { core::libraryCore().createPodcastChannel(url, error); }, [this] { refresh(BrowserNode::CatPodcasts); });
+                change("subscribe to podcast", [url](std::string& error) { core::libraryCore().createPodcastChannel(url, error); return std::string(tr("Subscribed")); }, [this] { refresh(BrowserNode::CatPodcasts); });
             });
         } else if (what == "send") send_active();
         else if (what == "random") {
+            host_->status(tr("Fetching random mix…"));
             in_background(ref(), "random mix", [] {
                 std::string error;
                 auto songs = core::fetchRandomMix(core::libraryClient(), 100, error);
@@ -237,14 +239,12 @@ public:
             }, [this](const auto& r) {
                 if (!r.second.empty()) return fail(trf("Error: {0}", {r.second}));
                 if (r.first.empty()) return fail(tr("No tracks found"));
-                std::string status;
-                core::enqueueBrowserNodes(r.first, true, true, nullptr, status);
+                enqueue(r.first);
             });
         }
         if (!first) return;
         if (what == "resume") {
-            std::string status;
-            core::enqueueBrowserNodes(copies({first}), true, true, nullptr, status);
+            enqueue(copies({first}));
         } else if (what == "mix") core::startInstantMix(copies({first})[0]);
         else if (what == "alchemy" || what == "smart_fade") {
             std::string label;
@@ -254,10 +254,10 @@ public:
         } else if (what == "artist_info" || what == "album_info") info(*first, what == "artist_info");
         else if (what == "star" || what == "unstar") {
             mark(rows, "star", [](const BrowserNode& n) { return n.type == BrowserNode::Song || n.type == BrowserNode::Album || n.type == BrowserNode::Artist; },
-                [on = what == "star"](const auto& targets) { return core::applyStarredToNodes(core::libraryClient(), targets, on).error; });
+                [on = what == "star"](const auto& targets) { return core::applyStarredToNodes(core::libraryClient(), targets, on).error; }, what == "star" ? "Starred {0} item(s)" : "Unstarred {0} item(s)");
         } else if (what.starts_with("rate")) {
             mark(rows, "rate", [](const BrowserNode& n) { return n.type == BrowserNode::Song; },
-                [stars = std::atoi(what.c_str() + 4)](const auto& targets) { return core::applyRatingToNodes(core::libraryClient(), targets, stars).error; });
+                [stars = std::atoi(what.c_str() + 4)](const auto& targets) { return core::applyRatingToNodes(core::libraryClient(), targets, stars).error; }, "Rated {0} song(s)");
         } else if (what == "no_bookmark") {
             mark(rows, "remove bookmark", [](const BrowserNode& n) { return n.type == BrowserNode::Song; }, [](const auto& targets) {
                 std::string error, one;
@@ -267,38 +267,50 @@ public:
                     else if (error.empty()) error = one;
                 }
                 return error;
-            }, [this] { refresh(BrowserNode::CatBookmarks); });
+            }, "Removed {0} bookmark(s)", [this] { refresh(BrowserNode::CatBookmarks); });
         } else if (what.starts_with("add_to:")) {
             const std::string playlist = what.substr(7);
-            change("add to playlist", [playlist, chosen](std::string& error) {
+            std::string name;
+            {
+                std::lock_guard lock(mutex_);
+                for (const auto& p : playlists_) if (p.id == playlist) name = p.name;
+            }
+            host_->status(tr("Resolving tracks…"));
+            change("add to playlist", [playlist, name, chosen](std::string& error) {
                 const auto songs = core::collectSelectionSongs(core::libraryClient(), copies(chosen), &error);
                 std::vector<std::string> songs_ids;
                 for (const auto& s : songs) if (!s->id.empty() && s->type == BrowserNode::Song) songs_ids.push_back(s->id);
                 if (songs_ids.empty() && error.empty()) error = tr("No tracks in the selection");
                 if (error.empty()) core::libraryCore().addToPlaylist(playlist, songs_ids, error);
+                return trf("Added {0} track(s) to \"{1}\"", {to_string(songs_ids.size()), name});
             }, [this, playlist] { refresh_playlist(playlist); });
         } else if (what == "new_playlist") {
             ask_text(tr("New Navidrome playlist"), tr("Name for the new playlist:"), "", [self = ref(), this, chosen](const std::string& name) {
                 if (name.empty()) return;
+                host_->status(tr("Resolving tracks…"));
                 change("new playlist", [name, chosen](std::string& error) {
                     const auto songs = core::collectSongIdsDeep(core::libraryClient(), copies(chosen));
                     core::libraryCore().createPlaylist(name, songs, error);
+                    return trf("Created \"{0}\" ({1} track(s))", {name, to_string(songs.size())});
                 }, [this] { refresh(BrowserNode::CatPlaylists); });
             });
         } else if (what == "remove") {
-            const auto [playlist, places] = in_playlist(ids, count);
-            if (!places.empty())
-                change("remove from playlist", [playlist = playlist, places = places](std::string& error) { core::libraryCore().removeFromPlaylist(playlist, places, error); },
-                    [this, playlist = playlist] { refresh_playlist(playlist); });
+            const auto from = in_playlist(ids, count);
+            if (from.places.empty()) return;
+            host_->status(tr("Removing…"));
+            change("remove from playlist", [from](std::string& error) {
+                core::libraryCore().removeFromPlaylist(from.id, from.places, error);
+                return trf("Removed {0} track(s) from \"{1}\"", {to_string(from.places.size()), from.name});
+            }, [this, from] { refresh_playlist(from.id); });
         } else if (what == "rename" && first->type == BrowserNode::Playlist) {
             ask_text(tr("Rename playlist"), tr("New name:"), first->displayName, [self = ref(), this, first](const std::string& name) {
                 if (name.empty() || name == first->displayName) return;
-                change("rename playlist", [first, name](std::string& error) { core::libraryCore().renamePlaylist(first->id, name, error); }, [this] { refresh(BrowserNode::CatPlaylists); });
+                change("rename playlist", [first, name](std::string& error) { core::libraryCore().renamePlaylist(first->id, name, error); return trf("Renamed to \"{0}\"", {name}); }, [this] { refresh(BrowserNode::CatPlaylists); });
             });
         } else if (what == "delete" && first->type == BrowserNode::Playlist) {
             ask_yes(tr("Delete playlist"), trf("Delete \"{0}\" from the server?\r\n\r\nThe playlist is removed for every client. The tracks themselves are not touched.", {first->displayName}),
                 [self = ref(), this, first] {
-                    change("delete playlist", [first](std::string& error) { core::libraryCore().deletePlaylist(first->id, error); }, [this] { refresh(BrowserNode::CatPlaylists); });
+                    change("delete playlist", [first](std::string& error) { core::libraryCore().deletePlaylist(first->id, error); return trf("Deleted \"{0}\"", {first->displayName}); }, [this] { refresh(BrowserNode::CatPlaylists); });
                 });
         } else if (what == "edit_radio" && first->type == BrowserNode::Radio) {
             in_background(ref(), "radio stations", [id = first->id] {
@@ -312,25 +324,27 @@ public:
             });
         } else if (what == "delete_radio" && first->type == BrowserNode::Radio) {
             ask_yes(tr("Delete radio station"), trf("Delete \"{0}\" from the server?\r\n\r\nThe station is removed for every client.", {first->displayName}), [self = ref(), this, first] {
-                change("delete radio station", [first](std::string& error) { core::libraryCore().deleteRadioStation(first->id, error); }, [this] { refresh(BrowserNode::CatRadio); });
+                change("delete radio station", [first](std::string& error) { core::libraryCore().deleteRadioStation(first->id, error); return trf("Deleted \"{0}\"", {first->displayName}); }, [this] { refresh(BrowserNode::CatRadio); });
             });
         } else if (what == "unsubscribe" && first->type == BrowserNode::PodcastChannel) {
             ask_yes(tr("Unsubscribe from podcast"), trf("Unsubscribe from \"{0}\"?\r\n\r\nDownloaded episodes are removed from the server.", {first->displayName}), [self = ref(), this, first] {
-                change("unsubscribe from podcast", [first](std::string& error) { core::libraryCore().deletePodcastChannel(first->id, error); }, [this] { refresh(BrowserNode::CatPodcasts); });
+                change("unsubscribe from podcast", [first](std::string& error) { core::libraryCore().deletePodcastChannel(first->id, error); return trf("Unsubscribed from \"{0}\"", {first->displayName}); }, [this] { refresh(BrowserNode::CatPodcasts); });
             });
         } else if (what == "offline" || what == "no_offline") {
+            host_->status(tr("Resolving tracks…"));
             in_background(ref(), "offline", [chosen] {
                 std::string error;
                 auto songs = core::collectSelectionSongs(core::libraryClient(), copies(chosen), &error);
                 return std::pair(std::move(songs), error);
             }, [this, make = what == "offline"](const auto& r) {
                 if (r.first.empty()) return fail(r.second.empty() ? tr("No tracks found") : trf("Error: {0}", {r.second}));
+                host_->status("");
                 if (make) core::makeNodesAvailableOffline(r.first);
                 else core::removeNodesOfflineCopies(r.first);
             });
         } else if (what == "download") {
             const passwd* user = getpwuid(getuid()); // the main thread is the only one that asks
-            ask_text(tr("Download Original Files…"), "", user ? std::string(user->pw_dir) + "/Music" : "", [self = ref(), this, chosen](const std::string& folder) { download_to(folder, chosen); });
+            ask_folder(tr("Download Original Files…"), user ? std::string(user->pw_dir) + "/Music" : "", [self = ref(), this, chosen](const std::string& folder) { download_to(folder, chosen); });
         }
     }
 
@@ -339,7 +353,12 @@ private:
     struct place { std::string parent; node_ptr node; };
 
     service_ptr_t<service_base> ref() { return this; }
-    static void fail(const std::string& text) { core::reportError(tr("Navidrome Browser"), text); }
+    void fail(const std::string& text) { host_->status(text.c_str(), true); }
+    void enqueue(const std::vector<core::BrowserNodePtr>& nodes) {
+        std::string status;
+        core::enqueueBrowserNodes(nodes, true, true, nullptr, status);
+        host_->status(status.c_str());
+    }
 
     static std::vector<core::BrowserNodePtr> copies(const std::vector<node_ptr>& from) { // for the core, which may change them
         std::vector<core::BrowserNodePtr> out;
@@ -357,6 +376,10 @@ private:
         return out;
     }
 
+    static std::string root_summary(const std::vector<core::BrowserNodePtr>& found) { // not "0 artists" if they are hidden
+        const bool any = std::any_of(found.begin(), found.end(), [](const auto& n) { return n->type == BrowserNode::Artist || n->type == BrowserNode::Library; });
+        return any ? core::rootLoadSummary(found) : std::string();
+    }
     list rows(const std::string& parent, const node_ptr& above, const std::string& search, abort_callback& abort) {
         const bool top = parent == "b" || parent == "s";
         {
@@ -376,6 +399,7 @@ private:
                   : parent == "s" ? core::searchNodes(core::libraryClient(), search, error)
                                   : core::fetchChildren(core::libraryClient(), *above, error);
             abort.check();
+            if (top) host_->status(!error.empty() ? "" : parent == "s" ? core::searchSummary(found).c_str() : root_summary(found).c_str());
             if (!error.empty()) {
                 NAVIDROME_WARN("UI", "browser: " + error);
                 throw std::runtime_error(trf("Error: {0}", {error}));
@@ -413,19 +437,21 @@ private:
     }
 
     // The playlist that the first of these songs is in, and the places of all that are in it
-    std::pair<std::string, std::vector<int>> in_playlist(const char* const* ids, size_t count) {
+    struct songs_of { std::string id, name; std::vector<int> places; };
+    songs_of in_playlist(const char* const* ids, size_t count) {
         std::lock_guard lock(mutex_);
         std::string parent;
-        std::pair<std::string, std::vector<int>> out;
+        songs_of out;
         for (size_t i = 0; i < count; ++i) {
             const auto at = places_.find(ids[i]);
             if (at == places_.end() || at->second.node->type != BrowserNode::Song) continue;
             const auto above = places_.find(at->second.parent);
             if (above == places_.end() || above->second.node->type != BrowserNode::Playlist || (!parent.empty() && parent != above->first)) continue;
             parent = above->first;
-            out.first = above->second.node->id;
+            out.id = above->second.node->id;
+            out.name = above->second.node->displayName;
             const auto& all = lists_[parent];
-            out.second.push_back(int(std::find(all.begin(), all.end(), at->first) - all.begin()));
+            out.places.push_back(int(std::find(all.begin(), all.end(), at->first) - all.begin()));
         }
         return out;
     }
@@ -461,21 +487,23 @@ private:
     }
 
     // Has the server do something, and then shows what is different
-    void change(const char* what, std::function<void(std::string&)> how, std::function<void()> then) {
+    // how() returns what to say then
+    void change(const char* what, std::function<std::string(std::string&)> how, std::function<void()> then) {
         in_background(ref(), what, [what, how = std::move(how)] {
             std::string error;
-            how(error);
+            std::string done = how(error);
             if (!error.empty()) NAVIDROME_WARN("UI", std::string(what) + " failed: " + error);
-            return error;
-        }, [then = std::move(then)](const std::string& error) {
-            if (error.empty()) then();
-            else fail(trf("Failed: {0}", {error}));
+            return std::pair(std::move(done), error);
+        }, [this, then = std::move(then)](const auto& r) {
+            if (!r.second.empty()) return fail(trf("Failed: {0}", {r.second}));
+            host_->status(r.first.c_str());
+            then();
         });
     }
 
     // The same for something that rows show. how() changes copies of their nodes, which then take their place
     void mark(const std::vector<std::string>& ids, const char* what, bool (*suits)(const BrowserNode&),
-              std::function<std::string(const std::vector<core::BrowserNodePtr>&)> how, std::function<void()> then = nullptr) {
+              std::function<std::string(const std::vector<core::BrowserNodePtr>&)> how, const char* says, std::function<void()> then = nullptr) {
         std::vector<std::string> rows;
         std::vector<core::BrowserNodePtr> targets;
         for (const auto& id : ids)
@@ -488,7 +516,7 @@ private:
             const std::string error = how(targets);
             if (!error.empty()) NAVIDROME_WARN("UI", std::string(what) + " failed: " + error);
             return error;
-        }, [this, rows, targets, then = std::move(then)](const std::string& error) {
+        }, [this, rows, targets, says, then = std::move(then)](const std::string& error) {
             std::set<std::string> parents;
             {
                 std::lock_guard lock(mutex_);
@@ -502,6 +530,7 @@ private:
             for (const auto& p : parents) host_->refresh_row(p == "b" || p == "s" ? "" : p.c_str());
             if (then) then();
             if (!error.empty()) fail(trf("Error: {0}", {error}));
+            else host_->status(trf(says, {to_string(targets.size())}).c_str());
         });
     }
 
@@ -510,6 +539,7 @@ private:
             change("radio station", [s, exists](std::string& error) {
                 if (exists) core::libraryCore().updateRadioStation(s.id, s.streamUrl, s.name, s.homePageUrl, error);
                 else core::libraryCore().createRadioStation(s.streamUrl, s.name, s.homePageUrl, error);
+                return trf(exists ? "Updated \"{0}\"" : "Created \"{0}\"", {s.name});
             }, [this] { refresh(BrowserNode::CatRadio); });
         });
     }
@@ -517,6 +547,7 @@ private:
     void info(const BrowserNode& of, bool artist) {
         const auto album = core::albumInfoTarget(of);
         struct result { std::string title, text, url, error; };
+        host_->status(artist ? tr("Fetching artist info…") : tr("Fetching album info…"));
         in_background(ref(), "info", [artist, album, id = of.id, name = of.displayName] {
             result r;
             if (artist) {
@@ -527,9 +558,10 @@ private:
                 r = {album.title, core::formatAlbumNotes(got), got.lastFmUrl, r.error};
             }
             return r;
-        }, [](const result& r) {
-            if (!r.error.empty()) fail(trf("Error: {0}", {r.error}));
-            else show_text(r.title, "", r.url.empty() ? r.text : r.text + "\n\n" + r.url);
+        }, [this](const result& r) {
+            if (!r.error.empty()) return fail(trf("Error: {0}", {r.error}));
+            host_->status("");
+            show_text(r.title, "", r.url.empty() ? r.text : r.text + "\n\n" + r.url);
         });
     }
 
@@ -537,28 +569,33 @@ private:
         const auto active = core::collectActivePlaylistIds();
         if (!active.hasPlaylist) return fail(tr("No active playlist"));
         if (active.songIds.empty()) return fail(tr("No Navidrome tracks in the active playlist"));
-        change("send playlist", [active](std::string& error) { core::libraryCore().createPlaylist(active.name, active.songIds, error); }, [this, active] {
-            refresh(BrowserNode::CatPlaylists);
-            core::showConfirmation(tr("Navidrome Browser"), core::sentPlaylistSummary(active.name, active.songIds.size(), active.skipped));
-        });
+        host_->status(tr("Uploading playlist…"));
+        change("send playlist", [active](std::string& error) {
+            core::libraryCore().createPlaylist(active.name, active.songIds, error);
+            return core::sentPlaylistSummary(active.name, active.songIds.size(), active.skipped);
+        }, [this] { refresh(BrowserNode::CatPlaylists); });
     }
 
     void download_to(const std::string& folder, const std::vector<node_ptr>& chosen) {
         struct stat there;
         if (stat(folder.c_str(), &there) || !S_ISDIR(there.st_mode)) return fail(folder + ": " + strerror(ENOTDIR));
         struct result { size_t done = 0, failed = 0; std::string error; };
-        in_background(ref(), "download", [folder, chosen] {
+        host_->status(tr("Resolving tracks…"));
+        in_background(ref(), "download", [host = host_, folder, chosen] {
             result r;
-            for (const auto& song : core::collectSelectionSongs(core::libraryClient(), copies(chosen), &r.error)) {
+            const auto songs = core::collectSelectionSongs(core::libraryClient(), copies(chosen), &r.error);
+            size_t at = 0;
+            for (const auto& song : songs) {
+                host->status(trf("Downloading {0}/{1}…", {to_string(++at), to_string(songs.size())}).c_str());
                 if (song->type != BrowserNode::Song || song->id.empty()) continue;
                 const std::string problem = download(*song, folder);
                 ++(problem.empty() ? r.done : r.failed);
                 if (!problem.empty()) NAVIDROME_WARN("UI", "download: " + problem);
             }
             return r;
-        }, [](const result& r) {
+        }, [this](const result& r) {
             if (!r.done && !r.failed) fail(r.error.empty() ? tr("No tracks found") : trf("Error: {0}", {r.error}));
-            else core::showConfirmation(tr("Navidrome Browser"), core::downloadSummary(r.done, r.failed));
+            else host_->status(core::downloadSummary(r.done, r.failed).c_str(), r.failed > 0);
         });
     }
 

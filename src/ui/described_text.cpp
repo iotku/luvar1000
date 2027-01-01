@@ -149,8 +149,8 @@ protected:
         const QColor text = palette().color(QPalette::Text), dim = palette().color(QPalette::PlaceholderText);
         const int width = viewport()->width() - 2 * kEdge, flags = this->flags();
         if (!title.isEmpty() && seen.top() < head_) {
-            p.setFont(titleFont());
-            p.setPen(text);
+            p.setFont(rows.empty() ? font() : titleFont()); // alone, it says why there is nothing
+            p.setPen(rows.empty() ? dim : text);
             p.drawText(QRect(kEdge, kEdge, width, head_), flags, title);
         }
         for (auto i = std::upper_bound(rows.begin(), rows.end(), seen.top(), [](int y, const Row& r) { return y < r.top + r.height; }); i != rows.end() && i->top <= seen.bottom(); ++i) {
@@ -171,10 +171,10 @@ private:
     QFont titleFont() const { QFont f = bold(); if (f.pointSizeF() > 0) f.setPointSizeF(f.pointSizeF() * 1.2); return f; }
     QFont small() const { QFont f = font(); if (f.pointSizeF() > 0) f.setPointSizeF(f.pointSizeF() * 0.9); return f; }
     int gap() const { return timed ? std::max(2, fontMetrics().height() / 5) : 0; }
-    int flags() const { return int(Qt::TextWordWrap) | int(Qt::TextExpandTabs) | int(Qt::AlignTop) | int(timed ? Qt::AlignHCenter : Qt::AlignLeft); }
+    int flags() const { return int(Qt::TextWordWrap) | int(Qt::TextExpandTabs) | int(Qt::AlignTop) | int(timed || rows.empty() ? Qt::AlignHCenter : Qt::AlignLeft); }
     void arrange() {
         // With the room for bold ones, so that nothing moves once one is due
-        const QFontMetrics text(timed ? bold() : font()), below(small()), head(titleFont());
+        const QFontMetrics text(timed ? bold() : font()), below(small()), head(rows.empty() ? font() : titleFont());
         const int width = std::max(viewport()->width() - 2 * kEdge, 20);
         const auto high = [&](const QFontMetrics& m, const QString& s) { return s.isEmpty() ? m.lineSpacing() : std::max(m.lineSpacing(), m.boundingRect(QRect(0, 0, width, 1 << 20), flags(), s).height()); };
         int y = kEdge;

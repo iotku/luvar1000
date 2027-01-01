@@ -126,6 +126,7 @@ enum row_flags : uint32_t {
     row_starred = 4,
     row_problem = 8, // it says what went wrong
     row_bold = 16,
+    row_open = 32,   // with row_opens: it is open from the start, such as the groups of what a search found
 };
 struct row {
     uint32_t size = sizeof(row);
@@ -148,6 +149,7 @@ class NOVTABLE tree_host : public window_host {
 
 public:
     virtual void refresh_row(const char* id) = 0; // the rows below it are asked for again if they are shown. "": all
+    virtual void status(const char* text, bool warning = false) = 0; // below the tree until the next one, such as "12 artists" or how far something is. "": none
 };
 
 class NOVTABLE tree_instance : public service_base {

@@ -8728,6 +8728,14 @@ static void describedComponent() {
     entry("Fake browser")->trigger(); // it is there
     until([] { return false; }, 100);
     CHECK(w.findChildren<DescribedTree*>().size() == 1);
+    tree->tree()->expand(tree->tree()->model()->index(0, 0));
+    CHECK(until([&] { return tree->tree()->model()->rowCount(tree->tree()->model()->index(0, 0)) == 30; }));
+    tree->tree()->setCurrentIndex(tree->tree()->model()->index(3, 0, tree->tree()->model()->index(0, 0)));
+    until([] { return false; }, 200);
+    tree->window()->close();
+    CHECK(until([&] { return w.findChildren<DescribedTree*>().isEmpty(); }));
+    entry("Fake browser")->trigger(); // the next one begins there
+    CHECK(until([&] { return (tree = shown(static_cast<DescribedTree*>(nullptr))) && tree->tree()->currentIndex().data() == "Album 4"; }));
     tree->window()->close();
     CHECK(until([&] { return w.findChildren<DescribedTree*>().isEmpty(); }));
 
@@ -9262,6 +9270,64 @@ static void describedTree(const std::string& program) {
         const auto closed = clock.elapsed();
         std::printf("%d rows: %lld ms until they were there, %lld to scroll and draw, %lld to select all, %lld for a click, %lld to close another\n", rowsOfMany, (long long)opened, (long long)scrolled, (long long)selected, (long long)clicked, (long long)closed);
         CHECK(opened < 10000 && scrolled < 1000 && selected < 2000 && clicked < 1000);
+        // Where the user was, and keys
+        {
+            Describing other(program);
+            Got more;
+            DescribedTree u(other.link.open("a2"), {into(played), into(more), {}, {}});
+            std::vector<std::vector<std::string>> places;
+            QObject::connect(&u, &DescribedTree::placeChanged, [&](const std::vector<std::string>& now) { places.push_back(now); });
+            u.goTo({"albums", "album20", "album20/2"});
+            u.resize(420, 300);
+            u.show();
+            auto* uv = u.tree();
+            const auto* um = uv->model();
+            const auto* note = u.findChild<QLabel*>("described_note");
+            const auto there = [&] { const QModelIndex i = uv->currentIndex(); return i.data() == "3. A Song" && i.parent().data() == "Album 21" && uv->selectionModel()->isSelected(i) && uv->viewport()->rect().intersects(uv->visualRect(i)); };
+            CHECK(until(there));
+            CHECK(until([&] { return note->isVisible() && note->text() == "5 sections"; }));
+            wait(200);
+            CHECK(places.empty()); // it is known
+            inBothColours(u, "tree-place");
+            uv->setFocus();
+            key(uv, Qt::Key_Return, Qt::ShiftModifier);
+            CHECK(until([&] { return more.times == 1; }) && more.tracks.size() == 1 && note->text() == "5 sections");
+            // A search, and back
+            key(uv, Qt::Key_F, Qt::ControlModifier);
+            CHECK(u.search()->hasFocus());
+            keys(u.search(), "Album");
+            CHECK(until([&] { return note->text() == "1 &lt;found&gt;"; }) && until([&] { return um->rowCount() == 2 && um->rowCount(find(u, "Albums")) == 30; }));
+            inBothColours(u, "tree-groups");
+            uv->setCurrentIndex(um->index(1, 0, find(u, "Albums")));
+            wait(200);
+            CHECK(places.empty());
+            u.search()->setFocus();
+            key(u.search(), Qt::Key_Escape);
+            CHECK(until(there));
+            // Another place
+            uv->setFocus();
+            key(uv, Qt::Key_Down);
+            CHECK(until([&] { return places.size() == 1; }) && places[0] == std::vector<std::string>({"albums", "album20", "album20/3"}));
+            // Read anew
+            const auto asked = other.told().count("rows-");
+            uv->setFocus();
+            key(uv, Qt::Key_F5);
+            CHECK(until([&] { return other.told().count("rows-") == asked + 1; }));
+            u.search()->setFocus();
+            key(u.search(), Qt::Key_F5);
+            CHECK(until([&] { return other.told().count("rows-") == asked + 2; }));
+            wait(200);
+            CHECK(uv->currentIndex().data() == "4. A Song");
+            // No longer there, and a user who is quicker
+            uv->setCurrentIndex(find(u, "Radio"));
+            u.goTo({"albums", "gone", "x"});
+            wait(200);
+            CHECK(uv->currentIndex() == find(u, "Radio"));
+            u.goTo({"slow", "x"});
+            uv->setCurrentIndex(find(u, "Many"));
+            wait(200);
+            CHECK(places.back() == std::vector<std::string>({"many"}));
+        }
         // It ends
         QString why;
         QObject::connect(&t, &DescribedTree::closed, [&](const QString& s) { why = s; });
@@ -9310,7 +9376,7 @@ static void describedDrag(const std::string& program) {
         CHECK(until([&] { return step >= 6; }));
         const auto now = [&] { return c->lists().find(list)->items.size(); };
         if (which == 1) CHECK(now() == before); // not yet
-        if (which == 2) { CHECK(until([&] { return t->findChild<QLabel*>("described_note")->isVisible(); }) && now() == before); }
+        if (which == 2) { CHECK(until([&] { return t->findChild<QLabel*>("described_note")->text() == "The server does not answer"; }) && now() == before); }
         else CHECK(until([&] { return now() == before + 9; }) && c->lists().find(list)->items.back().track->path == "fake://album" + std::to_string(which) + "/8");
         CHECK(d.told().filter("tracks-").size() == 1);
         wait(50);

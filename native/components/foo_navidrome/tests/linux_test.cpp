@@ -525,6 +525,8 @@ static void test_browser() {
     const auto abba = root.find("Abba");
     CHECK(abba.flags == (luvar::row_opens | luvar::row_plays | luvar::row_starred) && abba.picture == "ar-1");
     CHECK(!(root.find("All Songs").flags & luvar::row_opens));
+    const auto says = [&](const std::string& text) { run([&] { return host->said() == text; }); SAME(host->said(), text); };
+    says("2 artists");
     const auto artist = rows(abba.id);
     CHECK(artist.all.size() == 3);
     const auto arrival = artist.find("Arrival");
@@ -560,6 +562,7 @@ static void test_browser() {
     run([&] { return !host->rows.empty(); });
     CHECK(host->rows == std::vector<std::string>{arrival.id});
     CHECK(changes().size() == 1 && has(changes()[0], "/star") && has(changes()[0], "id=s1"));
+    says("Starred 1 item(s)");
     CHECK(rows(arrival.id).find("3. Tiger").flags & luvar::row_starred);
     CHECK(!(rows(arrival.id).find("3. Tiger").flags & luvar::row_starred)); // this time the server was asked
     host->rows.clear();
@@ -582,10 +585,12 @@ static void test_browser() {
     host->rows.clear();
     command("remove", {entries.all[2].id});
     run([&] { return !host->rows.empty(); });
+    says("Removed 1 track(s) from \"Party\"");
     CHECK(has(changes()[2], "updatePlaylist") && has(changes()[2], "songIndexToRemove=2") && host->rows == std::vector<std::string>{party.id});
     host->rows.clear();
     command("add_to:p1", {arrival.id});
     run([&] { return !host->rows.empty(); });
+    says("Added 2 track(s) to \"Party\"");
     CHECK(has(changes()[3], "songIdToAdd=s1") && has(changes()[3], "songIdToAdd=s2"));
     command("rename", {party.id});
     dialogs.back().page->changed("value", "Feast");
@@ -593,6 +598,7 @@ static void test_browser() {
     dialogs.clear();
     run([&] { return changes().size() == 5; });
     CHECK(has(changes()[4], "name=Feast"));
+    says("Renamed to \"Feast\"");
     command("delete", {party.id});
     CHECK(dialogs.size() == 1 && changes().size() == 5); // asks first
     dialogs.clear();
@@ -609,7 +615,8 @@ static void test_browser() {
     // Search
     CHECK(rows("", "a").all.size() == 15); // too short
     const auto found = rows("", "abba");
-    CHECK(found.all.size() == 2);
+    CHECK(found.all.size() == 2 && found.all[0].flags & luvar::row_open);
+    says("1 artists, 0 albums, 1 songs found");
     const auto songs = rows(found.all.at(1).id);
     SAME(songs.find("Tiger").detail, "Abba");
     CHECK(tracks({songs.all[0].id}).size() == 1);
@@ -631,6 +638,9 @@ static void test_browser() {
     error.clear();
     std::thread([&] { shown_rows out; try { open->get_rows("", "", out, abort); } catch (const std::exception& e) { error = e.what(); } }).join();
     CHECK(error.starts_with("Error: "));
+    says("");
+    command("star", {tiger.id});
+    run([&] { return host->said().starts_with("!Error: "); });
 
     host->rows.clear();
     reload_browsers();
@@ -649,7 +659,8 @@ static void test_download() {
     };
     luvar::tree::ptr tree;
     for (auto t : luvar::tree::enumerate()) tree = t;
-    auto open = tree->open(fb2k::service_new<window>());
+    auto host = fb2k::service_new<window>();
+    auto open = tree->open(host);
     abort_callback_dummy abort;
     shown_rows root;
     std::thread([&] { try { open->get_rows("", "", root, abort); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); ++failures; } }).join();
@@ -658,13 +669,13 @@ static void test_download() {
     const std::string folder = profile + "/music";
     std::filesystem::create_directory(folder);
     for (size_t round = 1; round <= 2; ++round) {
-        const size_t before = messages.size();
         open->menu_command("download", &id, 1);
+        CHECK(dialogs.size() == 1);
         dialogs.back().page->changed("value", folder.c_str());
         dialogs.back().page->apply();
         dialogs.clear();
-        run([&] { return messages.size() > before; });
-        SAME(messages.back(), "Downloaded 1, 1 failed");
+        run([&] { return host->times("!Downloaded 1, 1 failed") == round; });
+        CHECK(host->times("Downloading 1/2…") == round && host->times("Downloading 2/2…") == round);
         std::vector<std::string> files;
         for (const auto& f : std::filesystem::directory_iterator(folder)) {
             files.push_back(f.path().filename());
@@ -704,9 +715,11 @@ static void test_lyrics() {
     const auto text = look_at();
     SAME(text.head, "");
     CHECK(text.lines.size() == 2 && text.lines[0].from == 1.5 && text.lines[1].from == 62 && text.lines[1].text == "Two");
-    open->menu_command("copy");
-    CHECK(dialogs.size() == 1 && has(find(look(*dialogs.back().page), "value").value, "One\nTwo"));
-    dialogs.clear();
+    server = [](const asked&) { return reply{.status = 500}; };
+    open->menu_command("refresh");
+    SAME(look_at().head, "Loading lyrics…");
+    run([&] { return look_at().head != "Loading lyrics…"; });
+    CHECK(!look_at().head.empty() && look_at().lines.empty());
     play("");
     SAME(look_at().head, "Nothing playing");
     track.id = "ly2";

@@ -838,6 +838,8 @@ static void library(const WorkerOptions& opt, const std::string& so) {
     const auto menu = h.event(ViewEvent::Menu, tree);
     CHECK(menu.number == 8 && menu.menu.size() == 4 && menu.menu[0].text == "b" && menu.menu[0].flags == 2 && menu.menu[1].entries.size() == 1 && menu.menu[1].entries[0].text == "b" && menu.menu[2].flags == 4);
     h.input(tree, ViewInput::Command, 0, "first", "", {"b"});
+    const auto status = h.event(ViewEvent::Status, tree);
+    CHECK(status.title == "Done <that>" && status.changes);
     CHECK(h.event(ViewEvent::RowsChanged, tree).id == "first");
     h.input(tree, ViewInput::Command, 0, "fails", "", {"b"}); // the user reads why
     const auto problem = h.event(ViewEvent::Dialog);

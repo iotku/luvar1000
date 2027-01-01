@@ -74,6 +74,12 @@ public:
         e.id = text(id);
         postToMain([e] { if (g_views.count(e.view)) tell(e); });
     }
+    void status(const char* what, bool warning) override {
+        ViewEvent e = event(number_, ViewEvent::Status);
+        e.title = text(what);
+        e.changes = warning;
+        postToMain([e] { if (g_views.count(e.view)) tell(e); });
+    }
 };
 
 class Controls : public luvar::control_sink {

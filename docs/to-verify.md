@@ -20,6 +20,9 @@ foo_navidrome, *Version to use > Native, without Wine*. The same place leads bac
       under *Keyboard Shortcuts*. The version for Windows has them as well
 - [ ] *Copy Diagnostics* on Navidrome's page: the text can be pasted into another program
 - [ ] *Library > Navidrome Browser*: sections open quickly, search, double-click, and dragging songs into a playlist
+- [ ] There: the line at the bottom says how many artists there are, and what an action did (*Star*, *Add to Navidrome Playlist*, a download).
+      A search shows what it found opened. Closed and opened again, it is where you were. *F5* reads again, *Ctrl+F* goes to the
+      search, *Shift+Enter* adds to the playlist, and *Download Original Files* has a button to pick the folder
 - [ ] The lyrics panel, from *View* and in the layout: the line that is due is marked, and a click goes there
 - [ ] Offline copies, if you use them: a song plays without the server
 - [x] (2027-01-01) With Preferences open, change foo_navidrome between *Native* and *For Windows* a few times and open its pages each time, also *Media Library >

@@ -37,11 +37,14 @@ public:
     ~DescribedTree() override;
     QTreeView* tree() const;
     QLineEdit* search() const { return search_; }
+    // The row that was current, by the ids of those it is in and its own, from the outside. It is selected once it is there, unless the user is quicker
+    void goTo(std::vector<std::string> way);
     void styleChanged(); // for the signal of the Controller with this name: the font of album lists is that of the rows here, too
 
 signals:
     void closed(const QString& problem); // by the component, or as its worker ended. It says so here, too
     void againWanted();                  // the user wants another try after that
+    void placeChanged(const std::vector<std::string>& way); // for goTo() the next time. Not for what a search found
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -62,15 +65,19 @@ private:
     void searchAnew();
     void keepOpen(const Node* node, std::set<std::string>& ids) const; // the ids of what is open
     void openWanted(const Node* node, size_t from, size_t count);
+    void goOn(const Node* node);        // to where goTo() wants, whose rows are there now
+    void notePlace();
     std::vector<const Node*> chosen(bool plays) const; // in the order of the rows. plays: only those with tracks, and none that is in another
     static std::vector<std::string> idsOf(const std::vector<const Node*>& nodes);
     QString nameOf(const std::vector<const Node*>& nodes) const;
     uint32_t tracks(const std::vector<const Node*>& nodes, std::function<void(const Tracks&)> then, std::function<void()> failed = {});
     void use(const Use& what);
     void activate(const QModelIndex& index);
+    bool ownKey(QKeyEvent* event, bool now); // now: does it, else only says whether it is one
     void openMenu(const QPoint& at);
     void drag();
-    void say(const QString& text, bool warning = false); // below the tree
+    void say(const QString& text, bool warning = false); // below the tree, in place of what the component says there
+    void showNote();
     void lookForPictures();
     const std::unique_ptr<DescribedView> view_;
     const Actions actions_;
@@ -83,6 +90,11 @@ private:
     std::string searched_;         // what the rows are for
     std::set<std::string> before_; // what was open before the search
     std::set<std::string> wanted_; // to be opened once it is there
+    std::vector<std::string> place_, way_; // where the user is, and where this is still going
+    size_t gone_ = 0;                      // how much of way_ is behind
+    bool going_ = false;                   // it is not the user who selects
+    QString said_, status_;                // by us and by the component
+    bool saidWarns_ = false, statusWarns_ = false;
     std::map<uint32_t, Node*> rows_;  // that are asked for
     std::map<uint32_t, Asked> tracks_;
     std::map<uint32_t, std::string> pictures_;

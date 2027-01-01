@@ -63,6 +63,15 @@ void DescribedPanel::open() {
             }};
             auto* tree = new DescribedTree(std::move(view), std::move(actions));
             connect(tree, &DescribedTree::againWanted, &again_, qOverload<>(&QTimer::start));
+            const QString place = "described/" + qt(what_.id) + "/place";
+            std::vector<std::string> way;
+            for (auto& id : c->settings().value(place).toStringList()) way.push_back(std8(id));
+            if (!way.empty()) tree->goTo(std::move(way));
+            connect(tree, &DescribedTree::placeChanged, c, [c, place](const std::vector<std::string>& now) {
+                QStringList ids;
+                for (auto& id : now) ids << qt(id);
+                c->settings().setValue(place, ids);
+            });
             show(tree);
         } else {
             auto* text = new DescribedText(std::move(view));

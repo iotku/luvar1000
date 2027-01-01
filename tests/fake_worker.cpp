@@ -276,12 +276,17 @@ class DescribedWindows {
         };
         if (below.empty()) {
             if (version_ % 2) add(1, "fresh", "Fresh");
-            add(1, "albums", "Albums", "30");
+            add(search.empty() ? 1 : 1 | 32, "albums", "Albums", "30"); // what a search found is open from the start
             add(1, "many", "Many");
             add(1, "slow", "Slow");
             add(1, "broken", "Broken");
             add(2 | 16, "radio", "Radio");
             if (!search.empty()) add(2, "found", "Found " + search);
+            if (version_ < 2) {
+                ViewEvent said = about(view, ViewEvent::Status);
+                said.title = search.empty() ? "5 sections" : "1 <found>";
+                event(said);
+            }
         } else if (below == "albums") {
             for (int i = 0; i < 30; ++i) if (i != 3 || version_ % 2 == 0) add(i == 7 ? 7 : 3, "album" + std::to_string(i), "Album " + std::to_string(i + 1), "Some Artist, " + std::to_string(1990 + i), "cover" + std::to_string(i));
         } else if (below.rfind("album", 0) == 0) {
@@ -409,6 +414,7 @@ public:
         }
         case ViewInput::Command: {
             noteInput("command-" + i.id + (ids.empty() ? "" : ":" + ids));
+            if (i.id == "star") { ViewEvent e = about(i.view, ViewEvent::Status); e.title = "No star"; e.changes = true; event(e); }
             if (i.id == "refresh") { ++version_; event(about(i.view, ViewEvent::RowsChanged)); }
             if (i.id == "other") { texts_[i.view] = !texts_[i.view]; lines(i.view); }
             break;

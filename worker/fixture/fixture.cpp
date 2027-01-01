@@ -906,6 +906,7 @@ public: // What is in it says who asks: "abort" waits until it is given up, "thr
     }
     void menu_command(const char* command, const char* const*, size_t) override {
         if (!strcmp(command, "fails")) throw exception_io_data("this fails");
+        window_->status("Done <that>", true);
         window_->refresh_row(command);
     }
     void selected(const char* const* ids, size_t count) override { selected_ = count ? ids[count - 1] : ""; }

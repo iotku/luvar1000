@@ -3,9 +3,11 @@
 #include <SDK/foobar2000.h>
 #include <SDK/component.h>
 #include <SDK/http_client.h>
+#include <algorithm>
 #include <atomic>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <shared_mutex>
 #include <string>
 #include <vector>
@@ -82,8 +84,15 @@ class window : public luvar::tree_host { // counts what it is told
 public:
     std::atomic<int> refreshes = 0, closes = 0;
     std::vector<std::string> rows;
+    std::string said() { std::lock_guard lock(mutex); return all.empty() ? "" : all.back(); } // a warning begins with "!"
+    size_t times(const std::string& text) { std::lock_guard lock(mutex); return size_t(std::count(all.begin(), all.end(), text)); }
     void refresh() override { ++refreshes; }
     void close() override { ++closes; }
     void refresh_row(const char* id) override { rows.push_back(id); }
+    void status(const char* text, bool warning) override { std::lock_guard lock(mutex); all.push_back((warning ? "!" : "") + std::string(text)); }
+
+private:
+    std::mutex mutex; // from any thread
+    std::vector<std::string> all;
 };
 } // namespace stand_in

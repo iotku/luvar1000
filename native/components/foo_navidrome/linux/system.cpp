@@ -217,6 +217,9 @@ void show_small(const std::string& title, luvar::control_kind kind, const std::s
 void ask_text(const std::string& title, const std::string& label, const std::string& value, std::function<void(std::string)> then) {
     show_small(title, luvar::control_kind::text, label, value, std::move(then));
 }
+void ask_folder(const std::string& title, const std::string& value, std::function<void(std::string)> then) {
+    show_small(title, luvar::control_kind::folder, "", value, std::move(then));
+}
 void ask_yes(const std::string& title, const std::string& question, std::function<void()> then) {
     show_small(title, luvar::control_kind::note, question, "", [then = std::move(then)](const std::string&) { then(); });
 }

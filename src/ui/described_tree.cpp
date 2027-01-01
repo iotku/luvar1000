@@ -41,7 +41,7 @@ using bridge::ViewEvent, bridge::ViewInput, bridge::ViewRow;
 
 namespace {
 
-enum RowFlag : uint32_t { kOpens = 1, kPlays = 2, kStarred = 4, kProblem = 8, kBold = 16 }; // luvar::row_flags
+enum RowFlag : uint32_t { kOpens = 1, kPlays = 2, kStarred = 4, kProblem = 8, kBold = 16, kOpen = 32 }; // luvar::row_flags
 constexpr int kPicture = 28;       // the side of one
 constexpr size_t kAtOnce = 12;     // pictures that are asked for
 constexpr size_t kManyParts = 300; // in which rows come and go, so that it is quicker to make them all anew
@@ -279,13 +279,21 @@ public:
     void arrangeAnew() { scheduleDelayedItemsLayout(); } // rows are higher now
 
 protected:
+    bool event(QEvent* e) override {
+        if (e->type() == QEvent::ShortcutOverride && owner_->ownKey(static_cast<QKeyEvent*>(e), false)) { e->accept(); return true; }
+        return Calm::event(e);
+    }
     void startDrag(Qt::DropActions) override { owner_->drag(); }
     void contextMenuEvent(QContextMenuEvent* e) override {
         const QModelIndex current = currentIndex();
         owner_->openMenu(e->reason() == QContextMenuEvent::Keyboard && current.isValid() ? viewport()->mapToGlobal(visualRect(current).bottomLeft()) : e->globalPos());
     }
     void keyPressEvent(QKeyEvent* e) override {
-        if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) owner_->activate(currentIndex());
+        if (owner_->ownKey(e, true)) return;
+        if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {
+            if (e->modifiers() & Qt::ShiftModifier) owner_->use(owner_->actions_.add);
+            else owner_->activate(currentIndex());
+        }
         else Calm::keyPressEvent(e);
     }
 
@@ -403,7 +411,9 @@ DescribedTree::DescribedTree(std::unique_ptr<DescribedView> view, Actions action
     });
     connect(tree_, &QTreeView::doubleClicked, this, [this](const QModelIndex& i) { if (!(Model::node(i)->row.flags & kOpens)) activate(i); }); // the others open and close
     connect(tree_->selectionModel(), &QItemSelectionModel::selectionChanged, &selected_, qOverload<>(&QTimer::start));
+    connect(tree_->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this](const QItemSelection& now) { if (!going_ && !now.isEmpty()) way_.clear(); });
     connect(&selected_, &QTimer::timeout, this, [this] {
+        notePlace();
         auto ids = idsOf(chosen(false));
         if (ids == told_) return;
         told_ = ids;
@@ -442,9 +452,19 @@ DescribedTree::~DescribedTree() {
 
 QTreeView* DescribedTree::tree() const { return tree_; }
 
+// Those that the rows and the search have in common. They are more useful here than what they do in the whole window
+bool DescribedTree::ownKey(QKeyEvent* e, bool now) {
+    const bool find = e->matches(QKeySequence::Find), anew = e->key() == Qt::Key_F5 && !(e->modifiers() & ~Qt::KeypadModifier);
+    if (!find && !anew) return false;
+    if (now && find) { search_->setFocus(Qt::ShortcutFocusReason); search_->selectAll(); }
+    if (now && anew && !view_->closed()) refresh(&model_->root);
+    return true;
+}
 bool DescribedTree::eventFilter(QObject* watched, QEvent* e) {
+    if (watched == search_ && e->type() == QEvent::ShortcutOverride && ownKey(static_cast<QKeyEvent*>(e), false)) { e->accept(); return true; }
     if (watched == search_ && e->type() == QEvent::KeyPress) {
         const int key = static_cast<QKeyEvent*>(e)->key();
+        if (ownKey(static_cast<QKeyEvent*>(e), true)) return true;
         if (key == Qt::Key_Escape && !search_->text().isEmpty()) { search_->clear(); return true; }
         if (key == Qt::Key_Down) {
             tree_->setFocus(Qt::TabFocusReason);
@@ -461,7 +481,13 @@ void DescribedTree::changeEvent(QEvent* e) {
     else if (e->type() == QEvent::PaletteChange) paintNote(note_, note_->property("warning").toBool());
 }
 void DescribedTree::say(const QString& text, bool warning) {
-    paintNote(note_, warning);
+    said_ = text;
+    saidWarns_ = warning;
+    showNote();
+}
+void DescribedTree::showNote() {
+    const QString& text = said_.isEmpty() ? status_ : said_;
+    paintNote(note_, said_.isEmpty() ? statusWarns_ : saidWarns_);
     note_->setText(text);
     note_->setVisible(!text.isEmpty());
 }
@@ -512,7 +538,7 @@ void DescribedTree::answered(Node* n, ViewEvent& e) {
             std::vector<Node*> again;
             model_->each(n, [&](Node* one) { if (!one->below.empty() || one->request) again.push_back(one); return false; });
             for (Node* one : again) refresh(one);
-            return;
+            return goOn(n);
         }
         for (auto* one : chosen(false)) marked.insert(one->row.id);
         const QModelIndex current = tree_->currentIndex();
@@ -527,13 +553,50 @@ void DescribedTree::answered(Node* n, ViewEvent& e) {
         }
         tree_->selectionModel()->select(selection, QItemSelectionModel::Select);
         wanted_.merge(open);
-        return openWanted(n, 0, n->below.size());
+        openWanted(n, 0, n->below.size());
+        return goOn(n);
     }
     drop(n);
     n->loaded = true;
     if (e.rows.empty()) return model_->say(n, Node::Empty, searched_.empty() ? "There is nothing in it" : "Nothing was found");
+    for (auto& r : e.rows) if (r.flags & kOpen) wanted_.insert(r.id);
     model_->insert(n, 0, e.rows, 0, e.rows.size());
     openWanted(n, 0, n->below.size());
+    goOn(n);
+}
+void DescribedTree::goTo(std::vector<std::string> way) {
+    place_ = way;
+    way_ = std::move(way);
+    gone_ = 0;
+    if (model_->root.loaded) goOn(&model_->root);
+}
+void DescribedTree::goOn(const Node* n) {
+    while (!way_.empty() && (gone_ ? n->row.id == way_[gone_ - 1] : n == &model_->root)) {
+        const auto at = std::find_if(n->below.begin(), n->below.end(), [&](auto& one) { return !one->special && one->row.id == way_[gone_]; });
+        if (at == n->below.end()) return way_.clear(); // it is no longer there
+        const Node* next = at->get();
+        const QModelIndex i = model_->indexOf(next);
+        if (++gone_ == way_.size()) {
+            way_.clear();
+            going_ = true;
+            tree_->setCurrentIndex(i);
+            going_ = false;
+            return tree_->scrollTo(i);
+        }
+        if (!(next->row.flags & kOpens)) return way_.clear();
+        tree_->expand(i);
+        if (!next->loaded) return; // this goes on once it is
+        n = next;
+    }
+}
+void DescribedTree::notePlace() {
+    const QModelIndex now = tree_->currentIndex();
+    if (!searched_.empty() || !way_.empty() || !now.isValid() || !tree_->selectionModel()->isSelected(now)) return;
+    std::vector<std::string> way;
+    for (const Node* n = Model::node(now); n->parent; n = n->parent) way.insert(way.begin(), n->row.id);
+    if (way == place_) return;
+    place_ = std::move(way);
+    emit placeChanged(place_);
 }
 void DescribedTree::openWanted(const Node* n, size_t from, size_t count) {
     if (wanted_.empty()) return;
@@ -557,8 +620,14 @@ void DescribedTree::searchAnew() {
     typed_.stop();
     const std::string text = std8(search_->text().trimmed());
     if (text == searched_) return;
-    if (searched_.empty()) { before_.clear(); keepOpen(&model_->root, before_); }
+    if (searched_.empty()) {
+        notePlace();
+        before_.clear();
+        keepOpen(&model_->root, before_);
+    }
     searched_ = text;
+    way_ = text.empty() ? place_ : std::vector<std::string>();
+    gone_ = 0;
     if (tracks_.empty()) say(""); // what was wrong before
     wanted_ = text.empty() ? before_ : std::set<std::string>();
     // Nothing below is asked for any more, and the rows stay until there are others, unless that takes long
@@ -629,6 +698,11 @@ void DescribedTree::take(ViewEvent& e) {
         break;
     }
     case ViewEvent::Menu: menu_->take(e); break;
+    case ViewEvent::Status:
+        status_ = qt(e.title).toHtmlEscaped();
+        statusWarns_ = e.changes;
+        showNote();
+        break;
     default: break;
     }
 }

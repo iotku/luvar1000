@@ -15,6 +15,7 @@ std::vector<int> collation_ranks(const std::vector<std::string>& keys, const cha
 
 // Shows a dialog with one text and calls then() in the main thread if the user says OK
 void ask_text(const std::string& title, const std::string& label, const std::string& value, std::function<void(std::string)> then);
+void ask_folder(const std::string& title, const std::string& value, std::function<void(std::string)> then);
 void ask_yes(const std::string& title, const std::string& question, std::function<void()> then);
 void show_text(const std::string& title, const std::string& label, const std::string& text); // to read and copy
 void show_window(const GUID& which);

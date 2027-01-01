@@ -147,7 +147,7 @@ language is there at once. It gives back what it does not know. What functions o
 |---|---|
 | `luvar::page` | A page of the preferences with lists or other parts that change: text, password, number, switch, choice, list, button, table |
 | `luvar::player_windows::show_dialog` | A dialog with the same parts, also for the settings of a DSP (`show_config_popup`) |
-| `luvar::tree` | Rows that are loaded when somebody opens them, with a search, a menu, and dragging tracks out |
+| `luvar::tree` | Rows that are loaded when somebody opens them, with a search, a menu, a line below for how things are, and dragging tracks out. The player goes back to the row where the user was, by its `id`, so ids have to stay the same |
 | `luvar::text_panel` | Lines that may have times, such as lyrics |
 
 The header explains each. Examples of all of them: `native/components/foo_navidrome/linux`.

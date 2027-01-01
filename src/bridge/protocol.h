@@ -565,6 +565,7 @@ struct ViewEvent {
         Dialog,       // the component opens one, with title; view is its number, from kWorkerKeys on. Controls follow
         Show,         // the player is to show what has that id, see Described. No view
         Closed,       // by the component. The view is not used again
+        Status,       // of a tree: title is shown below it, changes: as a warning. Only from components for Linux
     };
     uint32_t view = 0, kind = 0, number = 0;
     std::string id, title, problem;
