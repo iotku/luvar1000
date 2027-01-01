@@ -51,6 +51,16 @@ luvar::button g_louder(id(0x20), "louder", [](luvar::button_run& run) -> std::st
 luvar::button g_unused(id(0x30), "unused", [](luvar::button_run&) -> std::string { return ""; }), g_twice(id(0x30), "unused", [](luvar::button_run&) -> std::string { return ""; });
 luvar::after_apply g_nowhere(id(0x31), [] {});
 
+#ifdef __SANITIZE_THREAD__
+// How the host finds out a default needs std::call_once() to go on after an exception, and with this sanitizer it hangs. So these are
+// asked for before, as the host reads the older settings
+struct Early : cfg_var_legacy::cfg_var {
+    Early() : cfg_var(id(0x1f)) {}
+    void get_data_raw(stream_writer*, abort_callback&) override { g_on.get(); g_count.get(); g_rate.get(); g_words.get(); g_mode.get(); g_server.get(); g_level.get(); }
+    void set_data_raw(stream_reader*, t_size, abort_callback&) override {}
+} g_early;
+#endif
+
 #pragma pack(push, 1)
 struct Settings { float gain = 1; uint8_t off = 0; int32_t channel = -1; };
 #pragma pack(pop)

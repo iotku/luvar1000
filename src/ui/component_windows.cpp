@@ -101,7 +101,7 @@ void Controller::addLink(const HostRef& host, const QString& component, std::sha
         if (!host) throw std::runtime_error("its worker has ended");
         return host;
     };
-    link->start({[worker](const std::string& id) { return worker()->openDescribed(id); }, [worker](const bridge::ViewInput& input) { worker()->send(input); }});
+    link->start({[worker](const std::string& id) { return worker()->openDescribed(id); }, [worker](const bridge::ViewInput& input) { worker()->send(input); }, [weak]() -> std::shared_ptr<const void> { return weak.lock(); }});
     links_[host->id] = std::move(link);
 }
 

@@ -151,7 +151,10 @@ void DescribedLink::send(const StateRef& s, ViewInput input) {
     if (s->closed) return;
     if (!s->number) { s->waiting.push_back(std::move(input)); return; }
     input.view = s->number;
-    work_->start([worker = worker_, gate = gate_, i = std::make_shared<const ViewInput>(std::move(input))] {
+    // The worker may have nobody else once its last window is closed, and should still hear of that
+    std::shared_ptr<const void> kept;
+    if (input.kind == ViewInput::Close && worker_->keep) kept = worker_->keep();
+    work_->start([kept = std::move(kept), worker = worker_, gate = gate_, i = std::make_shared<const ViewInput>(std::move(input))] {
         try { worker->send(*i); }
         catch (const std::exception& e) { // too much of it. If the worker is gone, each view is closed
             ViewEvent no;

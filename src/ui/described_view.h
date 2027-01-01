@@ -54,6 +54,7 @@ public:
     struct Worker { // both may wait and throw. Called in another thread, one after the other. What they hold on to goes there, too, once this has gone
         std::function<uint32_t(const std::string& id)> open;      // WorkerClient::openDescribed()
         std::function<void(const bridge::ViewInput& input)> send; // WorkerClient::send()
+        std::function<std::shared_ptr<const void>()> keep{};      // keeps the worker. At once, in our thread
     };
     explicit DescribedLink(QObject* parent = nullptr);
     ~DescribedLink() override;
