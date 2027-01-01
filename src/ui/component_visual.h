@@ -98,7 +98,7 @@ private:
     std::shared_ptr<Session> session_;
     bool film_ = false, taken_ = false;
     bool old_ = false; // the settings of the component changed since it started
-    qint64 stamp_ = 0; // of the component's file then
+    QString stamp_; // of the component's file then
     QSize asked_;
     QLabel* text_;
     QPushButton* again_;

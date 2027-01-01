@@ -297,7 +297,7 @@ class DescribedWindows {
 public:
     static void list(uint32_t id, const std::string& component) {
         std::vector<Described> all;
-        if (component.find("described") != component.npos)
+        if (component.find("described") != component.npos && !component.ends_with(".dll")) // its version for Windows has pages as all others
             all = {{Described::Page, "a1", "Fake server", {"Tools", "Fake server"}}, {Described::Tree, "a2", "Fake browser", {}}, {Described::Text, "a3", "Fake lyrics", {}}, {Described::Text, "a4", "Fake biography", {}}};
         Writer w;
         w.u32(uint32_t(all.size()));
@@ -511,13 +511,17 @@ int main(int argc, char** argv) {
                 break;
             }
             case Msg::ListSettings: // one below another, which comes later
-                w.u32(4);
-                for (const std::vector<const char*>& page : std::vector<std::vector<const char*>>{{"Tools", "Fake", "More"}, {"Tools", "Fake"}, {"Media Library", "Fake"}, {"Advanced", "Tools", "Fake"}}) {
+            {
+                std::vector<std::vector<const char*>> all{{"Tools", "Fake", "More"}, {"Tools", "Fake"}, {"Media Library", "Fake"}, {"Advanced", "Tools", "Fake"}};
+                if (r.str().find("described") != std::string::npos) all.insert(all.begin(), {"Tools", "Fake server"}); // as in its version for Linux
+                w.u32(uint32_t(all.size()));
+                for (auto& page : all) {
                     w.u32(uint32_t(page.size()));
                     for (auto* s : page) w.str(s);
                 }
                 send(Msg::SettingsList, h.id, w.data);
                 break;
+            }
             case Msg::OpenSettings:
                 r.str();
                 w.u32(r.str() == "foo_fake settings");

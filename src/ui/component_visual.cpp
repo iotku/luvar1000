@@ -50,7 +50,7 @@ void SoundFeed::tick() {
 
 // ComponentVisual
 
-static qint64 changed(const components::Component& c) { return QFileInfo(qt(c.path)).lastModified().toMSecsSinceEpoch(); }
+static QString changed(const components::Component& c) { return qt(c.path) + " " + QString::number(QFileInfo(qt(c.path)).lastModified().toMSecsSinceEpoch()); } // its version, too
 
 ComponentVisual::ComponentVisual(Controller* controller, const QString& component, const QString& id, const QString& name, bridge::Bytes settings, QWidget* parent)
     : QWidget(parent), c_(controller), component_(component), id_(id), name_(name), settings_(std::move(settings)), text_(new QLabel), again_(new QPushButton("Try again")), view_(new PageView(true)) {

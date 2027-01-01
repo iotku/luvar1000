@@ -63,7 +63,7 @@ struct OpenedInput {
 // Where a page is in a tree of preferences, itself included, such as {"Tools", "Name"}
 using SettingsPage = std::vector<std::string>;
 // folder: how addresses begin that listFolder() takes, such as "scheme://"; empty if that is not known
-struct ComponentVersion { std::string name, version, about; }; // what it says of itself; about: such as its author and license
+struct ComponentVersion { std::string name, version, about; bool operator==(const ComponentVersion&) const = default; }; // what it says of itself; about: such as its author and license
 struct VisualInfo {
     std::string id;     // 32 hex digits
     std::string name;

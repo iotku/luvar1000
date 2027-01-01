@@ -898,7 +898,7 @@ void Controller::examineComponents() {
     ++examining_;
     emit componentsChanged();
     log("Asking the components what they offer");
-    componentPool_.start([this, native = nativeComponents(), before = settings_->value("components_taken_over").toStringList()] {
+    componentPool_.start([this, look = ++look_, native = nativeComponents(), before = settings_->value("components_taken_over").toStringList()] {
         const auto all = componentStore_.list(native);
         for (auto& c : all) { // the first time that a native one is used: it goes on with the settings of the version for Windows
             const QString name = qt(c.name);
@@ -917,8 +917,12 @@ void Controller::examineComponents() {
             });
         }
         auto offers = components::examine(all);
-        QMetaObject::invokeMethod(this, [this, offers = std::move(offers)]() mutable {
-            if (--examining_) return; // another look is under way, at what is newer
+        QMetaObject::invokeMethod(this, [this, look, offers = std::move(offers)]() mutable {
+            --examining_;
+            if (look != look_) { // there is a later one, which may have ended before
+                if (!examining_) emit componentsChanged();
+                return;
+            }
             QJsonArray all;
             const QJsonArray saved = QJsonDocument::fromJson(settings_->value("components").toByteArray()).array();
             for (auto& o : offers) {
@@ -1134,7 +1138,12 @@ void Controller::setNative(const QString& name, bool on) {
     if (all.contains(name) == on) return;
     if (on) all.append(name); else all.removeAll(name);
     settings_->setValue("native_components", all);
-    for (auto& o : offers_) if (qt(o.component.name) == name) restartListeners(o.component.path); // both at once would report each track twice
+    for (auto& o : offers_) {
+        if (qt(o.component.name) != name) continue;
+        restartListeners(o.component.path); // both at once would report each track twice
+        for (auto& [key, w] : windows_) // and what is open belongs to the version that is not used any more
+            if (key.path == o.component.path) if (const auto host = w.host.lock()) componentPool_.start([host] { try { host->close(); } catch (const std::exception&) {} });
+    }
     examineComponents();
 }
 void Controller::removeComponent(const QString& name) {

@@ -8671,6 +8671,37 @@ static void describedComponent() {
     layout->setLayout({{"type", "component"}, {"component", "foo_described"}, {"id", "a4"}, {"name", "Fake biography"}});
     CHECK(until([&] { return layout->findChild<DescribedText*>() && layout->findChild<DescribedText*>()->isVisible(); }));
     CHECK(until([&] { return !c->examining(); }));
+
+    // There is a version for Windows, too. The preferences stay open while the user goes from one to the other and back
+    {
+        writeDll("foo_described.dll");
+        std::filesystem::copy_file(path("foo_described.dll"), std::filesystem::path(so).replace_extension(".dll"));
+        PreferencesDialog d(c.get(), &w);
+        d.setAttribute(Qt::WA_DeleteOnClose, false);
+        d.show();
+        const auto use = [&](bool native) {
+            c->setNative("foo_described", native);
+            CHECK(until([&] { return !c->examining() && (c->offers()[0].component.kind == components::Kind::Native) == native; }) && c->offers()[0].problem.empty());
+        };
+        const auto drawn = [&] { auto* v = d.findChild<PageView*>(); return v->isVisible() && !v->picture().isNull(); };
+        const auto described = [&] { for (auto* one : d.findChildren<DescribedPage*>()) if (one->isVisible() && one->filled()) return true; return false; };
+        c->setNative("foo_described", true); // which it is so far, as there was no other
+        use(false);
+        for (const bool open : {true, false}) { // the page is the one that is shown meanwhile, or is clicked afterwards
+            for (const bool native : {true, false, true, false}) {
+                if (!open) d.showPage("Components");
+                use(native);
+                d.showPage("Tools\nFake server");
+                CHECK(until([&] { return native ? described() : drawn(); }));
+                CHECK(native ? !drawn() : !described());
+                d.findChild<QPushButton*>("reset_page")->click();
+                d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+                CHECK(until([&] { return !c->examining(); }));
+            }
+        }
+        use(true);
+        d.reject();
+    }
     c->removeComponent("foo_described");
     CHECK(until([&] { return !layout->findChild<DescribedText*>(); }));
     CHECK(until([&] { for (auto* l : layout->findChildren<QLabel*>()) if (l->isVisible() && l->text().contains("not installed")) return true; return false; }));

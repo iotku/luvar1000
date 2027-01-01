@@ -124,12 +124,16 @@ protected:
 private:
     struct Session {
         Controller::HostRef host; // null while it starts
-        std::shared_ptr<QThreadPool> work; // one thing after the other, as the worker may take its time
+        std::shared_ptr<QThreadPool> work; // one thing after the other, as the worker may take its time. Null if the component describes its pages
         QString problem;
         bool applied = false;
         QPointer<DescribedLink> link{};                 // of a component that describes its pages
         std::map<uint32_t, QPointer<DescribedPage>> pages{};
         std::set<uint32_t> touched{}; // which of them, since they were applied
+        std::string path{};                             // what it was started for: this version of the component
+        std::vector<bridge::ComponentVersion> versions{};
+        std::vector<bridge::SettingsPage> settings{};
+        bool of(const components::Offer& o) const { return path == o.component.path && versions == o.versions && settings == o.settings; }
     };
     void presentDescribed(const components::Offer& offer);
     void hideDescribed(const QWidget* but = nullptr);
@@ -138,6 +142,7 @@ private:
     void say(const QString& text); // instead of the page
     void send(const bridge::PageInput& input);
     void close(Sessions::iterator session);
+    std::shared_ptr<Session> start(const components::Offer& offer);
     std::shared_ptr<Session> current() const; // null if it is not usable
     Controller* c_;
     QString component_;

@@ -450,6 +450,7 @@ private:
     std::vector<std::string> componentTypes_; // files that components play, also those that are off
     QStringList refused_; // kinds of files that a component failed to play
     int examining_ = 0;
+    uint64_t look_ = 0; // the last one at the components
     uint32_t openedBits_ = 0; // what player_ has as a limit
     mutable std::mutex decodersMutex_;
     std::shared_ptr<components::Decoders> decoders_;

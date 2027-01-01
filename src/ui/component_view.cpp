@@ -277,10 +277,10 @@ ComponentPage::ComponentPage(Controller* controller, QWidget* parent)
         present();
     });
     connect(again_, &QPushButton::clicked, this, [this] { if (const auto s = sessions_.find(component_); s != sessions_.end()) close(s); present(); });
-    connect(c_, &Controller::componentsChanged, this, [this] { // some may be gone
+    connect(c_, &Controller::componentsChanged, this, [this] { // some may be gone, or be another version now, such as the native one. The preferences show what is selected anew
         for (auto i = sessions_.begin(); i != sessions_.end();) {
             const auto next = std::next(i);
-            if (std::none_of(c_->offers().begin(), c_->offers().end(), [&](auto& o) { return qt(o.component.name) == i->first; })) close(i);
+            if (std::none_of(c_->offers().begin(), c_->offers().end(), [&](auto& o) { return qt(o.component.name) == i->first && i->second->of(o); })) close(i);
             i = next;
         }
     });
@@ -307,9 +307,16 @@ ComponentPage::~ComponentPage() { while (!sessions_.empty()) close(sessions_.beg
 void ComponentPage::reset() {
     const auto s = current();
     if (s && s->link) { if (const auto p = s->pages.find(page_); p != s->pages.end() && p->second) p->second->reset(); }
-    else if (s) s->work->start([host = s->host] { try { host->resetPage(); } catch (const std::exception&) {} });
+    else if (s && s->work) s->work->start([host = s->host] { try { host->resetPage(); } catch (const std::exception&) {} });
 }
 
+std::shared_ptr<ComponentPage::Session> ComponentPage::start(const components::Offer& offer) {
+    const auto s = std::make_shared<Session>();
+    s->path = offer.component.path;
+    s->versions = offer.versions;
+    s->settings = offer.settings;
+    return s;
+}
 void ComponentPage::close(Sessions::iterator i) {
     const auto s = i->second;
     sessions_.erase(i);
@@ -331,7 +338,7 @@ void ComponentPage::say(const QString& text) {
     again_->hide();
 }
 void ComponentPage::send(const PageInput& input) {
-    if (const auto s = current(); s && !s->link) s->work->start([host = s->host, input] { host->pageInput(input); });
+    if (const auto s = current(); s && s->work) s->work->start([host = s->host, input] { host->pageInput(input); });
 }
 
 void ComponentPage::show(const QString& component, uint32_t page) {
@@ -361,10 +368,11 @@ void ComponentPage::present() {
     hideDescribed();
     open_->show();
     if (offer == c_->offers().end()) return say("");
+    if (const auto i = sessions_.find(component_); i != sessions_.end() && !i->second->of(*offer)) close(i);
     if (offer->describedPage(page_)) return presentDescribed(*offer);
     auto& s = sessions_[component_];
     if (!s) {
-        s = std::make_shared<Session>();
+        s = start(*offer);
         s->work = std::make_shared<QThreadPool>();
         s->work->setMaxThreadCount(1);
         const std::weak_ptr<Session> weak = s;
@@ -417,7 +425,7 @@ void ComponentPage::presentDescribed(const components::Offer& offer) {
     open_->hide();
     auto& s = sessions_[component_];
     if (!s) {
-        s = std::make_shared<Session>();
+        s = start(offer);
         c_->openDescribed(offer.component, true, [this, c = c_, weak = std::weak_ptr(s)](Controller::HostRef host, DescribedLink* link, const QString& problem) {
             const auto s = weak.lock();
             if (!s) { if (host) c->closePages(std::move(host), nullptr, false); return; }
@@ -427,12 +435,13 @@ void ComponentPage::presentDescribed(const components::Offer& offer) {
             if (isVisible()) present();
         });
     }
+    if (s->host && !s->link && s->problem.isEmpty()) s->problem = "its worker ended";
     if (!s->problem.isEmpty()) {
         say("This page cannot be shown here: " + s->problem);
         again_->show();
         return;
     }
-    if (!s->host || !s->link) return say("...");
+    if (!s->host) return say("...");
     auto& page = s->pages[page_];
     if (!page) {
         page = new DescribedPage(s->link->open(offer.describedPage(page_)->id));
@@ -468,6 +477,7 @@ void ComponentPage::apply() {
                 }, true);
             continue;
         }
+        if (!s->work) continue; // its link has gone, and its pages with it
         s->applied = true;
         s->work->start([c = c_, host = s->host, path = offer->component.path] {
             bool changed = false;

@@ -19,6 +19,8 @@ foo_navidrome, *Version to use > Native, without Wine*. The same place leads bac
 - [ ] *Library > Navidrome Browser*: sections open quickly, search, double-click, and dragging songs into a playlist
 - [ ] The lyrics panel, from *View* and in the layout: the line that is due is marked, and a click goes there
 - [ ] Offline copies, if you use them: a song plays without the server
+- [ ] With Preferences open, change foo_navidrome between *Native* and *For Windows* a few times and open its pages each time, also *Media Library >
+      Navidrome*: they show, instead of "..." or the player ending. A window of the version that was in use closes
 - [ ] In the Flatpak, with Wine and foo_navidrome's version for Windows installed beside it: changing between the two versions, and playing with
       each. Automated testing in a container: all of it without Wine, on ARM (2027-01-01)
 - [ ] A day of use: `luvar-host` keeps running, and nothing appears in the console that worries you

@@ -398,10 +398,10 @@ static void described() {
     {
         WorkerClient c(options("gain"), {}, {}, {}, {}, {}, keep);
         CHECK(c.listDescribed("/x/foo_other.dll").empty());
-        const auto all = c.listDescribed("/x/foo_described.dll");
+        const auto all = c.listDescribed("/x/foo_described.so");
         CHECK(all.size() == 4 && all[0].kind == Described::Page && all[0].place.size() == 2 && all[1].kind == Described::Tree && all[3].name == "Fake biography");
-        CHECK_THROWS(c.openDescribed("/x/foo_described.dll", "nothing"), WorkerError);
-        const uint32_t page = c.openDescribed("/x/foo_described.dll", "a1"), tree = c.openDescribed("Z:\\x\\foo_described.dll", "a2");
+        CHECK_THROWS(c.openDescribed("/x/foo_described.so", "nothing"), WorkerError);
+        const uint32_t page = c.openDescribed("/x/foo_described.so", "a1"), tree = c.openDescribed("Z:\\x\\foo_described.so", "a2");
         CHECK(page != tree && next(page, ViewEvent::Controls).controls.size() == 18);
         c.send(input(page, ViewInput::Changed, "server", "there"));
         const auto now = next(page, ViewEvent::Controls);
@@ -433,7 +433,7 @@ static void described() {
         l.unlock();
         c.send(input(tree, ViewInput::Close)); // no harm
     }
-    CHECK(read(log).find("opena1:Z:\\x\\foo_described.dll ") != std::string::npos && read(log).find("opena2:Z:\\x\\foo_described.dll ") != std::string::npos);
+    CHECK(read(log).find("opena1:Z:\\x\\foo_described.so ") != std::string::npos && read(log).find("opena2:Z:\\x\\foo_described.so ") != std::string::npos);
     uint32_t left = 0;
     { WorkerClient c(options("gain"), {}, {}, {}, {}, {}, keep); left = c.openDescribed("a", "a3"); next(left, ViewEvent::Lines); }
     CHECK(next(left, ViewEvent::Closed).problem.empty()); // by us, so nothing went wrong
