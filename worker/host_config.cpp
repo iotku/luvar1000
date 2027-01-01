@@ -96,23 +96,25 @@ public:
 
     fb2k::objRef acquireTransactionScope() override { return fb2k::objRef(); }
     void commitBlocking() override {}
-    int64_t getConfigInt2(const char* k, int64_t d, uint32_t) override { return number('i', k, d); }
+    int64_t getConfigInt2(const char* k, int64_t d, uint32_t) override { heardDefault('i', k, &d, sizeof d); return number('i', k, d); }
     void setConfigInt2(const char* k, int64_t v, uint32_t) override { put('i', k, &v, sizeof v); }
     void deleteConfigInt2(const char* k, uint32_t) override { drop('i', k); }
     fb2k::stringRef getConfigString2(const char* k, fb2k::stringRef d, uint32_t) override {
+        if (d.is_valid()) heardDefault('s', k, d->c_str(), d->length());
         Bytes b;
         return get('s', k, b) ? fb2k::string::stringWithString(std::string(b.begin(), b.end()).c_str()) : d;
     }
     void setConfigString2(const char* k, const char* v, uint32_t) override { put('s', k, v, strlen(v)); }
     void deleteConfigString2(const char* k, uint32_t) override { drop('s', k); }
     fb2k::memBlockRef getConfigBlob2(const char* k, fb2k::memBlockRef d, uint32_t) override {
+        heardDefault('b', k, nullptr, 0);
         Bytes b;
         return get('b', k, b) ? fb2k::memBlockRef(fb2k::memBlock::blockWithData(b.data(), b.size())) : d;
     }
     void setConfigBlob2(const char* k, const void* p, size_t n, uint32_t) override { put('b', k, p, n); }
     void setConfigBlob2(const char* k, fb2k::memBlockRef v, uint32_t) override { if (v.is_valid()) put('b', k, v->data(), v->size()); else drop('b', k); }
     void deleteConfigBlob2(const char* k, uint32_t) override { drop('b', k); }
-    double getConfigFloat2(const char* k, double d, uint32_t) override { return number('f', k, d); }
+    double getConfigFloat2(const char* k, double d, uint32_t) override { heardDefault('f', k, &d, sizeof d); return number('f', k, d); }
     void setConfigFloat2(const char* k, double v, uint32_t) override { put('f', k, &v, sizeof v); }
     void deleteConfigFloat2(const char* k, uint32_t) override { drop('f', k); }
     void addNotify(const char* k, fb2k::configStoreNotify* n) override { std::lock_guard<std::recursive_mutex> lock(watching_); watchers_.emplace_back(k, n); }

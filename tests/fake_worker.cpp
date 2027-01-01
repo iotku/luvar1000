@@ -200,7 +200,7 @@ static void openPanel(const std::string& name, uint32_t number) {
 // Windows that a component describes: a page, a tree and two texts. What the user does there is noted, but no password
 class DescribedWindows {
     struct Page {
-        std::string server = "music.example", word = "secret", tags = "Rock\nJazz", number = "320", format = "1", selected;
+        std::string folder = "/tmp", server = "music.example", word = "secret", tags = "Rock\nJazz", number = "320", format = "1", selected;
         bool https = true, extra = false;
         std::string status = "Not connected";
         std::vector<std::pair<std::string, std::string>> rows{{"Kitchen", "10.0.0.2"}, {"Attic", "10.0.0.3"}, {"Garden", "10.0.0.4"}};
@@ -246,6 +246,7 @@ class DescribedWindows {
         all.back().least = 32; all.back().most = 510; all.back().step = 8; all.back().suffix = "kbit/s";
         all.push_back(control(5, "tags", "Genres to leave out", p.tags));
         all.push_back(control(2, "", "One on each line. Tracks of these are not in the library, but those in playlists are still played.", "", p.extra ? 32 : 0));
+        all.push_back(control(12, "folder", "Downloads", p.folder));
         all.push_back(control(1, "", "Other servers"));
         all.push_back(control(11, "table", "", p.selected, 4 | 8));
         all.back().options = {"Name", "Address"};
@@ -330,6 +331,7 @@ public:
                 if (i.id == "word") p.word = i.text;
                 if (i.id == "tags") p.tags = i.text;
                 if (i.id == "number") p.number = i.text;
+                if (i.id == "folder") p.folder = i.text;
                 if (i.id == "format") p.format = i.text;
                 if (i.id == "https") p.https = i.text == "1";
                 if (i.id == "table") p.selected = i.text;

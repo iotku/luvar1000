@@ -410,7 +410,7 @@ void handleOnMain(const Request& q) {
             if (!e->get_default_preset(preset)) { preset.set_owner(g); preset.set_data(nullptr, 0); }
             w.raw(&g, sizeof g);
             w.str(name.c_str());
-            w.u32(e->have_config_popup());
+            w.u32(e->have_config_popup() || describesDsp(e->get_guid()));
             w.blob(toBytes(preset));
         }
         send(Msg::DspList, q.id, w.data);

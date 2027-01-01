@@ -8849,6 +8849,12 @@ static void describedPage(const std::string& program) {
         format->setFocus();
         key(format, Qt::Key_Up);
         CHECK(d.heard("format=0") && until([&] { return !number->isEnabled(); }));
+        // A folder is typed or picked
+        auto* folder = field<QLineEdit>(p, "folder");
+        CHECK(folder->text() == "/tmp" && folder->actions().size() == 1);
+        QTimer::singleShot(200, [&] { auto* w = p.findChild<QFileDialog*>(); CHECK(w); w->setDirectory(QDir::rootPath()); w->findChild<QLineEdit*>("fileNameEdit")->setText(QDir::homePath()); QMetaObject::invokeMethod(w, "accept"); });
+        folder->actions().first()->trigger();
+        CHECK(folder->text() == QDir::homePath() && d.heard(("folder=" + QDir::homePath().toStdString()).c_str()));
         // Defaults, also of the field that has the focus
         server->setFocus();
         keys(server, "more");

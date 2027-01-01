@@ -866,6 +866,106 @@ static void example(const WorkerOptions& opt, const std::string& so) {
     }
 }
 
+// Settings that a file beside the component describes: tests/described
+static const ViewControl& controlIn(const ViewEvent& e, const std::string& id) { for (auto& c : e.controls) if (c.id == id) return c; std::cerr << "no " << id << "\n"; std::exit(1); }
+static void described(WorkerOptions opt, const std::string& so) {
+    char folder[] = "/tmp/luvar-described-XXXXXX";
+    CHECK(mkdtemp(folder));
+    opt.settingsFolder = folder;
+    const auto known = [&](Raw& h) { const Bytes b = h.call(Msg::ListDsps, Msg::DspList, so); const std::string s(b.begin(), b.end()); return s; };
+    const auto knows = [&](Raw& h, const std::string& what) { const bool yes = known(h).find(what) != std::string::npos; if (!yes) std::cerr << known(h) << "\n"; return yes; };
+    const std::string before = "1 3 some words 0.25 44100 slow | 0 7 older words 0.50", after = "0 5000000000 \xC3\x9C 0.30 48000 fast | 1 -2 other 1.50";
+    {
+        Raw h(opt);
+        const auto all = h.described(so);
+        CHECK(knows(h, before)); // nothing changed while it was found out what there is
+        CHECK(all.size() == 2 && all[0].name == "Described" && all[0].place == (SettingsPage{"Playback", "Decoding", "Described"}) && all[1].name == "Problems in foo_described_settings.qml");
+        const auto problems = h.event(ViewEvent::Controls, h.open(so, all[1].name));
+        std::string said;
+        for (auto& c : problems.controls) said += c.label + "\n";
+        std::cout << said;
+        for (const char* p : {"line 10: another element has the same setting", "line 31: the component has no setting with the GUID", "line 32: this setting is a text", "line 33: this setting has 4 bytes, and its type has 8", "line 41: the preset of this DSP has only 9 bytes"}) CHECK(said.find(p) != std::string::npos);
+        CHECK(problems.controls.size() == 5);
+
+        const uint32_t page = h.open(so, "Described");
+        auto e = h.event(ViewEvent::Controls, page);
+        const auto shown = [](const ViewEvent& e) { std::string s; for (auto& c : e.controls) s += (c.kind == 1 || c.id[0] == '#' ? c.label : c.id) + "=" + c.value + (c.flags & 1 ? " off" : "") + ", "; return s; };
+        const std::string first = "on=1, words=some words, Numbers=, count=3, level=0.25, rate=0, mode=0 off, Older=, older_on=0, older_count=7, older_words=older words, older_level=0.5, More=https://example.org/, Wrong=, ";
+        std::cout << "     " << shown(e) << "\n";
+        CHECK(shown(e) == first && !e.changes && controlIn(e, "count").most == 5e9 && controlIn(e, "count").suffix == "times" && controlIn(e, "on").help == "what it is" && controlIn(e, "rate").options.size() == 2 && controlIn(e, "mode").flags == 3);
+        h.input(page, ViewInput::Changed, 0, "on", "0");
+        e = h.event(ViewEvent::Controls, page);
+        CHECK(e.changes && shown(e) == "on=0, words=some words off, Older=, older_on=0, older_count=7, older_words=older words, older_level=0.5, More=https://example.org/, Wrong=, ");
+        h.input(page, ViewInput::Changed, 0, "on", "1");
+        CHECK(!h.event(ViewEvent::Controls, page).changes);
+        CHECK(knows(h, before)); // not before Apply
+        for (auto [id, value] : {std::pair{"rate", "1"}, {"on", "0"}, {"words", "\xC3\x9C"}, {"count", "5000000000"}, {"level", "0.30"}, {"mode", "1"}, {"older_on", "1"}, {"older_count", "-2"}, {"older_words", "other"}, {"older_level", "1.5"}, {"nothing", "1"}})
+            h.input(page, ViewInput::Changed, 0, id, value);
+        h.input(page, ViewInput::Apply, 4);
+        CHECK(h.event(ViewEvent::Applied, page).problem.empty() && knows(h, after)); // the component itself knows at once
+        h.input(page, ViewInput::Close);
+        CHECK(!h.end());
+    }
+    {
+        Raw h(opt);
+        CHECK(knows(h, after)); // and the next time
+        const uint32_t page = h.open(so, "Described");
+        auto e = h.event(ViewEvent::Controls, page);
+        CHECK(!e.changes && controlOf(e, "count") == "5000000000" && controlOf(e, "level") == "0.3" && controlOf(e, "rate") == "1" && controlOf(e, "mode") == "1" && controlOf(e, "older_words") == "other" && controlOf(e, "older_level") == "1.5");
+        h.input(page, ViewInput::Reset);
+        e = h.event(ViewEvent::Controls, page);
+        CHECK(e.changes && controlOf(e, "on") == "1" && knows(h, after));
+        h.input(page, ViewInput::Apply, 5);
+        CHECK(h.event(ViewEvent::Applied, page).problem.empty() && knows(h, before));
+    }
+    std::filesystem::remove_all(folder);
+    // Without the file, and with one that is none
+    CHECK(mkdtemp(strcpy(folder, "/tmp/luvar-described-XXXXXX")));
+    const std::string other = std::string(folder) + "/foo_described_settings.so";
+    std::filesystem::copy_file(so, other);
+    { Raw h(opt); CHECK(h.described(other).empty()); }
+    std::ofstream(std::string(folder) + "/foo_described_settings.qml") << "import QtQuick 2.0\nRectangle { color: \"red\" }";
+    { Raw h(opt); const auto all = h.described(other); CHECK(all.size() == 1 && h.event(ViewEvent::Controls, h.open(other, all[0].name)).controls.size() == 2); }
+    std::filesystem::remove_all(folder);
+}
+static void describedDialog(const WorkerOptions& opt, const std::string& so) {
+    CHECK(g_dsps.size() == 1 && g_dsps[0].hasConfig);
+    const auto in = noise(44100, 2, 512);
+    Raw h(opt);
+    Writer chain, first, block;
+    chain.u32(1); chain.str(so); chain.blob(g_dsps[0].defaultPreset); chain.u32(0);
+    first.u32(0);
+    block.u32(0);
+    block.chunks(in);
+    const auto levels = [&] { // left and right
+        h.reply(h.post(Msg::Process, block.data), Msg::Audio);
+        const Bytes b = h.reply(h.post(Msg::Process, block.data), Msg::Audio);
+        Reader r(b);
+        r.f64();
+        const auto out = r.chunks()[0];
+        return std::pair{std::round(out.samples[8] / in[0].samples[8] * 1000) / 1000, std::round(out.samples[7] / in[0].samples[7] * 1000) / 1000};
+    };
+    const auto becomes = [&](double left, double right) { for (int i = 0; i < 300; ++i) { if (levels() == std::pair{left, right}) return true; std::this_thread::sleep_for(10ms); } return false; };
+    h.reply(h.post(Msg::SetChain, chain.data), Msg::Ok);
+    CHECK(becomes(1, 1));
+    for (const bool ok : {false, true}) {
+        const uint32_t open = h.post(Msg::Configure, first.data);
+        const auto dialog = h.event(ViewEvent::Dialog);
+        auto e = h.event(ViewEvent::Controls, dialog.view);
+        CHECK(dialog.title == "Described DSP" && e.controls.size() == 3 && controlOf(e, "gain") == "1" && controlOf(e, "off") == "0" && controlOf(e, "channel") == "0");
+        h.input(dialog.view, ViewInput::Changed, 0, "gain", "0.50");
+        CHECK(becomes(0.5, 0.5));
+        h.input(dialog.view, ViewInput::Changed, 0, "channel", "1");
+        CHECK(becomes(0.5, 1));
+        h.input(dialog.view, ViewInput::Changed, 0, "off", "1");
+        CHECK(becomes(1, 1));
+        h.input(dialog.view, ViewInput::Changed, 0, "off", "0");
+        h.input(dialog.view, ok ? ViewInput::Apply : ViewInput::Close, 5);
+        h.reply(open, Msg::Preset);
+        CHECK(ok ? becomes(0.5, 1) : becomes(1, 1));
+    }
+}
+
 int main(int argc, char** argv) {
     CHECK(argc == 4);
     WorkerOptions opt;
@@ -898,6 +998,8 @@ int main(int argc, char** argv) {
     else if (test == "crashes") crashes(opt, so);
     else if (test == "ending") ending(opt, so);
     else if (test == "example") example(opt, so);
+    else if (test == "described") described(opt, so);
+    else if (test == "described_dialog") describedDialog(opt, so);
     else CHECK(!"no such test");
     std::cout << "ok   " << test << std::endl;
 }

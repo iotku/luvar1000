@@ -402,10 +402,10 @@ static void described() {
         CHECK(all.size() == 4 && all[0].kind == Described::Page && all[0].place.size() == 2 && all[1].kind == Described::Tree && all[3].name == "Fake biography");
         CHECK_THROWS(c.openDescribed("/x/foo_described.dll", "nothing"), WorkerError);
         const uint32_t page = c.openDescribed("/x/foo_described.dll", "a1"), tree = c.openDescribed("Z:\\x\\foo_described.dll", "a2");
-        CHECK(page != tree && next(page, ViewEvent::Controls).controls.size() == 17);
+        CHECK(page != tree && next(page, ViewEvent::Controls).controls.size() == 18);
         c.send(input(page, ViewInput::Changed, "server", "there"));
         const auto now = next(page, ViewEvent::Controls);
-        CHECK(now.changes && now.controls[1].value == "there" && now.controls[13].checked.size() == 3);
+        CHECK(now.changes && now.controls[1].value == "there" && now.controls[14].checked.size() == 3);
         c.send(input(page, ViewInput::Apply, "", "", 7));
         CHECK(next(page, ViewEvent::Applied).number == 7);
         c.send(input(tree, ViewInput::Rows, "many", "", 8));

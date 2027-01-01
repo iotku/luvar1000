@@ -175,7 +175,11 @@ Component Store::install(const std::string& file) {
     std::string temporary = folder_ + "/.new-XXXXXX";
     if (!mkdtemp(temporary.data())) throw std::runtime_error("cannot write in " + folder_);
     try {
-        if (isLibrary(file)) fs::copy_file(file, fs::path(temporary) / fs::path(file).filename());
+        if (isLibrary(file)) {
+            fs::copy_file(file, fs::path(temporary) / fs::path(file).filename());
+            const fs::path windows = fs::path(file).replace_extension(".qml"); // which describes them
+            if (std::error_code none; kindOf(file) == Kind::Native && fs::is_regular_file(windows, none)) fs::copy_file(windows, fs::path(temporary) / windows.filename());
+        }
         else unpackZip(file, temporary);
         const Found f = search(temporary);
         if (f.name.empty() || f.name[0] == '.') throw std::runtime_error("there is no component in " + file);

@@ -167,7 +167,9 @@ static void nativeOnes() {
     s.remove("foo_ours");
     CHECK(s.list()[1].kind == Kind::Native && s.list()[1].included && !s.list()[1].both);
     // A native one that was installed goes before ours, and none for another computer is taken
+    file("foo_ours.qml", "Page {}"); // describes its windows, and goes with it
     CHECK(!s.install(file("foo_ours.so", library())).included && s.list().size() == 2);
+    CHECK(std::filesystem::exists(std::filesystem::path(s.list().back().path).replace_extension(".qml")));
     CHECK_THROWS(s.install(file("foo_far.so", library(8))), std::runtime_error); // MIPS
 }
 

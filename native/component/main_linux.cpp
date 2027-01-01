@@ -279,7 +279,9 @@ foobar2000_client* openModule(const std::string& path, foobar2000_api* api) {
     const auto get = reinterpret_cast<GetInterface*>(dlsym(handle, "foobar2000_get_interface"));
     if (!get) { dlclose(handle); throw RequestError("not an audio component"); }
     remember(handle, path);
-    return get(api, handle);
+    const auto client = get(api, handle);
+    readDescription(path, client);
+    return client;
 }
 foobar2000_client* ownServices(foobar2000_api* api) { return foobar2000_get_interface(api, nullptr); }
 bool runGuarded(bool (*what)(void*), void* with, bool) { return what(with); } // memory may be damaged after a crash, so it is the end

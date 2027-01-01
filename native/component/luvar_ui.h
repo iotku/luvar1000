@@ -32,6 +32,7 @@ enum class control_kind : uint32_t {
     choice,    // value is the number of an option, as text; options
     button,    // reports pressed()
     table,     // options are the headings of the columns. cells: row by row
+    folder,    // value is the path of one on this computer, which the user can also pick
 };
 enum control_flags : uint32_t {
     control_off = 1,        // greyed out

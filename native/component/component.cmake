@@ -48,6 +48,82 @@ function(add_component name)
   set_target_properties(${name} PROPERTIES PREFIX "" LINK_DEPENDS "${COMPONENT_FOLDER}/exports.map")
 endfunction()
 
+# Windows that a file describes instead of the source, see "Windows without code" in docs/component-authors.md. It goes wherever the
+# component goes
+function(add_component_description name file)
+  cmake_path(ABSOLUTE_PATH file BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  set_target_properties(${name} PROPERTIES COMPONENT_DESCRIPTION "${file}")
+  add_custom_target(${name}-description ALL COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${file}" "$<TARGET_FILE_DIR:${name}>/${name}.qml" VERBATIM)
+  add_dependencies(${name} ${name}-description)
+endfunction()
+
+# A component whose source is made for Windows, and stays as it is: what is compiled is a copy in the build folder, which
+# tools/port-source.py makes. See "Porting a component of somebody else" in docs/component-authors.md.
+#
+#   port_component(foo_example
+#     SOURCE /path/to/its/source         # only read. All of its .cpp files are compiled
+#     WITHOUT_CLASSES example_page       # left out, with what registers them
+#     WITHOUT_FILES "tests/*"            # left out
+#     INCLUDE . engine                   # folders below SOURCE that the compiler searches. Without it: SOURCE itself
+#     EXTRA linux.cpp                    # files of your own
+#     PATCHES small.patch                # for what nothing else can do, made with git diff in SOURCE
+#     DESCRIPTION page.qml               # see add_component_description
+#     CODE_PAGE 932                      # of old files that it reads, unless 1252
+#     OLDER_SETTINGS)                    # its cfg_var are those of older SDKs: it uses get_value() and the like
+function(port_component name)
+  cmake_parse_arguments(PARSE_ARGV 1 o "OLDER_SETTINGS" "SOURCE;DESCRIPTION;CODE_PAGE" "WITHOUT_CLASSES;WITHOUT_FILES;INCLUDE;EXTRA;PATCHES")
+  if(o_UNPARSED_ARGUMENTS OR NOT o_SOURCE)
+    message(FATAL_ERROR "port_component(${name}): SOURCE is needed, and this is not known: ${o_UNPARSED_ARGUMENTS}")
+  endif()
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  cmake_path(ABSOLUTE_PATH o_SOURCE BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE)
+  cmake_path(GET COMPONENT_FOLDER PARENT_PATH tool)
+  cmake_path(GET tool PARENT_PATH tool)
+  string(APPEND tool "/tools/port-source.py")
+  if(NOT o_INCLUDE)
+    set(o_INCLUDE .)
+  endif()
+  set(copy "${CMAKE_CURRENT_BINARY_DIR}/${name}-source")
+  set(command "${Python3_EXECUTABLE}" "${tool}" "${o_SOURCE}" "${copy}" --known "${COMPONENT_FOLDER}/windows" --known "${SDK}/foobar2000" --known "${SDK}")
+  foreach(i IN LISTS o_INCLUDE)
+    list(APPEND command --include "${i}")
+  endforeach()
+  foreach(c IN LISTS o_WITHOUT_CLASSES)
+    list(APPEND command --without-class "${c}")
+  endforeach()
+  foreach(f IN LISTS o_WITHOUT_FILES)
+    list(APPEND command --without-file "${f}")
+  endforeach()
+  foreach(p IN LISTS o_PATCHES)
+    cmake_path(ABSOLUTE_PATH p BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    list(APPEND command --patch "${p}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${p}")
+  endforeach()
+  execute_process(COMMAND ${command} OUTPUT_VARIABLE sources ERROR_VARIABLE problem RESULT_VARIABLE result OUTPUT_STRIP_TRAILING_WHITESPACE)
+  if(result)
+    message(FATAL_ERROR "${problem}")
+  endif()
+  file(GLOB_RECURSE original CONFIGURE_DEPENDS "${o_SOURCE}/*.c" "${o_SOURCE}/*.cc" "${o_SOURCE}/*.cpp" "${o_SOURCE}/*.cxx" "${o_SOURCE}/*.h" "${o_SOURCE}/*.hpp" "${o_SOURCE}/*.inl" "${o_SOURCE}/*.inc")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${original} "${tool}") # a change there makes another copy
+  string(REPLACE "\n" ";" sources "${sources}")
+  list(TRANSFORM sources PREPEND "${copy}/")
+  add_component(${name} ${sources} ${o_EXTRA})
+  foreach(i IN LISTS o_INCLUDE)
+    target_include_directories(${name} PRIVATE "${copy}/${i}")
+  endforeach()
+  target_include_directories(${name} PRIVATE "${COMPONENT_FOLDER}/windows")
+  target_compile_options(${name} PRIVATE -w) # those of MSVC were looked at, and nobody here changes them
+  if(o_CODE_PAGE)
+    target_compile_definitions(${name} PRIVATE LUVAR_CODE_PAGE=${o_CODE_PAGE})
+  endif()
+  if(o_OLDER_SETTINGS)
+    target_compile_definitions(${name} PRIVATE LUVAR_CFG_VAR_LEGACY)
+  endif()
+  if(o_DESCRIPTION)
+    add_component_description(${name} "${o_DESCRIPTION}")
+  endif()
+endfunction()
+
 # The target NAME-package makes NAME.fb2k-component in the build folder. With that of the version for Windows, whose
 # content is taken along, one file serves all systems
 function(add_component_package name)
@@ -63,12 +139,18 @@ function(add_component_package name)
     cmake_path(ABSOLUTE_PATH ARGV1 BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     set(first COMMAND "${CMAKE_COMMAND}" -E chdir "${folder}" "${CMAKE_COMMAND}" -E tar xf "${ARGV1}")
   endif()
+  get_target_property(description ${name} COMPONENT_DESCRIPTION)
+  set(described)
+  if(description)
+    set(described COMMAND "${CMAKE_COMMAND}" -E copy "${description}" "${folder}/linux-${machine}/${name}.qml")
+  endif()
   add_custom_target(${name}-package
     COMMAND "${CMAKE_COMMAND}" -E rm -rf "${folder}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${folder}"
     ${first}
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${folder}/linux-${machine}"
     COMMAND "${CMAKE_COMMAND}" -E copy $<TARGET_FILE:${name}> "${folder}/linux-${machine}/"
+    ${described}
     COMMAND "${CMAKE_COMMAND}" -E chdir "${folder}" "${CMAKE_COMMAND}" -E tar cf "${CMAKE_CURRENT_BINARY_DIR}/${name}.fb2k-component" --format=zip .
     DEPENDS ${name} VERBATIM)
 endfunction()

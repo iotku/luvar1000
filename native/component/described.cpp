@@ -430,10 +430,13 @@ public:
 };
 void configure(uint32_t id, uint32_t stage) {
     const auto entry = dsp_entry::g_get_interface(stagePreset(stage).get_owner());
-    if (entry.is_empty() || !entry->have_config_popup()) throw RequestError("this DSP has no settings");
+    const bool described = entry.is_valid() && describesDsp(entry->get_guid());
+    if (entry.is_empty() || (!described && !entry->have_config_popup())) throw RequestError("this DSP has no settings");
     if (g_configuring) throw RequestError("the settings of a DSP are already open");
     Opening opening;
-    const auto kept = entry->show_config_popup(nullptr, fb2k::service_new<PresetEditor>(stage));
+    service_ptr kept;
+    if (described) showDescribedDsp(entry->get_guid(), fb2k::service_new<PresetEditor>(stage));
+    else kept = entry->show_config_popup(nullptr, fb2k::service_new<PresetEditor>(stage));
     ++g_configuring;
     opening.finish([id, stage, kept] {
         --g_configuring;
@@ -493,6 +496,7 @@ std::vector<std::string> placeOfPage(const GUID& page) {
 
 void collectWindows(ComponentWindows& to, foobar2000_client* client) {
     collect(client, to.pages);
+    collectDescribed(to, client);
     collect(client, to.trees);
     collect(client, to.texts);
     collect(client, to.advanced);

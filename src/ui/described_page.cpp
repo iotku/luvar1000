@@ -1,5 +1,6 @@
 #include "described_page.h"
 #include "controller.h"
+#include "places.h"
 #include "steady.h"
 
 #include <QAbstractTableModel>
@@ -9,6 +10,7 @@
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QEvent>
+#include <QFileDialog>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHeaderView>
@@ -43,7 +45,7 @@ constexpr int kTyping = 150;  // ms between two that are sent while keys come fa
 constexpr int kSettle = 1000; // ms after which an answer to the last one is surely there
 
 // luvar::control_kind and control_flags
-enum Kind : uint32_t { kGroup = 1, kNote, kStatus, kText, kLines, kPassword, kNumber, kToggle, kChoice, kButton, kTable };
+enum Kind : uint32_t { kGroup = 1, kNote, kStatus, kText, kLines, kPassword, kNumber, kToggle, kChoice, kButton, kTable, kFolder };
 enum Flag : uint32_t { kOff = 1, kSameRow = 2, kChecks = 4, kEdits = 8, kLink = 16, kWarning = 32 };
 
 double toDouble(const std::string& s, double otherwise) {
@@ -60,6 +62,9 @@ int decimals(std::initializer_list<double> values) { // that these need
         }
     return n;
 }
+
+bool isLine(uint32_t kind) { return kind == kText || kind == kPassword || kind == kFolder; }
+bool hasLabel(uint32_t kind) { return isLine(kind) || kind == kLines || kind == kNumber || kind == kChoice || kind == kTable; }
 
 // The rows of a table. What changes is told in as few steps as possible, so that the selection and an open editor stay
 class Cells : public QAbstractTableModel {
@@ -383,8 +388,16 @@ DescribedPage::FieldRef DescribedPage::make(const ViewControl& c, QWidget* paren
         send(std::move(i));
     };
     switch (c.kind) {
-    case kText: case kPassword: {
+    case kText: case kPassword: case kFolder: {
         auto* w = new QLineEdit(parent);
+        if (c.kind == kFolder) {
+            auto* pick = w->addAction(QIcon::fromTheme("document-open-folder", style()->standardIcon(QStyle::SP_DirOpenIcon)), QLineEdit::TrailingPosition);
+            pick->setText("Choose a folder");
+            connect(pick, &QAction::triggered, this, [this, w] {
+                const QPointer<QLineEdit> to = w; // the component may end meanwhile
+                if (const QString folder = lasting(QFileDialog::getExistingDirectory(this, "Choose a folder", w->text())); to && !folder.isEmpty()) to->setText(folder);
+            });
+        }
         if (c.kind == kPassword) w->setEchoMode(QLineEdit::Password);
         f->value = [w] { return std8(w->text()); };
         connect(w, &QLineEdit::textChanged, this, [this, f] { later(*f); });
@@ -465,7 +478,7 @@ DescribedPage::FieldRef DescribedPage::make(const ViewControl& c, QWidget* paren
     }
     if (f->widget->focusPolicy() != Qt::NoFocus) f->widget->installEventFilter(this);
     if (c.kind != kGroup) f->widget->setObjectName("described_" + qt(c.id));
-    const bool before = c.kind == kText || c.kind == kPassword || c.kind == kLines || c.kind == kNumber || c.kind == kChoice || c.kind == kTable;
+    const bool before = hasLabel(c.kind);
     if (before && !c.label.empty()) {
         f->label = new QLabel(parent);
         f->label->setBuddy(f->widget);
@@ -487,7 +500,7 @@ void DescribedPage::update(Field& f, const ViewControl& c) {
     }
     if (fresh || c.help != was.help) { f.widget->setToolTip(tip(c.help)); if (f.label) f.label->setToolTip(tip(c.help)); }
     switch (c.kind) {
-    case kText: case kPassword: {
+    case kText: case kPassword: case kFolder: {
         auto* w = static_cast<QLineEdit*>(f.widget);
         if (!f.news(c.value, trust_)) break;
         const int at = w->cursorPosition(), from = w->selectionStart(), length = w->selectionLength();
@@ -592,7 +605,7 @@ void DescribedPage::fill(const ViewEvent& e) {
         shape.push_back(key + (c.flags & kSameRow ? "+" : "") + (c.label.empty() ? "" : "l"));
         FieldRef& f = fields_[key];
         const bool labelled = f && f->label;
-        if (!f || (f->widget && labelled == c.label.empty() && (c.kind == kText || c.kind == kPassword || c.kind == kLines || c.kind == kNumber || c.kind == kChoice || c.kind == kTable))) {
+        if (!f || (f->widget && labelled == c.label.empty() && hasLabel(c.kind))) {
             f = make(c, inside_);
             f->key = key;
             same = false;
@@ -665,7 +678,7 @@ void DescribedPage::arrange(const std::vector<FieldRef>& all) {
                 Field& f = *all[i];
                 if (f.widget->parentWidget() != g.box) f.widget->setParent(g.box);
                 if (f.label && f.label->parentWidget() != g.box) f.label->setParent(g.box);
-                const bool grows = f.now.kind <= kPassword || f.now.kind == kTable;
+                const bool grows = f.now.kind <= kPassword || f.now.kind == kFolder || f.now.kind == kTable;
                 if (f.label && i > first) line->addWidget(f.label);
                 line->addWidget(f.widget, grows ? 1 : 0);
                 f.widget->show();

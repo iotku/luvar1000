@@ -48,4 +48,12 @@ bool dialogsSince(uint32_t number); // whether one that was opened after it is s
 bool userIsHere(); // a window of a component is open, so that messages have somebody to read them
 
 luvar::page_instance::ptr openAdvanced(const std::vector<advconfig_entry::ptr>& all, luvar::window_host::ptr host); // advanced.cpp
+
+// Windows from a description beside a component. described_settings.cpp
+void readDescription(const std::string& path, foobar2000_client* client); // before its settings are loaded
+void collectDescribed(ComponentWindows& to, foobar2000_client* client);
+bool describesDsp(const GUID& dsp);
+void showDescribedDsp(const GUID& dsp, dsp_preset_edit_callback_v2::ptr to);
+void heardDefault(char type, const char* name, const void* data, size_t size); // a component asks for a setting, and would have this if there is none
+
 void useColours(const lv::bridge::Colours& colours); // services_linux.cpp
