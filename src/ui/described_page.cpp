@@ -618,6 +618,12 @@ void DescribedPage::fill(const ViewEvent& e) {
         shape_ = std::move(shape);
         arrange(all);
     }
+    for (auto& f : all) {
+        if (f->now.kind != kGroup) continue;
+        auto* box = static_cast<QGroupBox*>(groups_.at(f->key).box);
+        box->setTitle(withoutLetters(f->now.label));
+        box->setEnabled(!(f->now.flags & kOff));
+    }
     order_ = std::move(all);
     colour();
     quiet_ = false;
@@ -647,8 +653,6 @@ void DescribedPage::arrange(const std::vector<FieldRef>& all) {
         if (!g.box) g.box = titled ? new QGroupBox(inside_) : new QWidget(inside_);
         g.used = true;
         if (titled) {
-            static_cast<QGroupBox*>(g.box)->setTitle(withoutLetters(all[i]->now.label));
-            g.box->setEnabled(!(all[i]->now.flags & kOff));
             all[i]->widget->hide(); // the title is all of it
             ++i;
         }
