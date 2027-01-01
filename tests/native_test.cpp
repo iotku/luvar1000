@@ -856,7 +856,7 @@ static void example(const WorkerOptions& opt, const std::string& so) {
         const uint32_t open = h.post(Msg::Configure, first.data);
         const auto dialog = h.event(ViewEvent::Dialog);
         const auto shown = h.event(ViewEvent::Controls, dialog.view);
-        CHECK(shown.controls.size() == 1 && shown.controls[0].value == "0.0" && shown.controls[0].least == -20);
+        CHECK(shown.controls.size() == 3 && controlOf(shown, "gain") == "0" && shown.controls[0].least == -20);
         h.input(dialog.view, ViewInput::Changed, 0, "gain", "-6");
         int tries = 0; // what is heard does not wait for the dialog
         while (!near(level(), 0.501187)) { CHECK(++tries < 500); std::this_thread::sleep_for(10ms); }
@@ -864,6 +864,20 @@ static void example(const WorkerOptions& opt, const std::string& so) {
         h.reply(open, Msg::Preset);
         CHECK(near(level(), ok ? 0.501187 : 1)); // by now it is settled
     }
+    // Its button, without and with something to hear
+    double peak = 0;
+    for (const auto v : in[0].samples) peak = std::max(peak, double(std::fabs(v)));
+    h.post(Msg::Configure, first.data);
+    const auto dialog = h.event(ViewEvent::Dialog);
+    for (const bool plays : {false, true}) {
+        h.input(dialog.view, ViewInput::Pressed, 0, "measure");
+        ViewEvent e;
+        const auto shows = [&](const char* text) { do e = h.event(ViewEvent::Controls, dialog.view); while (std::none_of(e.controls.begin(), e.controls.end(), [&](auto& c) { return c.kind == 3 && c.label.rfind(text, 0) == 0; })); };
+        shows("Listening");
+        for (int i = 0; plays && i < 10; ++i, std::this_thread::sleep_for(10ms)) level();
+        shows(plays ? "The loudest was" : "There is nothing to hear");
+    }
+    CHECK(std::fabs(level() * peak - 1) < 0.01);
 }
 
 // Settings that a file beside the component describes: tests/described

@@ -71,6 +71,7 @@ The syntax is that of QML. The elements are not those of Qt Quick, and there is 
 | `Text`, `Lines`, `Password`, `Folder` | A text. `Folder` has a button to pick one |
 | `Number` | `from`, `to`, `stepSize`, `suffix`. Whole numbers unless `stepSize` is less than 1 |
 | `Choice` | `options`, `values` |
+| `Button` | `label`, `help`, `saves: true`, `question`. Needs `id`, and a function in C++, see below |
 
 - All but `Row` may have `id`, `enabled` and `visible`. Those for values also have `label`, `help` and `setting`.
 - `enabled` and `visible` may use `id.checked` of a `Toggle` and `id.value` of the others, with `==`, `!=`, `<`, `>`, `<=`, `>=`, `&&`, `||`, `!` and brackets. The value of a `Choice` is
@@ -80,7 +81,15 @@ The syntax is that of QML. The elements are not those of Qt Quick, and there is 
 - In a `Dialog`, elements have `at` and `type` instead of `setting`: the byte in the preset where the value begins, and how it is kept. This is only possible
   if presets always have the same layout. Changes are heard at once.
 
-**What a description cannot do**: buttons, lists that change, and pages that do more than keep settings as they are applied. Tell the person, and use `luvar::page` in C++ for those
+**Buttons** (`BN_CLICKED`, `COMMAND_HANDLER_EX`)
+
+- One that only opens a dialog to pick a folder is part of `Folder`, and needs nothing. Leave out *OK*, *Cancel*, *Apply* and *Reset*: the player has them.
+- Any other is a `Button` and a `luvar::button` in a file after `EXTRA`. See *Buttons* in [component-authors.md](component-authors.md#buttons), and do there what the
+  handler in the source does. If the source asks with `MessageBox` first, that is `question`. If it reads settings that it saved just before, `saves: true`.
+- If `apply()` does more than keep settings, such as starting something anew, do that in `luvar::after_apply`.
+- It runs in a thread of its own. Put calls of services of the SDK into `fb2k::inMainThreadSynchronous([&] { ... }, run.abort())`.
+
+**What a description cannot do**: lists and tables that change, and choices whose options are only known as the page opens. Tell the person, and use `luvar::page` in C++ for those
 (see `native/component/luvar_ui.h`), in a file after `EXTRA`. Both can be used side by side.
 
 ## 3. Check it

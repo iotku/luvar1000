@@ -22,6 +22,7 @@ foo_navidrome, *Version to use > Native, without Wine*. The same place leads bac
 - [ ] A day of use: `luvar-host` keeps running, and nothing appears in the console that worries you
 - [ ] The other components still work with the new worker (OpenLyrics, MilkDrop, AVS)
 - [x] A component whose page is described in a file (`native/recipes/`, both can be built as its README says): its page in the preferences looks right, and *Apply* and *Reset page* work (2026-12-31, with foo_input_pmd)
+- [ ] The example DSP (`native/component/example`): in its dialog, *Measure* listens for three seconds of music, then changes the gain and says how loud it was. Without music it says so
 - [x] There, foo_input_pmd: the button in *drum samples* opens the folder dialog of the desktop, on Wayland (2026-12-31)
 
 ## For 0.2.0

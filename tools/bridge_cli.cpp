@@ -160,6 +160,7 @@ bool describe(const WorkerOptions& opt, std::string so, const std::string& file)
         if (!came.wait_for(lock, std::chrono::seconds(10), [&] { return at() != events.end(); })) throw std::runtime_error("the page does not open");
         for (auto& k : at()->controls) {
             if (problems) { std::cout << "  " << k.label << "\n"; continue; }
+            if (k.kind == 3 && k.label.empty()) continue; // nothing was said yet
             std::cout << (k.kind == 1 ? "  " : "    ") << (k.kind < std::size(kKinds) ? kKinds[k.kind] : "?") << "  " << k.label;
             if (k.kind == 9) {
                 const size_t which = size_t(std::atoi(k.value.c_str()));

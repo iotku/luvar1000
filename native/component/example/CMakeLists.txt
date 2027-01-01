@@ -11,4 +11,5 @@ if(NOT COMMAND add_component)
 endif()
 
 add_component(foo_dsp_example foo_dsp_example.cpp)
+add_component_description(foo_dsp_example foo_dsp_example.qml)
 add_component_package(foo_dsp_example)

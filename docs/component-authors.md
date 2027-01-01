@@ -28,8 +28,8 @@ cmake -B build -DLUVAR1000=/path/to/luvar1000
 cmake --build build -j$(nproc) --target foo_dsp_example-package
 ```
 
-`build/foo_dsp_example.fb2k-component` is the file to install, under *Preferences > Components*. The example is a DSP with a dialog, in one
-file. For a component of your own:
+`build/foo_dsp_example.fb2k-component` is the file to install, under *Preferences > Components*. The example is a DSP in one file,
+with its dialog in another. For a component of your own:
 
 ```cmake
 add_component(foo_mine main.cpp decoder.cpp)
@@ -90,18 +90,41 @@ build/bridge-cli --worker build/native/component/luvar-host -- describe foo_mine
 
 prints what is in the page, and names mistakes with their lines. The player shows the same mistakes as a page of their own.
 
+### Buttons
+
+`Button { id: test; label: "Test"; saves: true }` needs a function with the same id, and the GUID of the page or the DSP. It can be in any file of the component:
+
+```cpp
+#include <luvar_ui.h>
+
+static luvar::button g_test(kPageGuid, "test", [](luvar::button_run& run) -> std::string {
+    run.say("Testing...");
+    if (!server_answers(run.value("server"), run.abort())) throw std::runtime_error("The server does not answer");
+    return "Connected";
+});
+```
+
+- What it returns is shown beside the button, and what it throws, too. The button is grey meanwhile. Buttons in one `Row` share that place.
+- It runs in a thread of its own and may wait. Give `run.abort()` to whatever waits: it says that the window was closed, or that the player ends.
+- **Most services of the SDK belong to the main thread**, and do not always notice. Reach them with `fb2k::inMainThreadSynchronous([&] { ... }, run.abort());`
+- `run.value(id)` is what an element had when the button was pressed. `run.set(id, text)` changes it as the user would: in a page it still needs *Apply*.
+- `saves: true` applies the page first, for functions that read the settings. `question: "Really?"` asks first, with *OK* and *Cancel*.
+- `static luvar::after_apply g_applied(kPageGuid, [] { ... });` runs in the main thread after *Apply*, for pages that do more than keep settings.
+
+A button without a function, and a function without a button, are among the mistakes that `describe` names. The example has a button that measures how loud the music is.
+
 ## Windows
 
 `#include <luvar_ui.h>`. A component says what is in a window, and the player draws it in its own colours. There are no window handles.
 
 | Service | For |
 |---|---|
-| `luvar::page` | A page of the preferences that does more than keep settings: text, password, number, switch, choice, list, button, table |
+| `luvar::page` | A page of the preferences with lists or other parts that change: text, password, number, switch, choice, list, button, table |
 | `luvar::player_windows::show_dialog` | A dialog with the same parts, also for the settings of a DSP (`show_config_popup`) |
 | `luvar::tree` | Rows that are loaded when somebody opens them, with a search, a menu, and dragging tracks out |
 | `luvar::text_panel` | Lines that may have times, such as lyrics |
 
-The header explains each. Examples: `native/component/example` for a dialog, `native/components/foo_navidrome/linux` for all of them.
+The header explains each. Examples of all of them: `native/components/foo_navidrome/linux`.
 
 ## What differs from foobar2000
 
@@ -130,7 +153,7 @@ numbers, and errors name the original files. Headers of Windows that are about f
 [`native/component/windows`](../native/component/windows). If a class is not found, or a patch does not fit, it stops and says so. Python 3 is needed. All parts are explained above
 `port_component` in [`component.cmake`](../native/component/component.cmake).
 
-What only code can do stays with that: a page with a button that asks a server, or a list that changes, is a `luvar::page` in a file of yours, after `EXTRA`.
+What needs code goes into a file of yours, after `EXTRA`: what buttons do, and a `luvar::page` for a page with a list that changes.
 
 Two examples are in [`native/recipes`](../native/recipes). We compiled and tried both here, not their authors. They are not part of the player, and nothing of them is in this repository.
 
