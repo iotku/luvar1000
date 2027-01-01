@@ -494,7 +494,11 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
       component takes too long to compile, and is left out" (2026-12-28: three
       such shaders, a long pause, and it went on)
 - [ ] MilkDrop 2 starts each time, without "Error compiling vs_4_0_level_9_1 warp shader", in the Flatpak, too. If it comes again, *View > Console*
-      has lines with "a shader that a component needs" or "the compiler for shaders", which say why. They are of use also if it starts
+      has lines with "a shader that a component needs" or "the compiler for shaders", which say why. They are of use also if it starts.
+      Only the Flatpak had this, never the build without it, which had presets; the Flatpak had none. In a VM it starts without presets, too
+- [ ] Flatpak: Wine starts about as fast as without the Flatpak. It was slow on the desktop (2027-01-01), the reason is not known. In a VM it
+      took 0.9 s, and 3.5 s the first time. If it is slow again: is it so at each start, and also with a new Wine folder (move
+      `~/.var/app/io.github.iotku.luvar1000/data/luvar1000/wine` away, without deleting it)?
 - [ ] After `tools/build-worker.sh`: MilkDrop 2 in a panel: Scroll Lock keeps the preset, and lets it go again. Also in our full screen (F11)
       and in its own, which are not tried yet
 - [ ] After `tools/build-worker.sh`: Shpeck can be installed and is no longer "Cannot be used". So far tried in a VM with a test plugin:
