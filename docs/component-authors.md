@@ -113,6 +113,32 @@ static luvar::button g_test(kPageGuid, "test", [](luvar::button_run& run) -> std
 
 A button without a function, and a function without a button, are among the mistakes that `describe` names. The example has a button that measures how loud the music is.
 
+### Choices that are only known as the page opens
+
+A `Choice` with an `id` and without `options` is filled by a function:
+
+```cpp
+static luvar::choices g_devices(kPageGuid, "device", [](luvar::button_run& run) -> std::vector<luvar::choice> {
+    return {{"Default", ""}, {"Speakers", "hw:0"}}; // what is shown, and what is kept
+});
+```
+
+- It runs as the function of a button does: in a thread of its own, with `run.abort()`, `run.say()`, `run.value()` and `run.set()`. What it throws is shown beside the element.
+- It runs as the window opens, after an *Apply* that changed something, and when a button calls `run.reload("device")`. What was there before stays until it is done.
+- If what is kept is none of its entries, such as a device that is not connected, it is shown after them and stays.
+- The setting may be a number. Its values are texts here all the same: `{"Three", "3"}`. In `enabled` and `visible` they are numbers.
+
+### Other languages
+
+If the component has translations, one function is enough for all of its descriptions:
+
+```cpp
+static luvar::translation g_translation([](const std::string& english) -> std::string { return tr(english); });
+```
+
+Names of pages, labels, help, suffixes, notes, options and questions of the description go through it each time they are shown, in the main thread, so another
+language is there at once. It gives back what it does not know. What functions of buttons and choices say, they translate themselves.
+
 ## Windows
 
 `#include <luvar_ui.h>`. A component says what is in a window, and the player draws it in its own colours. There are no window handles.
@@ -158,7 +184,7 @@ numbers, and errors name the original files. Headers of Windows that are about f
 [`native/component/windows`](../native/component/windows). If a class is not found, or a patch does not fit, it stops and says so. Python 3 is needed. All parts are explained above
 `port_component` in [`component.cmake`](../native/component/component.cmake).
 
-What needs code goes into a file of yours, after `EXTRA`: what buttons do, and a `luvar::page` for a page with a list that changes.
+What needs code goes into a file of yours, after `EXTRA`: what buttons do, what fills a `Choice`, the translations, and a `luvar::page` for a page with a table.
 
 Two examples are in [`native/recipes`](../native/recipes). We compiled and tried both here, not their authors. They are not part of the player, and nothing of them is in this repository.
 

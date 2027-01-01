@@ -162,7 +162,8 @@ bool describe(const WorkerOptions& opt, std::string so, const std::string& file)
             if (problems) { std::cout << "  " << k.label << "\n"; continue; }
             if (k.kind == 3 && k.label.empty()) continue; // nothing was said yet
             std::cout << (k.kind == 1 ? "  " : "    ") << (k.kind < std::size(kKinds) ? kKinds[k.kind] : "?") << "  " << k.label;
-            if (k.kind == 9) {
+            if (k.kind == 9 && k.options.size() <= 1 && k.flags & 1) std::cout << (k.options.empty() ? "" : " = " + k.options[0]) << "  [filled by the component]";
+            else if (k.kind == 9) {
                 const size_t which = size_t(std::atoi(k.value.c_str()));
                 std::cout << (k.value != "-1" && which < k.options.size() ? " = " + k.options[which] : " = none of these") << "  [";
                 for (size_t i = 0; i < k.options.size(); ++i) std::cout << (i ? ", " : "") << k.options[i];

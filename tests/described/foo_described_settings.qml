@@ -46,6 +46,18 @@ Windows {
         Button { id: change; label: "Change"; enabled: server.value != "" }
         Button { id: nobody; label: "Nobody" }
     }
+    Page {
+        name: "Lists"; guid: "{5e771265-0000-4000-8000-000000000040}"; parent: "input"
+
+        Choice { id: library; label: "Library:"; setting: "{5e771265-0000-4000-8000-000000000008}"; help: "Which one" }
+        Choice { id: device; label: "Device:"; setting: "{5e771265-0000-4000-8000-000000000002}"; enabled: library.value != "none" }
+        Choice { id: size; label: "Size:"; setting: "{5e771265-0000-4000-8000-000000000005}"; options: ["Small", "Large"]; values: [1, 44100] }
+        Row {
+            Button { id: german; label: "In German"; question: "Really?" }
+            Button { id: again; label: "Again" }
+        }
+        Choice { id: absent; setting: "{5e771265-0000-4000-8000-000000000003}" }
+    }
     Dialog {
         title: "Described DSP"; dsp: "{5e771265-0000-4000-8000-000000000020}"
         Number { id: gain; label: "Gain:"; at: 0; type: "float"; from: 0; to: 2; stepSize: 0.1 }

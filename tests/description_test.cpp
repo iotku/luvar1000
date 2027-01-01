@@ -76,7 +76,10 @@ int main() {
         expect(page("Toggle { id: a; enabled: a.value; " + kSetting + " }"), "a has checked, and no value");
         expect(page("Toggle { id: a; label: a.checked; " + kSetting + " }"), "only enabled and visible can depend");
         expect(page("Toggle { enabled: a; " + kSetting + " }"), "'a' alone says nothing");
-        expect(page("Choice { " + kSetting + " }"), "Choice needs options");
+        expect(page("Choice { " + kSetting + " }"), "4: Choice needs options, or an id and a luvar::choices");
+        expect(page("Choice { id: a; options: []; " + kSetting + " }"), "4: Choice needs options");
+        expect(page("Choice { id: a; values: [1]; " + kSetting + " }"), "4: values belong to options");
+        CHECK(read(page("Choice { id: a; " + kSetting + " }")).problems.empty() && read(page("Choice { id: a; " + kSetting + " }")).windows.at(0).elements.at(0).listed);
         expect(page("Choice { options: [\"A\"]; values: [1, 2]; " + kSetting + " }"), "there are 1 options and 2 values");
         expect(page("Number { from: 2; to: 1; " + kSetting + " }"), "to has to be more than from");
         expect(page("Group { title: \"A\" }\nNote { text: \"B\" }"), "5: what is in no Group comes before all Groups");

@@ -960,14 +960,14 @@ static void described(WorkerOptions opt, const std::string& so) {
         Raw h(opt);
         const auto all = h.described(so);
         CHECK(knows(h, before)); // nothing changed while it was found out what there is
-        CHECK(all.size() == 3 && all[0].name == "Described" && all[0].place == (SettingsPage{"Playback", "Decoding", "Described"}) && all[1].name == "Buttons" && all[2].name == "Problems in foo_described_settings.qml");
-        const auto problems = h.event(ViewEvent::Controls, h.open(so, all[2].name));
+        CHECK(all.size() == 4 && all[0].name == "Described" && all[0].place == (SettingsPage{"Playback", "Decoding", "Described"}) && all[1].name == "Buttons" && all[2].name == "Lists" && all[3].name == "Problems in foo_described_settings.qml");
+        const auto problems = h.event(ViewEvent::Controls, h.open(so, all[3].name));
         std::string said;
         for (auto& c : problems.controls) said += c.label + "\n";
         std::cout << said;
-        for (const char* p : {"line 10: another element has the same setting", "line 31: the component has no setting with the GUID", "line 32: this setting is a text", "line 33: this setting has 4 bytes, and its type has 8", "line 47: the component has no luvar::button for nobody", "line 55: the preset of this DSP has only 9 bytes",
+        for (const char* p : {"line 10: another element has the same setting", "line 31: the component has no setting with the GUID", "line 32: this setting is a text", "line 33: this setting has 4 bytes, and its type has 8", "line 47: the component has no luvar::button for nobody", "line 59: the component has no luvar::choices for absent, and there are no options", "line 67: the preset of this DSP has only 9 bytes",
                 "qml: the function for the button unused is there twice", "qml: the function for the button unused has no such button in Buttons", "qml: after_apply belongs to no page or dialog with the GUID"}) CHECK(said.find(p) != std::string::npos);
-        CHECK(problems.controls.size() == 9);
+        CHECK(problems.controls.size() == 10);
 
         const uint32_t page = h.open(so, "Described");
         auto e = h.event(ViewEvent::Controls, page);
@@ -1031,7 +1031,7 @@ static void describedButtons(WorkerOptions opt, const std::string& so) {
         h.input(page, ViewInput::Changed, 0, "server", "other");
         h.input(page, ViewInput::Pressed, 0, "test");
         e = until(h, page, [&](auto& e) { return says(e, "#said2", "kept other, shown other"); });
-        CHECK(!e.changes && !off(e, "test") && knows(h, "| other applied 1 "));
+        CHECK(!e.changes && !off(e, "test") && knows(h, "| other gone applied 1 "));
         // If that fails, it does not run
         h.input(page, ViewInput::Changed, 0, "server", "refused");
         h.input(page, ViewInput::Pressed, 0, "test");
@@ -1080,6 +1080,64 @@ static void describedButtons(WorkerOptions opt, const std::string& so) {
         until(h, page, [&](auto& e) { return says(e, "#said4", "Working"); });
         h.call(Msg::ListDsps, Msg::DspList, so);
         CHECK(!h.end() && std::filesystem::exists(mark));
+    }
+    std::filesystem::remove_all(folder);
+}
+// Choices that the component fills, and other languages
+static void describedLists(WorkerOptions opt, const std::string& so) {
+    char folder[] = "/tmp/luvar-described-XXXXXX";
+    CHECK(mkdtemp(folder));
+    opt.settingsFolder = folder;
+    const auto until = [](Raw& h, uint32_t view, auto is) { for (;;) { auto e = h.event(ViewEvent::Controls, view); if (is(e)) return e; } };
+    const auto knows = [&](Raw& h, const std::string& what) { const Bytes b = h.call(Msg::ListDsps, Msg::DspList, so); return std::string(b.begin(), b.end()).find(what) != std::string::npos; };
+    using Names = std::vector<std::string>;
+    {
+        Raw h(opt);
+        h.described(so);
+        uint32_t page = h.open(so, "Lists");
+        // First only what is kept, then all. What is kept stays, though it is not among them
+        auto e = h.event(ViewEvent::Controls, page);
+        CHECK(controlIn(e, "library").options == Names{"gone"} && controlOf(e, "library") == "0" && controlIn(e, "library").flags & 1);
+        e = until(h, page, [&](auto& e) { return controlIn(e, "library").options.size() == 5 && controlIn(e, "device").options.size() == 2; });
+        CHECK(controlIn(e, "library").options == (Names{"All", "None", "Number 1", "gone", "gone"}) && controlOf(e, "library") == "4" && !(controlIn(e, "library").flags & 1) && !e.changes);
+        CHECK(controlOf(e, "device") == "1" && controlIn(e, "#said0").label.empty() && controlIn(e, "size").options == (Names{"Small", "Large"}) && controlOf(e, "size") == "1");
+        // One is chosen. What depends on it, and what is no entry of the component
+        h.input(page, ViewInput::Changed, 0, "library", "4");
+        h.input(page, ViewInput::Changed, 0, "library", "99");
+        h.input(page, ViewInput::Changed, 0, "library", "1");
+        e = until(h, page, [&](auto& e) { return controlOf(e, "library") == "1"; });
+        CHECK(e.changes && controlIn(e, "library").options.size() == 4 && controlIn(e, "device").flags & 1);
+        h.input(page, ViewInput::Changed, 0, "device", "0");
+        h.input(page, ViewInput::Changed, 0, "library", "0");
+        // Apply asks again, the button as well, which stops the one before. "size" is no such list
+        h.input(page, ViewInput::Apply, 3);
+        CHECK(h.event(ViewEvent::Applied, page).problem.empty() && knows(h, " 1 some words ") && knows(h, "| first all "));
+        until(h, page, [&](auto& e) { return controlIn(e, "#said0").label == "Looking"; });
+        h.input(page, ViewInput::Pressed, 0, "again");
+        bool refused = false;
+        e = until(h, page, [&](auto& e) { refused |= controlIn(e, "#said3").label == "this window has no luvar::choices with the id size"; return refused && controlIn(e, "library").options[2] == "Number 3"; });
+        CHECK(controlIn(e, "#said0").label.empty() && controlIn(e, "library").options == (Names{"All", "None", "Number 3", "all"}) && controlOf(e, "library") == "0" && !e.changes);
+        for (int i = 0; !knows(h, " aborted 1"); ++i) { CHECK(i < 500); std::this_thread::sleep_for(10ms); }
+        // If it fails, the entries stay
+        h.input(page, ViewInput::Pressed, 0, "again");
+        e = until(h, page, [&](auto& e) { return controlIn(e, "#said0").label == "No answer"; });
+        CHECK(controlIn(e, "#said0").flags == 34 && controlIn(e, "library").options.size() == 4);
+        h.input(page, ViewInput::Pressed, 0, "again");
+        until(h, page, [&](auto& e) { return controlIn(e, "#said0").label.empty() && controlIn(e, "library").options[2] == "Number 5"; });
+
+        // Another language, from then on
+        CHECK(controlIn(e, "german").label == "In German" && controlIn(e, "again").label == "Again");
+        h.input(page, ViewInput::Pressed, 0, "german");
+        h.input(h.event(ViewEvent::Dialog).view, ViewInput::Apply, 4);
+        e = until(h, page, [&](auto& e) { return controlIn(e, "german").label == "Auf Deutsch" && !(controlIn(e, "german").flags & 1); });
+        CHECK(controlIn(e, "library").label == "Bibliothek:" && controlIn(e, "library").help == "Welche" && controlIn(e, "device").label == "Device:" && controlIn(e, "size").options == (Names{"Small", "Gro\xC3\x9F"}) && controlIn(e, "again").label == "Again");
+        h.input(page, ViewInput::Pressed, 0, "german");
+        const auto dialog = h.event(ViewEvent::Dialog);
+        CHECK(dialog.title == "Listen" && h.event(ViewEvent::Controls, dialog.view).controls.at(0).label == "Wirklich?");
+        h.input(dialog.view, ViewInput::Close);
+        CHECK(h.described(so).at(2).name == "Listen");
+        h.input(page, ViewInput::Close);
+        CHECK(!h.end());
     }
     std::filesystem::remove_all(folder);
 }
@@ -1160,6 +1218,7 @@ int main(int argc, char** argv) {
     else if (test == "example") example(opt, so);
     else if (test == "described") described(opt, so);
     else if (test == "described_buttons") describedButtons(opt, so);
+    else if (test == "described_lists") describedLists(opt, so);
     else if (test == "described_dialog") describedDialog(opt, so);
     else CHECK(!"no such test");
     std::cout << "ok   " << test << std::endl;

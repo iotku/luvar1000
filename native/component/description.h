@@ -45,6 +45,7 @@ struct Element {
     size_t at = 0;
     Type type = Type::Unknown;
     double from = 0, to = 0, step = 1; // to is not above from: no limits
+    bool listed = false; // a Choice whose options the component says
     std::vector<std::string> options;
     std::vector<Value> values; // of options; none: their numbers
     Expression enabled{Expression::Constant, true, {}, {}, {}}, visible{Expression::Constant, true, {}, {}, {}};

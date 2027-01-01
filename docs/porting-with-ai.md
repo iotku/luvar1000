@@ -70,7 +70,7 @@ The syntax is that of QML. The elements are not those of Qt Quick, and there is 
 | `Toggle` | On or off |
 | `Text`, `Lines`, `Password`, `Folder` | A text. `Folder` has a button to pick one |
 | `Number` | `from`, `to`, `stepSize`, `suffix`. Whole numbers unless `stepSize` is less than 1 |
-| `Choice` | `options`, `values` |
+| `Choice` | `options`, `values`. Without them, an `id` and a function in C++, see below |
 | `Button` | `label`, `help`, `saves: true`, `question`. Needs `id`, and a function in C++, see below |
 
 - All but `Row` may have `id`, `enabled` and `visible`. Those for values also have `label`, `help` and `setting`.
@@ -89,7 +89,12 @@ The syntax is that of QML. The elements are not those of Qt Quick, and there is 
 - If `apply()` does more than keep settings, such as starting something anew, do that in `luvar::after_apply`.
 - It runs in a thread of its own. Put calls of services of the SDK into `fb2k::inMainThreadSynchronous([&] { ... }, run.abort())`.
 
-**What a description cannot do**: lists and tables that change, and choices whose options are only known as the page opens. Tell the person, and use `luvar::page` in C++ for those
+**Choices that are only known as the page opens** (`CB_ADDSTRING` in a loop over devices, servers and the like): leave out `options`, and write a `luvar::choices`
+in a file after `EXTRA`. See [component-authors.md](component-authors.md#choices-that-are-only-known-as-the-page-opens). Fixed entries stay `options`.
+
+**Translations**: write the English texts into the description. If the source has a function that translates, give it to one `luvar::translation`. Do not translate anything yourself.
+
+**What a description cannot do**: tables, lists where several entries can be chosen, and elements that come and go. Tell the person, and use `luvar::page` in C++ for those
 (see `native/component/luvar_ui.h`), in a file after `EXTRA`. Both can be used side by side.
 
 ## 3. Check it

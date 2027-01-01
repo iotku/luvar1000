@@ -356,7 +356,9 @@ class Meaning {
                 if (e.kind == Kind::Choice) {
                     for (auto& v : t.list("options")) e.options.push_back(std::holds_alternative<std::string>(v) ? std::get<std::string>(v) : std::holds_alternative<double>(v) ? print(std::get<double>(v)) : "");
                     e.values = t.list("values");
-                    if (e.options.empty()) t.need("options", false);
+                    e.listed = !t.find("options") && !e.id.empty();
+                    if (e.listed && t.find("values")) problem(t.find("values")->line, "values belong to options, which are not here");
+                    if (!e.listed && e.options.empty()) problem(o.line, "Choice needs options, or an id and a luvar::choices in the component");
                     if (!e.values.empty() && e.values.size() != e.options.size()) { problem(o.line, "there are " + std::to_string(e.options.size()) + " options and " + std::to_string(e.values.size()) + " values"); e.values.clear(); }
                 }
             }

@@ -246,6 +246,7 @@ public:
     virtual void get(const char* id, pfc::string_base& out) = 0; // what an element had as the button was pressed
     virtual void set(const char* id, const char* value) = 0; // as if the user had changed it. A toggle has "1" or "0"
     virtual abort_callback& abort() = 0; // the window was closed, or the player ends
+    virtual void reload(const char* id) = 0; // has the choices of that element filled again
 
     std::string value(const char* id) { pfc::string8 out; get(id, out); return out.c_str(); }
 
@@ -286,10 +287,69 @@ private:
     const GUID page_;
     const std::function<void()> f_;
 };
+// The entries of a Choice without options. The function runs as that of a button does: as the window opens, after an Apply that changed
+// something, and after reload(). What is kept is the value of an entry, as a text, also if the setting is a number:
+//
+//   static luvar::choices g_devices(kPageGuid, "device", [](luvar::button_run& run) -> std::vector<luvar::choice> {
+//       return {{"Default", ""}, {"Speakers", "hw:0"}};
+//   });
+struct choice { std::string label, value; };
+
+class NOVTABLE choice_sink { // of the host
+public:
+    virtual void add(const char* label, const char* value) = 0;
+
+protected:
+    ~choice_sink() = default;
+};
+class NOVTABLE window_list : public window_code { // get_button() is the id of the Choice
+    FB2K_MAKE_SERVICE_INTERFACE(window_list, window_code);
+
+public:
+    virtual void fill(button_run& with, choice_sink& to) = 0;
+};
+class choices_code : public window_list {
+public:
+    using function = std::function<std::vector<choice>(button_run&)>;
+    choices_code(const GUID& window, const char* id, function f) : window_(window), id_(id), f_(std::move(f)) {}
+    GUID get_guid() override { return window_; }
+    const char* get_button() override { return id_.c_str(); }
+    void run(button_run*, pfc::string_base&) override {}
+    void fill(button_run& with, choice_sink& to) override { for (auto& c : f_(with)) to.add(c.label.c_str(), c.value.c_str()); }
+
+private:
+    const GUID window_;
+    const std::string id_;
+    const function f_;
+};
+
+// Other languages. All texts of the description go through the function each time they are shown, in the main thread. It gives back
+// what it does not know. What functions of the component say is its own to translate:
+//
+//   static luvar::translation g_translation([](const std::string& english) -> std::string { return tr(english); });
+class NOVTABLE window_texts : public service_base {
+    FB2K_MAKE_SERVICE_INTERFACE_ENTRYPOINT(window_texts);
+
+public:
+    virtual void translate(const char* english, pfc::string_base& out) = 0;
+};
+class texts_code : public window_texts {
+public:
+    explicit texts_code(std::function<std::string(const std::string&)> f) : f_(std::move(f)) {}
+    void translate(const char* english, pfc::string_base& out) override { out = f_(english).c_str(); }
+
+private:
+    const std::function<std::string(const std::string&)> f_;
+};
+
+using choices = service_factory_single_t<choices_code>;   // choices(window, id, function)
+using translation = service_factory_single_t<texts_code>; // translation(function): one for the whole component
 using button = service_factory_single_t<button_code>;     // button(window, id, function)
 using after_apply = service_factory_single_t<apply_code>; // after_apply(page, function): once its settings are saved
 
 FOOGUIDDECL inline const GUID window_code::class_guid = {0x8c2d51e6, 0x47fa, 0x4b03, {0x9e, 0xd8, 0x15, 0x6a, 0xf3, 0x70, 0xbc, 0x49}};
+FOOGUIDDECL inline const GUID window_list::class_guid = {0x61f0a8d7, 0x2e5b, 0x4c94, {0xb1, 0x7d, 0x9a, 0x04, 0xe6, 0x3c, 0x58, 0x2f}};
+FOOGUIDDECL inline const GUID window_texts::class_guid = {0xd73e5b09, 0x18ac, 0x4f62, {0x87, 0xe1, 0x40, 0xcb, 0x95, 0x2d, 0x6f, 0xa8}};
 FOOGUIDDECL inline const GUID window_host::class_guid = {0x2f7a6c14, 0x8d3e, 0x4b51, {0x9a, 0x07, 0x5e, 0xc1, 0x38, 0xd4, 0x72, 0xb6}};
 FOOGUIDDECL inline const GUID page_instance::class_guid = {0x71b0e95d, 0x3c28, 0x4f6a, {0xb4, 0x1e, 0x06, 0x9d, 0xa7, 0x53, 0xf8, 0x2c}};
 FOOGUIDDECL inline const GUID page::class_guid = {0xc46d18a3, 0x05f7, 0x49e2, {0x86, 0xbb, 0xd1, 0x3f, 0x60, 0x2a, 0x9e, 0x74}};
