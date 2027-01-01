@@ -8,6 +8,8 @@
 #include "described_view.h"
 #include "web.h"
 
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QApplication>
 #include <QEvent>
 #include <QPalette>
@@ -565,6 +567,7 @@ void Controller::obey(uint64_t from, const QString& component, const bridge::Pla
         w.chosen = 0;
         return tellFollowers();
     }
+    if (c.kind == Kind::Copy) return QGuiApplication::clipboard()->setText(qt(c.name));
     if (c.kind == Kind::Library) {
         w.library = true;
         return tellLibrary();
@@ -632,7 +635,7 @@ void Controller::obey(uint64_t from, const QString& component, const bridge::Pla
         unpack();
         if (!tracks.empty()) emit tracksDropped(tracks, [this, unread = std::move(unread)] { read(unread); });
         return;
-    case Kind::Entries: case Kind::Selection: case Kind::Library: return; // above
+    case Kind::Entries: case Kind::Selection: case Kind::Library: case Kind::Copy: return; // above
     }
 }
 

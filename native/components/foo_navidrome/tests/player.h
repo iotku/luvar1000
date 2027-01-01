@@ -58,6 +58,7 @@ extern std::string profile;                           // a new folder
 extern std::vector<std::string> missing;              // services that were asked for, and are not here
 
 struct dialog { std::string title; luvar::page_instance::ptr page; };
+extern std::string copied;                            // what is on the clipboard
 extern std::vector<dialog> dialogs;                   // open ones
 extern std::vector<GUID> shown;
 extern std::vector<std::string> messages;             // popups

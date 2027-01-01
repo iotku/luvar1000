@@ -220,6 +220,14 @@ public:
     virtual void show(const GUID& which) = 0; // a page, tree or text panel, in its own window if it is not shown yet
 };
 
+// The player's clipboard, which uSetClipboardString() uses. From any thread
+class NOVTABLE player_clipboard : public service_base {
+    FB2K_MAKE_SERVICE_COREAPI(player_clipboard);
+
+public:
+    virtual void set_text(const char* text) = 0;
+};
+
 // ---- Code for windows that a file describes ----
 //
 // foo_x.qml beside foo_x.so says what is in a window, and keeps its settings. What a button in it does is said here:
@@ -290,6 +298,7 @@ FOOGUIDDECL inline const GUID tree_instance::class_guid = {0x38c5f2e1, 0xb796, 0
 FOOGUIDDECL inline const GUID tree::class_guid = {0xe5178b4c, 0x2ad9, 0x4637, {0x93, 0xc6, 0x8f, 0x40, 0xb2, 0x7e, 0x01, 0xd5}};
 FOOGUIDDECL inline const GUID text_instance::class_guid = {0x04ba9f63, 0xe871, 0x4a2d, {0xbd, 0x58, 0xc3, 0x16, 0xf5, 0x89, 0x2e, 0x07}};
 FOOGUIDDECL inline const GUID text_panel::class_guid = {0xad62c03e, 0x4f15, 0x48b9, {0x97, 0xe0, 0x3a, 0xd8, 0x6b, 0x14, 0xc7, 0x5f}};
+FOOGUIDDECL inline const GUID player_clipboard::class_guid = {0x0e7d3b92, 0x6c1f, 0x4a85, {0x94, 0x3e, 0x58, 0xb0, 0x2f, 0xc9, 0x71, 0xd6}};
 FOOGUIDDECL inline const GUID player_windows::class_guid = {0x5b94e7d0, 0x903c, 0x4e18, {0xa2, 0x6f, 0xe7, 0x05, 0x4d, 0xb1, 0x83, 0x9a}};
 
 } // namespace luvar

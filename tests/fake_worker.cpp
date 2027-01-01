@@ -611,7 +611,7 @@ int main(int argc, char** argv) {
                 if (Msg(h.type) == Msg::RunMain) {
                     const std::string which = r.str();
                     noteInput("main" + which.substr(31));
-                    if (which.back() == '3') { PlayerCommand c; c.kind = PlayerCommand::Library; command(c); --commands; on = !on; } // which does not count
+                    if (which.back() == '3') { PlayerCommand c; c.kind = PlayerCommand::Library; command(c); c.kind = PlayerCommand::Copy; c.name = "copied by a component"; command(c); commands -= 2; on = !on; } // which does not count
                     if (which.back() == '2') { sendError(h.id, "not now"); break; }
                     on = !on;
                 }

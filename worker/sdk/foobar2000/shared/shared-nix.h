@@ -26,3 +26,7 @@ pfc::string8 uGetTempFileName();
 
 bool uSetCurrentDirectory(const char * path);
 bool uGetCurrentDirectory(pfc::string_base & out);
+
+// luvar: as on the Mac. In native/component/shared_linux.cpp
+bool uSetClipboardString(const char * ptr);
+bool uGetClipboardString(pfc::string_base & out);

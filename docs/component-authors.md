@@ -130,11 +130,16 @@ The header explains each. Examples of all of them: `native/components/foo_navidr
 
 - A component runs in a process of its own, and is started again after a crash. It may run more than once at a time: for playback,
   while the library is read, and for a page of the preferences. Settings are shared and saved when a page is applied.
-- Only `luvar_ui.h` shows windows. `popup_message` is shown by the player; the clipboard and dialogs for files are not available, except for `Folder` and `control_kind::folder`, a text with a button to pick a folder.
+- Only `luvar_ui.h` shows windows. `popup_message` is shown by the player. Dialogs for files are not available, except for `Folder` and `control_kind::folder`, a text with a button to pick a folder.
+- `uSetClipboardString` copies text. `uGetClipboardString` always fails: what is on the clipboard may come from any program, and components do not see it.
 - These services are missing: `contextmenu_manager`, `mainmenu_manager`, `playlist_incoming_item_filter`, `search_index_manager`,
   `library_search_ui`, `fileDialog`, `imageLoader`, `imageViewer`, `replaygain_scanner`, `resampler_manager` and `progress_meter`. Autoplaylists are
-  refused, and `library_manager` knows whether a track is in a folder of the library, and does not list the library. `X::get()` of a service that is missing ends the process, as in foobar2000; `X::tryGet()` does not.
-- Commands of the main menu are only reached if they are under *View > Visualisations*.
+  refused. `X::get()` of a service that is missing ends the process, as in foobar2000; `X::tryGet()` does not.
+- The library is only sent to a component once it asks for it, with `get_all_items`, `enum_items` or a callback. The first call waits for that, and a large
+  library takes memory in the component's process, so do not ask without need. From then on `library_callback` and its dynamic versions say what changes.
+- Commands of the main menu are in the same menu as in foobar2000, in groups and submenus of the component as well, and can have keys. Left out are
+  commands that change while the player runs (`mainmenu_commands_v2`) and those in groups that the player does not know. A command that is disabled is still
+  shown, and refused when it is used.
 
 ## Porting a component of somebody else
 

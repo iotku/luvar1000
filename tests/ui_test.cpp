@@ -5824,6 +5824,7 @@ static void componentMenus() {
         c->rescan();
         CHECK(until([&] { return !c->scanning() && c->library().tracks()->size() == 2; }));
         CHECK(!carryOut(readRequest({"--command", hidden}), c.get(), &w).failed && heard("library2-0"));
+        CHECK(until([&] { return QGuiApplication::clipboard()->text() == "copied by a component"; }));
         into("three.wav");
         CHECK(QFile::remove(music + "/one.wav"));
         c->rescan();

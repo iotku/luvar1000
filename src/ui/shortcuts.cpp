@@ -42,10 +42,14 @@ std::vector<Command> commands(QWidget* window) {
         if (const QString name = a->property("command").toString(); !name.isEmpty()) out.push_back({name, a, QKeySequence(a->property("standard_key").toString(), QKeySequence::PortableText)});
     return out;
 }
-void loadShortcuts(QWidget* window, Controller* c) {
+static QJsonObject savedKeys(Controller* c) { // by what the commands are called now
     const QJsonObject saved = QJsonDocument::fromJson(c->settings().value("shortcuts").toByteArray()).object();
-    QJsonObject changed;
-    for (auto i = saved.begin(); i != saved.end(); ++i) changed[commandNow(i.key())] = i.value();
+    QJsonObject out;
+    for (auto i = saved.begin(); i != saved.end(); ++i) out[commandNow(i.key())] = i.value();
+    return out;
+}
+void loadShortcuts(QWidget* window, Controller* c) {
+    const QJsonObject changed = savedKeys(c);
     for (auto& i : commands(window)) i.action->setShortcut(changed.contains(i.name) ? QKeySequence(changed[i.name].toString(), QKeySequence::PortableText) : i.standard);
 }
 
@@ -140,7 +144,7 @@ void ShortcutsPage::assign(const QString& command, const QKeySequence& key) {
     reload();
 }
 void ShortcutsPage::apply() {
-    QJsonObject changed = QJsonDocument::fromJson(c_->settings().value("shortcuts").toByteArray()).object(); // some may be for a component that is not here now
+    QJsonObject changed = savedKeys(c_); // some may be for a component that is not here now
     for (auto& [name, key] : keys_) changed.remove(name);
     for (auto& i : commands(window_)) if (keys_.count(i.name) && keys_[i.name] != i.standard) changed[i.name] = keys_[i.name].toString(QKeySequence::PortableText);
     c_->settings().setValue("shortcuts", QJsonDocument(changed).toJson(QJsonDocument::Compact));

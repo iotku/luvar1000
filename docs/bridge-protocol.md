@@ -57,6 +57,7 @@ payload gets an `Error` reply and the stream carries on.
 | PageInput | u32 kind, i32 x, y, u32 what is held, i32 code, string text (see `PageInput` in protocol.h) | none |
 | ApplyPages | | SettingsClosed: u32 1 if something changed. Applies all pages shown so far |
 | ResetPage | | Ok. Sets the page shown to its defaults, not applied yet |
+| SetLibrary | u32 n, n × { u64 number of a track that is gone }, u32 m, m × track with its tags, u32 1 if this is the last part | none. Answers the command Library |
 | SetColours | u32 1 if dark, u32 count, count times: u32 number of a Windows colour (COLOR_...), u32 0xRRGGBB | none. For all windows of components, also those that are open |
 | SetScreen | u32 x, u32 y: the middle of the screen that the player is on, in 65536ths of all screens together; u32 used: 1 while a window of the player has the focus | none. Where windows of components open, and whether they stay above others |
 | ListCommands | string component | CommandList: u32 n, n × (string id, string name, string description, u32 k, k × string: the menus that it is in, from the outside, u32 1 if it is to be shown at first, u32 1 if it is a menu that depends on the tracks, or may be one) |
@@ -164,6 +165,12 @@ answer is not used after it.
 The same goes for what is selected in the active playlist: once a component wants to know, the worker sends the command
 Selection, which is not counted either, and from then on a state says so whenever that changed (`chooses`, `chosen`), with the
 tracks and their tags. If more than 5000 are selected, it says that none are, as some of them would pass for all.
+
+The library is only sent to components for Linux. Once one wants to know what is in it, the worker sends the command Library, which is not counted
+either. The player answers with SetLibrary, in several parts of about 4 MiB, and sends what is different whenever the library changed: the numbers of
+tracks that are gone (`trackKey` in protocol.h), and new or changed tracks with all their tags. Components hear of a change once its last part is there.
+
+Copy puts text on the clipboard. It is not counted.
 
 Playback time goes on in the worker by itself.
 

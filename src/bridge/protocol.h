@@ -296,10 +296,11 @@ struct PlayerCommand {
                           Help, // on title formatting
                           Selection, // asks for what is selected, now and whenever that changes. Not counted either
                           Dropped, // tracks that the user dragged out of a window of a component, and let go just now
-                          Library }; // asks for all tracks of the library, now and what changes from then on. Not counted either
+                          Library, // asks for all tracks of the library, now and what changes from then on. Not counted either
+                          Copy }; // puts the text in name on the clipboard. Not counted either
     uint32_t kind = 0, list = 0;
     uint32_t index = kEnd;         // of the playlist (Create) or entry. Tag: a number for the answer, TagsAnswered
-    std::string name;              // Create, Rename
+    std::string name;              // Create, Rename, Preferences, Copy
     std::vector<uint32_t> entries; // Erase
     std::vector<TrackData> tracks; // Insert, Dropped. Tag: those whose files are to be changed, with only the tags that change, in
                                    // all their values; a single empty one means that the tag goes

@@ -121,7 +121,7 @@ public:
         heading(tr("Logs and Troubleshooting"));
         field(control_kind::toggle, "verbose", tr("Verbose logging (for bug reports)"));
         button("diagnostics", tr("Copy Diagnostics"), off(collecting_));
-        status("diagnostics_status", collecting_ ? tr("Collecting…") : "", luvar::control_same_row);
+        status("diagnostics_status", collecting_ ? tr("Collecting…") : copied_ ? tr("Copied to the clipboard") : "", luvar::control_same_row);
         const std::string log = core::componentLogPath();
         if (log.empty()) note(tr("No log file yet"));
         else add(control_kind::note, "log", tr("Open Log Folder"), luvar::control_link, folder_link(log));
@@ -189,11 +189,12 @@ public:
         } else if (name == "rescan") {
             rescan();
         } else if (name == "diagnostics") {
-            // Components have no clipboard here, so it is shown to be copied from there
             collecting_ = true;
+            copied_ = false;
             in_background(self(), "copy diagnostics", [] { return core::collectDiagnostics(); }, [this](const std::string& text) {
                 collecting_ = false;
-                show_text(tr("Copy Diagnostics"), "", text);
+                copied_ = uSetClipboardString(text.c_str());
+                if (!copied_) show_text(tr("Copy Diagnostics"), "", text); // to be copied from there
                 host_->refresh();
             });
             host_->refresh();
@@ -275,7 +276,7 @@ private:
 
     std::string test_status_, scan_status_;
     unsigned test_ = 0;
-    bool test_failed_ = false, scanning_ = false, collecting_ = false;
+    bool test_failed_ = false, scanning_ = false, collecting_ = false, copied_ = false;
 };
 
 // ---- Local Playback ----

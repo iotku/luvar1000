@@ -17,6 +17,7 @@ answering& server = *new answering;
 std::map<std::string, std::string> settings;
 std::string printed, profile;
 std::vector<std::string> missing;
+std::string copied;
 std::vector<dialog> dialogs;
 std::vector<GUID> shown;
 std::vector<std::string> messages;
@@ -152,6 +153,10 @@ class windows : public luvar::player_windows {
     void show(const GUID& which) override { shown.push_back(which); }
 };
 
+class clipboard : public luvar::player_clipboard {
+    void set_text(const char* text) override { copied = text; }
+};
+
 class popups : public popup_message_v3 {
     void show_query(query_t const& what) override { messages.push_back(what.msg); }
     uint32_t show_query_modal(query_t const&) override { return 0; }
@@ -168,6 +173,7 @@ service_factory_single_t<console_text> g_console;
 service_factory_single_t<version> g_version;
 service_factory_single_t<client> g_client;
 service_factory_single_t<windows> g_windows;
+service_factory_single_t<clipboard> g_clipboard;
 
 struct bucket { GUID id; std::vector<service_factory_base*> all; };
 class player : public foobar2000_api {

@@ -311,11 +311,11 @@ static void test_main_page() {
     core::cfg_custom_headers.set("");
 
     page->pressed("diagnostics");
-    run([&] { return !dialogs.empty(); });
-    const std::string text = find(look(*dialogs.back().page), "value").value;
-    CHECK(has(text, "- OS: Linux ") && !has(text, "macOS"));
-    CHECK(!has(text, "made-up") && !has(text, "music.test"));
-    dialogs.clear();
+    run([&] { return !copied.empty(); });
+    CHECK(has(copied, "- OS: Linux ") && !has(copied, "macOS"));
+    CHECK(!has(copied, "made-up") && !has(copied, "music.test"));
+    SAME(find(look(*page), "diagnostics_status").label, "Copied to the clipboard");
+    CHECK(dialogs.empty());
 
     std::atomic<int> asks = 0;
     server = [&](const asked& a) {

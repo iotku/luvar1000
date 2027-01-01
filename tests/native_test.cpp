@@ -385,8 +385,8 @@ static void inLibrary(const WorkerOptions& opt, const std::string& so) {
     CHECK(mkdtemp(dir));
     const std::string log = std::string(dir) + "/log";
     setenv("LUVAR_FIXTURE_LIBRARY", log.c_str(), 1);
-    std::atomic<int> asked = 0;
-    WorkerClient w(opt, {}, [&](PlayerCommand c) { asked += c.kind == PlayerCommand::Library; });
+    std::atomic<int> asked = 0, copied = 0;
+    WorkerClient w(opt, {}, [&](PlayerCommand c) { asked += c.kind == PlayerCommand::Library; copied += c.kind == PlayerCommand::Copy && c.name == "Räume: 3"; });
     const auto noted = [&](const std::string& what) {
         for (int i = 0; i < 500; ++i, std::this_thread::sleep_for(20ms)) {
             std::ifstream f(log);
@@ -413,6 +413,7 @@ static void inLibrary(const WorkerOptions& opt, const std::string& so) {
     CHECK(noted("all 3 One Three Two in it\nready\nremoved 1 One\nadded 1 Four\nmodified 1 Drei\n"));
     w.openVisual(so, id); // it is at hand
     CHECK(asked == 1 && noted("all 3 One Three Two in it\nready\nremoved 1 One\nadded 1 Four\nmodified 1 Drei\nall 3 Drei Four Two in it\n"));
+    CHECK(copied == 2);
     // Many
     LibraryPart many;
     for (int i = 0; i < 200000; ++i) {

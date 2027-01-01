@@ -410,6 +410,16 @@ public:
 };
 service_factory_single_t<PlayerWindows> g_playerWindows;
 
+class PlayerClipboard : public luvar::player_clipboard {
+    void set_text(const char* what) override {
+        PlayerCommand c;
+        c.kind = PlayerCommand::Copy;
+        c.name = text(what);
+        sendCommand(c); // which is not counted
+    }
+};
+service_factory_single_t<PlayerClipboard> g_playerClipboard;
+
 // ---- Settings of a DSP, for which it opens a dialog ----
 
 class PresetEditor : public dsp_preset_edit_callback_v2 {

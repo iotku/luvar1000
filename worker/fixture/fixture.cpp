@@ -1035,6 +1035,7 @@ struct AsksLibrary : mainmenu_commands {
         library->get_all_items(all);
         note("all " + names(all) + (all.get_count() && library->is_item_in_library(all[0]) ? " in it" : ""));
         library->register_callback_v2(&hears);
+        if (!uSetClipboardString(("Räume: " + std::to_string(all.get_count())).c_str())) note("no clipboard");
     }
 };
 mainmenu_commands_factory_t<AsksLibrary> g_asksLibrary;

@@ -8,7 +8,7 @@ bypasses the desktop volume.
 
 ## foo_navidrome without Wine (branch `native-components`)
 
-Build the branch, and also `tools/build-worker.sh`, as the protocol has changed. (Again on 2026-12-31: it is version 29 now.) Then *Preferences > Components*, right-click
+Build the branch, and also `tools/build-worker.sh`, as the protocol has changed. (Again on 2027-01-01: it is version 30 now.) Then *Preferences > Components*, right-click
 foo_navidrome, *Version to use > Native, without Wine*. The same place leads back to the version for Windows, whose settings stay.
 
 - [ ] The server, user name and other settings are there without typing them again, and *Test Connection* says "Connected!"
@@ -16,6 +16,9 @@ foo_navidrome, *Version to use > Native, without Wine*. The same place leads bac
 - [ ] An album plays without gaps, with covers and seeking
 - [ ] Each song is counted once on the server, also after the server could not be reached for a while
 - [ ] Ratings and stars from the context menu arrive on the server
+- [ ] The *File* menu has *Save Play Queue to Navidrome*, *Restore Play Queue from Navidrome* and *Bookmark Current Position*, and they work. They can have a key
+      under *Keyboard Shortcuts*. The version for Windows has them as well
+- [ ] *Copy Diagnostics* on Navidrome's page: the text can be pasted into another program
 - [ ] *Library > Navidrome Browser*: sections open quickly, search, double-click, and dragging songs into a playlist
 - [ ] The lyrics panel, from *View* and in the layout: the line that is due is marked, and a click goes there
 - [ ] Offline copies, if you use them: a song plays without the server
