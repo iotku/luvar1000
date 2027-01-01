@@ -29,6 +29,8 @@ Components that come with the player are in `native/components/`, each in its fo
 - The first time the native one is used, it **takes over the settings** of the version for Windows (`src/components/take_over.cpp`):
   they are copied into `component-settings/native.config`, and folders of Wine's drives become those of Linux. The version for
   Windows keeps its own, so changing back loses nothing; what is set in one afterwards does not reach the other.
+- The pages of a native `foo_` component and its *About* ask for **problems to be reported to us first**, as its author neither made nor tested
+  this version.
 - Addresses such as `navidrome://...` are the same in both, so playlists and the library stay as they are.
 
 ## In the player

@@ -37,6 +37,8 @@ static QString shown(const components::Component& component, const std::string& 
 
 // Components
 
+bool reportedToUs(const components::Component& component) { return component.kind == components::Kind::Native && component.name.starts_with("foo_"); }
+
 static void showAbout(QWidget* parent, const QString& title, const QString& text) {
     auto* d = new QDialog(parent);
     d->setObjectName("about_component");
@@ -175,7 +177,8 @@ void ComponentsPage::reload() {
             i->setData(0, Qt::UserRole, !o.settings.empty());
             i->setData(0, kModule, name);
             i->setData(0, kStays, o.component.included && !o.component.both);
-            i->setData(0, kAbout, i->text(0) + (v.version.empty() ? "" : " " + i->text(1)) + "\n" + name + ", " + kind + "\n\n" + (v.about.empty() ? "The component says nothing about itself." : qt(v.about)));
+            i->setData(0, kAbout, i->text(0) + (v.version.empty() ? "" : " " + i->text(1)) + "\n" + name + ", " + kind + "\n\n" + (v.about.empty() ? "The component says nothing about itself." : qt(v.about)) +
+                (reportedToUs(o.component) ? "\n\nIf something does not work in this version without Wine, please report it to " APP_NAME " first, not to the author of the component:\n" + QString(kIssues) : ""));
             i->setData(0, kDetails, name + ", " + kind + ". " + what.join(", "));
             for (int k = 0; k < 3; ++k) i->setToolTip(k, (kind + "\n" + what.join("\n") + (files.isEmpty() ? "" : "\nFiles: " + files.join(", "))).toHtmlEscaped().replace("\n", "<br>"));
         }

@@ -36,6 +36,10 @@ public:
     }
 };
 
+inline constexpr char kIssues[] = "https://github.com/iotku/luvar1000/issues";
+// A component of the original that runs without Wine: what does not work can be our fault, and its author should not have to find that out
+bool reportedToUs(const components::Component& component);
+
 class ComponentsPage : public QWidget {
     Q_OBJECT
 
@@ -120,6 +124,7 @@ protected:
     void showEvent(QShowEvent*) override;
     void hideEvent(QHideEvent*) override;
     void resizeEvent(QResizeEvent*) override;
+    void changeEvent(QEvent*) override;
 
 private:
     struct Session {
@@ -140,6 +145,7 @@ private:
     using Sessions = std::map<QString, std::shared_ptr<Session>>;
     void present();
     void say(const QString& text); // instead of the page
+    void askForReports();
     void send(const bridge::PageInput& input);
     void close(Sessions::iterator session);
     std::shared_ptr<Session> start(const components::Offer& offer);
@@ -148,7 +154,7 @@ private:
     QString component_;
     uint32_t page_ = 0;
     Sessions sessions_; // by component
-    QLabel* text_;
+    QLabel *report_, *text_;
     QScrollArea* area_;
     PageView* view_;
     QPushButton *open_, *again_;

@@ -18,6 +18,7 @@ foo_navidrome, *Version to use > Native, without Wine*. The same place leads bac
 - [ ] Ratings and stars from the context menu arrive on the server
 - [ ] *Library > Navidrome* has *Save Play Queue to Navidrome*, *Restore Play Queue from Navidrome* and *Bookmark Current Position*, and they work. They can have a key
       under *Keyboard Shortcuts*. Nothing of Navidrome is in *File* any more. The version for Windows still has them there
+- [ ] Above each of Navidrome's pages in *Preferences* is a notice to report problems to us first, and its link opens the browser, also in the Flatpak
 - [ ] *Copy Diagnostics* on Navidrome's page: the text can be pasted into another program
 - [ ] *Library > Navidrome Browser*: sections open quickly, search, double-click, and dragging songs into a playlist
 - [ ] There: the line at the bottom says how many artists there are, and what an action did (*Star*, *Add to Navidrome Playlist*, a download).

@@ -253,7 +253,17 @@ void PageView::choose(const bridge::PageMenu& sent) {
 // ComponentPage
 
 ComponentPage::ComponentPage(Controller* controller, QWidget* parent)
-    : QWidget(parent), c_(controller), text_(new QLabel), area_(new QScrollArea), view_(new PageView), open_(new QPushButton("Open in a window...")), again_(new QPushButton("Try again")) {
+    : QWidget(parent), c_(controller), report_(new QLabel), text_(new QLabel), area_(new QScrollArea), view_(new PageView), open_(new QPushButton("Open in a window...")), again_(new QPushButton("Try again")) {
+    report_->setObjectName("report_to_us");
+    askForReports();
+    report_->setWordWrap(true);
+    report_->setOpenExternalLinks(true);
+    report_->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    report_->setFrameShape(QFrame::StyledPanel);
+    report_->setMargin(6);
+    report_->setBackgroundRole(QPalette::AlternateBase);
+    report_->setAutoFillBackground(true);
+    report_->hide();
     text_->setTextFormat(Qt::PlainText);
     text_->setWordWrap(true);
     text_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
@@ -267,6 +277,7 @@ ComponentPage::ComponentPage(Controller* controller, QWidget* parent)
     for (auto* b : {open_, again_}) row->addWidget(b);
     row->addStretch();
     auto* layout = new QVBoxLayout(this);
+    layout->addWidget(report_);
     layout->addWidget(text_, 1);
     layout->addWidget(area_, 1);
     layout->addLayout(row);
@@ -331,6 +342,15 @@ std::shared_ptr<ComponentPage::Session> ComponentPage::current() const {
     const auto i = sessions_.find(component_);
     return i != sessions_.end() && i->second->host && i->second->problem.isEmpty() ? i->second : nullptr;
 }
+void ComponentPage::askForReports() {
+    report_->clear(); // the link keeps the colour that it had when the text was set
+    report_->setText("This component runs here without Wine, which its author may not know about. If something does not work, please "
+                     "<a href=\"" + QString(kIssues) + "\">report it to " APP_NAME "</a> first: it may be our fault, not theirs.");
+}
+void ComponentPage::changeEvent(QEvent* e) {
+    if (e->type() == QEvent::PaletteChange) askForReports();
+    QWidget::changeEvent(e);
+}
 void ComponentPage::say(const QString& text) {
     text_->setText(text);
     text_->setVisible(!text.isEmpty());
@@ -358,13 +378,14 @@ void ComponentPage::hideEvent(QHideEvent*) {
 void ComponentPage::resizeEvent(QResizeEvent*) { resized_.start(); }
 
 void ComponentPage::present() {
+    const auto offer = std::find_if(c_->offers().begin(), c_->offers().end(), [&](auto& o) { return qt(o.component.name) == component_; });
+    report_->setVisible(offer != c_->offers().end() && reportedToUs(offer->component));
     window_ = c_->settingsOpen(component_);
     if (window_) {
         if (const auto s = sessions_.find(component_); s != sessions_.end()) close(s);
         view_->clear();
         return say("These settings are open in a window of their own.");
     }
-    const auto offer = std::find_if(c_->offers().begin(), c_->offers().end(), [&](auto& o) { return qt(o.component.name) == component_; });
     hideDescribed();
     open_->show();
     if (offer == c_->offers().end()) return say("");
@@ -445,7 +466,7 @@ void ComponentPage::presentDescribed(const components::Offer& offer) {
     auto& page = s->pages[page_];
     if (!page) {
         page = new DescribedPage(s->link->open(offer.describedPage(page_)->id));
-        static_cast<QVBoxLayout*>(layout())->insertWidget(0, page, 1);
+        static_cast<QVBoxLayout*>(layout())->insertWidget(1, page, 1);
         connect(page, &DescribedPage::againWanted, this, [this, weak = std::weak_ptr(s)] {
             for (auto i = sessions_.begin(); i != sessions_.end(); ++i) if (i->second == weak.lock()) { close(i); break; }
             present();

@@ -8783,6 +8783,7 @@ static void describedComponent() {
                 d.showPage("Tools\nFake server");
                 CHECK(until([&] { return native ? described() : drawn(); }));
                 CHECK(native ? !drawn() : !described());
+                CHECK(d.findChild<QLabel*>("report_to_us")->isVisible() == native); // problems of the other one are for its author
                 d.findChild<QPushButton*>("reset_page")->click();
                 d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
                 CHECK(until([&] { return !c->examining(); }));
@@ -8836,6 +8837,8 @@ static void navidrome() {
         CHECK(until([&] { return (p = w.findChild<PreferencesDialog*>()) && p->isVisible(); }));
         const auto page = [&] { for (auto* d : p->findChildren<DescribedPage*>()) if (d->isVisible() && d->filled()) return d; return static_cast<DescribedPage*>(nullptr); };
         CHECK(until([&] { return page(); }));
+        const auto* report = p->findChild<QLabel*>("report_to_us");
+        CHECK(report->isVisible() && report->text().contains("/issues") && report->geometry().bottom() < page()->geometry().top());
         inBothColours(*p, "navidrome-page");
         for (auto [id, text] : {std::pair{"url", given[0]}, {"user", given[1]}, {"password", given[2]}}) {
             auto* f = field<QLineEdit>(*page(), id);
