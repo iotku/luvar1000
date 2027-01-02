@@ -24,6 +24,7 @@
 #include "../src/tags/tags.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstring>
 #include <map>
@@ -105,6 +106,7 @@ public:
 std::mutex Track::mutex_;
 
 // Weak index of live Track handles so unused tracks are freed instead of leaking for the process's lifetime.
+// Those that something was said of last are held, as components give a hint and ask for it later, without a handle in between.
 struct TrackTable {
     struct Before {
         using is_transparent = void;
@@ -117,7 +119,13 @@ struct TrackTable {
     };
     std::mutex mutex;
     std::set<Track*, Before> tracks;
+    std::array<metadb_handle_ptr, 1000> noted;
+    size_t nextNoted = 0;
 
+    void hold(metadb_handle_ptr track) { // what goes for it ends outside the lock, as that asks for it, too
+        std::lock_guard<std::mutex> lock(mutex);
+        std::swap(noted[nextNoted++ % noted.size()], track);
+    }
     static TrackTable& get() { static auto* t = new TrackTable; return *t; } // outlives any handle released at exit
     void forget(Track* t) {
         std::lock_guard<std::mutex> lock(mutex);
@@ -227,6 +235,7 @@ public:
         if (t.is_empty()) return;
         if (kTellsAll) if (const Info before = t->get_info_ref(); before.is_empty() || differs(before->info(), info->info())) changed_.insert(t);
         static_cast<Track*>(t.get_ptr())->learn(info); // all are ours
+        TrackTable::get().hold(t);
     }
     void add_hint_browse_v3(metadb_handle_ptr const&, Info) override {}
     void add_hint_forced(metadb_handle_ptr const& t, const file_info& info, const t_filestats& stats, bool fresh) override { add_hint(t, info, stats, fresh); }

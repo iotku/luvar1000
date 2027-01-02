@@ -1027,6 +1027,17 @@ static void webParts() {
         bad.number = n; bad.kind = Kind::Web; bad.parts = true; bad.method = "GET"; bad.path = "file:///etc/passwd";
         CHECK(parts->ask(bad) && !there(n)->problem.empty());
     }
+    { // Many of one server that stay open, as of a component that plays, reads ahead and fetches covers
+        const int left = server.left;
+        std::vector<uint32_t> open;
+        for (int i = 0; i < 12; ++i) open.push_back(ask("file?900000000"));
+        int began = 0;
+        for (const uint32_t n : open) if (const auto a = there(n, 3000)) began += a->problem.empty();
+        std::printf("%d of 12 began\n", began);
+        CHECK(began == 12);
+        for (const uint32_t n : open) CHECK(about(Kind::Close, n) == 0);
+        CHECK(until([&] { return server.left == left + 12; }));
+    }
     { // Given up: before the headers, while a part is waited for, and with much still to come
         const int left = server.left;
         const uint32_t never = ask("never"), stops = ask("stops"), much = ask("file?900000000");

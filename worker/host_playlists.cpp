@@ -53,6 +53,7 @@ std::vector<List> g_lists;
 size_t g_active = SIZE_MAX, g_start = SIZE_MAX; // start: where Play begins, if a component chose
 uint32_t g_sent = 0, g_nextKey = lv::bridge::kWorkerKeys;
 PlayerState g_now;       // its lists are not used
+metadb_handle_ptr g_nowTrack; // held, as its tags are only told once
 uint64_t g_nowTime = 0; // when it was told
 
 void tell(const PlayerCommand& c) { ++g_sent; sendCommand(c); }
@@ -87,7 +88,8 @@ void fillItems(List& to, const PlayerState::List& from) {
     uint32_t lastDirOff = UINT32_MAX;
     size_t lastDirLen = 0;
     for (auto& [i, t] : from.addresses) {
-        if (i >= to.items.size() || to.items[i].handle.is_valid()) continue;
+        if (i >= to.items.size()) continue;
+        if (const auto& held = to.items[i].handle; held.is_valid() && held == trackAt(t.path.c_str(), t.subsong)) continue; // otherwise another one is there now
         const size_t slash = t.path.rfind('/');
         if (slash != std::string::npos) {
             const size_t dirLen = slash + 1;
@@ -153,7 +155,12 @@ void needEntries(size_t list) {
 }
 
 // What is selected in the active playlist, by index, and who wants to know. The player tells once one does.
-std::vector<std::pair<uint32_t, TrackData>> g_chosen;
+struct Chosen {
+    uint32_t index;
+    TrackData data;
+    metadb_handle_ptr track; // held, as its tags are only told once
+};
+std::vector<Chosen> g_chosen;
 void wantSelection() {
     static bool asked = false;
     if (std::exchange(asked, true)) return;
@@ -162,8 +169,8 @@ void wantSelection() {
     sendCommand(c); // which is not counted
 }
 bool isChosen(size_t index) {
-    const auto at = std::lower_bound(g_chosen.begin(), g_chosen.end(), index, [](auto& e, size_t i) { return e.first < i; });
-    return at != g_chosen.end() && at->first == index;
+    const auto at = std::lower_bound(g_chosen.begin(), g_chosen.end(), index, [](auto& e, size_t i) { return e.index < i; });
+    return at != g_chosen.end() && at->index == index;
 }
 template <class T> struct Registered {
     std::vector<std::pair<T*, unsigned>> all;
@@ -428,7 +435,7 @@ public:
 class Playback : public playback_control_v4 {
 public:
     bool get_now_playing(metadb_handle_ptr& out) override {
-        if (g_now.on) out = trackAt(g_now.track.path.c_str(), g_now.track.subsong);
+        if (g_now.on) out = g_nowTrack;
         return g_now.on;
     }
     void start(t_track_command command, bool) override {
@@ -546,7 +553,7 @@ void report(double expected) {
     using Callback = play_callback;
     if (!g_now.on) return stopped();
     const bool fresh = !g_told.on || g_told.started != g_now.started, first = !g_told.on;
-    const metadb_handle_ptr track = trackAt(g_now.track.path.c_str(), g_now.track.subsong);
+    const metadb_handle_ptr track = g_nowTrack;
     const bool otherTags = g_told.tags != g_now.track.tags;
     file_info_impl info;
     if (g_now.track.known && (fresh || otherTags)) { fill(info, g_now.track); relearn({{track, info}}); }
@@ -581,7 +588,7 @@ public:
     void get_selection(metadb_handle_list_ref out, t_uint32 flags) override {
         wantSelection();
         out.remove_all();
-        for (auto& [i, t] : g_chosen) out.add_item(trackAt(t.path.c_str(), t.subsong));
+        for (auto& c : g_chosen) out.add_item(c.track);
         metadb_handle_ptr track;
         if (g_chosen.empty() && !(flags & flag_no_now_playing) && playback_control::get()->get_now_playing(track)) out.add_item(track);
     }
@@ -610,15 +617,21 @@ void tellSelection(bool playedOnly) {
 // before: the playlist that was active. Returns whether it is anything new
 bool choose(std::vector<std::pair<uint32_t, TrackData>> now, size_t before) {
     const bool switched = before != g_active;
-    if (List* l = at(g_active)) for (auto& [i, t] : now) if (i < l->items.size()) l->items[i] = {UINT32_MAX, 0, 0, trackAt(t.path.c_str(), t.subsong)};
-    const auto same = [](auto& a, auto& b) { return a.first == b.first && a.second.path == b.second.path && a.second.subsong == b.second.subsong; };
-    const bool stays = !switched && now.size() == g_chosen.size() && std::equal(now.begin(), now.end(), g_chosen.begin(), same);
-    g_chosen = std::move(now);
+    std::vector<Chosen> fresh;
+    fresh.reserve(now.size());
+    for (auto& [i, t] : now) {
+        const metadb_handle_ptr track = trackAt(t.path.c_str(), t.subsong);
+        fresh.push_back({i, std::move(t), track});
+    }
+    if (List* l = at(g_active)) for (auto& c : fresh) if (c.index < l->items.size()) l->items[c.index] = {UINT32_MAX, 0, 0, c.track};
+    const auto same = [](auto& a, auto& b) { return a.index == b.index && a.track == b.track; };
+    const bool stays = !switched && fresh.size() == g_chosen.size() && std::equal(fresh.begin(), fresh.end(), g_chosen.begin(), same);
+    g_chosen = std::move(fresh);
     std::vector<std::pair<metadb_handle_ptr, file_info_impl>> known;
-    for (auto& [i, t] : g_chosen) {
-        if (!t.known) continue;
-        known.emplace_back(trackAt(t.path.c_str(), t.subsong), file_info_impl());
-        fill(known.back().second, t);
+    for (auto& c : g_chosen) {
+        if (!c.data.known) continue;
+        known.emplace_back(c.track, file_info_impl());
+        fill(known.back().second, c.data);
     }
     relearn(known, stays);
     if (stays) return false; // who types in a panel is not to lose it
@@ -629,7 +642,7 @@ bool choose(std::vector<std::pair<uint32_t, TrackData>> now, size_t before) {
     }
     if (const List* l = at(active)) {
         pfc::bit_array_bittable state(l->items.size());
-        for (auto& [i, t] : g_chosen) if (i < l->items.size()) state.set(i, true);
+        for (auto& c : g_chosen) if (c.index < l->items.size()) state.set(c.index, true);
         const pfc::bit_array_true all;
         g_ofPlaylists.tell(playlist_callback::flag_on_items_selection_change, [&](playlist_callback& c) { c.on_items_selection_change(active, all, state); });
         g_ofActive.tell(playlist_callback_single::flag_on_items_selection_change, [&](playlist_callback_single& c) { c.on_items_selection_change(all, state); });
@@ -680,6 +693,7 @@ void usePlayer(PlayerState state) {
     const bool chooses = std::exchange(state.chooses, false), switched = wasActive != state.active;
     auto chosen = std::exchange(state.chosen, {});
     g_now = std::move(state);
+    g_nowTrack = g_now.on ? trackAt(g_now.track.path.c_str(), g_now.track.subsong) : metadb_handle_ptr();
     g_nowTime = ticks();
     static std::once_flag timer;
     std::call_once(timer, everySecond, tellTime);

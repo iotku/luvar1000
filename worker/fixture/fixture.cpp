@@ -803,6 +803,9 @@ class Library : public luvar::tree_instance {
             hints->on_done();
             file_info_impl back;
             if (!tracks[0]->get_info(back) || strcmp(back.meta_get("title", 0), "Title of fixture://web/a")) return;
+            file_info_impl noted_info; // looked at in the next step, without a handle in between
+            noted_info.meta_set("title", "Remembered");
+            metadb_io_v2::get()->hint_async(metadb::get()->handle_create("fixture://noted", 0), noted_info, filestats_invalid, true);
             if (!formats(tracks[0]) || !keepsFiles() || !asks() || !writes()) return;
             const t_size list = lists->create_playlist("Old", SIZE_MAX, SIZE_MAX);
             playlist_manager_v6::ptr newest; // MilkDrop asks for this one when it is loaded
@@ -823,6 +826,8 @@ class Library : public luvar::tree_instance {
             if (!player->is_playing() || !player->playback_can_seek()) return;
             t_size list = 0, index = 0;
             metadb_handle_ptr now;
+            file_info_impl noted;
+            if (!metadb::get()->handle_create("fixture://noted", 0)->get_info(noted) || strcmp(noted.meta_get("title", 0), "Remembered")) return;
             if (!lists->get_playing_item_location(&list, &index) || list != 2 || index != 1 || !player->get_now_playing(now) || !formats(now)) return;
             player->playback_seek(3);
             popup_message_v3::query_t question;
@@ -977,11 +982,21 @@ struct Lyrics : luvar::text_panel {
         explicit Instance(luvar::window_host::ptr h) : play_callback_impl_base(flag_on_playback_new_track), host(h) {}
         void on_playback_new_track(metadb_handle_ptr t) override { title = t->get_path(); host->refresh(); }
         void describe(luvar::text_sink& to) override {
-            to.title(title.c_str());
+            metadb_handle_ptr now; // asked for anew, as components do that only keep what they show
+            file_info_impl info;
+            const bool tagged = playback_control::get()->get_now_playing(now) && now->get_info(info) && info.meta_exists("title");
+            to.title(tagged ? (title + ": " + info.meta_get("title", 0)).c_str() : title.c_str());
             for (int i = 0; i < 2; ++i) { luvar::text_line l; l.from = i - 1; l.text = i ? "second" : "first"; l.below = "below"; to.add(l); }
         }
         void get_menu(luvar::menu_sink& to) override { to.add("close", "Close"); }
-        void menu_command(const char*) override { host->close(); }
+        void menu_command(const char* command) override {
+            if (strcmp(command, "entries")) return host->close();
+            metadb_handle_list all; // of the first playlist
+            playlist_manager::get()->playlist_get_all_items(0, all);
+            title.clear();
+            for (size_t i = 0; i < all.get_count(); ++i) title += std::string(all[i]->get_path()) + ";";
+            host->refresh();
+        }
     };
     const char* get_name() override { return "Fixture lyrics"; }
     GUID get_guid() override { return id(120); }

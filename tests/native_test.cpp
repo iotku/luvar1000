@@ -888,17 +888,46 @@ static void library(const WorkerOptions& opt, const std::string& so) {
     h.input(again, ViewInput::Rows, 30, "abort");
     h.input(again, ViewInput::Close);
     auto lines = h.event(ViewEvent::Lines, lyrics);
-    CHECK(lines.title == "nothing" && lines.lines.size() == 2 && lines.lines[0].from == -1 && lines.lines[1].from == 0 && lines.lines[1].text == "second" && lines.lines[1].below == "below");
+    CHECK(lines.title == "nothing: Played" && lines.lines.size() == 2 && lines.lines[0].from == -1 && lines.lines[1].from == 0 && lines.lines[1].text == "second" && lines.lines[1].below == "below");
     ++s.number;
     s.started = 2;
     s.commands = kEnd;
     s.track.path = "/music/c.flac";
     h.setPlayer(s);
-    CHECK(h.event(ViewEvent::Lines, lyrics).title == "file:///music/c.flac");
+    CHECK(h.event(ViewEvent::Lines, lyrics).title == "file:///music/c.flac: Played");
+    h.input(lyrics, ViewInput::Command, 0, "entries"); // it asks once more, later
+    CHECK(h.event(ViewEvent::Lines, lyrics).title == ": Played");
     h.input(lyrics, ViewInput::Command, 0, "close");
     CHECK(h.event(ViewEvent::Closed, lyrics).view == lyrics);
     const auto t = Clock::now();
     CHECK(h.end() == 0 && Clock::now() - t < 3s);
+}
+
+// An entry that was selected, and has another place by the time the component asks what is in the playlist
+static void movedEntries(const WorkerOptions& opt, const std::string& so) {
+    Raw h(opt);
+    const auto track = [](const char* path) { TrackData t; t.path = path; return t; };
+    PlayerState s;
+    s.active = s.number = 1;
+    s.lists = {{1, "First", 2, true, true, {}}};
+    s.chooses = true;
+    s.chosen = {{1, track("fixture://one")}};
+    const uint32_t lyrics = h.open(so, "Fixture lyrics");
+    h.event(ViewEvent::Lines, lyrics);
+    h.setPlayer(s);
+    h.input(lyrics, ViewInput::Command, 0, "entries");
+    CHECK(h.wait([&] { return std::any_of(h.commands.begin(), h.commands.end(), [](auto& c) { return c.kind == PlayerCommand::Entries; }); }));
+    s.number = 2;
+    s.entries = true;
+    s.chooses = false;
+    s.chosen.clear();
+    s.lists[0].more = false;
+    s.lists[0].addresses = {{0, track("fixture://one")}, {1, track("fixture://two")}};
+    h.setPlayer(s);
+    const auto title = h.event(ViewEvent::Lines, lyrics).title;
+    if (title != "fixture://one;fixture://two;") std::cerr << "entries: " << title << "\n";
+    CHECK(title == "fixture://one;fixture://two;");
+    CHECK(h.end() == 0);
 }
 
 // What authors begin with
@@ -1215,6 +1244,7 @@ int main(int argc, char** argv) {
     else if (test == "configuring") configuring(opt, so);
     else if (test == "pages") pages(opt, so);
     else if (test == "library") library(opt, so);
+    else if (test == "moved_entries") movedEntries(opt, so);
     else if (test == "crashes") crashes(opt, so);
     else if (test == "ending") ending(opt, so);
     else if (test == "example") example(opt, so);
