@@ -184,6 +184,8 @@ Facets::Facets(Controller* controller, QWidget* parent) : QWidget(parent), c_(co
     pool_.setMaxThreadCount(1);
     const auto dropHidden = [this] {
         if (stop_) *stop_ = true;
+        ++version_; // what is under way is not to be shown, as it would bring the old library back
+        send_.stop();
         if (savedNames_.empty() && built_.common) {
             savedNames_.reserve(views_.size());
             for (auto* v : views_) savedNames_.push_back(v->names());

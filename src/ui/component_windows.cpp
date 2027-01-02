@@ -561,24 +561,23 @@ void Controller::rescanAddresses() {
     if (!scope.folders.empty()) rescan(scope);
 }
 
-std::vector<core::TrackRef> Controller::resolveTracks(const std::vector<bridge::TrackData>& data) const {
+std::vector<core::TrackRef> Controller::resolveTracks(const std::vector<bridge::TrackData>& data, const std::function<void(const core::TrackRef&, const bridge::TrackData&)>& fresh) const {
     std::vector<core::TrackRef> tracks;
     const auto lib = library_.tracks();
     const bool sorted = !lib->empty() && library_.sheets()->empty();
-    core::Packer packer(data.size() <= 1 ? 0 : std::min<uint32_t>(64 * 1024, uint32_t(data.size()) * 512));
+    core::Packer packer(data.size() <= 1 ? 0 : std::min<uint32_t>(64 * 1024, uint32_t(std::min<size_t>(data.size(), 1024)) * 512));
     tracks.reserve(data.size());
+    auto next = lib->begin(); // after the last one found, as they often come in the library's order
     for (auto& t : data) {
+        const core::Track* found = nullptr;
         if (sorted) {
-            auto it = std::lower_bound(lib->begin(), lib->end(), t.path, [](const core::Track& a, const std::string& p) { return a.path.str() < p; });
-            for (; it != lib->end() && it->path == t.path; ++it) {
-                if (it->subsong() == t.subsong && it->sheet().empty() && it->start() == 0) {
-                    tracks.push_back(core::TrackRef(lib, &*it));
-                    goto matched;
-                }
-            }
+            auto it = next != lib->end() && next->path == t.path ? next : std::lower_bound(lib->begin(), lib->end(), t.path, [](const core::Track& a, const std::string& p) { return a.path.str() < p; });
+            for (; !found && it != lib->end() && it->path == t.path; ++it)
+                if (it->subsong() == t.subsong && it->sheet().empty() && it->start() == 0) { found = &*it; next = it + 1; }
         }
+        if (found) { tracks.push_back(core::TrackRef(lib, found)); continue; }
         tracks.push_back(std::make_shared<const core::Track>(components::toTrack(t, packer)));
-    matched:;
+        if (fresh) fresh(tracks.back(), t);
     }
     return tracks;
 }
@@ -615,25 +614,10 @@ void Controller::obey(uint64_t from, const QString& component, const bridge::Pla
     std::vector<Unread> unread;
     size_t freshTracks = 0;
     const auto unpack = [&] {
-        const auto lib = library_.tracks();
-        const bool sorted = !lib->empty() && library_.sheets()->empty();
-        core::Packer packer(c.tracks.size() <= 1 ? 0 : std::min<uint32_t>(64 * 1024, uint32_t(c.tracks.size()) * 512));
-        tracks.reserve(c.tracks.size());
-        for (auto& t : c.tracks) {
-            if (sorted) {
-                auto it = std::lower_bound(lib->begin(), lib->end(), t.path, [](const core::Track& a, const std::string& p) { return a.path.str() < p; });
-                for (; it != lib->end() && it->path == t.path; ++it) {
-                    if (it->subsong() == t.subsong && it->sheet().empty() && it->start() == 0) {
-                        tracks.push_back(core::TrackRef(lib, &*it));
-                        goto matched;
-                    }
-                }
-            }
-            tracks.push_back(std::make_shared<const core::Track>(components::toTrack(t, packer)));
+        tracks = resolveTracks(c.tracks, [&](const core::TrackRef& track, const bridge::TrackData& t) {
             ++freshTracks;
-            if (!t.known || !audio::isAddress(t.path)) unread.push_back({tracks.back(), true}); // files are better read here
-        matched:;
-        }
+            if (!t.known || !audio::isAddress(t.path)) unread.push_back({track, true}); // files are better read here
+        });
     };
     const auto known = std::find_if(w.keys.begin(), w.keys.end(), [&](auto& k) { return k.second == c.list; });
     const uint64_t list = known != w.keys.end() ? known->first : 0;

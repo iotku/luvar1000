@@ -70,7 +70,7 @@ public:
     library::Library& library() { return library_; }
     struct Scope { bool all = true; std::vector<std::string> folders, files; }; // all, or only these
     std::vector<core::TrackRef*> ownTracks(); // that are kept beside the playlists
-    std::vector<core::TrackRef> resolveTracks(const std::vector<bridge::TrackData>& data) const; // aliases tracks already in the library
+    std::vector<core::TrackRef> resolveTracks(const std::vector<bridge::TrackData>& data, const std::function<void(const core::TrackRef&, const bridge::TrackData&)>& fresh = {}) const; // those of the library if they are in it; fresh: gets the others
     void refreshLists();   // from the library
     void giveBackMemory(); // that is free, to the system
     void rescan() { rescan(Scope{}); }

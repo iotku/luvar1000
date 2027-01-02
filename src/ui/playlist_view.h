@@ -183,6 +183,8 @@ protected:
     void dragLeaveEvent(QDragLeaveEvent* e) override;
     void dropEvent(QDropEvent* e) override;
     void paintEvent(QPaintEvent* e) override;
+    QModelIndex moveCursor(CursorAction how, Qt::KeyboardModifiers keys) override; // by rows, where a table would go by cells
+    bool viewportEvent(QEvent* e) override;
     void keyPressEvent(QKeyEvent* e) override;
     void resizeEvent(QResizeEvent* e) override;
     void showEvent(QShowEvent* e) override;
@@ -215,6 +217,7 @@ private:
     QTimer selected_, resized_;
     Covers covers_;
     mutable int cachedRow_ = -1;
+    QPersistentModelIndex under_; // the mouse
     mutable std::optional<CellStyle> row_; // of the one that is drawn just now, before its columns say more
     int line_ = -1; // see dropLine()
     bool apart_ = false; // the mouse was pressed where there is no track, which Qt is not to know

@@ -24,9 +24,11 @@ bridge::TrackData Given::add(const core::Track& t) {
     core::Track copy = t.detached();
     const std::pair<std::string, uint32_t> key{path, subsong};
     std::lock_guard lock(mutex_);
-    if (!tracks_.insert_or_assign(key, std::move(copy)).second) std::erase(order_, key);
+    const bool known = !tracks_.insert_or_assign(key, std::move(copy)).second;
+    if (known) std::erase(order_, key);
+    if (part) return out; // never forgotten, as its number says nothing to anybody else
     order_.push_back(key);
-    while (tracks_.size() > kMostGiven && !order_.empty()) {
+    while (order_.size() > kMostGiven) {
         tracks_.erase(order_.front());
         order_.pop_front();
     }

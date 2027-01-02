@@ -891,6 +891,11 @@ static void fields() {
         CHECK(shallow.information("codec")->data() == orig.information("codec")->data());
         CHECK(det.information("codec")->data() != orig.information("codec")->data());
         CHECK(det.tags.begin()->second.data() != orig.tags.begin()->second.data());
+        { // Many at once keep once what they have in common
+            Packer p;
+            const Track a = orig.detached(p), b = orig.detached(p);
+            CHECK(a.tags == orig.tags && a.path == orig.path && a.sheet() == orig.sheet() && a.information("codec")->data() == b.information("codec")->data() && a.information("codec")->data() != orig.information("codec")->data());
+        }
         orig = Track{};
         CHECK(det.path == "/music/Band/Album/01.flac" && det.sheet() == "/music/Band/Album/Album.cue" && det.information("codec") == "FLAC" && det.values("title") == (std::vector<std::string>{"Song"}));
         const Track emptyDet = Track{}.detached();

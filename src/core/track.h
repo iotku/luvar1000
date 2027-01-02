@@ -88,6 +88,7 @@ struct Track {
     std::optional<std::string_view> information(std::string_view name) const;
     bool has(std::string_view tag) const;
     Track detached() const;
+    Track detached(Packer& packer) const; // for many: what they have in common is kept once
 };
 static_assert(sizeof(Track) <= 64);
 

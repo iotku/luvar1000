@@ -2502,6 +2502,14 @@ static void facets() {
     CHECK(numbers() == "243"); // in the order of dates, those without one last, then of track numbers
     const uint64_t own = c->active();
     CHECK(until([&] { return count(*c) == 3; }) && c->active() == own && c->lists().all().size() == 2);
+    f->hide(); // it holds nothing of a library that changed meanwhile, and knows what was chosen
+    emit c->libraryChanged();
+    CHECK(f->busy() && f->selectedTracks().empty() && f->column(0)->model()->rowCount() == 1);
+    emit c->libraryChanged();
+    until([] { return false; }, 200);
+    CHECK(count(*c) == 3);
+    f->setVisible(true);
+    CHECK(column(1) == "All (2)|Abe (3)|Zed (1)" && numbers() == "243");
     choose(0, {4}); // Rock has none by Abe: all again
     CHECK(column(1) == "All (1)|Zed (2)" && f->column(1)->selectionModel()->selectedRows().value(0).row() == 0 && numbers() == "10");
     choose(0, {0});
@@ -4388,7 +4396,50 @@ static void gaps() {
     for (const int first : {0, 2, 4}) m->setCover(path("none/") + std::to_string(first) + ".flac", 1);
     const int last = m->row(1), next = m->row(2) - 1; // of the first album, and the second one's header
     CHECK(next - last > 3 && m->header(next) && m->item(last + 1) == SIZE_MAX && m->item(next - 1) == SIZE_MAX);
+    { // Keys go from track to track, over headers and empty rows
+        const auto key = [&](int k, Qt::KeyboardModifiers keys = {}) { QTest::keyClick(&v, Qt::Key(k), keys); return v.selection(); };
+        using Rows = std::vector<size_t>;
+        v.setCurrentIndex(m->index(m->row(1), 0));
+        CHECK(key(Qt::Key_Down) == Rows({2}) && key(Qt::Key_Up) == Rows({1}) && key(Qt::Key_End) == Rows({5}) && key(Qt::Key_Down) == Rows({5}));
+        CHECK(key(Qt::Key_Home) == Rows({0}) && key(Qt::Key_Up) == Rows({0}) && key(Qt::Key_PageDown).size() == 1 && v.selection()[0] > 2 && key(Qt::Key_PageUp).size() == 1 && v.selection()[0] < 3);
+        key(Qt::Key_Home);
+        CHECK(key(Qt::Key_Down, Qt::ShiftModifier) == Rows({0, 1}) && key(Qt::Key_End, Qt::ShiftModifier) == Rows({0, 1, 2, 3, 4, 5}));
+        key(Qt::Key_Home);
+        const int row = v.currentIndex().row();
+        CHECK(key(Qt::Key_Right) == Rows({0}) && key(Qt::Key_Tab) == Rows({0}) && v.currentIndex().row() == row); // not from cell to cell
+        v.verticalScrollBar()->setValue(0);
+        v.clearSelection();
+    }
     const auto at = [&](int row, double part = 0.5) { const QRect r = v.visualRect(m->index(row, 3)); return QPoint(r.center().x(), r.y() + int(r.height() * part)); };
+    { // The mouse is over a whole row, whose cells are one piece
+        struct Spy : QProxyStyle {
+            std::vector<std::pair<int, int>> over{};
+            void drawControl(ControlElement what, const QStyleOption* o, QPainter* p, const QWidget* w) const override {
+                if (const auto* i = qstyleoption_cast<const QStyleOptionViewItem*>(o); i && what == CE_ItemViewItem && i->state & State_MouseOver) const_cast<Spy*>(this)->over.push_back({i->index.row(), int(i->viewItemPosition)});
+                QProxyStyle::drawControl(what, o, p, w);
+            }
+        } spy;
+        v.setStyle(&spy);
+        const int row = m->row(3);
+        const QPointF p = v.visualRect(m->index(row, 3)).center();
+        QHoverEvent over(QEvent::HoverMove, p, v.viewport()->mapToGlobal(p), {-1, -1});
+        QApplication::sendEvent(v.viewport(), &over);
+        v.viewport()->grab();
+        int cells = 0, begins = 0, ends = 0;
+        for (auto& [r, where] : spy.over) { CHECK(r == row); ++cells; begins += where == QStyleOptionViewItem::Beginning; ends += where == QStyleOptionViewItem::End; }
+        CHECK(cells > 2 && begins == 1 && ends == 1);
+        QHoverEvent off(QEvent::HoverLeave, {-1, -1}, {-1, -1}, p);
+        QApplication::sendEvent(v.viewport(), &off);
+        spy.over.clear();
+        v.viewport()->grab();
+        CHECK(spy.over.empty());
+        v.setStyle(nullptr);
+    }
+    { // No stripes there
+        const QImage seen = v.viewport()->grab().toImage().convertToFormat(QImage::Format_RGB32);
+        const auto colour = [&](int row) { const QRect r = v.visualRect(m->index(row, 3)); return QColor(seen.pixel((QPointF(r.right() - 3, r.y() + 3) * seen.devicePixelRatio()).toPoint())); };
+        for (const int row : {last + 1, last + 2, next}) CHECK(colour(row) == v.palette().color(QPalette::Active, QPalette::Base));
+    }
     const auto mouse = [&](QEvent::Type type, QPoint p, Qt::MouseButton button = Qt::LeftButton, Qt::KeyboardModifiers keys = {}) {
         QMouseEvent e(type, p, v.viewport()->mapToGlobal(p), type == QEvent::MouseMove ? Qt::NoButton : button, type == QEvent::MouseButtonRelease ? Qt::NoButton : button, keys);
         QApplication::sendEvent(v.viewport(), &e);
@@ -6658,6 +6709,15 @@ static void albumSections() {
     changed();
     CHECK(tree->isExpanded(row("All Music")) && model->rowCount(row("All Music")) == 120);
     tree->collapse(row("All Music"));
+
+    // While it is hidden it holds nothing of a library that changed, and then it is as it was
+    a->hide();
+    emit c->libraryChanged();
+    CHECK(a->busy() && !model->rowCount());
+    emit c->libraryChanged();
+    a->setVisible(true);
+    CHECK(top().endsWith("All Music (240)") && !tree->isExpanded(row("All Music")) && tree->isExpanded(row("Most")) && !tree->isExpanded(child(row("Most"), 0)) && tree->isExpanded(child(row("Most"), 1)));
+
     a->findChild<QLineEdit*>("album_filter")->setText("ALL");
     CHECK(until([&] { return !a->busy(); }) && tree->isExpanded(row("All Music")));
     a->findChild<QLineEdit*>("album_filter")->clear();
@@ -6701,6 +6761,20 @@ static void albumSections() {
     p.findChild<QPushButton*>("reset_page")->click();
     apply();
     CHECK(until([&] { return top().startsWith("Starred (1)|"); }) && !c->settings().contains("album_list/sections"));
+
+    // Hidden while a large library is being sorted: that does not bring anything back
+    fill("fake://many", 1600, 3);
+    CHECK(top().endsWith("All Music (3440)"));
+    tree->expand(row("Most"));
+    emit c->libraryChanged();
+    emit c->libraryChanged(); // perhaps of use again, so that it is only put together anew
+    fill("fake://more", 1600, 3);
+    a->hide();
+    emit c->libraryChanged();
+    until([] { return false; }, 1500);
+    CHECK(a->busy() && !model->rowCount());
+    a->setVisible(true);
+    CHECK(top().endsWith("All Music (6640)") && tree->isExpanded(row("Most")));
 }
 
 static void preferences() {

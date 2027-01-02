@@ -45,7 +45,7 @@ private:
     struct Wanted { QString key; core::TrackRef track; QSize room; };
     void next();
     Controller* c_;
-    QCache<QString, QPixmap> cache_{12000}; // kilobytes
+    QCache<QString, QPixmap> cache_{20000}; // kilobytes. All that are seen at once have to fit, also on a screen of 3840 pixels that stands upright
     QHash<QString, QString> last_; // by path: the key of the last one
     std::vector<Wanted> wanted_;
     QString loading_; // its key

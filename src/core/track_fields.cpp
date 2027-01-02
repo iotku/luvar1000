@@ -25,8 +25,11 @@ bool Track::has(std::string_view tag) const {
     return false;
 }
 Track Track::detached() const {
+    Packer alone(0);
+    return detached(alone);
+}
+Track Track::detached(Packer& p) const {
     Track out = *this;
-    Packer p(0);
     out.path = p.path(path.str());
     if (!sheet().empty()) out.setSheet(p.path(sheet().str()));
     out.tags = p.fields(tags.pack());

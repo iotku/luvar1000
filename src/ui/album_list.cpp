@@ -51,6 +51,7 @@ constexpr char kStarred[] = "navidrome_starred"; // a tag that a server's tracks
 // Splits a titleformat pattern at its last top-level '|' (not inside '...', %...%, [...], or $func(...)).
 // Returns nullopt if there is none, either side is empty, or the pattern uses variables or has syntax errors.
 std::optional<std::pair<std::string, std::string>> splitPattern(std::string_view s) {
+    if (s.starts_with("//")) return {}; // a comment
     if (s.find('\n') != s.npos || s.find('\r') != s.npos) return {};
     if (const std::string low = core::lower(s); low.find("$put(") != low.npos || low.find("$puts(") != low.npos || low.find("$get(") != low.npos) return {};
     size_t at = 0, lastPipe = s.npos;
@@ -92,7 +93,7 @@ std::optional<std::pair<std::string, std::string>> splitPattern(std::string_view
         --depth;
         return true;
     };
-    if (!seq("") || lastPipe == s.npos || lastPipe == 0 || lastPipe + 1 == s.size()) return {};
+    if (!seq("") || lastPipe == s.npos || lastPipe == 0 || lastPipe + 1 == s.size() || s.substr(lastPipe + 1).starts_with("//")) return {};
     return std::pair{std::string(s.substr(0, lastPipe)), std::string(s.substr(lastPipe + 1))};
 }
 
@@ -484,6 +485,7 @@ AlbumList::AlbumList(Controller* controller, QWidget* parent)
     const auto onLibrary = [this] {
         if (wasShown_ && !isVisible()) {
             if (stop_) *stop_ = true;
+            ++version_; // what is under way is not to be shown, as it would bring the old library back
             if (!savedState_ && built_) {
                 State& s = savedState_.emplace();
                 const int oldTop = model_->rowCount();

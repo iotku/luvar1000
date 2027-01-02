@@ -395,6 +395,13 @@ static void commands() {
         return std::make_shared<const core::Track>(t);
     };
     host.runCommand(offers[0].commands[0].id, {track("/m/a.flac"), track("/m/broken.flac"), track("/m/b.flac", "/m/b.cue", 0, 0.5), track("/m/b.flac", "/m/b.cue", 0.5, 2)});
+    { // Of very many tracks the parts of files are all known to the end, as their numbers say nothing
+        Given many;
+        for (int i = 0; i < 2000; ++i) many.add(*track("/m/b.flac", "/m/b.cue", i, i + 1));
+        for (int i = 0; i < 2000; ++i) many.add(*track(("/m/" + std::to_string(i) + ".flac").c_str()));
+        const auto first = many.find("/m/b.cue", 1);
+        CHECK(first && first->path == "/m/b.flac" && first->end() == 1 && many.find("/m/b.cue", 1999 * 75 + 1) && many.find("/m/1999.flac", 0) && !many.find("/m/0.flac", 0));
+    }
     std::lock_guard l(mutex);
     CHECK(opened.size() == 4 && opened[0].path == "/m/a.flac" && opened[3].path == "/m/b.flac" && opened[3].start == 0.5 && opened[3].end == 2);
     CHECK(told.size() == 1 && told[0].kind == bridge::PlayerCommand::Tag && told[0].tracks.size() == 4);

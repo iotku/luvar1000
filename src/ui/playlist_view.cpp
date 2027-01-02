@@ -488,6 +488,15 @@ TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent, std
     setModel(model_);
     auto* cells = new MarkedDelegate(this);
     cells->skip = [this](const QModelIndex& i) { return model_->item(i.row()) == SIZE_MAX; };
+    cells->prepare = [this](QStyleOptionViewItem& o, const QModelIndex& i) { // desktops draw a row as one piece, for which a table says too little
+        using Option = QStyleOptionViewItem;
+        o.state.setFlag(QStyle::State_HasFocus, false); // see paintEvent()
+        o.state.setFlag(QStyle::State_MouseOver, under_.isValid() && under_.row() == i.row());
+        const int at = header()->visualIndex(i.column());
+        const auto seen = [&](int from, int step) { for (int v = from; v >= 0 && v < header()->count(); v += step) if (!header()->isSectionHidden(header()->logicalIndex(v))) return true; return false; };
+        const bool first = !seen(at - 1, -1), last = !seen(at + 1, 1);
+        o.viewItemPosition = first && last ? Option::OnlyOne : first ? Option::Beginning : last ? Option::End : Option::Middle;
+    };
     cells->style = [this](const QModelIndex& i) {
         if (i.column() == model_->coverColumn()) return CellStyle{};
         CellStyle row;
@@ -504,6 +513,7 @@ TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent, std
     setShowGrid(false);
     setCornerButtonEnabled(false);
     setSelectionBehavior(SelectRows);
+    setTabKeyNavigation(false); // Tab goes on to the next panel
     setSelectionMode(ExtendedSelection);
     setAlternatingRowColors(true);
     setWordWrap(false);
@@ -936,6 +946,15 @@ void TrackView::paintEvent(QPaintEvent* e) {
     QTableView::paintEvent(e);
     cachedRow_ = -1;
     row_.reset();
+    if (const QModelIndex at = currentIndex(); hasFocus() && model_->item(at.row()) != SIZE_MAX) {
+        QStyleOptionFocusRect o;
+        o.initFrom(this);
+        o.state |= QStyle::State_KeyboardFocusChange;
+        o.backgroundColor = palette().color(selectionModel()->isSelected(at) ? QPalette::Highlight : QPalette::Base);
+        o.rect = QRect(-horizontalOffset(), rowViewportPosition(at.row()), header()->length(), rowHeight(at.row()));
+        QPainter p(viewport());
+        style()->drawPrimitive(QStyle::PE_FrameFocusRect, &o, &p, this);
+    }
     if (model_->grouped()) {
         const int h = itemRowHeight(), count = model_->rowCount();
         if (h > 0 && count > 0) {
@@ -1111,14 +1130,7 @@ void TrackView::copySelected() {
     copied.tracks.clear();
     copied.tracks.reserve(tracks.size());
     core::Packer packer(tracks.size() <= 1 ? 0 : uint32_t(std::min<size_t>(64 * 1024, tracks.size() * 512)));
-    for (auto& t : tracks) {
-        core::Track copy = *t;
-        copy.path = packer.path(t->path.str());
-        if (!t->sheet().empty()) copy.setSheet(packer.path(t->sheet().str()));
-        copy.tags = packer.fields(t->tags.pack());
-        copy.info = packer.fields(t->info.pack());
-        copied.tracks.push_back(std::make_shared<const core::Track>(std::move(copy)));
-    }
+    for (auto& t : tracks) copied.tracks.push_back(std::make_shared<const core::Track>(t->detached(packer)));
     copied.mark = QByteArray::number(QDateTime::currentMSecsSinceEpoch());
     auto* m = new QMimeData;
     m->setData(kClipboard, copied.mark);
@@ -1251,6 +1263,43 @@ void TrackView::contextMenuEvent(QContextMenuEvent* e) {
     fillMenu(menu, e->reason() == QContextMenuEvent::Mouse && (e->modifiers() & Qt::ShiftModifier));
     menu->exec(e->globalPos());
     delete menu;
+}
+QModelIndex TrackView::moveCursor(CursorAction how, Qt::KeyboardModifiers) {
+    const int rows = model_->rowCount(), column = firstVisibleColumn();
+    const auto track = [&](int row, int step) { // the nearest that way, or else the other way
+        row = std::clamp(row, 0, std::max(0, rows - 1));
+        for (const int way : {step, -step})
+            for (int r = row; r >= 0 && r < rows; r += way) if (model_->item(r) != SIZE_MAX) return model_->index(r, column);
+        return QModelIndex();
+    };
+    const QModelIndex now = currentIndex();
+    if (!now.isValid()) return track(0, 1);
+    const int page = std::max(1, viewport()->height() / std::max(1, itemRowHeight()) - 1);
+    switch (how) {
+    case MoveUp: case MovePrevious: return track(now.row() - 1, -1);
+    case MoveDown: case MoveNext: return track(now.row() + 1, 1);
+    case MovePageUp: return track(now.row() - page, -1);
+    case MovePageDown: return track(now.row() + page, 1);
+    case MoveHome: return track(0, 1);
+    case MoveEnd: return track(rows - 1, -1);
+    case MoveLeft: case MoveRight: {
+        auto* bar = horizontalScrollBar();
+        const bool left = (how == MoveLeft) != isRightToLeft();
+        bar->setValue(bar->value() + (left ? -bar->singleStep() : bar->singleStep()));
+        return now;
+    }
+    }
+    return now;
+}
+bool TrackView::viewportEvent(QEvent* e) {
+    const bool done = Steady<QTableView>::viewportEvent(e);
+    const auto type = e->type();
+    if (type != QEvent::HoverEnter && type != QEvent::HoverMove && type != QEvent::HoverLeave) return done;
+    const QModelIndex now = type == QEvent::HoverLeave ? QModelIndex() : indexAt(static_cast<QHoverEvent*>(e)->position().toPoint());
+    const int before = under_.isValid() ? under_.row() : -1;
+    under_ = now;
+    if (before != now.row()) for (const int row : {before, now.row()}) if (row >= 0) viewport()->update(0, rowViewportPosition(row), viewport()->width(), rowHeight(row));
+    return done;
 }
 void TrackView::keyPressEvent(QKeyEvent* e) {
     const auto plain = e->modifiers() & ~Qt::KeypadModifier;

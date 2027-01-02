@@ -357,13 +357,14 @@ void Playlists::refresh(const std::shared_ptr<const std::vector<Track>>& library
     };
     std::unordered_map<const Track*, std::pair<TrackRef, bool>> renewed; // by what they were, and whether they differ
     std::vector<TrackRef> held;                                          // keeps those keys from being used again
+    Packer packer; // for those that are gone from the library
     const auto renew = [&](TrackRef& track) {
         if (!track) return false;
         const auto [at, fresh] = renewed.try_emplace(track.get());
         if (fresh) {
             held.push_back(track);
             if (const size_t k = place(*track); k != SIZE_MAX) at->second = {ref(k), !same(*track, (*library)[k])};
-            else at->second = {track->added ? std::make_shared<const Track>(track->detached()) : track, false}; // files outside the library are fine
+            else at->second = {track->added ? std::make_shared<const Track>(track->detached(packer)) : track, false}; // files outside the library are fine
         }
         track = at->second.first;
         return at->second.second;
