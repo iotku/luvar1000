@@ -2,27 +2,20 @@ An early version. It works, but expect rough edges, and keep backups of files yo
 
 ## New
 
-- **Navidrome without Wine**: `foo_navidrome` 1.56.0 comes with the player, compiled for Linux, with its settings, browser and lyrics. Enter your server
-  under *Preferences > Tools > Navidrome*; until then it does nothing. If you have the version for Windows, that one stays in use:
-  right-click it in *Preferences > Components*, *Version to use*, to change. The native one takes over its settings.
-  If something does not work in it, please [tell us](https://github.com/iotku/luvar1000/issues) first, not its author.
-- **For authors of components**: with its source, a foobar2000 component can be compiled for Linux, mostly without changing it.
-  See [Your component on Linux](https://github.com/iotku/luvar1000/blob/main/docs/component-authors.md).
-- **Menus**: commands that components have for the menus of the window are there, and can have keys.
-- **Album list**: *Starred*, *Recently Added* and the others above *All Music* are on by default, as *Additional Sections* under
-  *Preferences > Media Library > Album List*.
-- **Library**: cue sheets (`.cue`) are left out at first. Empty *Exclude* under *Preferences > Media Library* to have them back.
-
-## Fixed
-
-- **MilkDrop** no longer ends at its start if the process that compiles shaders fails. It tries again.
-- **Album list**: *All Music* stays closed when the library changes.
+- **Less memory**: the player and its components need less of it, above all Navidrome with a large library.
+- **Components can be turned off**: clear the check mark in *Preferences > Components*. The component stays installed with its settings, but nothing of it
+  runs. If you do not use Navidrome, turn its native version off there.
+- **Layouts**: *View > Layout > Export layout* now saves the playlist's columns and grouping, too. Importing such a file brings them back, and
+  *Undo layout change* returns to what you had. Layouts that were exported earlier do not have them, so export yours again.
+- **Columns interface**: scripts for the colours of rows and cells, columns that sort by another pattern or are only in some playlists, and
+  panels that hide by themselves. Imported `.fcl` layouts bring all of these along.
+- **Without Wine**: if you build the player yourself, `-DWINDOWS_COMPONENTS=OFF` makes one that only uses components for Linux and never starts Wine.
 
 What is known of components is in the [list of tested components](https://github.com/iotku/luvar1000/blob/main/docs/components.md).
 
-If you build it yourself, build the worker again, too, with `tools/build-worker.sh`. The player does not work with that of an older version.
+If you build it yourself, build the worker again, too, with `tools/build-worker.sh`. That of 0.3.0 still works, but uses more memory; older ones do not work.
 
-For what came before, see the notes of [0.2.1](https://github.com/iotku/luvar1000/releases/tag/v0.2.1).
+For what came before, see the notes of [0.3.0](https://github.com/iotku/luvar1000/releases/tag/v0.3.0).
 
 ## Known
 
