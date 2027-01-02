@@ -58,7 +58,7 @@ using Script = service_ptr_t<titleformat_object>;
 using Filter = titleformat_text_filter;
 using Info = metadb_info_container::ptr;
 
-class Track : public metadb_handle {
+class Track final : public metadb_handle {
     const playable_location_impl location_;
     static std::mutex mutex_; // of all, as there may be a hundred thousand
     Info info_;

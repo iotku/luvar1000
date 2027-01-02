@@ -50,5 +50,6 @@ public:
 };
 
 std::string without_secrets(std::string text, const std::string& headers); // for errors and logs
+void install_library_path_resolver(); // replaces upstream's std::map lookup with a read-only mmap over foo_navidrome-library.tsv
 
 } // namespace lv::navidrome

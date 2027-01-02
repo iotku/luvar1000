@@ -6,13 +6,18 @@
 #include "NavidromeDiagnostics.h"
 #include "NavidromeLibraryPlatform.h"
 #include "NavidromeSettings.h"
+#include "SongSnapshot.h"
+#include "SubsonicParsers.h"
 #include <SDK/http_client.h>
+#include <cerrno>
 #include <cstdlib>
+#include <fstream>
 #include <mutex>
 #include <set>
 #include <sys/epoll.h>
 #include <sys/timerfd.h>
 #include <unistd.h>
+#include <unordered_set>
 
 namespace core = navidrome;
 
@@ -242,18 +247,121 @@ void log_cover_error(core::FetchClass what, const std::string& id) { // once for
     if (seen.size() >= 1024) seen.clear();
     if (seen.emplace(what, id).second) console::print(text);
 }
+
+// Stream-reads foo_navidrome-songs.snapshot one page at a time so "All Songs" in the browser
+// avoids loading the whole snapshot into memory or pinning a permanent ~225 MB copy in m_songsData.
+bool stream_songs_from_snapshot(const std::string& file, const std::string& expected_key,
+                                const std::string& expected_stamp, std::vector<core::Song>& out) {
+    if (file.empty() || expected_stamp.empty()) return false;
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return false;
+    std::string magic, key, stamp;
+    if (!std::getline(in, magic) || magic != core::kSongSnapshotMagic) return false;
+    if (!std::getline(in, key) || key != expected_key) return false;
+    if (!std::getline(in, stamp) || stamp != expected_stamp) return false;
+
+    std::vector<core::Song> songs;
+    std::unordered_set<std::string> seen;
+    std::string size_line, page;
+    while (std::getline(in, size_line)) {
+        if (size_line.empty() || size_line.find_first_not_of("0123456789") != std::string::npos) return false;
+        errno = 0;
+        const unsigned long long len = std::strtoull(size_line.c_str(), nullptr, 10);
+        if (errno == ERANGE || len > 64ull * 1024 * 1024) return false;
+        const size_t n = size_t(len);
+        page.resize(n);
+        if (n > 0 && !in.read(page.data(), std::streamsize(n))) return false;
+        const core::SubsonicResponse resp = core::parseSubsonicResponse(page);
+        if (!resp.ok) return false;
+        for (auto* s : resp.inner()["searchResult3"]["song"].items()) {
+            core::Song so = core::parseSong(*s);
+            if (!so.id.empty() && !seen.insert(so.id).second) continue;
+            songs.push_back(std::move(so));
+        }
+    }
+    if (!in.eof() || songs.empty()) return false;
+    out = std::move(songs);
+    return true;
+}
+
+class browser_client final : public core::IBrowserClient {
+public:
+    browser_client(core::SubsonicCore& core, core::CoreBrowserClient::HiddenCategoriesFn hidden)
+        : inner_(core, std::move(hidden)) {}
+
+    std::vector<core::Artist> getArtists(std::string& e) override { return inner_.getArtists(e); }
+    std::vector<core::Artist> getArtistsForLibrary(const std::string& id, std::string& e) override { return inner_.getArtistsForLibrary(id, e); }
+    std::vector<core::Album> getAlbumsForArtist(const std::string& id, const std::string& scope, std::string& e) override { return inner_.getAlbumsForArtist(id, scope, e); }
+    std::vector<core::Song> getSongsForAlbum(const std::string& id, std::string& e) override { return inner_.getSongsForAlbum(id, e); }
+    std::vector<core::Song> getPlaylistSongs(const std::string& id, std::string& e) override { return inner_.getPlaylistSongs(id, e); }
+    std::vector<core::Song> getSongsForGenre(const std::string& g, int n, std::string& e) override { return inner_.getSongsForGenre(g, n, e); }
+    std::vector<core::Song> getStarredSongs(std::string& e) override { return inner_.getStarredSongs(e); }
+    std::vector<core::Genre> getGenres(std::string& e) override { return inner_.getGenres(e); }
+    std::vector<core::Playlist> getPlaylists(std::string& e) override { return inner_.getPlaylists(e); }
+    std::vector<core::Album> getAlbumList(core::AlbumListType t, int n, std::string& e) override { return inner_.getAlbumList(t, n, e); }
+    std::vector<core::Album> getAlbumsByYear(int from, int to, int n, std::string& e) override { return inner_.getAlbumsByYear(from, to, n, e); }
+    std::vector<core::RadioStation> getRadioStations(std::string& e) override { return inner_.getRadioStations(e); }
+    std::vector<core::Bookmark> getBookmarks(std::string& e) override { return inner_.getBookmarks(e); }
+    std::vector<core::PodcastChannel> getPodcastChannels(std::string& e) override { return inner_.getPodcastChannels(e); }
+    std::vector<core::PodcastEpisode> getPodcastEpisodes(const std::string& id, std::string& e) override { return inner_.getPodcastEpisodes(id, e); }
+    std::vector<core::NowPlayingEntry> getNowPlaying(std::string& e) override { return inner_.getNowPlaying(e); }
+    std::vector<core::Song> getSimilarSongs(const std::string& id, int n, std::string& e) override { return inner_.getSimilarSongs(id, n, e); }
+    bool sonicSimilaritySupported() override { return inner_.sonicSimilaritySupported(); }
+    std::vector<core::Song> getSonicSimilarTracks(const std::string& id, int n, std::string& e) override { return inner_.getSonicSimilarTracks(id, n, e); }
+    std::vector<core::Song> getRandomSongs(int n, std::string& e) override { return inner_.getRandomSongs(n, e); }
+    std::vector<core::Song> getAllSongs(std::string& e) override {
+        std::string status_err;
+        const core::ScanStatus status = core::libraryCore().getScanStatus(status_err);
+        if (status_err.empty() && !status.scanning && !status.lastScan.empty()) {
+            const core::SubsonicSettings s = settings_.load();
+            const std::string key = s.serverUrl + "|" + s.username + "|" +
+                (s.libraryFilter ? s.libraryIdsCsv : std::string("*")) + "|" +
+                std::to_string(core::SubsonicCore::kAllSongsPageSize);
+            const std::string stamp = status.lastScan + "|" + std::to_string(status.count);
+            std::vector<core::Song> songs;
+            if (stream_songs_from_snapshot(core::songSnapshotFile(), key, stamp, songs)) {
+                e.clear();
+                return songs;
+            }
+        }
+        return inner_.getAllSongs(e);
+    }
+    core::ArtistInfo getArtistInfo(const std::string& id, std::string& e) override { return inner_.getArtistInfo(id, e); }
+    core::AlbumInfo getAlbumInfo(const std::string& id, std::string& e) override { return inner_.getAlbumInfo(id, e); }
+    std::vector<core::Song> getTopSongs(const std::string& name, int n, std::string& e) override { return inner_.getTopSongs(name, n, e); }
+    core::Lyrics getLyrics(const std::string& id, const std::string& artist, const std::string& title, std::string& e) override { return inner_.getLyrics(id, artist, title, e); }
+    core::SearchResults search(const std::string& query, std::string& e) override { return inner_.search(query, e); }
+    std::vector<std::string> groupingLibraryIds() override { return inner_.groupingLibraryIds(); }
+    core::CategoryKindList hiddenCategories() override { return inner_.hiddenCategories(); }
+    std::vector<core::MusicFolder> musicFolders() override { return inner_.musicFolders(); }
+    bool setStarred(bool starred, const std::string& id, core::StarKind kind, std::string& e) override { return inner_.setStarred(starred, id, kind, e); }
+    bool setRating(int stars, const std::string& id, std::string& e) override { return inner_.setRating(stars, id, e); }
+    bool getSong(const std::string& id, core::Song& out, std::string& e) override { return inner_.getSong(id, out, e); }
+    bool getPlayQueue(core::PlayQueue& out, std::string& e) override { return inner_.getPlayQueue(out, e); }
+    bool savePlayQueue(const std::vector<std::string>& ids, const std::string& current, double positionMs, std::string& e) override {
+        return inner_.savePlayQueue(ids, current, positionMs, e);
+    }
+
+private:
+    core::CoreBrowserClient inner_;
+    settings settings_;
+};
 } // namespace
 
 } // namespace lv::navidrome
 
 navidrome::SubsonicCore& navidrome::libraryCore() {
     // Never destroyed: threads of the core may still ask it while the player ends
-    static auto& core = *new SubsonicCore(*new lv::navidrome::transport, *new lv::navidrome::settings);
+    static auto& core = []() -> SubsonicCore& {
+        lv::navidrome::install_library_path_resolver();
+        return *new SubsonicCore(*new lv::navidrome::transport, *new lv::navidrome::settings);
+    }();
     return core;
 }
 
 navidrome::IBrowserClient& navidrome::libraryClient() {
-    static auto& client = *new CoreBrowserClient(libraryCore(), [] { return parseHiddenCategories(cfg_browser_hidden_categories.get().c_str()); });
+    static auto& client = *new lv::navidrome::browser_client(
+        libraryCore(), [] { return parseHiddenCategories(cfg_browser_hidden_categories.get().c_str()); });
     return client;
 }
 

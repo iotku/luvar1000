@@ -6,13 +6,16 @@
 #include "NavidromeGuids.h"
 #include "NavidromeLibraryPlatform.h"
 #include "NavidromeSettings.h"
+#include "SongSnapshot.h"
 #include "SubsonicTypes.h"
+#include "TrackUri.h"
 #include "client.h"
 #include "settings_import.h"
 #include "system.h"
 #include <CommonCrypto/CommonDigest.h>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <thread>
 
@@ -771,6 +774,96 @@ static void test_import() {
     CHECK(from_stream({1, 2, 3}).empty());
 }
 
+static void test_mmap_track_resolver() {
+    install_library_path_resolver();
+    const std::string tsv = profile + "/foo_navidrome-library.tsv";
+    const std::string tmp = tsv + ".tmp";
+    const auto write_atomic = [&](const std::string& content) {
+        {
+            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+            out.write(content.data(), std::streamsize(content.size()));
+        }
+        std::filesystem::rename(tmp, tsv);
+    };
+
+    // Missing file returns empty cleanly
+    std::filesystem::remove(tsv);
+    SAME(core::plainTrackURI("navidrome://host/Artist/Album/01. One.flac"), "");
+
+    // Normal sorted TSV
+    write_atomic("navidrome://host/A/Album/01. First.flac\tnavidrome://track/s1?title=First\n"
+                 "navidrome://host/B/Album/02. Second.flac\tnavidrome://track/s2?title=Second\n"
+                 "navidrome://host/C/Album/03. Third.flac\tnavidrome://track/s3?title=Third\n");
+    SAME(core::trackIdFromURI("navidrome://host/A/Album/01. First.flac"), "s1");
+    SAME(core::trackIdFromURI("navidrome://host/B/Album/02. Second.flac"), "s2");
+    SAME(core::trackIdFromURI("navidrome://host/C/Album/03. Third.flac"), "s3");
+    SAME(core::plainTrackURI("navidrome://host/B/Album/99. Missing.flac"), "");
+    SAME(core::plainTrackURI("navidrome://track/direct?title=X"), "navidrome://track/direct?title=X");
+
+    // Atomic replacement (simulating a rescan) auto-remaps to new contents; CRLF and no trailing newline work
+    write_atomic("navidrome://host/D/Album/01. Four.flac\tnavidrome://track/s4?title=Four\r\n"
+                 "navidrome://host/E/Album/02. Five.flac\tnavidrome://track/s5?title=Five");
+    SAME(core::plainTrackURI("navidrome://host/A/Album/01. First.flac"), "");
+    SAME(core::trackIdFromURI("navidrome://host/D/Album/01. Four.flac"), "s4");
+    SAME(core::trackIdFromURI("navidrome://host/E/Album/02. Five.flac"), "s5");
+
+    // Unsorted / unexpected TSV falls back cleanly to upstream's resolver
+    write_atomic("navidrome://host/Z/1.flac\tnavidrome://track/z1\n"
+                 "navidrome://host/A/1.flac\tnavidrome://track/a1\n"
+                 "navidrome://host/M/1.flac\tnavidrome://track/m1\n");
+    SAME(core::trackIdFromURI("navidrome://host/A/1.flac"), "a1");
+    SAME(core::trackIdFromURI("navidrome://host/Z/1.flac"), "z1");
+
+    std::filesystem::remove(tsv);
+}
+
+static void test_streaming_all_songs() {
+    core::cfg_server_url.set("http://music.test/");
+    core::cfg_username.set("anna");
+    core::cfg_library_filter.set(false);
+    core::cfg_library_ids.set("");
+
+    const std::string snap = core::songSnapshotFile();
+    const std::string key = "http://music.test/|anna|*|" + std::to_string(core::SubsonicCore::kAllSongsPageSize);
+    const std::string stamp = "2026-01-01T00:00:00Z|2";
+    const std::string p1 = ok(R"("searchResult3":{"song":[{"id":"snap1","title":"One","artist":"Art","album":"Alb"}]})");
+    const std::string p2 = ok(R"("searchResult3":{"song":[{"id":"snap2","title":"Two","artist":"Art","album":"Alb"},{"id":"snap1","title":"Dup"}]})");
+    {
+        std::ofstream out(snap, std::ios::binary | std::ios::trunc);
+        out << core::kSongSnapshotMagic << '\n' << key << '\n' << stamp << '\n'
+            << p1.size() << '\n' << p1 << p2.size() << '\n' << p2;
+    }
+
+    std::atomic<int> search_calls = 0;
+    std::string server_scan = "2026-01-01T00:00:00Z";
+    server = [&](const asked& a) {
+        if (has(a.url, "getScanStatus"))
+            return reply{.body = ok(R"("scanStatus":{"scanning":false,"count":2,"lastScan":")" + server_scan + R"("})")};
+        if (has(a.url, "search3")) {
+            ++search_calls;
+            return reply{.body = ok(R"("searchResult3":{"song":[{"id":"live1","title":"Fresh"}]})")};
+        }
+        return reply{.body = ok()};
+    };
+
+    // Matching scan stamp streams directly from disk snapshot without calling search3
+    std::string err;
+    auto songs = core::libraryClient().getAllSongs(err);
+    SAME(err, "");
+    CHECK(search_calls == 0 && songs.size() == 2);
+    SAME(songs[0].id, "snap1");
+    SAME(songs[1].id, "snap2");
+
+    // Stale stamp falls back cleanly to live server fetch
+    server_scan = "2026-01-02T00:00:00Z";
+    songs = core::libraryClient().getAllSongs(err);
+    SAME(err, "");
+    CHECK(search_calls == 1 && songs.size() == 1);
+    SAME(songs[0].id, "live1");
+
+    std::filesystem::remove(snap);
+}
+
 int main() {
     start();
     test_md5();
@@ -780,6 +873,8 @@ int main() {
     test_covers();
     test_order();
     test_language();
+    test_mmap_track_resolver();
+    test_streaming_all_songs();
     test_main_page();
     test_other_pages();
     test_prompt();
