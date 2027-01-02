@@ -34,6 +34,20 @@ one of "Back in Black", in place of `info.lastFmUrl`. Our browser shows the albu
 Also seen, the same on all systems: since 1.56 the list of songs is only fetched again after the server has scanned its files. So a
 rating or star that was just set shows in playlists at once, but in the library not before the next scan.
 
+## Memory opportunities in upstream core (not patched here)
+
+The largest remaining memory consumers in `luvar-host` when running `foo_navidrome` against a large library (~200k tracks) live inside `upstream/src/core/`. They are **intentionally not patched** in `CMakeLists.txt` so `tools/update-navidrome.sh` stays low-risk and we do not maintain a fork of upstream core logic that could silently shadow future upstream fixes or new `Song` fields. Most of these are cross-platform improvements that would benefit Windows and macOS too if ever contributed upstream.
+
+An experimental prototype covering all five items below (tested against the full Linux suite) is preserved on branch `perf/native-navidrome-memory` (`7b40d9f`) for future reference.
+
+| File in `src/core` | What happens now (~200k-track library) | Potential fix | Estimated savings |
+|---|---|---|---|
+| `LibraryIndex.h`, `LibraryIndex::m_tracks` | Loads the entire `foo_navidrome-library.tsv` into a `std::map<std::string, std::string>` on first lookup and keeps it forever | Binary-search a read-only `mmap` (or compact sorted flat buffer) over the already-sorted `path\turi\n` TSV file; jump past subfolders in `children()` | ~120–145 MB steady-state RSS |
+| `SubsonicCore.cpp`, `m_songsData` (`getAllSongsCached`, `CoreBrowserClient::getAllSongs`) | Retains a permanent `std::vector<Song>` copy in `m_songsData` after `rebuildRoot()` even though `foo_navidrome-songs.snapshot` is already written to disk; `CoreBrowserClient::getAllSongs()` calls `getAllSongsMemo()` with an empty snapshot path | Avoid pinning `m_songsData` when a disk snapshot is in use (or clear it after `rebuildRoot()`), and have `CoreBrowserClient::getAllSongs()` read from `songSnapshotFile()` | ~225 MB steady-state RSS |
+| `SubsonicCore.cpp` (`getAllSongs`) & `SongSnapshot.h` (`readSongSnapshot`, `writeSongSnapshot`) | Buffers all `expected / 500` raw `search3` JSON responses in `ahead` (~200 MB) before parsing, accumulates another ~200 MB in `std::vector<std::string> pages` to write the snapshot, and `readSongSnapshot()` reads the whole ~200 MB file into one string before slicing copies into `pages` (~400 MB peak) | Fetch and parse in batches of `kParallelPages` (4 pages ≈ 2 MB), stream snapshot pages directly to `.tmp` as they arrive, and stream-read one page at a time from `std::ifstream` | ~400 MB scan peak |
+| `NavidromeLibraryFilesystem.cpp` (`rebuildRoot`) & `LibraryIndex.h` (`libraryEntries`) | Copies every `Song` into `withUris` (~225 MB), allocates a temporary `std::make_shared<BrowserNode>` per song just to build `TrackURI`, and keeps `songs`, `withUris`, `std::set<std::string> used`, and `entries` alive at the same time | Convert `Song` → `TrackURI` directly without `BrowserNode` or `withUris`, use a reserved `std::unordered_set` for `used`, and free `songs` before `index().replace(entries)` | ~450 MB scan peak |
+| `NavidromePlaylistSync.cpp` (`syncRatingsToPlaylists`) & `MediaEnrichmentLogic.h` (`CoverCache::kMaxBytes`) | `syncRatingsToPlaylists()` calls `playlist_get_all_items()` across every playlist (pulling all playlist URLs over IPC into `luvar-host` even though `Hints::add_hint_forced()` does not update `luvar1000`'s playlists and entries without `info_` are skipped). `CoverCache` keeps up to 48 MB in RAM alongside its 256 MB disk cache and `luvar1000`'s own cover caches | In `luvar-host`, limit rating hints to the currently playing handle (or skip playlists whose handles have no loaded info); lower `CoverCache::kMaxBytes` (e.g. 8 MB) | Avoids pulling 200k playlist entries on browser/rating sync; ~40 MB cover cache cap |
+
 ## What to follow when a new version comes
 
 `tools/update-navidrome.sh VERSION` fetches a version and replaces `upstream/`. Then:
