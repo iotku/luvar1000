@@ -561,6 +561,28 @@ void Controller::rescanAddresses() {
     if (!scope.folders.empty()) rescan(scope);
 }
 
+std::vector<core::TrackRef> Controller::resolveTracks(const std::vector<bridge::TrackData>& data) const {
+    std::vector<core::TrackRef> tracks;
+    const auto lib = library_.tracks();
+    const bool sorted = !lib->empty() && library_.sheets()->empty();
+    core::Packer packer(data.size() <= 1 ? 0 : std::min<uint32_t>(64 * 1024, uint32_t(data.size()) * 512));
+    tracks.reserve(data.size());
+    for (auto& t : data) {
+        if (sorted) {
+            auto it = std::lower_bound(lib->begin(), lib->end(), t.path, [](const core::Track& a, const std::string& p) { return a.path.str() < p; });
+            for (; it != lib->end() && it->path == t.path; ++it) {
+                if (it->subsong() == t.subsong && it->sheet().empty() && it->start() == 0) {
+                    tracks.push_back(core::TrackRef(lib, &*it));
+                    goto matched;
+                }
+            }
+        }
+        tracks.push_back(std::make_shared<const core::Track>(components::toTrack(t, packer)));
+    matched:;
+    }
+    return tracks;
+}
+
 // Commands from a library's window
 
 void Controller::obey(uint64_t from, const QString& component, const bridge::PlayerCommand& c, const std::shared_ptr<const components::Given>& given) {

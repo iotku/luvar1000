@@ -60,7 +60,7 @@ void DescribedPanel::open() {
             DescribedTree::Actions actions{use("play"), use("add"), use("new"), [c](const Tracks& tracks, const QString& name) {
                 const QString chosen = c->settings().value("album_list/double_click").toString(); // as there
                 act(c, chosen.isEmpty() ? "play" : chosen, tracks, name);
-            }};
+            }, [c](const std::vector<bridge::TrackData>& data) { return c->resolveTracks(data); }};
             auto* tree = new DescribedTree(std::move(view), std::move(actions));
             connect(tree, &DescribedTree::againWanted, &again_, qOverload<>(&QTimer::start));
             const QString place = "described/" + qt(what_.id) + "/place";

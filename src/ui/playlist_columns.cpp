@@ -114,6 +114,7 @@ void drawEdges(QPainter* p, const QRect& r, const CellStyle& s, const QPalette& 
 }
 
 void MarkedDelegate::paint(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index) const {
+    if (skip && skip(index)) return;
     const CellStyle cell = this->style ? this->style(index) : CellStyle{};
     const bool selected = option.state & QStyle::State_Selected, idle = !(option.state & QStyle::State_Active);
     const auto one = [&](const QColor& usual, const QColor& chosen, const QColor& chosenIdle) { return !selected ? usual : idle && chosenIdle.isValid() ? chosenIdle : chosen; };

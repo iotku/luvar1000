@@ -460,7 +460,7 @@ static void columns() {
     emit c->styleChanged();
     CHECK(titles() == "Track no|Title / track artist|Artist/album|Duration|Genre" && ownColumns(c->settings()).size() == 1 && !loadColumns(c->settings())[0].centre);
     press({"Grouping", "Decades"});
-    CHECK(v->model()->groups().size() == 1 && v->model()->groups()[0].title == "1990s" && ticked({"Grouping", "Decades"}));
+    CHECK(v->model()->groups().size() == 1 && v->model()->groupTitle(v->model()->groups()[0]) == "1990s" && ticked({"Grouping", "Decades"}));
     PlaylistViewPage again(c.get());
     CHECK(again.findChild<QComboBox*>("grouping")->currentText() == "Decades" && again.findChild<QTableWidget*>("columns")->rowCount() == 6);
     again.reset();

@@ -4204,7 +4204,7 @@ static void groups() {
     const auto columns = loadColumns(c->settings());
     setPlaylistStyle(c.get(), columns, kAlbumHeader);
     CHECK(m->rowCount() == 7 && m->header(0) && m->header(3) && !m->header(1));
-    CHECK(m->groups()[0].title == "Artist - [2001] One (FLAC)" && m->item(0) == SIZE_MAX && m->item(4) == 2 && m->row(4) == 6);
+    CHECK(m->groupTitle(m->groups()[0]) == "Artist - [2001] One (FLAC)" && m->item(0) == SIZE_MAX && m->item(4) == 2 && m->row(4) == 6);
     CHECK(v->selection() == std::vector<size_t>{3} && v->currentIndex().row() == 5); // stays selected
     const auto names = [&] { QString s; for (auto& i : m->items()) s += qt(i.track->values("title")[0]); return s; };
 

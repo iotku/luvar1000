@@ -194,7 +194,7 @@ static void levels() {
     const auto rows = [&] {
         QStringList out;
         for (int r = 0; r < m->rowCount(); ++r) {
-            if (auto* g = m->header(r)) out << QString(g->level, '-') + g->title + ":" + QString::number(g->first) + "+" + QString::number(g->count);
+            if (auto* g = m->header(r)) out << QString(g->level, '-') + m->groupTitle(*g) + ":" + QString::number(g->first) + "+" + QString::number(g->count);
             else out << (m->item(r) == SIZE_MAX ? "" : QString::number(m->item(r)));
         }
         return out.join(" ");

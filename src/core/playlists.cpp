@@ -193,15 +193,28 @@ Playlists::Step Playlists::apply(Playlist& p, Step step) {
             after_ = before;
         }
     }
-    const auto old = p.items.begin() + from;
-    const auto common = long(std::min(step.count, step.items.size()));
-    std::swap_ranges(old, old + common, step.items.begin());
-    if (grown > 0) {
-        p.items.insert(old + common, std::make_move_iterator(step.items.begin() + common), std::make_move_iterator(step.items.end()));
-        step.items.resize(size_t(common));
+    if (p.items.empty()) {
+        p.items = std::move(step.items);
+        std::vector<Item>().swap(step.items);
+    } else if (step.items.empty() && from == 0 && size_t(to) == p.items.size()) {
+        step.items = std::move(p.items);
+        std::vector<Item>().swap(p.items);
     } else {
-        step.items.insert(step.items.end(), std::make_move_iterator(old + common), std::make_move_iterator(p.items.begin() + to));
-        p.items.erase(old + common, p.items.begin() + to);
+        const auto old = p.items.begin() + from;
+        const auto common = long(std::min(step.count, step.items.size()));
+        std::swap_ranges(old, old + common, step.items.begin());
+        if (grown > 0) {
+            p.items.insert(old + common, std::make_move_iterator(step.items.begin() + common), std::make_move_iterator(step.items.end()));
+            step.items.resize(size_t(common));
+            if (step.items.empty()) std::vector<Item>().swap(step.items);
+            else if (step.items.capacity() > step.items.size() * 2 && step.items.capacity() > 4096) step.items.shrink_to_fit();
+        } else {
+            step.items.reserve(step.count);
+            step.items.insert(step.items.end(), std::make_move_iterator(old + common), std::make_move_iterator(p.items.begin() + to));
+            p.items.erase(old + common, p.items.begin() + to);
+            if (p.items.empty()) std::vector<Item>().swap(p.items);
+            else if (p.items.capacity() > p.items.size() * 2 && p.items.capacity() > 4096) p.items.shrink_to_fit();
+        }
     }
     p.revision = nextRevision_++;
     return {step.at, size_t(to - from + grown), std::move(step.items)};
@@ -238,6 +251,7 @@ bool Playlists::insert(uint64_t list, size_t at, const std::vector<TrackRef>& tr
     if (!p || p->automatic()) return false;
     if (tracks.empty()) return true;
     std::vector<Item> added;
+    added.reserve(tracks.size());
     for (auto& t : tracks) added.push_back({nextId_++, t});
     return change(list, {std::min(at, p->items.size()), 0, std::move(added)});
 }
@@ -245,6 +259,7 @@ bool Playlists::replace(uint64_t list, const std::vector<TrackRef>& tracks) {
     const Playlist* p = find(list);
     if (!p) return false;
     std::vector<Item> items;
+    items.reserve(tracks.size());
     for (auto& t : tracks) items.push_back({nextId_++, t});
     return change(list, {0, p->items.size(), std::move(items)});
 }
@@ -254,6 +269,7 @@ bool Playlists::erase(uint64_t list, std::vector<size_t> which) {
     if (which.empty()) return true;
     const size_t from = which.front(), to = which.back() + 1;
     std::vector<Item> kept;
+    kept.reserve(to - from - which.size());
     for (size_t i = from, w = 0; i < to; ++i) {
         if (which[w] == i) ++w;
         else kept.push_back(p->items[i]);

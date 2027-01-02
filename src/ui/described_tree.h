@@ -32,6 +32,7 @@ public:
     struct Actions {
         Use play{}, add{}, addToNew{}; // the first entries of the menu
         Use doubleClick{};             // and Enter, on what does not open. None: play
+        std::function<Tracks(const std::vector<bridge::TrackData>&)> unpack{}; // if set, converts component tracks (e.g. aliasing library tracks)
     };
     DescribedTree(std::unique_ptr<DescribedView> view, Actions actions, QWidget* parent = nullptr);
     ~DescribedTree() override;
