@@ -58,7 +58,8 @@ An experimental prototype covering all five items below (tested against the full
 `tools/update-navidrome.sh VERSION` fetches a version and replaces `upstream/`. Then:
 
 1. **Build.** A new function that the platforms have to provide shows as an undefined symbol: components are linked with `--no-undefined`.
-   They are declared in `NavidromeLibraryPlatform.h` and `NavidromeAudioMuse.h`. CMake stops if one of its changes finds no place: see whether it is still needed.
+   They are declared in `NavidromeLibraryPlatform.h` and `NavidromeAudioMuse.h`. CMake also stops if `browser_client` in `linux/client.cpp`
+   lacks a function of `IBrowserClient`: pass it on like the others. And it stops if one of its changes finds no place: see whether it is still needed.
 2. **Unit tests.** `tests/*.cpp` is built with the few core files that it needs. If one more is needed, add it to `CMakeLists.txt`.
 3. **Compare `src/platform/win` of the two versions.** The build cannot notice what is new there:
 
@@ -76,5 +77,8 @@ An experimental prototype covering all five items below (tested against the full
    `grep -ohE '\b[a-z_0-9]+::get\(\)' upstream/src/core/* | sort -u`. In 1.56.0 they are `dsp_config_manager`, `http_client`, `metadb`,
    `metadb_io_v2`, `playback_control`, `playlist_manager` and `replaygain_manager`, and the hint lists have to be `metadb_hint_list_v3`.
 6. **Texts.** They come from the core (`tr()`). A text of ours that the core no longer has shows in English.
+7. **Memory.** `linux/library_mmap.cpp` and `linux/client.cpp` read the two files that the core saves, `foo_navidrome-library.tsv` and
+   `foo_navidrome-songs.snapshot`. If their format or `songSnapshotKey()` changes, all still works, by the core's own way, but takes the memory
+   that it took before. So compare `LibraryIndex.h`, `SongSnapshot.h` and that function.
 
 Left out on purpose: the updater, the panel for Columns UI, and the bridge to ESLyric. They have no counterpart here.
