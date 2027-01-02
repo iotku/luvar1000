@@ -222,6 +222,7 @@ void work() {
             std::lock_guard<std::mutex> lock(g_jobsMutex);
             std::erase(g_running, job);
         }
+        const bool large = e.rows.size() > 1000 || e.tracks.size() > 1000 || e.picture.size() > (1u << 20);
         if (!job->stop.is_aborting()) {
             try { tell(e); } catch (ProtocolError const& x) { // too large
                 e = event(e.view, e.kind, e.number);
@@ -229,6 +230,8 @@ void work() {
                 tell(e);
             }
         }
+        e = {};
+        if (large) tidyMemory();
         postToMain([tree = std::move(job->tree)] {}); // it may be the last to hold it, and components expect to end there
     }
 }
@@ -248,8 +251,12 @@ void closeView(uint32_t number) {
     giveUp([&](auto& i) { return i.view == number; });
     const auto at = g_views.find(number);
     if (at == g_views.end()) return;
-    const View gone = std::move(at->second); // it ends when nothing here knows it any more
-    g_views.erase(at);
+    const bool wasTree = at->second.tree.is_valid();
+    {
+        const View gone = std::move(at->second); // it ends when nothing here knows it any more
+        g_views.erase(at);
+    }
+    if (wasTree) tidyMemory();
 }
 
 // ---- Which there are ----

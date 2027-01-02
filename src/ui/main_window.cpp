@@ -87,7 +87,8 @@ int fromDecibels(double db) { return db <= -100 ? 0 : int(std::lround(1000 * std
 MainWindow::~MainWindow() { qDeleteAll(findChildren<ProgressDialog*>()); }
 
 MainWindow::MainWindow(Controller* controller)
-    : c_(controller), layout_(new LayoutView(controller)), hidden_(new TrackView(controller, true, this)),
+    : c_(controller), layout_(new LayoutView(controller)),
+      hidden_(new TrackView(controller, true, this, [this] { return layout_ && layout_->findChild<TrackView*>("playlist") != nullptr; })),
       menus_(new QMenuBar), status_(new QLabel), sums_(new QLabel), decoder_(new QToolButton), output_(new QToolButton) {
     setWindowTitle(APP_NAME " " APP_VERSION);
     setWindowIcon(QIcon(":/icon.png"));
@@ -107,7 +108,6 @@ MainWindow::MainWindow(Controller* controller)
     });
     hidden_->setObjectName("hidden");
     hidden_->hide();
-    hidden_->resting = [this] { return layout_->findChild<TrackView*>("playlist") != nullptr; };
     auto* middle = new QWidget;
     auto* rows = new QVBoxLayout(middle);
     rows->setContentsMargins(0, 0, 0, 0);

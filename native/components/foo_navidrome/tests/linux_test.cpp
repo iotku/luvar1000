@@ -1,6 +1,8 @@
 // Our part: MD5, requests, sorting, language, settings pages, dialogs and the settings of the Windows component
 #include "player.h"
 #include "AudioMuse.h"
+#include "LibraryIndex.h"
+#include "SongSnapshot.h"
 #include "NavidromeAudioMuse.h"
 #include "NavidromeDebugLog.h"
 #include "NavidromeGuids.h"
@@ -13,6 +15,7 @@
 #include <CommonCrypto/CommonDigest.h>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <thread>
 
@@ -771,6 +774,166 @@ static void test_import() {
     CHECK(from_stream({1, 2, 3}).empty());
 }
 
+static void test_library_index() {
+    const std::string file = profile + "/library-index-test.tsv";
+    const auto uri = [](const std::string& id) { return "navidrome://track/" + id + "?title=" + id; };
+
+    core::LibraryIndex idx;
+    idx.setFile(file);
+    CHECK(idx.size() == 0 && idx.trackURI("navidrome://host/A/01.flac").empty() && idx.kind("navidrome://host/") == core::LibraryIndex::Kind::None);
+
+    // Siblings around ASCII '/' (47): '-' (45), '.' (46), '/' (47), '0' (48), '_' (95)
+    std::vector<std::pair<std::string, std::string>> entries = {
+        {"navidrome://host/A_B/Album/01.flac", uri("s5")},
+        {"navidrome://host/A/Album/02.flac", uri("s3b")},
+        {"navidrome://host/A-B/Album/01.flac", uri("s1")},
+        {"navidrome://host/A.flac", uri("s2")},
+        {"navidrome://host/A/Album/01.flac", uri("old")},
+        {"navidrome://host/A/Album/01.flac", uri("s3a")}, // duplicate key: last wins
+        {"navidrome://host/A0/Album/01.flac", uri("s4")},
+    };
+    idx.replace(entries);
+    CHECK(idx.size() == 6);
+    SAME(idx.trackURI("navidrome://host/A/Album/01.flac"), uri("s3a"));
+    SAME(idx.trackURI("navidrome://host/A.flac"), uri("s2"));
+    SAME(idx.trackURI("navidrome://host/missing"), "");
+    CHECK(idx.kind("navidrome://host/A/Album/01.flac") == core::LibraryIndex::Kind::Track);
+    CHECK(idx.kind("navidrome://host/A") == core::LibraryIndex::Kind::Folder);
+    CHECK(idx.kind("navidrome://host/A/") == core::LibraryIndex::Kind::Folder);
+    CHECK(idx.kind("navidrome://host/A-") == core::LibraryIndex::Kind::None);
+    CHECK(idx.kind("navidrome://host/A.flac") == core::LibraryIndex::Kind::Track);
+
+    using Child = std::pair<std::string, bool>;
+    const auto top = idx.children("navidrome://host");
+    CHECK(top.size() == 5);
+    CHECK(top[0] == Child("navidrome://host/A-B", true));
+    CHECK(top[1] == Child("navidrome://host/A.flac", false));
+    CHECK(top[2] == Child("navidrome://host/A", true));
+    CHECK(top[3] == Child("navidrome://host/A0", true));
+    CHECK(top[4] == Child("navidrome://host/A_B", true));
+
+    const auto album = idx.children("navidrome://host/A/Album/");
+    CHECK(album.size() == 2 && album[0] == Child("navidrome://host/A/Album/01.flac", false) && album[1] == Child("navidrome://host/A/Album/02.flac", false));
+
+    // Reload from disk
+    core::LibraryIndex reloaded;
+    reloaded.setFile(file);
+    CHECK(reloaded.size() == 6);
+    SAME(reloaded.trackURI("navidrome://host/A0/Album/01.flac"), uri("s4"));
+    CHECK(reloaded.children("navidrome://host/").size() == 5);
+
+    // Larger library check
+    std::vector<core::Song> songs;
+    songs.reserve(1000);
+    for (int a = 0; a < 25; ++a)
+        for (int al = 0; al < 4; ++al)
+            for (int tr = 1; tr <= 10; ++tr) {
+                core::Song s;
+                s.id = "s-" + std::to_string(a) + "-" + std::to_string(al) + "-" + std::to_string(tr);
+                s.title = "Track " + std::to_string(tr);
+                s.artist = "Artist " + std::to_string(a);
+                s.tags.albumArtist = s.artist;
+                s.album = "Album " + std::to_string(al);
+                s.suffix = "flac";
+                s.track = tr;
+                s.tags.discNumber = al == 0 && tr > 5 ? 2 : 1;
+                if (tr % 2 == 0) s.path = s.artist + "/" + s.album + "/" + std::to_string(tr) + ".flac";
+                songs.push_back(std::move(s));
+            }
+    std::size_t fallbacks = 0;
+    const auto direct = core::libraryEntriesDirect("navidrome://host/", songs, core::LibraryPathStyle::Server, &fallbacks);
+    CHECK(songs.empty() && direct.size() == 1000 && fallbacks == 500);
+    idx.replace(direct);
+    CHECK(idx.size() == 1000 && idx.children("navidrome://host/").size() == 25);
+    for (const auto& [p, u] : direct) SAME(idx.trackURI(p), u);
+
+    // CRLF and missing trailing newline on disk
+    {
+        std::ofstream raw(file, std::ios::binary | std::ios::trunc);
+        raw << "navidrome://host/X/1.flac\t" << uri("x1") << "\r\nnavidrome://host/Y/2.flac\t" << uri("y2");
+    }
+    core::LibraryIndex crlf;
+    crlf.setFile(file);
+    CHECK(crlf.size() == 2);
+    SAME(crlf.trackURI("navidrome://host/X/1.flac"), uri("x1"));
+    SAME(crlf.trackURI("navidrome://host/Y/2.flac"), uri("y2"));
+
+    // Empty replace removes file
+    crlf.replace({});
+    CHECK(crlf.size() == 0 && !std::filesystem::exists(file));
+
+    // Unset file fallback
+    core::LibraryIndex unset;
+    CHECK(unset.trackURI("navidrome://host/X/1.flac").empty());
+    unset.replace({{"navidrome://host/M/1.flac", uri("m1")}});
+    CHECK(unset.size() == 1);
+    SAME(unset.trackURI("navidrome://host/M/1.flac"), uri("m1"));
+}
+
+static void test_song_snapshot() {
+    const std::string snap = profile + "/songs-test.snapshot";
+    const auto makePage = [](int offset, int count) {
+        std::string s = R"("searchResult3":{"song":[)";
+        for (int i = 0; i < count; ++i) {
+            if (i) s += ",";
+            const int id = offset + i;
+            s += R"({"id":"s)" + std::to_string(id) + R"(","title":"Song )" + std::to_string(id) +
+                 R"(","artist":"Art","album":"Alb","suffix":"flac","duration":180})";
+        }
+        return ok(s + "]}");
+    };
+
+    std::atomic<int> searchCalls = 0;
+    std::string lastScan = "2026-01-01T00:00:00Z";
+    int totalSongs = 1250; // 3 pages of 500 (parallel batch)
+    server = [&](const asked& a) {
+        if (has(a.url, "getScanStatus"))
+            return reply{.body = ok(R"("scanStatus":{"scanning":false,"count":)" + std::to_string(totalSongs) + R"(,"lastScan":")" + lastScan + R"("})")};
+        if (has(a.url, "search3")) {
+            ++searchCalls;
+            const auto pos = a.url.find("songOffset=");
+            const int offset = pos == std::string::npos ? 0 : std::atoi(a.url.c_str() + pos + 11);
+            const int count = std::max(0, std::min(500, totalSongs - offset));
+            return reply{.body = makePage(offset, count)};
+        }
+        return reply{.body = ok()};
+    };
+
+    std::string err;
+    bool fromSnapshot = false;
+    auto songs = core::libraryCore().getAllSongsCached(snap, false, fromSnapshot, err);
+    SAME(err, "");
+    CHECK(!fromSnapshot && songs.size() == 1250 && searchCalls == 3);
+    SAME(songs.front().id, "s0");
+    SAME(songs.back().id, "s1249");
+
+    // Second call with useSnapshot=true reads from disk without hitting search3 or getScanStatus
+    searchCalls = 0;
+    songs = core::libraryCore().getAllSongsCached(snap, true, fromSnapshot, err);
+    SAME(err, "");
+    CHECK(fromSnapshot && songs.size() == 1250 && searchCalls == 0);
+
+    // Call with useSnapshot=false still hits snapshot when scanStatus stamp matches
+    songs = core::libraryCore().getAllSongsCached(snap, false, fromSnapshot, err);
+    SAME(err, "");
+    CHECK(!fromSnapshot && songs.size() == 1250 && searchCalls == 0);
+
+    // New server scan invalidates snapshot and fetches fresh pages
+    lastScan = "2026-01-02T00:00:00Z";
+    totalSongs = 600;
+    songs = core::libraryCore().getAllSongsCached(snap, false, fromSnapshot, err);
+    SAME(err, "");
+    CHECK(!fromSnapshot && songs.size() == 600 && searchCalls == 2);
+
+    // Corrupt / truncated snapshot is rejected cleanly
+    {
+        std::ofstream bad(snap, std::ios::binary | std::ios::trunc);
+        bad << "NDSONGS1\n" << "key\n" << "stamp\n" << "999\n" << "short";
+    }
+    std::string gotStamp;
+    CHECK(!core::streamSongSnapshot(snap, "key", nullptr, gotStamp, [](const std::string&) { return true; }));
+}
+
 int main() {
     start();
     test_md5();
@@ -780,6 +943,8 @@ int main() {
     test_covers();
     test_order();
     test_language();
+    test_library_index();
+    test_song_snapshot();
     test_main_page();
     test_other_pages();
     test_prompt();

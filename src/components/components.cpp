@@ -639,30 +639,42 @@ std::vector<core::Track> Decoders::read(const std::string& path) {
     return out;
 }
 
-core::Track toTrack(const bridge::TrackData& data) {
+static void appendPacked(std::string& out, std::string_view name, std::string_view value) {
+    out.append(name.substr(0, name.find('\0'))) += '\0';
+    out.append(value.substr(0, value.find('\0'))) += '\0';
+}
+
+core::Track toTrack(const bridge::TrackData& data, core::Packer& packer) {
     core::Track t;
-    t.path = data.path;
+    t.path = packer.path(data.path);
     t.subsong = data.subsong;
     if (!data.known) return t;
     t.length = std::isfinite(data.length) && data.length > 0 ? data.length : 0;
-    bridge::Fields tags = data.tags;
+    std::string info, tags;
+    for (auto& [name, value] : data.tech) {
+        if (value.empty()) continue;
+        const std::string low = core::lower(name);
+        for (const char* known : {"codec", "codec_profile", "bitrate", "samplerate", "channels", "bitspersample", "encoding"})
+            if (low == known) { appendPacked(info, known, value); break; }
+    }
+    for (auto& [name, value] : data.tags) appendPacked(tags, core::lower(name), value);
     for (auto [name, value, unit] : {std::tuple{"replaygain_track_gain", data.trackGain, " dB"}, {"replaygain_track_peak", data.trackPeak, ""},
                                      {"replaygain_album_gain", data.albumGain, " dB"}, {"replaygain_album_peak", data.albumPeak, ""}})
         if (std::isfinite(value)) {
             char text[400];
             const auto end = std::to_chars(text, text + sizeof text, value, std::chars_format::fixed, *unit ? 2 : 6).ptr;
-            tags.emplace_back(name, std::string(text, end) + unit);
+            std::string s(text, end);
+            s += unit;
+            appendPacked(tags, name, s);
         }
-    describe(t, data.tech, tags);
+    t.info = packer.fields(info);
+    t.tags = packer.fields(tags);
     return t;
 }
 
-core::Track toTrack(const bridge::TrackData& data, core::Packer& packer) {
-    core::Track t = toTrack(data);
-    t.path = packer.path(data.path);
-    t.tags = packer.fields(t.tags.pack());
-    t.info = packer.fields(t.info.pack());
-    return t;
+core::Track toTrack(const bridge::TrackData& data) {
+    core::Packer packer(0);
+    return toTrack(data, packer);
 }
 
 bridge::TrackData fromTrack(const core::Track& t) {

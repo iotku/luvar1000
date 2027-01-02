@@ -587,7 +587,7 @@ void Controller::obey(uint64_t from, const QString& component, const bridge::Pla
     std::vector<core::TrackRef> tracks;
     std::vector<Unread> unread;
     const auto unpack = [&] {
-        core::Packer packer;
+        core::Packer packer(c.tracks.size() <= 1 ? 0 : std::min<uint32_t>(256 * 1024, uint32_t(c.tracks.size()) * 512));
         for (auto& t : c.tracks) {
             tracks.push_back(std::make_shared<const core::Track>(components::toTrack(t, packer)));
             if (!t.known || !audio::isAddress(t.path)) unread.push_back({tracks.back(), true}); // files are better read here

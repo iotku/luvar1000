@@ -22,15 +22,32 @@ using lv::bridge::TrackData;
 
 namespace {
 
+struct Slot {
+    uint32_t dirOff = UINT32_MAX, nameOff = 0, subsong = 0; // dirOff == UINT32_MAX: none; dirOff == nameOff: full path at nameOff
+    metadb_handle_ptr handle; // kept for component-inserted or selected tracks; player entries create handles lazily
+};
+
 struct List {
     uint32_t key = 0;
     std::string name;
-    std::vector<metadb_handle_ptr> items; // null for files, which the player does not tell about
+    std::string pool; // NUL-terminated directory prefixes and filenames shared by packed slots
+    std::vector<Slot> items; // empty slot for files, which the player does not tell about
     bool partial = false; // some that the player does tell about are missing
     size_t focus = SIZE_MAX;
     // What components noted about it. The player does not keep these, so they last until the worker ends.
     std::vector<std::pair<GUID, std::vector<uint8_t>>> notes;
     std::vector<std::pair<GUID, service_ptr>> objects;
+
+    metadb_handle_ptr item(size_t n) const {
+        if (n >= items.size()) return {};
+        const Slot& s = items[n];
+        if (s.handle.is_valid()) return s.handle;
+        if (s.dirOff == UINT32_MAX) return {};
+        if (s.dirOff == s.nameOff) return trackAt(pool.c_str() + s.nameOff, s.subsong);
+        std::string full(pool.c_str() + s.dirOff);
+        full += pool.c_str() + s.nameOff;
+        return trackAt(full.c_str(), s.subsong);
+    }
 };
 std::vector<List> g_lists;
 size_t g_active = SIZE_MAX, g_start = SIZE_MAX; // start: where Play begins, if a component chose
@@ -66,7 +83,31 @@ std::vector<lv::bridge::Bytes> g_arrived;
 using EntriesLock = std::lock_guard<Monitor>;
 uint32_t g_number = 0; // of the player's state that was used last
 void fillItems(List& to, const PlayerState::List& from) {
-    for (auto& [i, t] : from.addresses) if (i < to.items.size()) to.items[i] = trackAt(t.path.c_str(), t.subsong);
+    if (from.addresses.empty()) return;
+    uint32_t lastDirOff = UINT32_MAX;
+    size_t lastDirLen = 0;
+    for (auto& [i, t] : from.addresses) {
+        if (i >= to.items.size() || to.items[i].handle.is_valid()) continue;
+        const size_t slash = t.path.rfind('/');
+        if (slash != std::string::npos) {
+            const size_t dirLen = slash + 1;
+            if (lastDirOff == UINT32_MAX || lastDirLen != dirLen || memcmp(to.pool.data() + lastDirOff, t.path.data(), dirLen) != 0) {
+                lastDirOff = uint32_t(to.pool.size());
+                lastDirLen = dirLen;
+                to.pool.append(t.path.data(), dirLen);
+                to.pool.push_back('\0');
+            }
+            const uint32_t nameOff = uint32_t(to.pool.size());
+            to.pool.append(t.path.data() + dirLen, t.path.size() - dirLen);
+            to.pool.push_back('\0');
+            to.items[i] = {lastDirOff, nameOff, t.subsong, {}};
+        } else {
+            const uint32_t nameOff = uint32_t(to.pool.size());
+            to.pool.append(t.path);
+            to.pool.push_back('\0');
+            to.items[i] = {nameOff, nameOff, t.subsong, {}};
+        }
+    }
 }
 void needEntries(size_t list) {
     static bool given_up = false;
@@ -75,35 +116,40 @@ void needEntries(size_t list) {
     PlayerCommand c;
     c.kind = PlayerCommand::Entries;
     sendCommand(c); // which is not counted
-    const EntriesLock lock(g_arrival);
-    const uint64_t begun = ticks();
-    for (bool done = false; !done;) {
-        for (uint64_t gone; g_arrived.empty() && (gone = ticks() - begun) < 10000;) g_arrival.wait(10000 - gone);
-        if (g_arrived.empty()) {
-            fprintf(stderr, "worker: the player did not say what is in its playlists\n");
-            given_up = true; // it will, whenever something changes
-            break;
-        }
-        auto all = std::exchange(g_arrived, {});
-        for (auto& bytes : all) {
-            PlayerState s;
-            try { lv::bridge::Reader r(bytes); get(r, s); } catch (std::exception const& e) { fprintf(stderr, "worker: %s\n", e.what()); continue; }
-            bytes = {};
-            if (s.commands != g_sent && s.commands != lv::bridge::kEnd) continue; // it writes again once it has done all that was asked here
-            for (auto& l : s.lists) {
-                const size_t i = indexOf(l.key);
-                if (i == SIZE_MAX) continue;
-                List& here = g_lists[i];
-                fillItems(here, l);
-                here.partial = here.items.size() != l.count; // it was changed there, so what is used later has the rest
-                if (!here.partial) { l.changed = false; l.addresses = {}; }
+    size_t arrived = 0;
+    {
+        const EntriesLock lock(g_arrival);
+        const uint64_t begun = ticks();
+        for (bool done = false; !done;) {
+            for (uint64_t gone; g_arrived.empty() && (gone = ticks() - begun) < 10000;) g_arrival.wait(10000 - gone);
+            if (g_arrived.empty()) {
+                fprintf(stderr, "worker: the player did not say what is in its playlists\n");
+                given_up = true; // it will, whenever something changes
+                break;
             }
-            g_number = s.number;
-            postState(s); // for all else in it, as components may be told of that, which must not happen here
-            done = true;
+            auto all = std::exchange(g_arrived, {});
+            for (auto& bytes : all) {
+                PlayerState s;
+                try { lv::bridge::Reader r(bytes); get(r, s); } catch (std::exception const& e) { fprintf(stderr, "worker: %s\n", e.what()); continue; }
+                bytes = {};
+                if (s.commands != g_sent && s.commands != lv::bridge::kEnd) continue; // it writes again once it has done all that was asked here
+                for (auto& l : s.lists) {
+                    arrived += l.addresses.size();
+                    const size_t i = indexOf(l.key);
+                    if (i == SIZE_MAX) continue;
+                    List& here = g_lists[i];
+                    fillItems(here, l);
+                    here.partial = here.items.size() != l.count; // it was changed there, so what is used later has the rest
+                    if (!here.partial) { l.changed = false; l.addresses = {}; }
+                }
+                g_number = s.number;
+                postState(s); // for all else in it, as components may be told of that, which must not happen here
+                done = true;
+            }
         }
+        g_waiting = false;
     }
-    g_waiting = false;
+    if (arrived > 1000) tidyMemory();
 }
 
 // What is selected in the active playlist, by index, and who wants to know. The player tells once one does.
@@ -181,12 +227,14 @@ public:
     void set_playing_playlist(t_size i) override { g_start = at(i) ? i : SIZE_MAX; }
     bool remove_playlists(const bit_array& mask) override {
         const uint32_t active = at(g_active) ? at(g_active)->key : 0;
-        for (size_t i = 0; i < g_lists.size(); ++i) if (mask[i]) tell(PlayerCommand::Remove, g_lists[i].key);
+        size_t droppedPool = 0;
+        for (size_t i = 0; i < g_lists.size(); ++i) if (mask[i]) { droppedPool += g_lists[i].pool.size(); tell(PlayerCommand::Remove, g_lists[i].key); }
         const size_t before = g_lists.size();
         keep(g_lists, mask);
         g_active = indexOf(active);
         if (g_active == SIZE_MAX) g_chosen.clear();
         g_start = SIZE_MAX;
+        if (droppedPool > (1u << 20)) tidyMemory();
         return g_lists.size() != before;
     }
     t_size create_playlist(const char* name, t_size length, t_size index) override {
@@ -196,7 +244,7 @@ public:
         c.list = g_nextKey++;
         c.index = uint32_t(index);
         c.name.assign(name, pfc::strlen_max(name, length));
-        g_lists.insert(g_lists.begin() + ptrdiff_t(index), List{c.list, c.name, {}, false, SIZE_MAX, {}, {}});
+        g_lists.insert(g_lists.begin() + ptrdiff_t(index), List{c.list, c.name, {}, {}, false, SIZE_MAX, {}, {}});
         for (size_t* i : {&g_active, &g_start}) if (*i != SIZE_MAX && *i >= index) ++*i;
         tell(c);
         return index;
@@ -207,13 +255,13 @@ public:
     void playlist_enum_items(t_size i, enum_items_callback& callback, const bit_array& mask) override {
         if (!at(i)) return;
         needEntries(i);
-        wantSelection();
+        if (i == g_active) wantSelection();
         // MilkDrop asks for each entry on its own, of all there are. So nothing here may take longer the more there are
         const uint32_t key = at(i)->key;
         const size_t count = at(i)->items.size();
         for (size_t n = mask.find_first(true, 0, count); n < count; n = mask.find_next(true, n, count)) {
             if (!at(i) || at(i)->key != key || n >= at(i)->items.size()) return; // the callback changed something
-            const metadb_handle_ptr item = at(i)->items[n];
+            const metadb_handle_ptr item = at(i)->item(n);
             if (item.is_valid() && !callback.on_item(n, item, i == g_active && isChosen(n))) return;
         }
     }
@@ -229,6 +277,12 @@ public:
         for (size_t n = 0; n < at(i)->items.size(); ++n) if (mask[n]) c.entries.push_back(uint32_t(n));
         if (c.entries.empty()) return false;
         keep(at(i)->items, mask);
+        if (at(i)->items.empty() && !at(i)->pool.empty()) {
+            const bool large = at(i)->pool.size() > (1u << 20);
+            at(i)->pool.clear();
+            at(i)->pool.shrink_to_fit();
+            if (large) tidyMemory();
+        }
         if (i == g_active) g_chosen.clear(); // the player will tell
         at(i)->focus = SIZE_MAX;
         tell(c);
@@ -251,10 +305,11 @@ public:
         c.kind = PlayerCommand::Insert;
         c.list = at(i)->key;
         c.index = uint32_t(base);
-        std::vector<metadb_handle_ptr> fresh;
+        std::vector<Slot> fresh;
+        fresh.reserve(tracks.get_count());
         for (size_t n = 0; n < tracks.get_count(); ++n) {
             c.tracks.push_back(asTold(tracks[n]));
-            fresh.push_back(tracks[n]);
+            fresh.push_back({UINT32_MAX, 0, 0, tracks[n]});
         }
         items.insert(items.begin() + ptrdiff_t(base), fresh.begin(), fresh.end());
         if (i == g_active) g_chosen.clear();
@@ -279,7 +334,7 @@ public:
     void playlist_item_format_title(t_size list, t_size item, titleformat_hook* hook, pfc::string_base& out, const Script& script, titleformat_text_filter* filter, playback_control::t_display_level) override {
         out.reset();
         needEntries(list);
-        if (at(list) && item < at(list)->items.size() && at(list)->items[item].is_valid()) at(list)->items[item]->format_title(hook, out, script, filter);
+        if (const metadb_handle_ptr track = at(list) ? at(list)->item(item) : metadb_handle_ptr(); track.is_valid()) track->format_title(hook, out, script, filter);
     }
     bool get_playing_item_location(t_size* list, t_size* index) override {
         const size_t i = g_now.on ? indexOf(g_now.playing) : SIZE_MAX;
@@ -555,7 +610,7 @@ void tellSelection(bool playedOnly) {
 // before: the playlist that was active. Returns whether it is anything new
 bool choose(std::vector<std::pair<uint32_t, TrackData>> now, size_t before) {
     const bool switched = before != g_active;
-    if (List* l = at(g_active)) for (auto& [i, t] : now) if (i < l->items.size()) l->items[i] = trackAt(t.path.c_str(), t.subsong);
+    if (List* l = at(g_active)) for (auto& [i, t] : now) if (i < l->items.size()) l->items[i] = {UINT32_MAX, 0, 0, trackAt(t.path.c_str(), t.subsong)};
     const auto same = [](auto& a, auto& b) { return a.first == b.first && a.second.path == b.second.path && a.second.subsong == b.second.subsong; };
     const bool stays = !switched && now.size() == g_chosen.size() && std::equal(now.begin(), now.end(), g_chosen.begin(), same);
     g_chosen = std::move(now);
@@ -594,24 +649,34 @@ void usePlayer(PlayerState state) {
     if (state.commands != g_sent && state.commands != lv::bridge::kEnd) return; // it does not know yet what was changed here, and will write again
     const double expected = playback_control::get()->playback_get_position();
     const uint32_t wasActive = at(g_active) ? at(g_active)->key : 0, wasStarted = g_now.on ? g_now.started : 0;
+    size_t beforePool = 0, arrived = 0;
+    for (const auto& l : g_lists) beforePool += l.pool.size();
     std::vector<List> fresh;
     for (auto& l : state.lists) {
+        arrived += l.addresses.size();
         const size_t before = indexOf(l.key);
         List now;
         if (before != SIZE_MAX) now = std::move(g_lists[before]);
         now.key = l.key;
         now.name = l.name;
-        if (l.changed) now.items.assign(l.count, metadb_handle_ptr());
+        if (l.changed) {
+            now.pool.clear();
+            now.pool.shrink_to_fit();
+            now.items.assign(l.count, Slot{});
+        }
         if (l.changed || before == SIZE_MAX) now.partial = l.changed ? l.more && !state.entries : l.count > 0;
         now.items.resize(l.count);
         fillItems(now, l);
         fresh.push_back(std::move(now));
     }
     g_lists = std::move(fresh);
+    size_t afterPool = 0;
+    for (const auto& l : g_lists) afterPool += l.pool.size();
     g_number = state.number;
     g_active = indexOf(state.active);
     g_start = SIZE_MAX;
     state.lists.clear();
+    if (arrived > 1000 || beforePool > afterPool + (1u << 20)) tidyMemory();
     const bool chooses = std::exchange(state.chooses, false), switched = wasActive != state.active;
     auto chosen = std::exchange(state.chosen, {});
     g_now = std::move(state);
