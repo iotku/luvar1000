@@ -166,11 +166,13 @@ struct VideoRender::Work {
         constexpr double kSoundAhead = 0.5; // seconds, as some look at what is about to be heard
         const int rate = settings.video.rate;
         bridge::PageCallbacks calls;
-        calls.film = [this](bridge::FilmPicture p) { { std::lock_guard lock(mutex); drawings.push_back(std::move(p)); } changed.notify_all(); };
         const auto stage = settings.component.stage;
         const bool live = stage && stage->host->alive();
-        if (live) stage->tell(std::move(calls.film));
-        struct Leave { FilmStage* from; ~Leave() { if (from) from->tell({}); } } const leave{live ? stage.get() : nullptr};
+        // The worker may still bring a picture after we are gone, so it only knows what passes them on until then
+        const auto pass = live ? stage : std::make_shared<FilmStage>();
+        pass->tell([this](bridge::FilmPicture p) { { std::lock_guard lock(mutex); drawings.push_back(std::move(p)); } changed.notify_all(); });
+        struct Leave { FilmStage& from; ~Leave() { from.tell({}); } } const leave{*pass};
+        if (!live) calls.film = [pass](bridge::FilmPicture p) { pass->drawn(std::move(p)); };
         auto opened = live ? stage->host : settings.component.open(std::move(calls));
         std::unique_lock lock(mutex);
         host = opened;

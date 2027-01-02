@@ -14,6 +14,7 @@ An early version. It works, but expect rough edges, and keep backups of files yo
 ## Fixed
 
 - **Imported layouts**: their column *Length* showed `?` for every track. It now shows the length, and how far the playing track is.
+- **Videos of a component**: the player could crash, rarely, just as a video was finished or cancelled.
 
 What is known of components is in the [list of tested components](https://github.com/iotku/luvar1000/blob/main/docs/components.md).
 
