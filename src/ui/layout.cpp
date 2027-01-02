@@ -197,7 +197,7 @@ const std::vector<Preset>& presets() {
 }
 
 bool sameLayout(QJsonObject a, QJsonObject b) {
-    for (auto* key : {"sizes", "current", "state"}) { a.remove(key); b.remove(key); }
+    for (auto* key : {"sizes", "widths", "current", "state"}) { a.remove(key); b.remove(key); }
     const QJsonArray in = a["children"].toArray(), other = b["children"].toArray();
     a.remove("children");
     b.remove("children");
@@ -294,6 +294,7 @@ void LayoutView::rebuild() {
     if (content_) { content_->hide(); content_->setParent(nullptr); content_->deleteLater(); std::erase(old_, nullptr); old_.push_back(content_); }
     widgets_.clear();
     content_ = build(root_, {});
+    linkFacets();
     for (auto* v : std::exchange(visuals_, {})) v->deleteLater();
     static_cast<QVBoxLayout*>(QWidget::layout())->addWidget(content_);
     for (auto& [type, views] : spare_)
@@ -366,7 +367,12 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
             w->setAttribute(Qt::WA_WState_ExplicitShowHide, false); // so that what it is put into shows it
         }
         if (const QString view = node["view"].toString(); type == "album_list" && !view.isEmpty()) static_cast<AlbumList*>(w)->setView(view); // from an import. It is then its own
-        if (type == "facets") w->findChild<QSplitter*>()->setOrientation(node["stacked"].toBool() ? Qt::Vertical : Qt::Horizontal);
+        if (auto* f = qobject_cast<Facets*>(w)) {
+            w->findChild<QSplitter*>()->setOrientation(node["stacked"].toBool() ? Qt::Vertical : Qt::Horizontal);
+            f->restore(node);
+            f->setInLayout();
+            connect(f, &Facets::chainChanged, this, &LayoutView::linkFacets, Qt::UniqueConnection);
+        }
     }
     else if (type == "component") {
         const QString component = node["component"].toString(), id = node["id"].toString();
@@ -399,6 +405,12 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
     return w;
 }
 
+void LayoutView::linkFacets() { // those with columns of their own, in the order of the layout
+    for (auto* f : spare_["facets"]) static_cast<Facets*>(f)->follow(nullptr);
+    Facets* before = nullptr;
+    for (auto& [path, w] : widgets_)
+        if (auto* f = qobject_cast<Facets*>(w)) { f->follow(f->own() ? before : nullptr); if (f->own()) before = f; }
+}
 void LayoutView::lockToolbars(bool on) { for (auto* h : findChildren<ToolbarHeader*>()) h->lock(on); }
 void LayoutView::lockHandles(QSplitter* s, const QJsonArray& locked) const { // those beside a part that keeps its size, unless the layout is being edited
     for (int i = 1; i < s->count(); ++i) s->handle(i)->setEnabled(editing_ || (!locked.at(i - 1).toBool() && !locked.at(i).toBool()));
@@ -425,6 +437,7 @@ QJsonObject LayoutView::capture(const QJsonObject& node, const Path& path) const
     } else if (auto* v = qobject_cast<ComponentVisual*>(w); v && !v->settings().empty())
         out["settings"] = QString(QByteArray(reinterpret_cast<const char*>(v->settings().data()), qsizetype(v->settings().size())).toBase64());
     else if (qobject_cast<AlbumList*>(w)) out.remove("view");
+    else if (auto* f = qobject_cast<Facets*>(w)) f->save(out);
     else if (auto* d = qobject_cast<columns::ItemDetails*>(w)) d->save(out);
     else if (auto* s = qobject_cast<script::ScriptPanel*>(w)) {
         const auto keep = [&](const char* key, const QJsonValue& v, bool any) { if (any) out[key] = v; else out.remove(key); };

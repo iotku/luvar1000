@@ -67,9 +67,9 @@ class Rewriter {
         const auto changed = [&](std::string to) { styled = true; return to; };
         const bool stays = keep_ == Keep::Colours;
         if (lower == "rgb" && !stays) return changed(mark('c'));
-        if (lower == "set_font") return changed(mark('f'));
-        if (lower == "set_format") return changed(mark('s'));
-        if (lower == "reset_font" || lower == "reset_format") return changed(mark('r'));
+        if (lower == "set_font" && !stays) return changed(mark('f'));
+        if (lower == "set_format" && !stays) return changed(mark('s'));
+        if ((lower == "reset_font" || lower == "reset_format") && !stays) return changed(mark('r'));
         if (!stays && (lower == "transition" || lower == "blend") && !a.empty()) return changed(a[0]); // in one colour: the first
         if (!stays && (lower == "hsl" || lower == "set_style" || lower == "offset_colour" || lower == "calculate_blend_target")) return changed("");
         if (lower == "set_global") name = changed("puts");
@@ -105,14 +105,40 @@ static QString only(const QString& pattern, Keep keep) {
 QString plain(const QString& pattern) { return only(pattern, Keep::Text); }
 QString coloured(const QString& pattern) { return qt(Rewriter(std8(pattern), Keep::Colours).all(std8(pattern))); }
 
+void changeFont(QTextCharFormat& now, QChar kind, const QStringList& a) {
+    const auto weight = [](const QString& s) { return s == "bold" ? 700 : s == "normal" || s == "initial" ? 400 : std::clamp(s.toInt(), 1, 999); };
+    const auto family = [&](const QString& s) { if (s.isEmpty() || s == "initial") now.clearProperty(QTextFormat::FontFamilies); else now.setFontFamilies(QStringList{s}); };
+    const auto size = [&](const QString& s) { if (const double n = s.toDouble(); n > 0) now.setFontPointSize(std::min(n, 500.0)); else now.clearProperty(QTextFormat::FontPointSize); };
+    if (kind == 'r') { // the colour stays
+        const QBrush colour = now.foreground();
+        const bool has = now.hasProperty(QTextFormat::ForegroundBrush);
+        now = {};
+        if (has) now.setForeground(colour);
+    } else if (kind == 'f') {
+        family(a.value(0).trimmed());
+        size(a.value(1).trimmed());
+        const QStringList more = a.value(2).toLower().split(';', Qt::SkipEmptyParts);
+        const auto on = [&](const QString& name) { return std::any_of(more.begin(), more.end(), [&](const QString& m) { const QString t = m.trimmed(); return t == name || t == name + "=true"; }); };
+        now.setFontWeight(on("bold") ? 700 : 400);
+        now.setFontItalic(on("italic"));
+        now.setFontUnderline(on("underline"));
+    } else if (kind == 's') {
+        for (const QString& one : a.join(',').split(';', Qt::SkipEmptyParts)) {
+            const QString name = one.section(':', 0, 0).trimmed().toLower(), value = one.section(':', 1).trimmed(), low = value.toLower();
+            if (name == "font-family") family(value);
+            else if (name == "font-size") size(low);
+            else if (name == "font-weight") now.setFontWeight(weight(low));
+            else if (name == "font-style") now.setFontItalic(low == "italic" || low == "oblique");
+            else if (name == "text-decoration") now.setFontUnderline(low == "underline");
+        }
+    }
+}
+
 void showMarked(QTextDocument* document, const QString& text, const QFont& font) {
     document->clear();
     document->setDefaultFont(font);
     QTextCursor at(document);
     QTextCharFormat now;
-    const auto weight = [](const QString& s) { return s == "bold" ? 700 : s == "normal" || s == "initial" ? 400 : std::clamp(s.toInt(), 1, 999); };
-    const auto family = [&](const QString& s) { if (s.isEmpty() || s == "initial") now.clearProperty(QTextFormat::FontFamilies); else now.setFontFamilies(QStringList{s}); };
-    const auto size = [&](const QString& s) { if (const double n = s.toDouble(); n > 0) now.setFontPointSize(std::min(n, 500.0)); else now.clearProperty(QTextFormat::FontPointSize); };
     for (qsizetype i = 0; i < text.size();) {
         const qsizetype begin = text.indexOf(QChar(kBegin), i), end = begin < 0 ? -1 : text.indexOf(QChar(kEnd), begin);
         QString part = text.mid(i, end < 0 ? -1 : begin - i);
@@ -121,33 +147,10 @@ void showMarked(QTextDocument* document, const QString& text, const QFont& font)
         const QChar kind = text[begin + 1]; // at most the end
         const QStringList a = text.mid(begin + 2, end - begin - 2).split(QChar(kNext));
         i = end + 1;
-        if (kind == 'r') { // the colour stays
-            const QBrush colour = now.foreground();
-            const bool has = now.hasProperty(QTextFormat::ForegroundBrush);
-            now = {};
-            if (has) now.setForeground(colour);
-        } else if (kind == 'c') {
-            const auto part = [&](int n) { return std::clamp(a[n].trimmed().toInt(), 0, 255); };
-            if (a.size() >= 3) now.setForeground(QColor(part(0), part(1), part(2)));
-            else now.clearForeground();
-        } else if (kind == 'f') {
-            family(a.value(0).trimmed());
-            size(a.value(1).trimmed());
-            const QStringList more = a.value(2).toLower().split(';', Qt::SkipEmptyParts);
-            const auto on = [&](const QString& name) { return std::any_of(more.begin(), more.end(), [&](const QString& m) { const QString t = m.trimmed(); return t == name || t == name + "=true"; }); };
-            now.setFontWeight(on("bold") ? 700 : 400);
-            now.setFontItalic(on("italic"));
-            now.setFontUnderline(on("underline"));
-        } else if (kind == 's') {
-            for (const QString& one : a.join(',').split(';', Qt::SkipEmptyParts)) {
-                const QString name = one.section(':', 0, 0).trimmed().toLower(), value = one.section(':', 1).trimmed(), low = value.toLower();
-                if (name == "font-family") family(value);
-                else if (name == "font-size") size(low);
-                else if (name == "font-weight") now.setFontWeight(weight(low));
-                else if (name == "font-style") now.setFontItalic(low == "italic" || low == "oblique");
-                else if (name == "text-decoration") now.setFontUnderline(low == "underline");
-            }
-        }
+        if (kind != 'c') { changeFont(now, kind, a); continue; }
+        const auto part255 = [&](int n) { return std::clamp(a[n].trimmed().toInt(), 0, 255); };
+        if (a.size() >= 3) now.setForeground(QColor(part255(0), part255(1), part255(2)));
+        else now.clearForeground();
     }
 }
 

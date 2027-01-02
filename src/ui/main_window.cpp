@@ -66,10 +66,10 @@ constexpr char kTitle[] = "[%artist% - ]['['%album%" LV_DISC "[ #%tracknumber%]'
 constexpr char kStatus[] = "$if(%ispaused%,Paused | ,)%codec% | %bitrate% kbps | %samplerate% Hz | %channels% | %playback_time%[ / %length%]";
 
 // Never folds its buttons away; the others give way instead.
-class FirmToolBar : public QToolBar {
+class FirmToolBar : public SizedBar {
 public:
-    using QToolBar::QToolBar;
-    QSize minimumSizeHint() const override { return sizeHint(); }
+    using SizedBar::SizedBar;
+    QSize minimumSizeHint() const override { return QToolBar::sizeHint(); }
 };
 
 struct Clicked : QObject { // passes on double-clicks
@@ -512,7 +512,7 @@ void MainWindow::makeMenus() {
 
 void MainWindow::makeToolbar() {
     // Menus and buttons share a row. When it gets narrow the last ones shrink first, then the menus; the buttons never do
-    auto *menus = new QToolBar("Menu"), *editing = new QToolBar("Layout editing mode");
+    QToolBar *menus = new SizedBar("Menu"), *editing = new QToolBar("Layout editing mode");
     menus_->setNativeMenuBar(false);
     menus_->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
     menus->addWidget(menus_);
@@ -521,7 +521,7 @@ void MainWindow::makeToolbar() {
     buttonBar_->setObjectName("Playback buttons"); // as it is saved, from when it had no others
     bars_ = {menus, buttonBar_, editing};
     for (auto& kind : barKinds()) {
-        auto* bar = new QToolBar(kind.title);
+        auto* bar = new SizedBar(kind.title);
         bar->setObjectName(kind.name); // as it is saved
         bar->addWidget(kind.make(c_));
         bars_.push_back(bar);
@@ -532,6 +532,7 @@ void MainWindow::makeToolbar() {
         bar->setIconSize({18, 18});
     }
     arrangeToolbar(kFirstBars);
+    loadBarWidths();
     lockToolbar(c_->settings().value("window/toolbar_locked", false).toBool());
     menus_->setContextMenuPolicy(Qt::CustomContextMenu); // Qt has none for a menu bar inside a toolbar
     connect(menus_, &QWidget::customContextMenuRequested, this, [this](const QPoint& at) {
@@ -553,6 +554,8 @@ QMenu* MainWindow::createPopupMenu() {
     m->addSeparator();
     m->addAction("Reset toolbar", this, [this] {
         arrangeToolbar(kFirstBars);
+        c_->settings().remove("window/bar_widths");
+        loadBarWidths();
         buttons::store(c_->settings(), {});
         fillButtons();
     });
@@ -574,13 +577,18 @@ void MainWindow::arrangeToolbar(const QStringList& shown) {
     }
     for (auto* bar : bars_) if (!there.count(bar)) { addToolBar(Qt::TopToolBarArea, bar); bar->hide(); } // where the menu shows them
 }
+void MainWindow::loadBarWidths() {
+    setWidths(bars_, QJsonDocument::fromJson(c_->settings().value("window/bar_widths").toByteArray()).object(), [](const QToolBar* b) { return b->objectName(); });
+}
 QJsonObject MainWindow::toolbarNow() const {
     std::vector<QToolBar*> all;
     for (auto* b : bars_) if (!b->isHidden() && !b->isFloating()) all.push_back(b);
     std::stable_sort(all.begin(), all.end(), [](auto* a, auto* b) { return std::pair(a->y(), a->x()) < std::pair(b->y(), b->x()); });
     QStringList names;
     for (size_t i = 0; i < all.size(); ++i) names << (i && all[i]->y() > all[i - 1]->y() ? "|" : "") + all[i]->objectName();
-    return {{"bars", QJsonArray::fromStringList(names)}, {"buttons", QJsonArray::fromStringList(buttons::load(c_->settings()))}, {"state", QString(saveState(2).toBase64())}};
+    QJsonObject out{{"bars", QJsonArray::fromStringList(names)}, {"buttons", QJsonArray::fromStringList(buttons::load(c_->settings()))}, {"state", QString(saveState(2).toBase64())}};
+    if (const QByteArray widths = c_->settings().value("window/bar_widths").toByteArray(); !widths.isEmpty()) out["widths"] = QJsonDocument::fromJson(widths).object();
+    return out;
 }
 void MainWindow::setToolbar(const QJsonObject& toolbar) {
     const auto list = [&](const char* key) { QStringList out; for (const QJsonValue v : toolbar[key].toArray()) out << v.toString(); return out; };
@@ -588,6 +596,9 @@ void MainWindow::setToolbar(const QJsonObject& toolbar) {
     const bool menu = !menus->isHidden();
     buttons::store(c_->settings(), list("buttons"));
     fillButtons();
+    if (const QJsonObject widths = toolbar["widths"].toObject(); widths.isEmpty()) c_->settings().remove("window/bar_widths");
+    else c_->settings().setValue("window/bar_widths", QJsonDocument(widths).toJson(QJsonDocument::Compact));
+    loadBarWidths();
     if (toolbar["bars"].isArray()) arrangeToolbar(list("bars")); // also for parts that the state does not know
     if (const QString state = toolbar["state"].toString(); !state.isEmpty()) restoreState(QByteArray::fromBase64(state.toLatin1()), 2);
     if (menu) menus->show(); // whoever uses a file of somebody else is not to lose it
@@ -718,6 +729,7 @@ void MainWindow::adoptInterface() {
     catch (const std::exception&) { layout_->setLayout(presets()[0].layout); }
     layout_->forget();
     fillButtons();
+    loadBarWidths();
     arrangeToolbar(kFirstBars); // also for parts that what was saved does not know
     restoreState(s.value("window/toolbars").toByteArray(), 2);
     if (const QStringList wanted = s.value("window/bars").toStringList(); !wanted.isEmpty()) { // from an import

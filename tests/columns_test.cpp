@@ -21,6 +21,7 @@
 #include <QAbstractTextDocumentLayout>
 #include <QApplication>
 #include <QDialogButtonBox>
+#include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
 #include <QMenu>
@@ -35,6 +36,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QSlider>
 #include <QSplitter>
 #include <QTemporaryDir>
 #include <QTextBlock>
@@ -474,6 +476,67 @@ static void some() {
     d->reject();
 }
 
+// Columns with an entry of their own in the menu of the headers, and fonts within their text
+static void pinned() {
+    auto c = open();
+    QSettings& s = c->settings();
+    s.setValue("interface", "columns");
+    MainWindow w(c.get());
+    w.resize(1000, 400);
+    w.show();
+    fill(c.get());
+    saveLook(s, {"light", {}, {}});
+    applyLook(loadLook(s));
+    const Column own{"Own", "%artist%!", 200}, codec{"Codec", "%codec%", 60};
+    setPlaylistStyle(c.get(), {{"Title", "%title%", 300}, own, codec}, "");
+    auto* view = w.playlist();
+    const auto names = [&](int at) { // above "Columns", and in it
+        QMenu m;
+        view->fillHeaderMenu(m, at);
+        QStringList all;
+        for (auto* a : m.actions()) { if (a->menu()) { all << "|"; for (auto* b : a->menu()->actions()) all << b->text(); break; } if (!a->isSeparator()) all << a->text() + (a->isChecked() ? "+" : "-"); }
+        return all.join(' ');
+    };
+    const auto press = [&](int at, const QString& name) { QMenu m; view->fillHeaderMenu(m, at); for (auto* a : m.actions()) if (a->text() == name) { a->trigger(); QApplication::processEvents(); return true; } return false; };
+    CHECK(names(0).startsWith("| ") && names(0).contains("Own"));
+    CHECK(press(1, "Pin to this menu") && loadColumns(s)[1].pinned && names(0).startsWith("Own+ |") && !names(0).section('|', 1).contains("Own"));
+    CHECK(press(2, "Pin to this menu") && names(-1).startsWith("Codec+ Own+ |"));
+    CHECK(press(-1, "Codec") && press(-1, "Own") && loadColumns(s).size() == 1 && names(0).startsWith("Codec- Own- |")); // also while they are hidden, ours too
+    { // what the preferences do not change, they keep
+        w.showPreferences("Playlist View");
+        auto* d = w.findChild<PreferencesDialog*>();
+        auto* table = d->findChild<QTableWidget*>("columns");
+        table->setCurrentCell(0, 0);
+        auto* box = d->findChild<QCheckBox*>("column_pinned");
+        CHECK(!box->isChecked());
+        box->click();
+        d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+        QApplication::processEvents();
+        CHECK(loadColumns(s)[0].pinned && names(0).startsWith("Codec- Own- Title+ |"));
+        d->reject();
+    }
+    CHECK(press(-1, "Own") && loadColumns(s).size() == 2 && loadColumns(s)[1].pinned && playlistPart(c.get())["columns"].toArray()[1].toObject()["pinned"].toBool());
+    CHECK(press(1, "Pin to this menu") && !loadColumns(s)[1].pinned && names(0).startsWith("Codec- Title+ |"));
+
+    // Fonts
+    const auto ink = [&](int column) { // how high the text of the second row is, and how far it goes
+        QApplication::processEvents();
+        const QImage all = view->viewport()->grab().toImage();
+        const QRect r = view->visualRect(view->model()->index(1, column)).adjusted(2, 0, -1, 0);
+        QRect found;
+        for (int y = r.top(); y <= r.bottom(); ++y) for (int x = r.left(); x <= r.right(); ++x) if (qGray(all.pixel(x, y)) < 120) found |= QRect(x, y, 1, 1);
+        return found;
+    };
+    const auto text = [&](const QString& pattern, int width) { setPlaylistStyle(c.get(), {{"Text", pattern, width}, codec}, ""); view->setCurrentIndex({}); return ink(0); };
+    const QRect usual = text("%title%", 300), same = text("$set_format(font-size: %default_font_size%)%title%$reset_format()", 300), large = text("$set_format(font-size: 15; font-weight: bold)%title%$reset_format()", 300);
+    CHECK(usual.width() > 10 && std::abs(same.width() - usual.width()) < 3 && large.width() > usual.width() + 8 && large.height() > usual.height() + 1);
+    const QRect mixed = text("$set_font(Serif,15,bold)%title%$reset_font() $rgb(0,0,120)%artist%", 300);
+    picture(w, "columns-fonts");
+    CHECK(mixed.width() > large.width());
+    for (const int width : {110, 70, 40, 24}) CHECK(text("$set_format(font-size: 15)%title%$reset_format() %artist% %artist% %artist% %artist%", width).right() <= width);
+    CHECK(view->model()->index(0, 0).data().toString() == "One 1 Ann Ann Ann Ann"); // what is copied or sorted has no marks
+}
+
 static void switching() {
     auto c = open();
     QSettings& s = c->settings();
@@ -570,11 +633,14 @@ static void planning() {
 
     CHECK(columns::plan(f, 1, false, {}).layout["type"] == "tabs" && columns::plan(f, 1, false, {}).layout["current"] == 1 && columns::plan(f, 2, false, {}).layout["type"] == "empty" && columns::plan(f, 99, false, {}).layout.isEmpty());
 
-    // Filters in several places are one panel, and what they leave empty goes
+    // Filters in several places are linked panels. Those beside each other are one of them, unless they have captions
     const auto layout = [](const Guid& guid, const Bytes& settings) { return Set{Guid::of("2CF00365-F2D7-4E78-9FCA-C1D56E2707D8"), "Layout", Out().u32(0).u32(0).u32(1).guid(guid).text("One").sized(settings).b}; };
-    const auto one = [](const char* name) { return Child{kFilter, filter(name)}; };
-    const auto spread = columns::plan(fcl::read(file({layout(kRow, splitter({{kColumn, splitter({one("Genre"), one("A;B")})}, {kPlaylistView, {}}, {kColumn, splitter({one("Date")})}, {kTabs, tabs({one("Codec")}, 0)}}))})), 0, false, {});
-    CHECK(spread.layout["children"].toArray().size() == 2 && in(spread.layout, {0})["stacked"].toBool() && spread.filters.size() == 4 && spread.filters[1].format == "$if2(%a%,%b%)" && spread.missing.join(' ').contains("several places"));
+    const auto one = [](const char* name, bool caption = false) { return Child{kFilter, filter(name), 200, caption}; };
+    const auto spread = columns::plan(fcl::read(file({layout(kRow, splitter({{kColumn, splitter({one("Genre"), one("A;B")})}, {kPlaylistView, {}}, {kColumn, splitter({one("Date", true)})}, {kTabs, tabs({one("Codec"), one("")}, 0)}}))})), 0, false, {});
+    const auto fields = [&](std::initializer_list<int> at) { QStringList all; for (auto f : in(spread.layout, at)["columns"].toArray()) all << f.toArray()[1].toString(); return all.join('|'); };
+    CHECK(spread.layout["children"].toArray().size() == 4 && in(spread.layout, {0})["stacked"].toBool() && fields({0}) == "%genre%|$if2(%a%,%b%)" && in(spread.layout, {0})["widths"].toArray() == (QJsonArray{200, 200}));
+    CHECK(fields({2, 0}) == "%date%" && in(spread.layout, {2, 0})["caption"].toBool() && in(spread.layout, {2, 0})["title"] == "Date" && fields({3, 0}) == "%codec%" && in(spread.layout, {3})["children"].toArray().size() == 1);
+    CHECK(spread.filters.empty() && spread.taken.join(' ').contains("3 Facets panels") && spread.missing.size() == 1 && !in(p.layout, {1, 0}).contains("columns") && !in(p.layout, {1, 0}).contains("widths"));
     CHECK(!spread.columns && !spread.groups && !spread.look && !spread.bars);
 
     // Toolbars as panels: those in a row are one, also with those in the row below. A spectrum is one only among them
@@ -625,6 +691,10 @@ static void planning() {
     const auto points = [&](const char* name) { QFont f; return f.fromString(own.look->fonts.value(name)) ? f.pointSizeF() : 0; };
     CHECK(points("properties") == 14 && points("playlist") == 9 && points("facets") == 9 && points("album_list") == 9 && points("item_details") == 9 && points("tabs") == 8);
     CHECK(own.missing.size() == 2 && own.missing.join(' ').contains("not known here") && own.missing.join(' ').contains("no font of their own here") && own.taken.join(' ').contains("Selection properties"));
+
+    // A pinned column, and fonts in its text
+    const auto pin = columns::plan(fcl::read(file({{Guid::of("2415AAE7-7F5E-4AD8-94E2-1E730A2139EF"), "", fclwriter::columns({{"A", "$set_font(Sans,14,bold;)%title%$reset_font()", 50, 0, true, {}, 0, "", true}, {"B", "%b%"}})}})), 0, false, {});
+    CHECK((*pin.columns)[0].pinned && !(*pin.columns)[1].pinned && (*pin.columns)[0].format == "$set_font(Sans,14,bold;)%title%$reset_font()" && pin.missing.size() == 1); // that there is no layout
 
     // Functions that are not known, columns for single playlists, and texts that do not end
     const auto odd = columns::plan(fcl::read(file({{Guid::of("2415AAE7-7F5E-4AD8-94E2-1E730A2139EF"), "", fclwriter::columns({{"Odd", "$nonsense(1)"}, {"", "$rgb(1"}})}})), 0, false, {});
@@ -766,6 +836,16 @@ static void importing() {
     CHECK(loadColumns(s).size() == 4 && loadLook(s).theme == "dark" && lookColour("background") == QColor("#001020") && lookFont("playlist").family() == "DejaVu Serif");
     CHECK(w.findChild<QToolBar*>("Seekbar")->isVisible() && !w.findChild<QToolBar*>("Volume")->isVisible() && w.toolBarBreak(w.findChild<QToolBar*>("Seekbar")) && !s.contains("window/bars"));
     CHECK(Facets::stored(s).size() == 2);
+    const auto wide = [&](const char* name) { return w.findChild<QToolBar*>(name)->width(); };
+    CHECK(wide("Seekbar") == 300 && wide("Menu") == 300 && w.findChild<QToolBar*>("Search")->x() == 300 && w.findChild<QSlider*>("seek")->width() > 260);
+    { // the next time, too
+        MainWindow again(c.get());
+        again.restoreState(w.saveState(2), 2);
+        again.resize(w.size());
+        again.show();
+        QApplication::processEvents();
+        CHECK(again.findChild<QToolBar*>("Seekbar")->width() == 300);
+    }
     w.playlist()->setCurrentIndex(w.playlist()->model()->index(3, 0));
     until([&] { return false; }, 300);
     picture(w, "import-done");
@@ -791,6 +871,82 @@ static void importing() {
     d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
     CHECK(until([&] { return !columns::active(s) && !w.findChild<PreferencesDialog*>(); }));
     CHECK(sameLayout(w.layout()->layout(), before) && loadColumns(s)[0].width == 321 && s.value("playlist_group") == "%genre%" && loadLook(s) == Look{} && Facets::stored(s) == Facets::usual());
+    CHECK(!s.contains("window/bar_widths") && wide("Seekbar") != 300);
+}
+
+// Filter panels in several places, each of which shows what those before it leave
+static void chained() {
+    auto c = open();
+    MainWindow w(c.get());
+    w.resize(900, 600);
+    w.show();
+    const auto add = [&](const std::string& folder, std::vector<core::Fields> tags) {
+        library::ScanOptions options;
+        options.list = [=](const std::string&, const auto&) {
+            std::vector<core::Track> tracks(tags.size());
+            for (size_t i = 0; i < tags.size(); ++i) { tracks[i].tags = tags[i]; tracks[i].path = folder + "/" + std::to_string(i) + ".flac"; tracks[i].modified = 1; tracks[i].length = 1; }
+            return tracks;
+        };
+        c->library().addFolder(folder);
+        c->library().scan([](const std::string&) { return std::vector<core::Track>{}; }, {}, nullptr, options);
+        emit c->libraryChanged();
+    };
+    add("fake://few", {{{"artist", "Ann"}, {"album", "One"}, {"genre", "Rock"}}, {{"artist", "Ann"}, {"album", "Two"}, {"genre", "Jazz"}}, {{"artist", "Bob"}, {"album", "Three"}, {"genre", "Jazz"}}});
+    const auto node = [](QJsonArray columns, bool box) { QJsonObject o{{"type", "facets"}, {"columns", columns}}; if (!box) o["filter"] = false; return o; };
+    const QJsonArray genre{QJsonArray{"Genre", "%genre%"}}, rest{QJsonArray{"Artist", "%artist%"}, QJsonArray{"Album", "%album%"}};
+    const auto both = [&](bool box) { return QJsonObject{{"type", "horizontal"}, {"children", QJsonArray{node(genre, box), QJsonObject{{"type", "playlist"}}, node(rest, true), QJsonObject{{"type", "facets"}}}}}; };
+    w.layout()->setLayout(both(true));
+    const auto panel = [&](int i) { return static_cast<Facets*>(w.layout()->findChild<QSplitter*>()->widget(i)); };
+    const auto rows = [&](int p, size_t i) {
+        CHECK(until([&] { return !panel(0)->busy() && !panel(2)->busy() && !panel(3)->busy(); }));
+        QStringList out;
+        auto* m = panel(p)->column(i)->model();
+        for (int r = 0; r < m->rowCount(); ++r) out << m->index(r, 0).data().toString();
+        return out.join('|');
+    };
+    const auto choose = [&](int p, size_t i, int row) { auto* v = panel(p)->column(i); v->selectionModel()->select(v->model()->index(row, 0), QItemSelectionModel::ClearAndSelect); };
+    const auto sent = [&](size_t n) { return until([&] { const auto* l = c->lists().find(c->active()); return l->items.size() == n && l->name == "Library selection"; }); };
+    CHECK(rows(0, 0) == "All (2)|Jazz (2)|Rock (1)" && rows(2, 0) == "All (2)|Ann (2)|Bob (1)" && panel(3)->fields() == Facets::usual() && !c->settings().contains("facets/columns"));
+    choose(0, 0, 1);
+    CHECK(rows(2, 0) == "All (2)|Ann (1)|Bob (1)" && rows(2, 1) == "All (2)|Three (1)|Two (1)" && rows(3, 1) == "All (2)|Ann (2)|Bob (1)" && sent(2)); // the last is not one of them
+    choose(2, 0, 1);
+    CHECK(rows(2, 1) == "All (1)|Two (1)" && rows(0, 0) == "All (2)|Jazz (2)|Rock (1)" && sent(1) && panel(0)->selectedTracks().size() == 1);
+    choose(0, 0, 2);
+    CHECK(rows(2, 1) == "All (1)|One (1)" && until([&] { const auto& now = c->lists().find(c->active())->items; return now.size() == 1 && now[0].track->values("album") == std::vector<std::string>{"One"}; }));
+    // The box of the first is for all
+    auto* box = panel(0)->findChild<QLineEdit*>("facets_filter");
+    CHECK(box->isVisible() && !panel(2)->findChild<QLineEdit*>("facets_filter")->isVisible());
+    choose(0, 0, 0);
+    choose(2, 0, 0);
+    box->setText("artist IS bob");
+    CHECK(until([&] { return rows(2, 0) == "All (1)|Bob (1)"; }) && sent(1));
+    box->clear();
+    CHECK(until([&] { return rows(2, 0) == "All (2)|Ann (2)|Bob (1)"; }));
+    // More in the library
+    choose(0, 0, 1);
+    add("fake://more", {{{"artist", "Cid"}, {"album", "Four"}, {"genre", "Jazz"}}, {{"artist", "Dot"}, {"album", "Five"}, {"genre", "Folk"}}});
+    CHECK(until([&] { return rows(2, 0) == "All (3)|Ann (1)|Bob (1)|Cid (1)"; }) && rows(0, 0) == "All (3)|Folk (1)|Jazz (3)|Rock (1)");
+    // Other columns stay in the layout, and not in the settings
+    panel(2)->setFields({{"Album", "%album%"}});
+    CHECK(rows(2, 0) == "All (3)|Four (1)|Three (1)|Two (1)" && !c->settings().contains("facets/columns") && panel(3)->fields() == Facets::usual());
+    const QJsonObject now = w.layout()->layout();
+    CHECK(now["children"][2]["columns"].toArray() == (QJsonArray{QJsonArray{"Album", "%album%"}}) && !now["children"][3].toObject().contains("columns") && !now["children"][0].toObject().contains("filter"));
+    w.layout()->setLayout(QJsonObject{{"type", "horizontal"}, {"children", QJsonArray{now["children"][2], now["children"][0], QJsonObject{{"type", "playlist"}}, QJsonObject{{"type", "empty"}}}}});
+    const auto all = [&](int p) { CHECK(until([&] { return !panel(0)->busy() && !panel(1)->busy(); })); return panel(p)->column(0)->model()->rowCount(); };
+    CHECK(all(0) == 6 && all(1) == 4); // the other way round now
+    choose(0, 0, 1); // Five
+    CHECK(all(1) == 2 && all(0) == 6 && panel(0)->findChild<QLineEdit*>("facets_filter")->isVisible());
+    c->settings().setValue("interface", "columns");
+    // By the menu, as others or with its own; without the box
+    const auto press = [&](int p, const QString& name) { QMenu m; panel(p)->fillColumnMenu(&m, 0); for (auto* a : m.actions()) if (a->text().startsWith(name)) { a->trigger(); return true; } return false; };
+    CHECK(press(0, "Filter box") && !panel(0)->findChild<QLineEdit*>("facets_filter")->isVisible() && !w.layout()->layout()["children"][0]["filter"].toBool(true) && !press(1, "Filter box"));
+    CHECK(press(0, "Own columns") && until([&] { return !panel(0)->busy(); }) && panel(0)->fields() == Facets::usual() && all(1) == 4 && !w.layout()->layout()["children"][0].toObject().contains("columns"));
+    CHECK(panel(0)->findChild<QLineEdit*>("facets_filter")->isVisible() && press(0, "Own columns") && w.layout()->layout()["children"][0]["columns"].toArray().size() == 3);
+    picture(w, "columns-chained");
+    // A chain that loses its first
+    w.layout()->remove({0});
+    QApplication::processEvents();
+    CHECK(panel(0)->fields().size() == 1 && until([&] { return !panel(0)->busy() && panel(0)->column(0)->model()->rowCount() == 4; }));
 }
 
 // Themes of the original's Default User Interface, made here from the notes in docs/fth-format.md
@@ -979,6 +1135,8 @@ int main(int argc, char** argv) {
         else if (t == "frames") frames();
         else if (t == "scripts") scripts();
         else if (t == "some") some();
+        else if (t == "pinned") pinned();
+        else if (t == "chained") chained();
         else if (t == "dressed") dressed();
         else if (t == "switching") switching();
         else if (t == "planning") planning();

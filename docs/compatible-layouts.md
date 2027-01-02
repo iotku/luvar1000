@@ -31,8 +31,8 @@ Someone moves their layout file from foobar2000 to this player and gets **effect
 | 4 | Many elaborate themes are mostly scripts. Ours follows Spider Monkey Panel; many newer themes use JScript Panel 3 or JSplitter, and some use web views | both |
 | 5 | Things that our interfaces cannot do yet, see below | both |
 
-Gap 5, from what the import reports as lost today: filter panels in several places,
-pinned columns, fonts within columns, colours of the album list, fonts of headers and groups, and the widths of toolbars.
+Gap 5, from what the import reports as lost today: colours of the album list, and fonts of headers and groups.
+In which order filter panels in several places narrow each other in the original is not confirmed; here it is that of the layout.
 
 ## What nine real files showed
 
@@ -58,7 +58,7 @@ Five of the latter have a picture of the original that fits the file, and were i
 | `letsconfuse/foobar2000-64bit-column-ui-theme` | playlist, album list, artwork, spectrums, waveform, buttons, output device, dark colours | OpenLyrics until it is installed; a button for a command that we do not know; look of the spectrum |
 | `GemedetAdept/violet_exoplanet` | playlist and its colours | colours of the rest of the window, panels that hide by themselves |
 
-Still open: colours for more than the lists, widths of toolbars, the settings of components' panels, and free placement.
+Still open: colours for more than the lists, the settings of components' panels, and free placement.
 
 ## Design
 

@@ -1,4 +1,5 @@
 #include "playlist_columns.h"
+#include "columns/styling.h"
 #include "visualisation.h"
 
 #include <QApplication>
@@ -21,7 +22,7 @@ std::vector<Column> readColumns(QSettings& s, const QString& key) {
     const int n = s.beginReadArray(key);
     for (int i = 0; i < n; ++i) {
         s.setArrayIndex(i);
-        out.push_back({s.value("title").toString(), s.value("format").toString(), std::max(20, s.value("width", 100).toInt()), s.value("right").toBool(), s.value("centre").toBool(), s.value("sort").toString(), s.value("style").toString(), s.value("lists").toString(), s.value("except").toBool()});
+        out.push_back({s.value("title").toString(), s.value("format").toString(), std::max(20, s.value("width", 100).toInt()), s.value("right").toBool(), s.value("centre").toBool(), s.value("sort").toString(), s.value("style").toString(), s.value("lists").toString(), s.value("except").toBool(), s.value("pinned").toBool()});
     }
     s.endArray();
     return out;
@@ -41,6 +42,7 @@ void writeColumns(QSettings& s, const QString& key, const std::vector<Column>& c
         if (!columns[i].style.isEmpty()) s.setValue("style", columns[i].style);
         if (!columns[i].lists.isEmpty()) s.setValue("lists", columns[i].lists);
         if (columns[i].except) s.setValue("except", true);
+        if (columns[i].pinned) s.setValue("pinned", true);
     }
     s.endArray();
 }
@@ -88,6 +90,8 @@ Marked readMarks(const QString& text) {
     Marked out;
     int level = 0;
     std::pair<QColor, QColor> now;
+    out.fonts.emplace_back();
+    size_t font = 0;
     for (qsizetype i = 0; i < text.size(); ++i) {
         const QChar c = text[i];
         if (c == QChar(kDim)) --level;
@@ -95,8 +99,15 @@ Marked readMarks(const QString& text) {
         else if (const auto m = c == QChar(3) ? code.match(text, i) : QRegularExpressionMatch(); m.hasMatch()) {
             now = {colour(m.captured(1)), colour(m.captured(2))};
             i += m.capturedLength() - 1;
+        } else if (const qsizetype end = c == QChar(6) ? text.indexOf(c, i + 2) : -1; end > 0) {
+            QTextCharFormat next = out.fonts[font];
+            columns::changeFont(next, text[i + 1], text.mid(i + 2, end - i - 2).split(QChar(5)));
+            font = size_t(std::find(out.fonts.begin(), out.fonts.end(), next) - out.fonts.begin());
+            if (font == out.fonts.size()) out.fonts.push_back(next);
+            i = end;
         } else {
             out.text.append(c);
+            out.font.push_back(font);
             out.levels.push_back(std::clamp(level, -kStrongest, kStrongest));
             out.colours.push_back(now);
         }
@@ -104,7 +115,7 @@ Marked readMarks(const QString& text) {
     return out;
 }
 bool isColoured(const QString& pattern) {
-    static const QRegularExpression any("\\$(rgb|hsl|blend|transition)\\(", QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression any("\\$(rgb|hsl|blend|transition|set_font|set_format)\\(", QRegularExpression::CaseInsensitiveOption);
     return pattern.contains(any);
 }
 
@@ -139,11 +150,32 @@ void MarkedDelegate::paint(QPainter* p, const QStyleOptionViewItem& option, cons
     const QRect room = o.rect.adjusted(margin, 0, -margin, 0);
     if (room.width() <= 0) return;
     const Marked all = readMarks(text);
-    const QString shown = o.fontMetrics.elidedText(all.text, Qt::ElideRight, room.width());
+    QString shown = all.fonts.size() > 1 ? all.text : o.fontMetrics.elidedText(all.text, Qt::ElideRight, room.width());
     const auto group = o.state & QStyle::State_Active ? QPalette::Active : QPalette::Inactive;
     const QColor front = o.palette.color(group, selected ? QPalette::HighlightedText : QPalette::Text), back = ground.isValid() ? ground : o.palette.color(group, selected ? QPalette::Highlight : QPalette::Base);
     const QColor bright = selected ? front : accentColour(o.palette);
     const auto mix = [](const QColor& a, const QColor& b, double part) { return QColor::fromRgbF(float(a.redF() + (b.redF() - a.redF()) * part), float(a.greenF() + (b.greenF() - a.greenF()) * part), float(a.blueF() + (b.blueF() - a.blueF()) * part)); };
+    const auto lay = [](QTextLayout& l, const QList<QTextLayout::FormatRange>& parts) {
+        l.setFormats(parts);
+        l.beginLayout();
+        QTextLine line = l.createLine();
+        if (line.isValid()) line.setLineWidth(1e6);
+        l.endLayout();
+        return line;
+    };
+    if (all.fonts.size() > 1) { // parts are as wide as their fonts make them
+        QList<QTextLayout::FormatRange> parts;
+        for (int i = 0; i < shown.size(); ++i)
+            if (const auto& f = all.fonts[all.font[size_t(i)]]; !parts.isEmpty() && parts.back().format == f) ++parts.back().length; else parts.append({i, 1, f});
+        QTextLayout whole(shown, o.font);
+        if (const QTextLine line = lay(whole, parts); line.isValid() && line.naturalTextWidth() > room.width()) {
+            constexpr QChar kDots(0x2026);
+            int cut = line.xToCursor(room.width(), QTextLine::CursorOnCharacter);
+            const auto dots = [&](int at) { return QFontMetricsF(all.fonts[all.font[size_t(at)]].font().resolve(o.font)).horizontalAdvance(kDots); };
+            while (cut > 0 && line.cursorToX(cut) + dots(cut - 1) > room.width()) cut = whole.previousCursorPosition(cut);
+            shown = shown.left(cut) + kDots;
+        }
+    }
     QTextLayout layout(shown, o.font);
     QList<QTextLayout::FormatRange> parts;
     for (int i = 0; i < shown.size(); ++i) { // the last level goes on for the dots
@@ -151,16 +183,12 @@ void MarkedDelegate::paint(QPainter* p, const QStyleOptionViewItem& option, cons
         const int level = all.levels.empty() ? 0 : all.levels[at];
         const QColor own = all.levels.empty() ? QColor() : selected ? all.colours[at].second : all.colours[at].first; // made for the usual background, so not used when selected
         const QColor base = own.isValid() ? own : front;
-        QTextCharFormat f;
+        QTextCharFormat f = all.levels.empty() ? QTextCharFormat() : all.fonts[all.font[at]];
         f.setForeground(level < 0 ? mix(base, back, -level * 0.25) : level ? mix(base, bright, 0.25 + level * 0.25) : base);
         if (!parts.isEmpty() && parts.back().format == f) ++parts.back().length;
         else parts.append({i, 1, f});
     }
-    layout.setFormats(parts);
-    layout.beginLayout();
-    QTextLine line = layout.createLine();
-    if (line.isValid()) line.setLineWidth(1e6);
-    layout.endLayout();
+    const QTextLine line = lay(layout, parts);
     if (!line.isValid()) return;
     const double width = line.naturalTextWidth();
     const double x = o.displayAlignment & Qt::AlignRight ? room.right() + 1 - width : o.displayAlignment & Qt::AlignHCenter ? room.x() + (room.width() - width) / 2 : room.x();

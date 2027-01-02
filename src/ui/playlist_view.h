@@ -23,6 +23,7 @@ class TrackMime : public QMimeData { Q_OBJECT public: std::vector<core::TrackRef
 
 struct Column { QString title, format; int width; bool right = false, centre = false; QString sort = {}, style = {}; // sort: a pattern for that, if it is not the same; style: see CellStyle
     QString lists = {}; bool except = false; // only for the playlists with these names, with ; between them and * for any text, or for all others. None: for all
+    bool pinned = false; // stands in the menu of the headers itself, not below "Columns"
     bool isFor(const QString& playlist) const;
 };
 std::vector<Column> loadColumns(QSettings& settings);

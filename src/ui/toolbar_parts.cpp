@@ -5,6 +5,7 @@
 #include "shortcuts.h"
 #include "visualisation.h"
 
+#include <QActionEvent>
 #include <QApplication>
 #include <QDialogButtonBox>
 #include <QHBoxLayout>
@@ -13,6 +14,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenuBar>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPointer>
@@ -22,6 +24,7 @@
 #include <QThreadPool>
 #include <QTimer>
 #include <QToolBar>
+#include <QToolButton>
 #include <QToolTip>
 #include <QVBoxLayout>
 
@@ -76,6 +79,41 @@ bool Switcher::eventFilter(QObject* o, QEvent* e) {
 void Switcher::showEvent(QShowEvent* e) {
     QComboBox::showEvent(e);
     if (prepare && !std::exchange(prepared_, true)) prepare([self = QPointer(this)] { if (self) self->refresh(); });
+}
+
+QSize SizedBar::sizeHint() const {
+    QSize s = QToolBar::sizeHint();
+    if (wanted_) s.setWidth(std::max(wanted_, minimumSizeHint().width()));
+    return s;
+}
+void SizedBar::setWanted(int width) {
+    if (width == wanted_) return;
+    wanted_ = width;
+    spread();
+    updateGeometry();
+}
+void SizedBar::spread() { // what was there before is kept, for when it has no width any more
+    for (auto* a : actions()) {
+        QWidget* w = widgetForAction(a);
+        if (!w || qobject_cast<QToolButton*>(w) || qobject_cast<QMenuBar*>(w)) continue;
+        const QVariant before = w->property("lv_before");
+        if (wanted_ && !before.isValid()) {
+            w->setProperty("lv_before", QSize(int(w->sizePolicy().horizontalPolicy()), w->maximumWidth()));
+            w->setMaximumWidth(QWIDGETSIZE_MAX);
+            w->setSizePolicy(QSizePolicy::Expanding, w->sizePolicy().verticalPolicy());
+        } else if (!wanted_ && before.isValid()) {
+            w->setMaximumWidth(before.toSize().height());
+            w->setSizePolicy(QSizePolicy::Policy(before.toSize().width()), w->sizePolicy().verticalPolicy());
+            w->setProperty("lv_before", {});
+        }
+    }
+}
+void SizedBar::actionEvent(QActionEvent* e) {
+    QToolBar::actionEvent(e);
+    if (wanted_ && e->type() == QEvent::ActionAdded) spread();
+}
+void setWidths(const std::vector<QToolBar*>& bars, const QJsonObject& widths, const std::function<QString(const QToolBar*)>& name) {
+    for (auto* b : bars) if (auto* s = dynamic_cast<SizedBar*>(b)) s->setWanted(std::clamp(widths[name(b)].toInt(), 0, 5000));
 }
 
 namespace {

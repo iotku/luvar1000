@@ -5,12 +5,13 @@
 #include <QAbstractItemView>
 #include <QComboBox>
 #include <QDialog>
+#include <QJsonObject>
+#include <QToolBar>
 #include <QVariant>
 
 class QAction;
 class QLabel;
 class QListWidget;
-class QToolBar;
 
 namespace lv::ui {
 
@@ -37,6 +38,19 @@ private:
     std::vector<Entry> shown_;
     bool prepared_ = false;
 };
+
+// A toolbar that can be given a width, which what is in it then fills. The last one of a row takes what is left anyway.
+class SizedBar : public QToolBar {
+    int wanted_ = 0;
+    void spread();
+
+public:
+    using QToolBar::QToolBar;
+    void setWanted(int width); // 0: as wide as what is in it
+    QSize sizeHint() const override;
+    void actionEvent(QActionEvent* e) override;
+};
+void setWidths(const std::vector<QToolBar*>& bars, const QJsonObject& widths, const std::function<QString(const QToolBar*)>& name); // those without one get none
 
 struct BarKind { const char *name, *title; std::function<QWidget*(Controller*)> make; }; // name: as it is saved; make: what is in it, connected to the controller
 const std::vector<BarKind>& barKinds(); // all but the menus and the buttons

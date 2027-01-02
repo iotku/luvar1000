@@ -62,13 +62,13 @@ inline Bytes file(const std::vector<Set>& sets, const std::vector<std::pair<Guid
     return o.b;
 }
 
-struct NewColumn { std::string name, pattern; uint32_t width = 100, side = 0; bool shown = true; std::string style = {}; uint32_t lists = 0; std::string playlists = {}; };
+struct NewColumn { std::string name, pattern; uint32_t width = 100, side = 0; bool shown = true; std::string style = {}; uint32_t lists = 0; std::string playlists = {}; bool pinned = false; };
 inline Bytes columns(const std::vector<NewColumn>& all) {
     Out o;
     o.u32(uint32_t(all.size()));
     for (auto& c : all)
         o.item(0, Out().item(0, c.name).item(1, c.pattern).item(4, c.style).item(12, "TITLE").item(5, !c.style.empty()).item(3, false).item(11, c.shown).item(8, c.lists).item(9, c.playlists).item(7, c.side)
-                      .item(10, 1u).item(6, c.width).item(13, 96u).item(14, false));
+                      .item(10, 1u).item(6, c.width).item(13, 96u).item(14, c.pinned));
     return o.b;
 }
 inline Bytes groups(const std::vector<std::string>& all) {

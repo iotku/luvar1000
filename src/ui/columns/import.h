@@ -26,6 +26,7 @@ struct Plan {
     std::optional<QString> windowTitle, statusBar;
     QStringList buttons; // of the toolbar "Playback buttons", if that is among bars; none: the standard ones
     std::optional<QStringList> bars; // toolbars by name, with | before those that begin a row
+    QJsonObject barWidths; // by their names
     std::vector<Pattern> filters;    // columns of Facets
     std::optional<bool> fit;         // the columns share the width of the playlist
     QStringList taken, missing;      // for the user

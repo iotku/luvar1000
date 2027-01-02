@@ -11,7 +11,7 @@ class ToolbarHeader : public QMainWindow { // which can arrange toolbars. It is 
     Q_OBJECT
 
 public:
-    // node: "bars", names from left to right, with | before those that begin a row; "buttons", names of commands; "state", where each is; "bare", it has no
+    // node: "bars", names from left to right, with | before those that begin a row; "buttons", names of commands; "state", where each is; "widths", of those that have one; "bare", it has no
     // element: it is only as high as its toolbars, while what is below is empty
     ToolbarHeader(Controller* controller, QWidget* content, const QJsonObject& node);
     void save(QJsonObject& node) const;
@@ -36,6 +36,7 @@ private:
     QToolBar* buttonBar_;
     const bool bare_;
     QToolBar* empty_; // there while no other is, so that something can be clicked
+    QJsonObject widths_;
     QStringList buttons_; // none: the standard ones
 };
 

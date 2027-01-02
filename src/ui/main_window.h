@@ -65,6 +65,7 @@ private:
     void arrangeToolbar(const QStringList& shown); // by name, with | before those that begin a row
     QJsonObject toolbarNow() const; // for files: "bars" as above, "buttons", and "state", where each is
     void setToolbar(const QJsonObject& toolbar);
+    void loadBarWidths(); // of the toolbars, which an import can bring
     void fillButtons();
     void customizeButtons();
     std::vector<QToolBar*> bars_; // the parts, shown or not

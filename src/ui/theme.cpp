@@ -43,6 +43,7 @@ QJsonObject playlistPart(Controller* c) {
         if (!x.style.isEmpty()) o["style"] = x.style;
         if (!x.lists.isEmpty()) o["playlists"] = x.lists;
         if (x.except) o["except"] = true;
+        if (x.pinned) o["pinned"] = true;
         columns.append(o);
     }
     return {{"columns", columns}, {"grouping", c->settings().value("playlist_group").toString()}, {"style", c->settings().value("playlist_style").toString()}, {"fit", c->settings().value("playlist_fit", false).toBool()}};
@@ -50,7 +51,7 @@ QJsonObject playlistPart(Controller* c) {
 void applyPlaylistPart(Controller* c, const QJsonObject& part) {
     std::vector<Column> columns;
     for (const QJsonValue v : part["columns"].toArray())
-        columns.push_back({v["title"].toString(), v["pattern"].toString(), std::clamp(v["width"].toInt(100), 20, 5000), v["align"] == "right", v["align"] == "centre", v["sort"].toString(), v["style"].toString(), v["playlists"].toString(), v["except"].toBool()});
+        columns.push_back({v["title"].toString(), v["pattern"].toString(), std::clamp(v["width"].toInt(100), 20, 5000), v["align"] == "right", v["align"] == "centre", v["sort"].toString(), v["style"].toString(), v["playlists"].toString(), v["except"].toBool(), v["pinned"].toBool()});
     if (columns.empty()) columns = defaultColumns();
     const QString style = part["style"].toString();
     if (style.isEmpty()) c->settings().remove("playlist_style"); else c->settings().setValue("playlist_style", style);

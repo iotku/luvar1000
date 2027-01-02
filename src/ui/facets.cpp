@@ -1,4 +1,5 @@
 #include "facets.h"
+#include "columns/interface.h"
 #include "dialogs.h"
 #include "library_actions.h"
 #include "look.h"
@@ -10,6 +11,7 @@
 #include <QDrag>
 #include <QHeaderView>
 #include <QInputDialog>
+#include <QJsonArray>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QLineEdit>
@@ -162,6 +164,7 @@ Facets::Facets(Controller* controller, QWidget* parent) : QWidget(parent), c_(co
     connect(filter_->addAction(helpIcon(), QLineEdit::TrailingPosition), &QAction::triggered, this, [this] { showQueryHelp(this); });
     splitter_->setChildrenCollapsible(false);
     connect(splitter_, &QSplitter::splitterMoved, this, [this] {
+        if (own_) { widths_ = splitter_->sizes(); return; }
         QVariantList widths;
         for (const int w : splitter_->sizes()) widths.append(w);
         c_->settings().setValue("facets/widths", widths);
@@ -173,7 +176,7 @@ Facets::Facets(Controller* controller, QWidget* parent) : QWidget(parent), c_(co
     layout->addWidget(splitter_, 1);
     const auto font = [this] { for (auto* v : views_) v->setFont(lookFont("facets")); };
     connect(c_, &Controller::styleChanged, splitter_, font);
-    connect(c_, &Controller::styleChanged, this, [this] { if (auto now = stored(c_->settings()); now != stored_) { stored_ = now; setFields(std::move(now)); } });
+    connect(c_, &Controller::styleChanged, this, [this] { if (auto now = stored(c_->settings()); !own_ && now != stored_) { stored_ = now; setFields(std::move(now)); } });
     wait_.setSingleShot(true);
     wait_.setInterval(100);
     send_.setSingleShot(true);
@@ -198,21 +201,65 @@ QTreeView* Facets::column(size_t i) const { return views_[i]; }
 void Facets::makeColumns() {
     for (auto* v : views_) { v->hide(); v->setParent(this); v->deleteLater(); } // its menu may be what asked for this
     views_.clear();
-    QList<int> widths;
-    for (auto& w : c_->settings().value("facets/widths").toList()) widths.append(std::max(1, w.toInt()));
     for (size_t i = 0; i < fields_.size(); ++i) {
         views_.push_back(new View(this, i));
         views_[i]->setFont(lookFont("facets"));
         splitter_->addWidget(views_[i]);
         splitter_->setStretchFactor(int(i), 1);
     }
-    splitter_->setSizes(widths.size() == qsizetype(views_.size()) ? widths : QList<int>(qsizetype(views_.size()), 1000));
+    splitter_->setSizes(widths());
 }
+QList<int> Facets::widths() const {
+    QList<int> all = widths_;
+    if (!own_) { all.clear(); for (auto& w : c_->settings().value("facets/widths").toList()) all.append(std::max(1, w.toInt())); }
+    return all.size() == qsizetype(views_.size()) ? all : QList<int>(qsizetype(views_.size()), 1000);
+}
+
+void Facets::restore(const QJsonObject& node) {
+    std::vector<Field> fields;
+    for (const QJsonValue v : node["columns"].toArray())
+        if (const Field f{v[0].toString(), v[1].toString()}; !f.format.isEmpty() && fields.size() < kMost) fields.push_back(f);
+    const bool was = std::exchange(own_, !fields.empty());
+    widths_.clear();
+    box_ = !own_ || node["filter"].toBool(true);
+    if (own_) for (const QJsonValue v : node["widths"].toArray()) widths_.append(std::clamp(v.toInt(), 1, 32767));
+    if (!own_) fields = stored_ = stored(c_->settings());
+    if (fields != fields_) setFields(std::move(fields));
+    else if (own_ || was) splitter_->setSizes(widths());
+}
+void Facets::save(QJsonObject& node) const {
+    node.remove("columns");
+    node.remove("widths");
+    node.remove("filter");
+    if (!own_) return;
+    QJsonArray columns, widths;
+    for (auto& f : fields_) columns.append(QJsonArray{f.title, f.format});
+    for (const int w : widths_) widths.append(w);
+    node["columns"] = columns;
+    if (!box_) node["filter"] = false;
+    if (!widths.isEmpty() && widths.size() == columns.size()) node["widths"] = widths;
+}
+void Facets::follow(Facets* before) {
+    const bool box = box_ && !before; // that of the first one is for all
+    filter_->setVisible(box);
+    if (!box) filter_->clear();
+    if (before == before_ && (!before || before->after_ == this)) return;
+    if (before_ && before_->after_ == this) before_->after_ = nullptr;
+    before_ = before;
+    if (before) before->after_ = this;
+    if (shown_ == version_) narrow(0);
+}
+void Facets::passOn() { if (after_ && after_->shown_ == after_->version_) after_->narrow(0); }
 
 void Facets::setFields(std::vector<Field> fields) {
     if (fields.empty() || fields.size() > kMost || fields == fields_) return;
-    store(c_->settings(), fields);
-    fields_ = stored_ = std::move(fields);
+    if (own_) {
+        if (fields.size() != fields_.size() && widths_.size() != qsizetype(fields.size())) widths_.clear();
+    } else {
+        store(c_->settings(), fields);
+        stored_ = fields;
+    }
+    fields_ = std::move(fields);
     built_ = Built{built_.common, built_.columns, nullptr}; // what stays is of use; its columns are found by format
     left_.clear();
     makeColumns();
@@ -247,6 +294,22 @@ void Facets::fillColumnMenu(QMenu* menu, size_t column) {
     menu->addAction("Remove column", this, [this, column] { auto now = fields_; now.erase(now.begin() + long(column)); setFields(std::move(now)); })->setEnabled(fields_.size() > 1);
     menu->addAction("Reset columns", this, [this] { setFields(kUsual); });
     menu->addSeparator();
+    if (inLayout_ && (own_ || columns::active(c_->settings()))) {
+        auto* own = menu->addAction("Own columns, linked with other such panels", this, [this](bool on) {
+            own_ = on;
+            box_ = true;
+            if (on) widths_ = splitter_->sizes(); // those that it has
+            else if (auto usual = stored(c_->settings()); usual != fields_) setFields(std::move(usual));
+            emit chainChanged();
+        });
+        own->setCheckable(true);
+        own->setChecked(own_);
+        if (own_ && !before_) {
+            auto* box = menu->addAction("Filter box", this, [this](bool on) { box_ = on; emit chainChanged(); });
+            box->setCheckable(true);
+            box->setChecked(box_);
+        }
+    }
     auto* list = menu->addAction(QString("Show what is selected in the playlist \"%1\"").arg(selectionPlaylist(true).name(c_->settings())), this, [this](bool on) { c_->settings().setValue("facets/playlist", on); });
     list->setCheckable(true);
     list->setChecked(selectionPlaylist(true).on(c_->settings()));
@@ -341,6 +404,8 @@ void Facets::narrow(size_t from) {
     filling_ = true;
     const size_t tracks = built_.common->library->size();
     left_ = built_.found ? *built_.found : std::vector<char>(tracks, true);
+    if (before_ && before_->left_.size() == tracks && before_->built_.common->library == built_.common->library) // or it will tell once it has the same
+        for (size_t t = 0; t < tracks; ++t) left_[t] = left_[t] && before_->left_[t];
     const auto& files = built_.common->files;
     for (size_t i = 0; i < views_.size(); ++i) {
         const Values& v = *built_.columns[i];
@@ -366,6 +431,7 @@ void Facets::narrow(size_t from) {
             if (left_[t]) left_[t] = std::any_of(v.ids.begin() + v.first[t], v.ids.begin() + v.first[t + 1], [&](uint32_t id) { return wanted[id]; });
     }
     filling_ = false;
+    passOn();
 }
 
 void Facets::chosen(size_t column) {
@@ -375,6 +441,7 @@ void Facets::chosen(size_t column) {
 }
 
 std::vector<core::TrackRef> Facets::selectedTracks() const {
+    if (after_) return last()->selectedTracks();
     std::vector<core::TrackRef> out;
     if (built_.common && left_.size() == built_.common->library->size())
         for (const uint32_t t : built_.common->order) if (left_[t]) out.push_back({built_.common->library, &(*built_.common->library)[t]});
@@ -382,8 +449,13 @@ std::vector<core::TrackRef> Facets::selectedTracks() const {
 }
 
 QString Facets::title() const { // what was chosen last in the row
-    for (size_t i = views_.size(); i--;) if (const auto names = views_[i]->names(); !names.isEmpty()) return names.join(", ").left(80);
-    return filter_->text().trimmed().isEmpty() ? "All Music" : filter_->text().trimmed().left(80);
+    const Facets* first = this;
+    for (const Facets* f = last(); f; f = f->before_) {
+        first = f;
+        for (size_t i = f->views_.size(); i--;) if (const auto names = f->views_[i]->names(); !names.isEmpty()) return names.join(", ").left(80);
+    }
+    const QString filter = first->filter_->text().trimmed();
+    return filter.isEmpty() ? "All Music" : filter.left(80);
 }
 
 void Facets::send() {

@@ -127,6 +127,9 @@ static void columns() {
     const Marked k = readMarks(QString("a\3" "0080FF\3b\3" "000001|000002\3c\3\3d\3" "e"));
     CHECK(k.text == "abcd\3e" && k.colours.size() == 6 && !k.colours[0].first.isValid() && k.colours[1].first == QColor(255, 128, 0) && !k.colours[1].second.isValid());
     CHECK(k.colours[2].second == QColor(2, 0, 0) && !k.colours[3].first.isValid() && isColoured("a$RGB(1,2,3)") && !isColoured("%title%"));
+    const Marked f = readMarks(QString("a\6s" "font-size: 20\6" "b\6f" "Serif\5" "14\5" "bold\6" "c\6r\6" "d\6"));
+    CHECK(f.text == "abcd\6" && f.font == (std::vector<size_t>{0, 1, 2, 0, 0}) && f.fonts[1].fontPointSize() == 20 && !f.fonts[1].hasProperty(QTextFormat::FontWeight));
+    CHECK(f.fonts[2].fontWeight() == 700 && f.fonts[2].fontFamilies().toStringList() == QStringList{"Serif"} && isColoured("$set_font(Sans)"));
 
     auto c = open();
     MainWindow w(c.get());

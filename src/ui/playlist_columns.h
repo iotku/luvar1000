@@ -7,6 +7,7 @@
 #include <QColor>
 #include <functional>
 #include <QStyledItemDelegate>
+#include <QTextCharFormat>
 
 namespace lv::ui {
 
@@ -26,12 +27,14 @@ void storeOwnGroupings(QSettings& settings, const std::vector<Pattern>& grouping
 // quotes these are ordinary characters, as they are in tags.
 QString marked(const QString& pattern);  // with marks in their place, which no tag has
 QString unmarked(QString text);          // what a pattern gave, without them
-bool isColoured(const QString& pattern); // whether it has $rgb() or the like, see core::TitleFormat::kColours
+bool isColoured(const QString& pattern); // whether it has $rgb(), $set_font() or the like, see core::TitleFormat::kColours and kFonts
 bool showsTime(const QString& pattern);  // whether it changes while a track plays
 struct Marked {
     QString text;
     std::vector<int> levels; // of each character: below 0 dimmed, above highlighted
     std::vector<std::pair<QColor, QColor>> colours; // also of each: usual and selected, not valid if there is none
+    std::vector<size_t> font;           // also of each: one of these, of which the first is the usual one
+    std::vector<QTextCharFormat> fonts;
 };
 Marked readMarks(const QString& text);
 
