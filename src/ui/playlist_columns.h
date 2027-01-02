@@ -5,6 +5,7 @@
 #include "playlist_view.h"
 
 #include <QColor>
+#include <functional>
 #include <QStyledItemDelegate>
 
 namespace lv::ui {
@@ -33,12 +34,15 @@ struct Marked {
 };
 Marked readMarks(const QString& text);
 
+void drawEdges(QPainter* p, const QRect& cell, const CellStyle& style, const QPalette& palette);
+
 class MarkedDelegate : public QStyledItemDelegate { // draws them
     Q_OBJECT
 
 public:
     static constexpr int kRole = Qt::UserRole + 40; // of the model: the text with marks, if it has any
     using QStyledItemDelegate::QStyledItemDelegate;
+    std::function<CellStyle(const QModelIndex&)> style; // if set
     void paint(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index) const override;
 };
 

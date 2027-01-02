@@ -32,7 +32,7 @@ Someone moves their layout file from foobar2000 to this player and gets **effect
 | 5 | Things that our interfaces cannot do yet, see below | both |
 
 Gap 5, from what the import reports as lost today: side captions, panels that hide by themselves, filter panels in several places,
-columns that are hidden or only for some playlists, patterns for sorting, pinned columns, scripts for colours,
+columns only for some playlists, pinned columns, fonts within columns,
 colours and fonts of single panels, and the widths of toolbars.
 
 ## What nine real files showed

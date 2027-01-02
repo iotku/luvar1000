@@ -74,10 +74,30 @@ files, they give nothing, so a pattern can be used there as it is.
 - `$blend(colour1,colour2,part,total)` is a colour between two others: `$blend($rgb(0,128,0),$rgb(255,0,0),%bitrate%,320)`
 - `$transition(text,colour1,colour2)` goes from one colour to the other within a text
 
+## Colours of rows and cells
+
+In the Columns interface, a script says how each row of the playlist looks, and each column can have one more. For example, every second row darker, and a line
+below each:
+
+    $ifequal($mod(%_display_index%,2),1,$set_style(back,$offset_colour(%_back%,$rgb(0,0,0),12)),)
+    $set_style(frame-bottom,1,$rgb(90,90,90))
+
+- `$set_style(text,colour,selected,unfocused)` and `$set_style(back,...)`: the text and the background, those of selected rows, and those while the window
+  is not in use. What is left out stays as it was
+- `$set_style(frame-top,1,colour)`: a line at that side of the cell, also `frame-left`, `frame-right` and `frame-bottom`. `0` takes it away
+- `$set_style(group-line,0)`: no line beside the titles of groups; `1` and a colour give it one
+- `$offset_colour(from,to,amount)` moves each part of a colour towards another by up to 255. `$calculate_blend_target(colour)` is black for
+  light colours and white for dark ones
+- `%_text%`, `%_back%`, `%_selected_text%`, `%_selected_back%`, and the last two with `_no_focus`: the colours so far
+- `%_display_index%` is the row, with headers counted and 0 for the first; `%_is_group%` is set for headers, where the fields are those of their first track
+- `%is_dark%` or `%is_light%`, `%_system_year%`, `%_system_month%`, `%_system_day%`, `%_system_day_of_week%` (1 is Sunday), `%_system_hour%` and
+  `%_system_julian_day%` work in the text of columns, too
+
 ## Where the documentation is not clear
 
 The public documentation of the original leaves these open, so we chose. None was compared with the original itself.
 
+- `%_display_index%` begins at 0, `%_system_day_of_week%` with Sunday, and `$offset_colour` stops at the second colour
 - `$div(-7,2)` gives `-3`: what is left over is dropped. `$muldiv` by 0 gives 0
 - arithmetic and text functions are true if an argument is
 - `$caps` starts a new word after anything but letters, digits and apostrophes

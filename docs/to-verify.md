@@ -646,6 +646,9 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [ ] Clicks on captions hide and show panels without a jump of the others, also after the window was made smaller; a panel in a left/right splitter
       becomes a narrow strip with its title turned
 - [ ] Artist and album headers: scrolling, dragging tracks and covers beside the innermost groups
+- [ ] Preferences > Display > Columns User Interface > Playlist View > Colours, with the example from `docs/titleformat.md`: the rows are striped, selected ones
+      are still easy to see, also in dark colours, and scrolling a long playlist is as fast as before
+- [ ] An imported `.fcl` with scripts for colours beside the original: are the same rows light and dark?
 - [ ] Item details: a long text can be scrolled, and the text stays aligned while the panel changes its size
 
 ## The default interface (tags on copies first)

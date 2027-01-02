@@ -3,6 +3,7 @@
 #include "../facets.h"
 #include "../fth_import.h"
 #include "../layout.h"
+#include "../playlist_columns.h"
 #include "../toolbar_parts.h"
 
 #include <QApplication>
@@ -52,7 +53,7 @@ class Planner {
     bool beside_ = false, hiding_ = false, spread_ = false;
 
     void lost(const QString& what) { add(out_.missing, what); }
-    QString text(const QString& what, const std::string& pattern) { return patternOf(what, qt(pattern), out_.missing, qt(f_.variables)); }
+    QString text(const QString& what, const std::string& pattern, bool colours = false) { return patternOf(what, qt(pattern), out_.missing, qt(f_.variables), colours); }
 
     void filter(const fcl::Panel& p) {
         const QString name = qt(p.text).trimmed();
@@ -249,18 +250,19 @@ public:
     void playlist() {
         if (f_.columns) {
             std::vector<Column> all;
-            QStringList hidden;
+            QStringList hidden, some;
             for (auto& c : *f_.columns) {
                 const QString name = named(c.name, "without a name"), what = "Column " + name;
-                if (!c.shown) { hidden << name; continue; }
-                if (c.lists == fcl::Lists::Only) { lost(what + ": it is only for some playlists"); continue; }
                 if (c.lists == fcl::Lists::Except) lost(what + ": here it is in all playlists");
-                if (c.ownStyle && !c.style.empty()) lost(what + ": its script for colours");
-                if (c.ownSort && !c.sort.empty()) lost(what + ": its own pattern for sorting");
                 if (c.pinned) lost(what + ": it is not pinned");
-                all.push_back({qt(c.name).simplified().left(200), text(what, c.pattern), std::clamp(c.width, 20, 4000), c.side == 2, c.side == 1});
+                const Column one{qt(c.name).simplified().left(200), text(what, c.pattern, true), std::clamp(c.width, 20, 4000), c.side == 2, c.side == 1,
+                                 c.ownSort ? text(what + ", sorting", c.sort) : "", c.ownStyle ? text(what + ", its script for colours", c.style, true) : ""};
+                if (c.shown && c.lists != fcl::Lists::Only) { all.push_back(one); continue; }
+                (c.shown ? some : hidden) << name;
+                out_.hidden.push_back(one);
             }
-            if (!hidden.isEmpty()) lost("Columns that are not shown: " + hidden.join(", ").left(300));
+            if (!hidden.isEmpty()) out_.taken << "Columns that are not shown, to choose with a right-click on the headers: " + hidden.join(", ").left(300);
+            if (!some.isEmpty()) lost("Columns that are only for some playlists. They are not shown, and can be chosen with a right-click on the headers: " + some.join(", ").left(300));
             if (all.empty()) lost("Columns: none is left, so the present ones stay");
             else {
                 out_.taken << QString("Columns of the playlist: %1").arg(all.size());
@@ -287,7 +289,8 @@ public:
                 out_.taken << "Artwork beside the groups, as the first column";
             }
         }
-        if (!f_.style.empty()) lost("The script for colours and styles of the playlist");
+        if (out_.columns || !f_.style.empty()) out_.style = text("The script for colours of the playlist", f_.style, true);
+        if (!f_.style.empty()) out_.taken << "The script for colours of the playlist";
     }
     void texts() {
         for (auto& [from, to, name] : {std::tuple{&f_.windowTitle, &out_.windowTitle, "Window title"}, {&f_.statusText, &out_.statusBar, "Status bar text"}})
@@ -346,15 +349,16 @@ void check(const QString& what, const QString& pattern, QStringList& missing) {
     if (core::TitleFormat(std8(pattern))(core::Track{}).find("[UNKNOWN FUNCTION]") != std::string::npos) add(missing, what + ": uses functions that are not known here, and shows that in their place");
 }
 QString named(const std::string& text, const QString& otherwise) { const QString s = qt(text).simplified().left(60); return s.isEmpty() ? otherwise : s; }
-QString patternOf(const QString& what, const QString& old, QStringList& missing, const QString& variables) {
-    QString now = plain(old);
+QString patternOf(const QString& what, const QString& old, QStringList& missing, const QString& variables, bool colours) {
+    const auto kept = [&](const QString& s) { return colours ? coloured(s) : plain(coloured(s)); }; // that takes the comments out, too
+    QString now = kept(old);
     if (old.contains("$get_global(", Qt::CaseInsensitive)) { // from the playlist view's script
-        const QString all = plain(variables);
+        const QString all = kept(variables);
         if (core::TitleFormat(std8(all))(core::Track{}).empty()) now = all + now;
         else add(missing, what + ": the variables that it uses");
     }
-    for (auto* name : {"$rgb(", "$hsl(", "$blend(", "$transition(", "$set_font(", "$set_format(", "$set_style("})
-        if (old.contains(name, Qt::CaseInsensitive)) { add(missing, what + ": colours and fonts within its text"); break; }
+    for (auto& [name, font] : {std::pair{"$set_font(", true}, {"$set_format(", true}, {"$rgb(", false}, {"$hsl(", false}, {"$blend(", false}, {"$transition(", false}, {"$set_style(", false}})
+        if ((font || !colours) && old.contains(name, Qt::CaseInsensitive)) { add(missing, what + (colours ? ": fonts within its text" : ": colours and fonts within its text")); break; }
     now = oneLine(now);
     check(what, now, missing);
     return now;
@@ -407,6 +411,12 @@ void take(QSettings& s, const Plan& p) {
     if (p.fit) s.setValue("playlist_fit", *p.fit);
     if (p.columns) s.setValue("playlist_cover_grows", false); // the file has their widths
     if (p.groups) s.setValue("playlist_group", *p.groups);
+    if (p.style && !p.style->isEmpty()) s.setValue("playlist_style", *p.style); else if (p.style) s.remove("playlist_style");
+    if (!p.hidden.empty()) {
+        auto own = ownColumns(s);
+        for (auto& c : p.hidden) { std::erase_if(own, [&](auto& o) { return sameColumn(o, c); }); own.push_back(c); }
+        storeOwnColumns(s, own);
+    }
     if (p.look) saveLook(s, *p.look);
     if (p.windowTitle) s.setValue("window_title", *p.windowTitle);
     if (p.statusBar) s.setValue("status_bar", *p.statusBar);

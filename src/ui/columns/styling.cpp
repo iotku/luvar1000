@@ -14,9 +14,11 @@ namespace {
 // A mark is kBegin, a letter, parts with kNext between them, kEnd
 constexpr char kBegin = 1, kNext = 2, kEnd = 3;
 
+enum class Keep { Text, Colours, Marks };
+
 class Rewriter {
     const std::string s_;
-    const bool marks_;
+    const Keep keep_;
     size_t at_ = 0;
     int depth_ = 0;
 
@@ -57,18 +59,19 @@ class Rewriter {
         std::string lower = name;
         for (char& c : lower) c = char(tolower(uint8_t(c)));
         const auto mark = [&](char kind) {
-            if (!marks_) return std::string();
+            if (keep_ != Keep::Marks) return std::string();
             std::string out{kBegin, kind};
             for (size_t i = 0; i < a.size(); ++i) out += (i ? std::string(1, kNext) : "") + a[i];
             return out + kEnd;
         };
         const auto changed = [&](std::string to) { styled = true; return to; };
-        if (lower == "rgb") return changed(mark('c'));
+        const bool stays = keep_ == Keep::Colours;
+        if (lower == "rgb" && !stays) return changed(mark('c'));
         if (lower == "set_font") return changed(mark('f'));
         if (lower == "set_format") return changed(mark('s'));
         if (lower == "reset_font" || lower == "reset_format") return changed(mark('r'));
-        if ((lower == "transition" || lower == "blend") && !a.empty()) return changed(a[0]); // in one colour: the first
-        if (lower == "hsl" || lower == "set_style" || lower == "offset_colour" || lower == "calculate_blend_target") return changed("");
+        if (!stays && (lower == "transition" || lower == "blend") && !a.empty()) return changed(a[0]); // in one colour: the first
+        if (!stays && (lower == "hsl" || lower == "set_style" || lower == "offset_colour" || lower == "calculate_blend_target")) return changed("");
         if (lower == "set_global") name = changed("puts");
         else if (lower == "get_global") name = changed("get");
         std::string out = "$" + name + "(";
@@ -88,17 +91,19 @@ class Rewriter {
 
 public:
     bool styled = false; // there was something to change
-    Rewriter(const std::string& s, bool marks) : s_(withoutComments(s)), marks_(marks) {}
+    Rewriter(const std::string& s, Keep keep) : s_(withoutComments(s)), keep_(keep) {}
     std::string all(const std::string& otherwise) { try { return sequence(""); } catch (const Mistake&) { styled = false; return otherwise; } } // whose mistake then shows
 };
 } // namespace
 
-QString marked(const QString& pattern) { return qt(Rewriter(std8(pattern), true).all(std8(pattern))); }
-QString plain(const QString& pattern) {
-    Rewriter r(std8(pattern), false);
+QString marked(const QString& pattern) { return qt(Rewriter(std8(pattern), Keep::Marks).all(std8(pattern))); }
+static QString only(const QString& pattern, Keep keep) {
+    Rewriter r(std8(pattern), keep);
     const QString out = qt(r.all(std8(pattern)));
     return r.styled ? out : pattern;
 }
+QString plain(const QString& pattern) { return only(pattern, Keep::Text); }
+QString coloured(const QString& pattern) { return qt(Rewriter(std8(pattern), Keep::Colours).all(std8(pattern))); }
 
 void showMarked(QTextDocument* document, const QString& text, const QFont& font) {
     document->clear();

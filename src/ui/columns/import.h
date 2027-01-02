@@ -19,7 +19,9 @@ namespace lv::ui::columns {
 struct Plan {
     QJsonObject layout;
     std::optional<std::vector<Column>> columns;
+    std::vector<Column> hidden;    // to choose in the menu of the headers
     std::optional<QString> groups; // a line for each level
+    std::optional<QString> style;  // the script for colours of the playlist
     std::optional<Look> look;
     std::optional<QString> windowTitle, statusBar;
     QStringList buttons; // of the toolbar "Playback buttons", if that is among bars; none: the standard ones
@@ -36,7 +38,7 @@ void take(QSettings& settings, const Plan& plan); // into what is in use. "windo
 // For readers of other files, too
 void check(const QString& what, const QString& pattern, QStringList& missing); // for functions that would show as a mistake
 QString named(const std::string& text, const QString& otherwise);
-QString patternOf(const QString& what, const QString& pattern, QStringList& missing, const QString& variables = ""); // without colours and fonts
+QString patternOf(const QString& what, const QString& pattern, QStringList& missing, const QString& variables = "", bool colours = false); // without fonts, and without colours if not wanted
 QString fontOf(const QString& family, double points, int weight, bool italic, QStringList& missing);
 
 fcl::Bytes bytesOf(const QString& path); // throws std::runtime_error

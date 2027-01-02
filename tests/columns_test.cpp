@@ -15,6 +15,7 @@
 #include "ui/look.h"
 #include "ui/main_window.h"
 #include "ui/panels.h"
+#include "ui/theme.h"
 #include "ui/playlist_view.h"
 
 #include <QAbstractTextDocumentLayout>
@@ -35,6 +36,9 @@
 #include <QSplitter>
 #include <QTemporaryDir>
 #include <QTextBlock>
+#include <QTabWidget>
+#include <QTableWidget>
+#include <QTest>
 #include <QThread>
 #include <QTimer>
 #include <QToolBar>
@@ -285,6 +289,67 @@ static void frames() {
     CHECK(std::abs(side->width() - 250) <= 5);
 }
 
+// Colours of rows and cells by scripts, and columns that are sorted by something else
+static void scripts() {
+    auto c = open();
+    QSettings& s = c->settings();
+    s.setValue("interface", "columns");
+    MainWindow w(c.get());
+    w.resize(1000, 600);
+    w.show();
+    fill(c.get());
+    s.setValue("playlist_style", "$if(%_is_group%,$set_style(back,$rgb(0,0,90))$set_style(group-line,false),$set_style(back,$ifequal($mod(%_display_index%,2),1,$rgb(200,0,0),$rgb(0,200,0)),$rgb(0,0,200)))\n$set_style(frame-bottom,1,$rgb(1,2,3))");
+    Column length{"Length", "%title%", 200, false, false, "$sub(100,%tracknumber%)", "$set_style(back,$offset_colour(%_back%,$rgb(255,255,255),50))$set_style(frame-bottom,0)$set_style(frame-left,1,$rgb(9,9,9))"};
+    setPlaylistStyle(c.get(), {{"Title", "%title%", 200}, length, {"Plain", "$rgb(255,255,255)%title%", 200}}, "%album%");
+    CHECK(loadColumns(s)[1].sort == length.sort && loadColumns(s)[1].style == length.style && loadColumns(s)[0].style.isEmpty());
+    auto* view = w.playlist();
+    QApplication::processEvents();
+    const auto seen = [&](int row, int column, int y = 2) { // the colour near the right end, where there is no text
+        const QRect r = view->visualRect(view->model()->index(row, column));
+        return view->viewport()->grab().toImage().pixelColor(r.right() - 4, y < 0 ? r.bottom() : r.y() + y);
+    };
+    picture(w, "columns-scripts");
+    const int header = view->model()->groups()[0].row - 1, first = header + 1;
+    CHECK(view->model()->header(header) && header == 0 && first == 1);
+    CHECK(seen(3, 0) == QColor(200, 0, 0) && seen(2, 0) == QColor(0, 200, 0) && seen(3, 2) == QColor(200, 0, 0)); // the current row has a mark over it
+    CHECK(seen(3, 1) == QColor(250, 50, 50) && seen(3, 0, -1) == QColor(1, 2, 3) && seen(3, 1, -1) == QColor(250, 50, 50)); // the column goes on from there
+    CHECK(view->viewport()->grab().toImage().pixelColor(view->viewport()->width() - 8, view->visualRect(view->model()->index(1, 0)).y() - 8) == QColor(0, 0, 90)); // and the header has no line
+    view->selectionModel()->select(view->model()->index(3, 0), QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    CHECK(seen(3, 0) == QColor(0, 0, 200) && seen(2, 0) == QColor(0, 200, 0));
+    // Sorted by its own pattern: the later tracks first, in each group
+    const auto numbers = [&] { std::string all; for (auto& i : view->model()->items()) all += core::TitleFormat("%track number%,")(*i.track); return all; };
+    const std::string before = numbers();
+    emit view->header()->sectionClicked(1);
+    CHECK(until([&] { return numbers() != before; }));
+    const auto& g = view->model()->groups()[0];
+    const auto number = [&](size_t i) { return std::stoi(core::TitleFormat("%track number%")(*view->model()->items()[i].track)); };
+    CHECK(g.count > 1 && number(g.first) > number(g.first + 1));
+    // In a theme, and in the preferences
+    const QJsonObject theme = readTheme(writeTheme(c.get(), w.layout()));
+    CHECK(theme["playlist"]["style"] == s.value("playlist_style").toString() && theme["playlist"]["columns"][1]["sort"] == length.sort);
+    w.showPreferences("Playlist View");
+    auto* d = w.findChild<PreferencesDialog*>();
+    auto* table = d->findChild<QTableWidget*>("columns");
+    CHECK(d->findChild<QPlainTextEdit*>("playlist_style")->toPlainText() == s.value("playlist_style").toString() && !d->findChild<QLineEdit*>("column_sort")->isEnabled());
+    table->setCurrentCell(1, 0);
+    QApplication::processEvents();
+    picture(*d, "columns-scripts-page");
+    d->findChild<QTabWidget*>()->setCurrentIndex(2);
+    QApplication::processEvents();
+    picture(*d, "columns-colours-page");
+    auto* sort = d->findChild<QLineEdit*>("column_sort");
+    CHECK(sort->text() == length.sort && d->findChild<QLineEdit*>("column_style")->text() == length.style);
+    sort->clear();
+    QTest::keyClicks(sort, "%date%");
+    d->findChild<QPlainTextEdit*>("playlist_style")->setPlainText("");
+    table->setCurrentCell(0, 0);
+    CHECK(sort->text().isEmpty());
+    d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+    QApplication::processEvents();
+    CHECK(loadColumns(s)[1].sort == "%date%" && loadColumns(s)[1].style == length.style && !s.contains("playlist_style") && seen(2, 0) != QColor(0, 200, 0));
+    d->reject();
+}
+
 static void switching() {
     auto c = open();
     QSettings& s = c->settings();
@@ -366,15 +431,17 @@ static void planning() {
     CHECK(in(p.layout, {1, 0})["type"] == "facets" && !in(p.layout, {1, 0})["stacked"].toBool() && in(p.layout, {1, 1, 0})["type"] == "playlist");
     CHECK(in(p.layout, {1, 2})["wanted"] == "Lyrics of a stranger" && in(p.layout, {1, 2})["hidden"].toBool() && p.layout["sizes"].toArray() == (QJsonArray{300, 900}));
     CHECK(p.filters.size() == 2 && p.filters[0].format == "%genre%" && p.filters[1].title == "Artist" && p.filters[1].format == "%album artist%");
-    CHECK(p.columns->size() == 4 && (*p.columns)[0].format == kCover && (*p.columns)[0].width == 180 && (*p.columns)[1].right && (*p.columns)[2].format == "%title%" && (*p.columns)[3].title == "Length");
+    CHECK(p.columns->size() == 4 && (*p.columns)[0].format == kCover && (*p.columns)[0].width == 180 && (*p.columns)[1].right && (*p.columns)[3].title == "Length");
     CHECK(core::TitleFormat(std8((*p.columns)[1].format))(*track("Ann", "First", "1999", 7, "x")) == "07"); // with the variable
+    CHECK((*p.columns)[2].format == "$rgb(255,0,0)%title%" && (*p.columns)[2].style == "$set_style(text,$rgb(1,2,3))" && p.style == "$set_style(back,$rgb(0,0,0))");
+    CHECK(p.hidden.size() == 1 && p.hidden[0].title == "Hidden" && p.taken.join(' ').contains("headers: Hidden") && !p.missing.join(' ').contains("olours"));
     CHECK(p.groups == "%album artist%\n[%date% - ]%album%" && p.windowTitle == "%title% - %artist%" && p.statusBar == "%codec%");
     CHECK(p.look->theme == "dark" && p.look->colours == (QMap<QString, QString>{{"text", "#c0d0e0"}, {"background", "#001020"}, {"selection", "#204080"}}) && p.look->fonts["general"] == "kept");
     QFont font;
     CHECK(font.fromString(p.look->fonts["playlist"]) && font.family() == "DejaVu Serif" && font.pointSizeF() == 11.5 && font.bold() && font.fromString(p.look->fonts["tabs"]) && font.pointSizeF() == 9);
     CHECK(p.bars == (QStringList{"Menu", "Playback buttons", "|Seekbar", "Search"}) && (*p.columns)[3].centre && !p.fit);
     const QString missing = p.missing.join('\n');
-    for (auto* part : {"Lyrics of a stranger", "Filter search", "Columns that are not shown: Hidden", "Column Title: its script", "Column Title: colours", "Which buttons", "colours and styles", "other layouts", "Of another component"})
+    for (auto* part : {"Lyrics of a stranger", "Filter search", "Which buttons", "other layouts", "Of another component"})
         if (!missing.contains(part)) { std::fprintf(stderr, "not reported: %s\n", part); CHECK(false); }
 
     CHECK(columns::plan(f, 1, false, {}).layout["type"] == "tabs" && columns::plan(f, 1, false, {}).layout["current"] == 1 && columns::plan(f, 2, false, {}).layout["type"] == "empty" && columns::plan(f, 99, false, {}).layout.isEmpty());
@@ -696,6 +763,7 @@ int main(int argc, char** argv) {
         if (t == "styling") styling();
         else if (t == "levels") levels();
         else if (t == "frames") frames();
+        else if (t == "scripts") scripts();
         else if (t == "switching") switching();
         else if (t == "planning") planning();
         else if (t == "importing") importing();

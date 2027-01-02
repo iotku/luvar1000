@@ -40,11 +40,13 @@ QByteArray writeTheme(Controller* c, const LayoutView* layout) {
     for (auto& x : loadColumns(c->settings())) {
         QJsonObject o{{"title", x.title}, {"pattern", x.format}, {"width", x.width}};
         if (x.right || x.centre) o["align"] = x.right ? "right" : "centre";
+        if (!x.sort.isEmpty()) o["sort"] = x.sort;
+        if (!x.style.isEmpty()) o["style"] = x.style;
         columns.append(o);
     }
     return QJsonDocument(QJsonObject{{"version", 1}, {"layout", layout->layout()}, {"toolbar", layout->toolbar.now ? layout->toolbar.now() : QJsonObject{}},
                                      {"look", QJsonObject{{"theme", look.theme}, {"colours", object(look.colours)}, {"fonts", object(look.fonts)}}},
-                                     {"playlist", QJsonObject{{"columns", columns}, {"grouping", c->settings().value("playlist_group").toString()}}}}).toJson();
+                                     {"playlist", QJsonObject{{"columns", columns}, {"grouping", c->settings().value("playlist_group").toString()}, {"style", c->settings().value("playlist_style").toString()}}}}).toJson();
 }
 QJsonObject readTheme(const QByteArray& text) {
     const QJsonObject o = QJsonDocument::fromJson(text).object();
@@ -67,8 +69,10 @@ void applyTheme(Controller* c, LayoutView* layout, const QJsonObject& parts) {
     if (parts.contains("playlist")) {
         std::vector<Column> columns;
         for (const QJsonValue v : parts["playlist"]["columns"].toArray())
-            columns.push_back({v["title"].toString(), v["pattern"].toString(), std::clamp(v["width"].toInt(100), 20, 5000), v["align"] == "right", v["align"] == "centre"});
+            columns.push_back({v["title"].toString(), v["pattern"].toString(), std::clamp(v["width"].toInt(100), 20, 5000), v["align"] == "right", v["align"] == "centre", v["sort"].toString(), v["style"].toString()});
         if (columns.empty()) columns = defaultColumns();
+        const QString style = parts["playlist"]["style"].toString();
+        if (style.isEmpty()) c->settings().remove("playlist_style"); else c->settings().setValue("playlist_style", style);
         setPlaylistStyle(c, columns, parts["playlist"]["grouping"].toString());
     }
 }

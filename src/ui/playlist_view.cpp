@@ -17,6 +17,8 @@
 #include <QMenu>
 #include <QMimeData>
 #include <QPainter>
+#include <QDateTime>
+#include <QRegularExpression>
 #include <QRubberBand>
 #include <QScrollBar>
 #include <QStyle>
@@ -132,12 +134,82 @@ void TrackModel::setColumns(std::vector<Column> columns) {
     columns_ = std::move(columns);
     formats_.clear();
     marked_.clear();
+    styles_.clear();
     for (auto& c : columns_) {
         const QString m = marked(c.format);
         formats_.emplace_back(std8(m));
         marked_.push_back(m != c.format || isColoured(c.format));
+        styles_.emplace_back(std8(c.style));
     }
     endResetModel();
+}
+void TrackModel::setStyle(const QString& script) {
+    if (script == styleSource_) return;
+    beginResetModel();
+    styleSource_ = script;
+    style_ = core::TitleFormat(std8(script));
+    styled_ = !script.trimmed().isEmpty();
+    endResetModel();
+}
+core::TitleFormat::Extra TrackModel::extraOf(size_t at, std::function<std::optional<core::Value>(std::string_view)> more) const {
+    return [more = std::move(more), usual = list_ ? c_->extra(list_, at) : core::TitleFormat::Extra{}](std::string_view name) -> std::optional<core::Value> {
+        if (more) if (auto v = more(name)) return v;
+        if (name == "is_dark" || name == "is_light") { const bool on = (QApplication::palette().color(QPalette::Base).lightness() < 128) == (name == "is_dark"); return core::Value{on ? "1" : "?", on}; }
+        if (name.starts_with("_system_")) {
+            const QDateTime now = QDateTime::currentDateTime();
+            for (auto& [what, n] : std::initializer_list<std::pair<const char*, qint64>>{{"_system_year", now.date().year()}, {"_system_month", now.date().month()}, {"_system_day", now.date().day()},
+                     {"_system_day_of_week", now.date().dayOfWeek() % 7 + 1}, {"_system_hour", now.time().hour()}, {"_system_julian_day", now.date().toJulianDay()}})
+                if (name == what) return core::Value{std::to_string(n), true};
+        }
+        return usual ? usual(name) : std::nullopt;
+    };
+}
+CellStyle TrackModel::style(int row, int column, const QPalette& usual, CellStyle s) const {
+    const Group* group = header(row);
+    const size_t at = group ? group->first : item(row);
+    if (at >= items_.size()) return s;
+    const auto code = [&](const QColor& own, QPalette::ColorGroup g, QPalette::ColorRole r) {
+        const QColor c = own.isValid() ? own : usual.color(g, r);
+        return core::Value{std8(QString::asprintf("\3%02X%02X%02X\3", c.blue(), c.green(), c.red())), true};
+    };
+    const auto extra = extraOf(at, [&](std::string_view name) -> std::optional<core::Value> {
+        if (name == core::TitleFormat::kColours || name == core::TitleFormat::kStyles) return core::Value{"", true};
+        if (name.empty() || name[0] != '_') return {};
+        if (name == "_display_index") return core::Value{std::to_string(row), true};
+        if (name == "_is_group") return core::Value{group ? "1" : "?", group != nullptr};
+        if (name == "_is_themed") return core::Value{"?", false};
+        if (name == "_text") return code(s.text, QPalette::Active, QPalette::Text);
+        if (name == "_back") return code(s.back, QPalette::Active, QPalette::Base);
+        if (name == "_selected_text") return code(s.selectedText, QPalette::Active, QPalette::HighlightedText);
+        if (name == "_selected_back") return code(s.selectedBack, QPalette::Active, QPalette::Highlight);
+        if (name == "_selected_text_no_focus") return code(s.idleText.isValid() ? s.idleText : s.selectedText, QPalette::Inactive, QPalette::HighlightedText);
+        if (name == "_selected_back_no_focus") return code(s.idleBack.isValid() ? s.idleBack : s.selectedBack, QPalette::Inactive, QPalette::Highlight);
+        return {};
+    });
+    const std::string said = (column < 0 ? style_ : styles_[size_t(column)])(!group && list_ && c_->isPlaying(list_, items_[at].id) ? *c_->track() : *items_[at].track, extra);
+    s.apply(qt(said));
+    return s;
+}
+void CellStyle::apply(const QString& said) {
+    static const QRegularExpression one("\\x04([^\\x04]*)\\x04"), code("^\\x03([0-9A-F]{6})(?:\\|([0-9A-F]{6}))?\\x03$");
+    for (auto i = one.globalMatch(said); i.hasNext();) {
+        const QStringList a = i.next().captured(1).split(QChar(5));
+        const QString what = a[0].trimmed().toLower();
+        const auto colour = [&](int n, int part = 1) {
+            const auto m = code.match(a.value(n).trimmed());
+            const uint c = m.captured(part).toUInt(nullptr, 16);
+            return m.hasMatch() && !m.captured(part).isEmpty() ? QColor(int(c & 255), int(c >> 8 & 255), int(c >> 16)) : QColor();
+        };
+        const QString state = a.value(1).trimmed().toLower();
+        const bool on = state == "1" || state == "true";
+        if (what == "text" || what == "back") { // what is left out stays as it was
+            auto [usual, selected, idle] = what == "text" ? std::tie(text, selectedText, idleText) : std::tie(back, selectedBack, idleBack);
+            if (colour(1).isValid()) usual = colour(1);
+            if (const QColor c = colour(2).isValid() ? colour(2) : colour(1, 2); c.isValid()) { selected = c; idle = QColor(); }
+            if (colour(3).isValid()) idle = colour(3);
+        } else if (what == "group-line") { line = on; lineColour = colour(2); }
+        else for (size_t e = 0; auto* name : {"frame-left", "frame-top", "frame-right", "frame-bottom"}) { if (what == name) edges[e] = {on, colour(2)}; ++e; }
+    }
 }
 void TrackModel::setGrouping(const QString& pattern, const CoverSpace& covers) {
     if (pattern == pattern_ && covers == space_) return;
@@ -271,11 +343,9 @@ QVariant TrackModel::data(const QModelIndex& i, int role) const {
     if (row == SIZE_MAX || columns_[column].format == kCover) return {};
     if (role == MarkedDelegate::kRole && !marked_[column]) return {};
     if (role == Qt::DisplayRole || role == Qt::ToolTipRole || role == MarkedDelegate::kRole) {
-        auto extra = list_ ? c_->extra(list_, row) : core::TitleFormat::Extra{};
-        if (role == MarkedDelegate::kRole) extra = [usual = std::move(extra)](std::string_view name) -> std::optional<core::Value> {
-            if (name == core::TitleFormat::kColours) return core::Value{"", true};
-            return usual ? usual(name) : std::nullopt;
-        };
+        const auto extra = extraOf(row, role != MarkedDelegate::kRole ? std::function<std::optional<core::Value>(std::string_view)>() : [](std::string_view name) {
+            return name == core::TitleFormat::kColours ? std::optional(core::Value{"", true}) : std::nullopt;
+        });
         const QString text = qt(formats_[column](list_ && c_->isPlaying(list_, items_[row].id) ? *c_->track() : *items_[row].track, extra)).replace('\n', ' ');
         return marked_[column] && role != MarkedDelegate::kRole ? unmarked(text) : text;
     }
@@ -353,7 +423,12 @@ static bool growing(const QSettings& s) { return s.value("playlist_cover_grows",
 TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent, std::function<bool()> resting) : Steady(parent), resting(std::move(resting)), c_(controller), model_(new TrackModel(controller, this)), playlist_(playlist), covers_(controller) {
     setObjectName(playlist ? "playlist" : "results");
     setModel(model_);
-    setItemDelegate(new MarkedDelegate(this));
+    auto* cells = new MarkedDelegate(this);
+    cells->style = [this](const QModelIndex& i) {
+        const CellStyle row = row_ ? *row_ : model_->styled() ? model_->style(i.row(), -1, palette()) : CellStyle{};
+        return i.column() == model_->coverColumn() ? CellStyle{} : model_->styled(i.column()) ? model_->style(i.row(), i.column(), palette(), row) : row;
+    };
+    setItemDelegate(cells);
     setRootIsDecorated(false);
     setUniformRowHeights(true);
     setItemsExpandable(false);
@@ -413,7 +488,7 @@ TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent, std
         static bool descending = false;
         descending = last == i && !descending;
         last = i;
-        if (c_->lists().sort(model_->list(), core::TitleFormat(std8(model_->columns()[size_t(i)].format)), descending, {}, model_->grouping())) c_->edited();
+        if (c_->lists().sort(model_->list(), core::TitleFormat(std8(model_->columns()[size_t(i)].sort.isEmpty() ? model_->columns()[size_t(i)].format : model_->columns()[size_t(i)].sort)), descending, {}, model_->grouping())) c_->edited();
     });
     scroll_.setInterval(40);
     connect(&scroll_, &QTimer::timeout, this, [this] {
@@ -470,9 +545,10 @@ void TrackView::reload(bool style) {
     const bool atHeader = top.isValid() && model_->header(top.row());
     if (style) {
         const auto columns = loadColumns(c_->settings());
-        const auto same = [](const Column& a, const Column& b) { return a.title == b.title && a.format == b.format && a.width == b.width && a.right == b.right && a.centre == b.centre; };
+        const auto same = [](const Column& a, const Column& b) { return a.title == b.title && a.format == b.format && a.width == b.width && a.right == b.right && a.centre == b.centre && a.sort == b.sort && a.style == b.style; };
         if (!std::equal(columns.begin(), columns.end(), model_->columns().begin(), model_->columns().end(), same)) model_->setColumns(columns);
         fit();
+        model_->setStyle(c_->settings().value("playlist_style").toString());
         model_->setGrouping(c_->settings().value("playlist_group").toString(), coverSpace());
         resized_.stop(); // this was it
     }
@@ -691,21 +767,28 @@ void TrackView::moved(int, int from, int to) {
 void TrackView::drawRow(QPainter* p, const QStyleOptionViewItem& o, const QModelIndex& index) const {
     const auto* group = model_->header(index.row());
     if (!group) {
-        if (model_->item(index.row()) != SIZE_MAX) QTreeView::drawRow(p, o, index);
+        if (model_->item(index.row()) == SIZE_MAX) return;
+        if (model_->styled()) row_ = model_->style(index.row(), -1, palette());
+        QTreeView::drawRow(p, o, index);
+        row_.reset();
         return;
     }
+    const CellStyle own = model_->styled() ? model_->style(index.row(), -1, palette()) : CellStyle{};
+    if (own.back.isValid()) p->fillRect(QRect(0, o.rect.y(), viewport()->width(), o.rect.height()), own.back);
     const QRect r(group->level * 14, o.rect.y(), viewport()->width() - group->level * 14, o.rect.height());
     const bool dark = palette().color(QPalette::Base).lightness() < 128;
     const QColor colour = dark ? palette().color(QPalette::Highlight).lighter(150) : palette().color(QPalette::Highlight).darker(110);
     QFont f = font();
     f.setPointSizeF(f.pointSizeF() * 1.1);
     p->setFont(f);
-    p->setPen(colour);
+    p->setPen(own.text.isValid() ? own.text : colour);
     const QFontMetrics m(f);
     const QString text = m.elidedText(group->title, Qt::ElideRight, r.width() - 12);
     p->drawText(r.adjusted(4, 0, 0, 0), Qt::AlignLeft | Qt::AlignVCenter, text);
     const int from = r.x() + m.horizontalAdvance(text) + 14;
-    if (from < r.right() - 8) p->drawLine(from, r.center().y(), r.right() - 4, r.center().y());
+    if (own.lineColour.isValid()) p->setPen(own.lineColour);
+    if (from < r.right() - 8 && own.line.value_or(true)) p->drawLine(from, r.center().y(), r.right() - 4, r.center().y());
+    drawEdges(p, QRect(0, o.rect.y(), viewport()->width(), o.rect.height()), own, palette());
 }
 void TrackView::coverKnown(const QString& path, double tall) {
     // Rows that come or go must not move what is being looked at

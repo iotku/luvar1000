@@ -21,10 +21,12 @@ class PatternTable : public QWidget {
     Q_OBJECT
 
 public:
-    struct Row { QString name, pattern; int width = 100; bool right = false, centre = false, shown = true; };
+    struct Row { QString name, pattern; int width = 100; bool right = false, centre = false, shown = true; QString sort = {}, style = {}; };
     PatternTable(const char* name, bool columns, int most = 100, int least = 1, QWidget* parent = nullptr);
+    ~PatternTable() override;
     void setRows(const std::vector<Row>& rows);
     std::vector<Row> rows() const; // without empty ones
+    void addScripts(); // below it, the pattern for sorting and the script for colours of the chosen column
     void setFresh(const QString& pattern) { fresh_ = pattern; } // what Add begins with
 
 signals:
@@ -58,6 +60,7 @@ private:
     PatternTable *columns_, *schemes_;
     QComboBox* grouping_;
     QLineEdit* group_;
+    QPlainTextEdit* script_ = nullptr; // for the colours of all columns, there only
     QPlainTextEdit* levels_ = nullptr; // instead of both in the Columns interface
 };
 

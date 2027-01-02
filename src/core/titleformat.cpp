@@ -431,6 +431,32 @@ const std::unordered_map<std::string, Function>& functions() {
             return out;
         }}},
 
+        {"offset_colour", {3, 3, F { // each part goes towards the other colour by so much, but not beyond it
+            if (!coloured(c)) return {};
+            const std::string first = text(c, a, 0);
+            const auto x = readColour(first), y = readColour(text(c, a, 1));
+            if (!x || !y) return {first, false};
+            const int by = int(std::clamp<long long>(number(c, a, 2), 0, 255));
+            uint32_t out = 0;
+            for (int shift = 0; shift < 24; shift += 8) {
+                const int from = x->usual >> shift & 255, to = y->usual >> shift & 255;
+                out |= uint32_t(from < to ? std::min(from + by, to) : std::max(from - by, to)) << shift;
+            }
+            return {write({out, {}}), false};
+        }}},
+        {"calculate_blend_target", {1, 1, F {
+            if (!coloured(c)) return {};
+            const auto x = readColour(text(c, a, 0));
+            if (!x) return {};
+            return {write({(x->usual & 255) + (x->usual >> 8 & 255) + (x->usual >> 16 & 255) >= 3 * 128 ? 0u : 0xFFFFFFu, {}}), false};
+        }}},
+        {"set_style", {1, many, F {
+            if (!c.extra || !c.extra(TitleFormat::kStyles)) return {};
+            std::string out = TitleFormat::kStyles;
+            for (size_t i = 0; i < a.size(); ++i) out += (i ? "\5" : "") + text(c, a, i);
+            return {out + TitleFormat::kStyles, false};
+        }}},
+
         // Paths
         {"filename", {1, 1, F { const Value v = run(a[0], c); return {pathPart(v.text, "name"), v.truth}; }}},
         {"ext", {1, 1, F { const Value v = run(a[0], c); return {pathPart(v.text, "extension"), v.truth}; }}},

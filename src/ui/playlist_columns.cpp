@@ -21,7 +21,7 @@ std::vector<Column> readColumns(QSettings& s, const QString& key) {
     const int n = s.beginReadArray(key);
     for (int i = 0; i < n; ++i) {
         s.setArrayIndex(i);
-        out.push_back({s.value("title").toString(), s.value("format").toString(), std::max(20, s.value("width", 100).toInt()), s.value("right").toBool(), s.value("centre").toBool()});
+        out.push_back({s.value("title").toString(), s.value("format").toString(), std::max(20, s.value("width", 100).toInt()), s.value("right").toBool(), s.value("centre").toBool(), s.value("sort").toString(), s.value("style").toString()});
     }
     s.endArray();
     return out;
@@ -37,6 +37,8 @@ void writeColumns(QSettings& s, const QString& key, const std::vector<Column>& c
         s.setValue("width", columns[i].width);
         s.setValue("right", columns[i].right);
         if (columns[i].centre) s.setValue("centre", true);
+        if (!columns[i].sort.isEmpty()) s.setValue("sort", columns[i].sort);
+        if (!columns[i].style.isEmpty()) s.setValue("style", columns[i].style);
     }
     s.endArray();
 }
@@ -103,10 +105,29 @@ bool isColoured(const QString& pattern) {
     return pattern.contains(any);
 }
 
+void drawEdges(QPainter* p, const QRect& r, const CellStyle& s, const QPalette& palette) {
+    const std::array<QRect, 4> at{QRect(r.x(), r.y(), 1, r.height()), QRect(r.x(), r.y(), r.width(), 1), QRect(r.right(), r.y(), 1, r.height()), QRect(r.x(), r.bottom(), r.width(), 1)};
+    for (size_t i = 0; i < at.size(); ++i) if (s.edges[i].on) p->fillRect(at[i], s.edges[i].colour.isValid() ? s.edges[i].colour : palette.color(QPalette::Mid));
+}
+
 void MarkedDelegate::paint(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index) const {
-    const QString text = index.data(kRole).toString();
-    if (text.isEmpty()) return QStyledItemDelegate::paint(p, option, index);
+    const CellStyle cell = this->style ? this->style(index) : CellStyle{};
+    const bool selected = option.state & QStyle::State_Selected, idle = !(option.state & QStyle::State_Active);
+    const auto one = [&](const QColor& usual, const QColor& chosen, const QColor& chosenIdle) { return !selected ? usual : idle && chosenIdle.isValid() ? chosenIdle : chosen; };
+    const QColor ground = one(cell.back, cell.selectedBack, cell.idleBack);
+    QColor ink = one(cell.text, cell.selectedText, cell.idleText);
     QStyleOptionViewItem o = option;
+    if (ground.isValid()) {
+        p->fillRect(o.rect, ground);
+        if (selected && !ink.isValid()) ink = o.palette.color(idle ? QPalette::Inactive : QPalette::Active, QPalette::HighlightedText);
+        o.state &= ~QStyle::State_Selected; // or the desktop's style would paint over it
+    }
+    if (ink.isValid()) for (auto role : {QPalette::Text, QPalette::HighlightedText}) o.palette.setColor(role, ink);
+    const QString text = index.data(kRole).toString();
+    if (text.isEmpty()) {
+        QStyledItemDelegate::paint(p, o, index);
+        return drawEdges(p, option.rect, cell, option.palette);
+    }
     initStyleOption(&o, index);
     o.text.clear();
     const QStyle* style = o.widget ? o.widget->style() : QApplication::style();
@@ -116,9 +137,8 @@ void MarkedDelegate::paint(QPainter* p, const QStyleOptionViewItem& option, cons
     if (room.width() <= 0) return;
     const Marked all = readMarks(text);
     const QString shown = o.fontMetrics.elidedText(all.text, Qt::ElideRight, room.width());
-    const bool selected = o.state & QStyle::State_Selected;
     const auto group = o.state & QStyle::State_Active ? QPalette::Active : QPalette::Inactive;
-    const QColor front = o.palette.color(group, selected ? QPalette::HighlightedText : QPalette::Text), back = o.palette.color(group, selected ? QPalette::Highlight : QPalette::Base);
+    const QColor front = o.palette.color(group, selected ? QPalette::HighlightedText : QPalette::Text), back = ground.isValid() ? ground : o.palette.color(group, selected ? QPalette::Highlight : QPalette::Base);
     const QColor bright = selected ? front : accentColour(o.palette);
     const auto mix = [](const QColor& a, const QColor& b, double part) { return QColor::fromRgbF(float(a.redF() + (b.redF() - a.redF()) * part), float(a.greenF() + (b.greenF() - a.greenF()) * part), float(a.blueF() + (b.blueF() - a.blueF()) * part)); };
     QTextLayout layout(shown, o.font);
@@ -146,6 +166,7 @@ void MarkedDelegate::paint(QPainter* p, const QStyleOptionViewItem& option, cons
     p->setPen(front);
     layout.draw(p, {x, o.rect.y() + (o.rect.height() - line.height()) / 2});
     p->restore();
+    drawEdges(p, option.rect, cell, option.palette);
 }
 
 } // namespace lv::ui

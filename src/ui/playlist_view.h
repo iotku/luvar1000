@@ -4,11 +4,13 @@
 #include "covers.h"
 #include "steady.h"
 
+#include <array>
 #include <cmath>
 #include <optional>
 #include <set>
 #include <string>
 #include <QAbstractTableModel>
+#include <QColor>
 #include <QItemSelection>
 #include <QMimeData>
 #include <QTreeView>
@@ -19,7 +21,7 @@ namespace lv::ui {
 
 class TrackMime : public QMimeData { Q_OBJECT public: std::vector<core::TrackRef> tracks; }; // dragged within the program
 
-struct Column { QString title, format; int width; bool right = false, centre = false; };
+struct Column { QString title, format; int width; bool right = false, centre = false; QString sort = {}, style = {}; }; // sort: a pattern for that, if it is not the same; style: see CellStyle
 std::vector<Column> loadColumns(QSettings& settings);
 void saveColumns(QSettings& settings, const std::vector<Column>& columns);
 const std::vector<Column>& defaultColumns();
@@ -38,6 +40,16 @@ std::vector<Column> withCoverFor(const QString& group, std::vector<Column> colum
 void setPlaylistStyle(Controller* c, const PlaylistStyle& style); // one of those above; the default for covers is back, or without covers it is as if they were turned off
 void setPlaylistStyle(Controller* c, const std::vector<Column>& columns, const QString& group); // in all views, and remembered
 
+// How a cell looks, by a script with $set_style(). A colour that is not valid is the usual one. Idle: while the window is not in use
+struct CellStyle {
+    QColor text, selectedText, idleText, back, selectedBack, idleBack;
+    std::optional<bool> line; // beside the title of a group
+    QColor lineColour;
+    struct Edge { bool on = false; QColor colour; };
+    std::array<Edge, 4> edges; // left, top, right, bottom
+    void apply(const QString& said); // what the script gave
+};
+
 // Rows are tracks, headers above groups of tracks, and empty rows where a cover needs the space.
 class TrackModel : public QAbstractTableModel {
     Q_OBJECT
@@ -55,6 +67,9 @@ public:
         QSize room(size_t tracks) const { return {width, std::max(int(tracks) * row - 4, least)}; }
         int rows(double tall) const { return width && tall > 0 ? (int(std::ceil(square ? least : std::min(width * tall, double(least)))) + 4 + row - 1) / row : 0; }
     };
+    void setStyle(const QString& script); // for all cells and headers; a column's own goes on from what it gives
+    bool styled(int column = -1) const { return column < 0 ? styled_ : !columns_[size_t(column)].style.isEmpty(); }
+    CellStyle style(int row, int column, const QPalette& usual, CellStyle before = {}) const; // column -1: by the one for all
     void setGrouping(const QString& pattern, const CoverSpace& covers); // empty: none, a line for each level
     // How high the cover of the group that starts with this track is, as a part of its width, or 0 if there is none. Until told, room is kept for a square.
     void setCover(const std::string& path, double tall);
@@ -91,6 +106,11 @@ private:
     std::vector<Column> columns_;
     std::vector<core::TitleFormat> formats_;
     std::vector<char> marked_; // which of them have dimmed or highlighted parts
+    std::vector<core::TitleFormat> styles_;
+    QString styleSource_;
+    core::TitleFormat style_;
+    bool styled_ = false;
+    core::TitleFormat::Extra extraOf(size_t item, std::function<std::optional<core::Value>(std::string_view)> more = {}) const;
     uint64_t list_ = 0;
     // Grouping
     void arrange(size_t from = 0, const std::vector<core::Item>& before = {}, size_t count = 0); // after `count` entries from there took the place of these
@@ -181,6 +201,7 @@ private:
     const bool playlist_;
     QTimer selected_, resized_;
     Covers covers_;
+    mutable std::optional<CellStyle> row_; // of the one that is drawn just now, before its columns say more
     int line_ = -1; // see dropLine()
     bool apart_ = false; // the mouse was pressed where there is no track, which Qt is not to know
     // A rectangle that selects what it touches, drawn from where there is no track. Qt would select up to the first or last one from there

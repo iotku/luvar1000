@@ -22,6 +22,7 @@
 #include <QStyledItemDelegate>
 #include <QTableWidget>
 #include <QTreeWidget>
+#include <QTabWidget>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -29,6 +30,7 @@
 namespace lv::ui {
 
 namespace {
+constexpr int kSort = Qt::UserRole, kStyle = Qt::UserRole + 1; // of the name
 constexpr const char* kSides[] = {"Left", "Centre", "Right"};
 struct SideDelegate : QStyledItemDelegate { // a list of those three
     using QStyledItemDelegate::QStyledItemDelegate;
@@ -44,7 +46,7 @@ QLabel* note(const QString& text) { auto* l = new QLabel(text); l->setWordWrap(t
 
 std::vector<PatternTable::Row> rowsOf(const std::vector<Column>& columns) {
     std::vector<PatternTable::Row> out;
-    for (auto& c : columns) out.push_back({c.title, c.format, c.width, c.right, c.centre});
+    for (auto& c : columns) out.push_back({c.title, c.format, c.width, c.right, c.centre, true, c.sort, c.style});
     return out;
 }
 std::vector<PatternTable::Row> rowsOf(const std::vector<Pattern>& patterns) {
@@ -88,11 +90,34 @@ void PatternTable::add(const Row& row) {
     table_->insertRow(r);
     auto* name = new QTableWidgetItem(row.name);
     if (columns_) name->setCheckState(row.shown ? Qt::Checked : Qt::Unchecked);
+    name->setData(kSort, row.sort);
+    name->setData(kStyle, row.style);
     table_->setItem(r, 0, name);
     table_->setItem(r, 1, new QTableWidgetItem(row.pattern));
     if (!columns_) return;
     table_->setItem(r, 2, new QTableWidgetItem(QString::number(row.width)));
     table_->setItem(r, 3, new QTableWidgetItem(kSides[row.right ? 2 : row.centre ? 1 : 0]));
+}
+PatternTable::~PatternTable() { table_->disconnect(this); table_->model()->disconnect(this); } // they still tell of rows while they go
+void PatternTable::addScripts() {
+    auto *sort = new QLineEdit, *style = new QLineEdit;
+    sort->setObjectName("column_sort");
+    sort->setPlaceholderText("as it is shown");
+    style->setObjectName("column_style");
+    style->setPlaceholderText("as all columns");
+    auto* form = new QFormLayout;
+    form->addRow("Sorted by", sort);
+    form->addRow("Colours", style);
+    static_cast<QVBoxLayout*>(layout())->addLayout(form);
+    const auto show = [=, this] {
+        auto* i = table_->currentRow() < 0 ? nullptr : table_->item(table_->currentRow(), 0);
+        for (auto [edit, role] : {std::pair{sort, kSort}, {style, kStyle}}) { edit->setEnabled(i); edit->setText(i ? i->data(role).toString() : ""); }
+    };
+    connect(table_, &QTableWidget::currentCellChanged, this, show);
+    connect(table_->model(), &QAbstractItemModel::modelReset, this, show);
+    for (auto [edit, role] : {std::pair{sort, kSort}, {style, kStyle}})
+        connect(edit, &QLineEdit::textEdited, this, [this, role = role](const QString& text) { if (table_->currentRow() >= 0) table_->item(table_->currentRow(), 0)->setData(role, text); });
+    show();
 }
 void PatternTable::move(int by) {
     const int r = table_->currentRow(), to = r + by;
@@ -106,7 +131,7 @@ std::vector<PatternTable::Row> PatternTable::rows() const {
     std::vector<Row> out;
     for (int r = 0; r < table_->rowCount(); ++r) {
         Row row{table_->item(r, 0)->text(), table_->item(r, 1)->text()};
-        if (columns_) { row.width = std::max(20, table_->item(r, 2)->text().toInt()); row.right = table_->item(r, 3)->text() == kSides[2]; row.centre = table_->item(r, 3)->text() == kSides[1]; row.shown = table_->item(r, 0)->checkState() == Qt::Checked; }
+        if (columns_) { row.width = std::max(20, table_->item(r, 2)->text().toInt()); row.right = table_->item(r, 3)->text() == kSides[2]; row.centre = table_->item(r, 3)->text() == kSides[1]; row.shown = table_->item(r, 0)->checkState() == Qt::Checked; row.sort = table_->item(r, 0)->data(kSort).toString(); row.style = table_->item(r, 0)->data(kStyle).toString(); }
         if (columns_ || !row.pattern.trimmed().isEmpty()) out.push_back(row);
     }
     return out;
@@ -136,9 +161,19 @@ PlaylistViewPage::PlaylistViewPage(Controller* controller, QWidget* parent)
         levels_->setObjectName("group_levels");
         levels_->setPlaceholderText("no headers");
         levels_->setLineWrapMode(QPlainTextEdit::NoWrap);
-        levels_->setMaximumHeight(levels_->fontMetrics().lineSpacing() * 5 + 12);
         form->addRow("Patterns", levels_);
         form->addRow(note("One line for each level, the outermost first."));
+        columns_->addScripts();
+        script_ = new QPlainTextEdit;
+        script_->setObjectName("playlist_style");
+        script_->setLineWrapMode(QPlainTextEdit::NoWrap);
+    }
+    auto* colours = new QGroupBox("Colours of rows");
+    if (script_) {
+        auto* inside = new QVBoxLayout(colours);
+        inside->addWidget(script_);
+        inside->addWidget(note("For all columns; each can go on from there with a script of its own, below the list of columns. <b>$set_style(back,$rgb(40,40,60))</b> colours the background, <b>text</b> the text, both with a second colour for selected rows. "
+                               "<b>$set_style(frame-bottom,1,$rgb(90,90,90))</b> draws a line, and <b>$if(%_is_group%,...)</b> is for the headers of groups."));
     }
     auto* own = new QGroupBox("Your own groupings");
     auto* below = new QVBoxLayout(own);
@@ -146,28 +181,41 @@ PlaylistViewPage::PlaylistViewPage(Controller* controller, QWidget* parent)
     below->addWidget(schemes_);
     below->addWidget(note("They can be chosen above, and with a right-click on the headers of a playlist."));
     auto* layout = new QVBoxLayout(this);
-    layout->addWidget(columns, 5);
-    layout->addWidget(headers);
-    layout->addWidget(own, 2);
-    if (levels_) own->hide();
+    if (levels_) { // more than fits below each other
+        auto* tabs = new QTabWidget;
+        for (auto& [box, name] : {std::pair{columns, "Columns"}, {headers, "Groups"}, {colours, "Colours"}}) {
+            box->setTitle("");
+            box->setFlat(true);
+            tabs->addTab(box, name);
+        }
+        layout->addWidget(tabs);
+        own->setParent(this);
+        own->hide();
+    } else {
+        delete colours;
+        layout->addWidget(columns, 5);
+        layout->addWidget(headers);
+        layout->addWidget(own, 2);
+    }
     load();
     // Headers of the playlist, Quick setup or a theme may change it, too
     connect(c_, &Controller::styleChanged, this, [this] { if (state() == loaded_) load(); });
 }
 QStringList PlaylistViewPage::state() const {
-    QStringList out{levels_ ? levels_->toPlainText() : group_->text()};
-    for (auto& r : columns_->rows()) out << r.name << r.pattern << QString::number(r.width) << QString::number(r.right + 2 * r.centre + 4 * r.shown);
+    QStringList out{levels_ ? levels_->toPlainText() : group_->text(), script_ ? script_->toPlainText() : ""};
+    for (auto& r : columns_->rows()) out << r.name << r.pattern << QString::number(r.width) << QString::number(r.right + 2 * r.centre + 4 * r.shown) << r.sort << r.style;
     for (auto& r : schemes_->rows()) out << r.name << r.pattern;
     return out;
 }
 void PlaylistViewPage::load() {
     auto rows = rowsOf(loadColumns(c_->settings()));
     for (auto& c : ownColumns(c_->settings()))
-        if (std::none_of(rows.begin(), rows.end(), [&](auto& r) { return r.name == c.title && r.pattern == c.format; })) rows.push_back({c.title, c.format, c.width, c.right, c.centre, false});
+        if (std::none_of(rows.begin(), rows.end(), [&](auto& r) { return r.name == c.title && r.pattern == c.format; })) rows.push_back({c.title, c.format, c.width, c.right, c.centre, false, c.sort, c.style});
     columns_->setRows(rows);
     schemes_->setRows(rowsOf(ownGroupings(c_->settings())));
     group_->setText(c_->settings().value("playlist_group").toString());
     if (levels_) levels_->setPlainText(c_->settings().value("playlist_group").toString());
+    if (script_) script_->setPlainText(c_->settings().value("playlist_style").toString());
     showGroupings();
     covered_ = covers();
     byDefault_ = !c_->settings().contains("playlist_cover");
@@ -208,6 +256,7 @@ void PlaylistViewPage::reset() { // what the user made stays, hidden
     columns_->setRows(rows);
     group_->clear();
     if (levels_) levels_->clear();
+    if (script_) script_->clear();
     covered_ = false;
     byDefault_ = true;
 }
@@ -220,12 +269,13 @@ void PlaylistViewPage::apply() {
     loaded_ = state();
     std::vector<Column> columns, own;
     for (auto& r : columns_->rows()) {
-        const Column c{r.name, r.pattern, r.width, r.right, r.centre};
+        const Column c{r.name, r.pattern, r.width, r.right, r.centre, r.sort.trimmed(), r.style.trimmed()};
         if (r.shown) columns.push_back(c);
         if (!isBuiltIn(c)) own.push_back(c);
     }
     saveColumns(c_->settings(), columns);
     c_->settings().setValue("playlist_group", levels_ ? levels_->toPlainText().trimmed() : group_->text());
+    if (script_) store(c_->settings(), "playlist_style", script_->toPlainText().trimmed(), "");
     storeOwnColumns(c_->settings(), own);
     std::vector<Pattern> schemes;
     for (auto& r : schemes_->rows()) schemes.push_back({r.name.trimmed().isEmpty() ? r.pattern : r.name, r.pattern});

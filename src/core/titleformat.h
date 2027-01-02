@@ -31,6 +31,8 @@ public:
     // these functions give nothing. A colour holds up to the next one: \3BBGGRR\3, or \3BBGGRR|BBGGRR\3 with another
     // for selected text, in hexadecimal digits. \3\3 is the usual one.
     static constexpr char kColours[] = "\3";
+    // And one that has this gets what $set_style() says about a cell: \4, its arguments with \5 between them, \4.
+    static constexpr char kStyles[] = "\4";
 
     struct Node;
     struct Context { const Track& track; const Extra& extra; std::map<std::string, std::string> variables; };

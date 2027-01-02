@@ -121,7 +121,7 @@ inline Bytes everything() {
                  {Guid::of("2F802663-0BD1-4D3D-AE7E-0663007A9C2B"), "Toolbars", toolbars.b},
                  {Guid::of("2415AAE7-7F5E-4AD8-94E2-1E730A2139EF"), "Columns", columns({{"Nr", "$get_global(nr)", 50, 2}, {"Title", "$rgb(255,0,0)%title%", 300, 0, true, "$set_style(text,$rgb(1,2,3))"}, {"Hidden", "%codec%", 50, 0, false}, {"Length", "%length%", 60, 1}})},
                  {Guid::of("A89F68C6-B40A-4200-BA2A-68999F704FFD"), "Groups", groups({"%album artist%", "[%date% - ]%album%"})},
-                 {Guid::of("190F4811-899A-4366-A181-FF5161FC1C77"), "View", Out().item(0, "$set_global(nr,$num(%tracknumber%,2))").item(1, "$set_style(back,$rgb(0,0,0))").item(2, 1).item(6, true).b},
+                 {Guid::of("190F4811-899A-4366-A181-FF5161FC1C77"), "View", Out().item(0, "$set_global(nr,$num(%tracknumber%,2))").item(1, "// all black\r\n$set_style(back,\r\n$rgb(0,0,0))").item(2, 1).item(6, true).b},
                  {Guid::of("1D5291B1-392D-4469-B905-91202B80EB7B"), "Look", Out().item(15, true).item(18, 180).b},
                  {Guid::of("9AF6A28B-3EFF-4D1A-AD81-FA1759F1D66C"), "Titles", Out().item(1, "%codec%").item(5, "%title%").item(0, "%title% - %artist%").b},
                  {Guid::of("4C440D22-CDD6-41CD-899E-782A3526AF14"), "Fields", fields.b},

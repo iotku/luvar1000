@@ -295,7 +295,10 @@ everything back as it was.
 - **Groups in several levels**: *Preferences > Display > Columns User Interface > Playlist View* takes one pattern for each line, the outermost first. A track for which a
   level is empty has no header there. A click on a header selects all that is below it.
 - **Item details** understands `$rgb(200,80,0)`, `$set_format(font-size: 14; font-weight: bold)`, `$reset_format()`, `$set_font(Sans,14,bold;italic)` and
-  `$reset_font()` in its pattern, and `%default_font_size%` and `%default_font_face%`. Columns and headers of the playlist do not: there, one colour and font is used.
+  `$reset_font()` in its pattern, and `%default_font_size%` and `%default_font_face%`. Columns of the playlist can have colours in their text, but only one font.
+- **Colours of rows**: *Playlist View > Colours* takes a script that is asked for each row and header, and a column can go on from there with its own. See
+  [Colours of rows and cells](titleformat.md#colours-of-rows-and-cells).
+- **Sorted by**: a column can have another pattern for a click on its header, such as one that shows a rating as stars and sorts by its number.
 
 ### Themes of the original's default interface
 
@@ -334,7 +337,7 @@ Columns interface; *Undo the last import* in *Preferences > Display* brings back
 | Toolbars | Order, rows and which are shown, and the buttons for commands that both programs have. Filter search searches the library |
 | Artwork beside the groups | A column with covers, also if a file of an older version does not say so |
 | Columns that share the width | The same |
-| Columns and groups | Name, pattern, width and side; each level of groups. Not: columns that are hidden or only for some playlists, patterns for sorting, and scripts for colours |
+| Columns and groups | Name, pattern, width and side; each level of groups. Colours in their text, patterns for sorting, and scripts for colours. Columns that are hidden, or only for some playlists, can be chosen with a right-click on the headers. Not: fonts in their text |
 | Variables of the playlist view | Are put into the patterns that use them |
 | Colours | Text, background and selection, with the light or dark theme |
 | Fonts | Those of the playlist, the filters and the playlist tabs. A font that is not installed is reported |
