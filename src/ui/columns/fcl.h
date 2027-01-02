@@ -59,6 +59,7 @@ struct Column {
     bool ownSort = false, ownStyle = false, shown = true, pinned = false;
     int width = 100, side = 0; // at 96 DPI; 0 left, 1 centre, 2 right
     Lists lists = Lists::All;
+    std::string playlists; // their names
 };
 struct Group { std::string pattern; Lists lists = Lists::All; };
 struct Field { std::string name, pattern; };

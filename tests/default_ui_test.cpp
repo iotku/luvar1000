@@ -916,6 +916,22 @@ static void themes() {
         CHECK(same(toolbar(), own) && bar("Playback buttons")->x() == at);
         CHECK(l->undo() && same(toolbar(), before));
     }
+    // So do the columns of the playlist. Without them in the file, they stay
+    {
+        const std::vector<Column> other{{"Only", "%title%", 222, true}};
+        const auto titles = [&] { QStringList all; for (auto& x : loadColumns(c->settings())) all << x.title; return all; };
+        setPlaylistStyle(c.get(), other, "%artist%");
+        c->settings().setValue("playlist_fit", true);
+        const QByteArray file = writeLayout(l->layout(), {}, playlistPart(c.get()));
+        c->settings().setValue("playlist_fit", false);
+        setPlaylistStyle(c.get(), mine, "%genre%");
+        const QStringList had = titles();
+        applyTheme(c.get(), l, readTheme(writeLayout(usual)));
+        CHECK(titles() == had && l->undo() && titles() == had);
+        applyTheme(c.get(), l, readTheme(file));
+        CHECK(titles() == QStringList{"Only"} && loadColumns(c->settings())[0].width >= 20 && loadColumns(c->settings())[0].right && c->settings().value("playlist_group") == "%artist%" && c->settings().value("playlist_fit").toBool());
+        CHECK(l->undo() && titles() == had && c->settings().value("playlist_group") == "%genre%" && !c->settings().value("playlist_fit").toBool());
+    }
     applyTheme(c.get(), l, {{"toolbar", own}}); // on its own
     CHECK(same(toolbar(), own) && sameLayout(l->layout(), usual) && l->undo() && same(toolbar(), before));
     applyTheme(c.get(), l, {{"toolbar", QJsonObject{{"bars", QJsonArray{"Volume"}}, {"buttons", own["buttons"]}}}});

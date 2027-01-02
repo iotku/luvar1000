@@ -840,7 +840,8 @@ void MainWindow::importLayout() {
     try {
         if (!f.open(QIODevice::ReadOnly)) throw std::runtime_error(std8(f.errorString()));
         const QByteArray text = f.readAll();
-        layout_->setLayout(readLayout(text), QJsonDocument::fromJson(text)["toolbar"].toObject());
+        const QJsonDocument file = QJsonDocument::fromJson(text);
+        layout_->setLayout(readLayout(text), file["toolbar"].toObject(), file["playlist"].toObject());
     } catch (const std::exception& e) { QMessageBox::warning(this, "Import layout", qt(e.what())); }
 }
 void MainWindow::importForeign(const QString& path) {
@@ -865,7 +866,7 @@ void MainWindow::exportLayout() {
     const QString path = QFileDialog::getSaveFileName(this, "Export layout", "layout.json", "Layouts (*.json)");
     if (path.isEmpty()) return;
     QSaveFile f(path); // replaces an old one only when complete
-    if (!f.open(QIODevice::WriteOnly) || f.write(writeLayout(layout_->layout(), toolbarNow())) < 0 || !f.commit()) QMessageBox::warning(this, "Export layout", f.errorString());
+    if (!f.open(QIODevice::WriteOnly) || f.write(writeLayout(layout_->layout(), toolbarNow(), playlistPart(c_))) < 0 || !f.commit()) QMessageBox::warning(this, "Export layout", f.errorString());
 }
 
 void MainWindow::removeWhere(const std::function<bool(const core::Track&)>& test) {

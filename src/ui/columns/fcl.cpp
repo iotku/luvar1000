@@ -190,6 +190,7 @@ void columns(File& f, Reader in) {
             case 6: width = i.number(); break;
             case 7: c.side = third(i.number()); break;
             case 8: c.lists = lists(i.number()); break;
+            case 9: c.playlists = i.text(); break;
             case 11: c.shown = i.yes(); break;
             case 13: dpi = i.number(); break;
             case 14: c.pinned = i.yes(); break;

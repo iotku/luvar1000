@@ -276,6 +276,33 @@ static void frames() {
     for (int i = 0; i < 3; ++i) CHECK(frame(i)->folded());
     for (int i = 0; i < 3; ++i) { frame(i)->setFolded(false); QApplication::processEvents(); CHECK(frame(i)->panel()->isVisible() && frame(i)->height() > 40); }
 
+    // One that hides by itself opens under the mouse, and closes once that is elsewhere
+    {
+        QJsonObject shy = panel("properties", true);
+        shy["hides"] = true;
+        w.layout()->setLayout({{"type", "horizontal"}, {"sizes", QJsonArray{250, 750}}, {"children", QJsonArray{shy, panel("playlist", false)}}});
+        QApplication::processEvents();
+        auto* f = w.layout()->findChild<columns::Frame*>();
+        CHECK(f->hidesItself() && f->folded() && f->width() < 40);
+        const auto point = [&](QWidget* on, QPoint at) { QTest::mouseMove(w.windowHandle(), on->mapTo(&w, at)); };
+        point(w.playlist(), {200, 200});
+        until([] { return false; }, 200);
+        point(f, {5, 50});
+        CHECK(until([&] { return !f->folded(); }) && std::abs(f->width() - 250) <= 5 && f->panel()->isVisible());
+        until([] { return false; }, 700);
+        CHECK(!f->folded());
+        point(w.playlist(), {300, 200});
+        CHECK(until([&] { return f->folded(); }));
+        const QJsonObject node = w.layout()->layout()["children"].toArray()[0].toObject();
+        CHECK(node["hides"].toBool() && !node.contains("hidden") && w.layout()->layout()["sizes"].toArray()[0].toInt() > 240);
+        f->setHidesItself(false);
+        CHECK(!f->folded());
+        point(f, {5, 50});
+        point(w.playlist(), {300, 200});
+        until([] { return false; }, 700);
+        CHECK(!f->folded());
+    }
+
     // Beside each other: a strip with its title turned
     w.layout()->setLayout({{"type", "horizontal"}, {"sizes", QJsonArray{250, 750}}, {"children", QJsonArray{named, panel("playlist", false)}}});
     QApplication::processEvents();
@@ -347,6 +374,76 @@ static void scripts() {
     d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
     QApplication::processEvents();
     CHECK(loadColumns(s)[1].sort == "%date%" && loadColumns(s)[1].style == length.style && !s.contains("playlist_style") && seen(2, 0) != QColor(0, 200, 0));
+    d->reject();
+}
+
+// Columns that only some playlists have
+static void some() {
+    auto c = open();
+    QSettings& s = c->settings();
+    s.setValue("interface", "columns");
+    MainWindow w(c.get());
+    w.resize(1000, 600);
+    w.show();
+    fill(c.get());
+    const uint64_t mixed = c->active(), other = c->lists().create("Radio 1");
+    c->lists().insert(other, 0, {c->lists().find(mixed)->items[0].track, c->lists().find(mixed)->items[1].track});
+    c->edited();
+    Column station{"Station", "%artist%", 150}, number{"No.", "%tracknumber%", 60}, title{"Title", "%title%", 300};
+    station.lists = "radio*; Streams";
+    number.lists = "Radio 1";
+    number.except = true;
+    setPlaylistStyle(c.get(), {station, number, title}, "");
+    auto* view = w.playlist();
+    const auto shown = [&] { QString all; for (int i = 0; i < 3; ++i) all += view->header()->isSectionHidden(i) ? '-' : '+'; return all; };
+    const auto widths = [&] { std::vector<int> all; for (auto& x : loadColumns(s)) all.push_back(x.width); return all; };
+    QApplication::processEvents();
+    CHECK(shown() == "-++" && loadColumns(s)[0].lists == station.lists && loadColumns(s)[1].except);
+    c->setActive(other);
+    QApplication::processEvents();
+    CHECK(shown() == "+-+" && widths() == std::vector<int>({150, 60, 300}));
+    c->lists().rename(other, "Else");
+    c->edited();
+    QApplication::processEvents();
+    CHECK(shown() == "-++");
+    // Rows can be used without the first column, and a width that is changed is kept for the right one
+    view->setCurrentIndex(view->model()->index(0, 1));
+    QTest::keyClick(view, Qt::Key_Down);
+    CHECK(view->selection() == std::vector<size_t>{1});
+    view->header()->resizeSection(1, 90);
+    CHECK(widths() == std::vector<int>({150, 90, 300}));
+    // They share the window without those that are not there
+    s.setValue("playlist_fit", true);
+    emit c->styleChanged();
+    QApplication::processEvents();
+    CHECK(view->header()->sectionSize(1) + view->header()->sectionSize(2) == view->viewport()->width() && view->header()->sectionSize(0) == 0);
+    c->lists().rename(other, "Radio 2");
+    c->edited();
+    QApplication::processEvents();
+    CHECK(shown() == "+++" && view->header()->length() == view->viewport()->width());
+    c->lists().rename(other, "Radio 1");
+    c->edited();
+    QApplication::processEvents();
+    CHECK(shown() == "+-+" && view->header()->length() == view->viewport()->width() && widths()[0] == 150);
+    view->header()->resizeSection(0, 222);
+    CHECK(widths()[1] == 90 && widths()[0] == 222 && view->header()->length() == view->viewport()->width());
+    // If none is left, all are there
+    setPlaylistStyle(c.get(), {number}, "");
+    QApplication::processEvents();
+    CHECK(!view->header()->isSectionHidden(0));
+    setPlaylistStyle(c.get(), {station, number, title}, "");
+    CHECK(playlistPart(c.get())["columns"].toArray()[1].toObject()["except"].toBool());
+    w.showPreferences("Playlist View");
+    auto* d = w.findChild<PreferencesDialog*>();
+    d->findChild<QTableWidget*>("columns")->setCurrentCell(1, 0);
+    QApplication::processEvents();
+    picture(*d, "columns-some-page");
+    CHECK(d->findChild<QLineEdit*>("column_lists")->text() == "Radio 1" && d->findChild<QComboBox*>("column_except")->currentIndex() == 1);
+    d->findChild<QComboBox*>("column_except")->setCurrentIndex(0);
+    emit d->findChild<QComboBox*>("column_except")->activated(0);
+    d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+    QApplication::processEvents();
+    CHECK(!loadColumns(s)[1].except && loadColumns(s)[1].lists == "Radio 1" && shown() == "+++");
     d->reject();
 }
 
@@ -482,6 +579,13 @@ static void planning() {
                                                                        {Guid::of("1D5291B1-392D-4469-B905-91202B80EB7B"), "", items}, {Guid::of("190F4811-899A-4366-A181-FF5161FC1C77"), "", Out().item(3, true).b}})); };
     const auto covers = columns::plan(look(Out().item(10, 4).b), 0, false, {}), bare = columns::plan(look(Out().item(15, false).b), 0, false, {});
     CHECK((*covers.columns)[0].format == kCover && (*covers.columns)[0].width == 100 && covers.fit == true && bare.columns->size() == 1);
+
+    // Columns for some playlists, and a panel that hides by itself
+    const auto some = columns::plan(fcl::read(file({{Guid::of("2415AAE7-7F5E-4AD8-94E2-1E730A2139EF"), "", fclwriter::columns({{"A", "%a%", 50, 0, true, {}, 1, "Radio;Mine*"}, {"B", "%b%", 50, 0, true, {}, 2, "Radio"}, {"C", "%c%", 50, 0, true, {}, 1}, {"D", "%d%", 50, 0, true, {}, 0, "left from before"}})},
+                                                    layout(kRow, splitter({{kPlaylistView, {}, 500, false}, {kProperties, {}, 200, true, false, false, {}, 96, true}}))})), 0, false, {});
+    CHECK(some.columns->size() == 3 && (*some.columns)[0].lists == "Radio;Mine*" && !(*some.columns)[0].except && (*some.columns)[1].except && (*some.columns)[2].title == "D" && (*some.columns)[2].lists.isEmpty() && some.hidden.size() == 1);
+    CHECK((*some.columns)[0].isFor("mine 2") && !(*some.columns)[0].isFor("Other") && !(*some.columns)[1].isFor("radio") && (*some.columns)[1].isFor("Radios") && (*some.columns)[2].isFor("x"));
+    CHECK(in(some.layout, {1})["hides"].toBool() && some.missing.isEmpty());
 
     // Functions that are not known, columns for single playlists, and texts that do not end
     const auto odd = columns::plan(fcl::read(file({{Guid::of("2415AAE7-7F5E-4AD8-94E2-1E730A2139EF"), "", fclwriter::columns({{"Odd", "$nonsense(1)"}, {"", "$rgb(1"}})}})), 0, false, {});
@@ -764,6 +868,7 @@ int main(int argc, char** argv) {
         else if (t == "levels") levels();
         else if (t == "frames") frames();
         else if (t == "scripts") scripts();
+        else if (t == "some") some();
         else if (t == "switching") switching();
         else if (t == "planning") planning();
         else if (t == "importing") importing();

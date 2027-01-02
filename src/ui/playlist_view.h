@@ -21,7 +21,10 @@ namespace lv::ui {
 
 class TrackMime : public QMimeData { Q_OBJECT public: std::vector<core::TrackRef> tracks; }; // dragged within the program
 
-struct Column { QString title, format; int width; bool right = false, centre = false; QString sort = {}, style = {}; }; // sort: a pattern for that, if it is not the same; style: see CellStyle
+struct Column { QString title, format; int width; bool right = false, centre = false; QString sort = {}, style = {}; // sort: a pattern for that, if it is not the same; style: see CellStyle
+    QString lists = {}; bool except = false; // only for the playlists with these names, with ; between them and * for any text, or for all others. None: for all
+    bool isFor(const QString& playlist) const;
+};
 std::vector<Column> loadColumns(QSettings& settings);
 void saveColumns(QSettings& settings, const std::vector<Column>& columns);
 const std::vector<Column>& defaultColumns();
@@ -182,6 +185,7 @@ protected:
 private:
     void fit(int keep = -1); // the columns to the window, if that is wanted, or else the cover to what is free; keep: the one whose width is right
     void fitColumns(int keep);
+    void chooseColumns(); // those for this playlist
     void growCover();
     void moved(int column, int from, int to); // a header, by the mouse
     std::vector<size_t> queued() const;

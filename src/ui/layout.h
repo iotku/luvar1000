@@ -31,7 +31,7 @@ public:
     explicit LayoutView(Controller* controller, QWidget* parent = nullptr);
     ~LayoutView() override;
     QJsonObject layout() const;             // as it is now, with the sizes
-    void setLayout(const QJsonObject& root, const QJsonObject& toolbar = {}); // anything unusable in it becomes an empty or labelled place. toolbar: see below; empty: it stays
+    void setLayout(const QJsonObject& root, const QJsonObject& toolbar = {}, const QJsonObject& playlist = {}); // anything unusable in it becomes an empty or labelled place. toolbar: see below; playlist: as playlistPart() in theme.h; empty: they stay
     // The window's own toolbar, which goes with the layout in files, and back when such an import is undone. Set by the window
     struct Toolbar { std::function<QJsonObject()> now; std::function<void(const QJsonObject&)> set; } toolbar;
     bool editing() const { return editing_; }
@@ -78,7 +78,8 @@ private:
     Controller* c_;
     QJsonObject root_;
     std::map<Path, QWidget*> widgets_;
-    std::vector<std::pair<QJsonObject, QJsonObject>> undo_; // with the toolbar, if that changed too
+    struct Before { QJsonObject layout, toolbar, playlist; }; // the last two if they changed too
+    std::vector<Before> undo_;
     QJsonObject copied_;
     QWidget* content_ = nullptr;
     std::vector<ComponentVisual*> visuals_; // of the layout before, while the next one is built: they go on in it
@@ -88,7 +89,7 @@ private:
     bool editing_ = false;
 };
 
-QByteArray writeLayout(const QJsonObject& root, const QJsonObject& toolbar = {});
+QByteArray writeLayout(const QJsonObject& root, const QJsonObject& toolbar = {}, const QJsonObject& playlist = {});
 QJsonObject readLayout(const QByteArray& text); // throws std::runtime_error
 
 } // namespace lv::ui

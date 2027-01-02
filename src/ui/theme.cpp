@@ -34,19 +34,35 @@ template <size_t N> QMap<QString, QString> texts(const QJsonValue& v, const Look
 }
 } // namespace
 
-QByteArray writeTheme(Controller* c, const LayoutView* layout) {
-    const Look look = loadLook(c->settings());
+QJsonObject playlistPart(Controller* c) {
     QJsonArray columns;
     for (auto& x : loadColumns(c->settings())) {
         QJsonObject o{{"title", x.title}, {"pattern", x.format}, {"width", x.width}};
         if (x.right || x.centre) o["align"] = x.right ? "right" : "centre";
         if (!x.sort.isEmpty()) o["sort"] = x.sort;
         if (!x.style.isEmpty()) o["style"] = x.style;
+        if (!x.lists.isEmpty()) o["playlists"] = x.lists;
+        if (x.except) o["except"] = true;
         columns.append(o);
     }
+    return {{"columns", columns}, {"grouping", c->settings().value("playlist_group").toString()}, {"style", c->settings().value("playlist_style").toString()}, {"fit", c->settings().value("playlist_fit", false).toBool()}};
+}
+void applyPlaylistPart(Controller* c, const QJsonObject& part) {
+    std::vector<Column> columns;
+    for (const QJsonValue v : part["columns"].toArray())
+        columns.push_back({v["title"].toString(), v["pattern"].toString(), std::clamp(v["width"].toInt(100), 20, 5000), v["align"] == "right", v["align"] == "centre", v["sort"].toString(), v["style"].toString(), v["playlists"].toString(), v["except"].toBool()});
+    if (columns.empty()) columns = defaultColumns();
+    const QString style = part["style"].toString();
+    if (style.isEmpty()) c->settings().remove("playlist_style"); else c->settings().setValue("playlist_style", style);
+    if (part["fit"].isBool()) c->settings().setValue("playlist_fit", part["fit"].toBool()); // files of older versions do not say
+    setPlaylistStyle(c, columns, part["grouping"].toString());
+}
+
+QByteArray writeTheme(Controller* c, const LayoutView* layout) {
+    const Look look = loadLook(c->settings());
     return QJsonDocument(QJsonObject{{"version", 1}, {"layout", layout->layout()}, {"toolbar", layout->toolbar.now ? layout->toolbar.now() : QJsonObject{}},
                                      {"look", QJsonObject{{"theme", look.theme}, {"colours", object(look.colours)}, {"fonts", object(look.fonts)}}},
-                                     {"playlist", QJsonObject{{"columns", columns}, {"grouping", c->settings().value("playlist_group").toString()}, {"style", c->settings().value("playlist_style").toString()}}}}).toJson();
+                                     {"playlist", playlistPart(c)}}).toJson();
 }
 QJsonObject readTheme(const QByteArray& text) {
     const QJsonObject o = QJsonDocument::fromJson(text).object();
@@ -58,22 +74,14 @@ QJsonObject readTheme(const QByteArray& text) {
     return out;
 }
 void applyTheme(Controller* c, LayoutView* layout, const QJsonObject& parts) {
-    if (parts.contains("layout") || parts.contains("toolbar")) layout->setLayout(parts.contains("layout") ? parts["layout"].toObject() : layout->layout(), parts["toolbar"].toObject());
+    if (parts.contains("layout") || parts.contains("toolbar") || parts.contains("playlist"))
+        layout->setLayout(parts.contains("layout") ? parts["layout"].toObject() : layout->layout(), parts["toolbar"].toObject(), parts["playlist"].toObject());
     if (parts.contains("look")) {
         const auto o = parts["look"];
         const QString theme = o["theme"].toString();
         const Look look{theme == "dark" || theme == "light" ? theme : "", texts(o["colours"], kColours), texts(o["fonts"], kFonts)};
         saveLook(c->settings(), look);
         applyLook(look);
-    }
-    if (parts.contains("playlist")) {
-        std::vector<Column> columns;
-        for (const QJsonValue v : parts["playlist"]["columns"].toArray())
-            columns.push_back({v["title"].toString(), v["pattern"].toString(), std::clamp(v["width"].toInt(100), 20, 5000), v["align"] == "right", v["align"] == "centre", v["sort"].toString(), v["style"].toString()});
-        if (columns.empty()) columns = defaultColumns();
-        const QString style = parts["playlist"]["style"].toString();
-        if (style.isEmpty()) c->settings().remove("playlist_style"); else c->settings().setValue("playlist_style", style);
-        setPlaylistStyle(c, columns, parts["playlist"]["grouping"].toString());
     }
 }
 

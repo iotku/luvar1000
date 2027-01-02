@@ -648,6 +648,9 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [ ] Artist and album headers: scrolling, dragging tracks and covers beside the innermost groups
 - [ ] Preferences > Display > Columns User Interface > Playlist View > Colours, with the example from `docs/titleformat.md`: the rows are striped, selected ones
       are still easy to see, also in dark colours, and scrolling a long playlist is as fast as before
+- [ ] A caption's right-click menu > Hide by itself: the panel opens when the mouse rests on it and closes afterwards, but not while a menu of it is
+      open or while dragging. Under Wayland, also when the mouse leaves the window there
+- [ ] A column with *Only in* and a playlist's name comes and goes when switching playlists
 - [ ] An imported `.fcl` with scripts for colours beside the original: are the same rows light and dark?
 - [ ] Item details: a long text can be scrolled, and the text stays aligned while the panel changes its size
 
@@ -667,6 +670,7 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [ ] Right-click a playlist's tab > Convert to autoplaylist, and back
 - [ ] A double-click on the status bar shows the playing track; its right-click menu adds the selection's length and the volume
 - [ ] Preferences > Display > Default User Interface: export a theme, change the look, layout and toolbar, import it again
+- [ ] View > Layout: export a layout, change the columns of the playlist and import the file: they are back, and *Undo layout change* returns to the changed ones
 - [ ] View > Layout: export a layout, change the main toolbar (parts, rows, buttons) and import the file: the toolbar is back as it was
 - [ ] In layout editing, lock a part of a splitter: it keeps its size when the window changes
 - [ ] On copies: change and remove values in the ReplayGain tab of Properties, then undo it

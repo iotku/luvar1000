@@ -201,7 +201,7 @@ keeps the theme's. The playlist, the album list with Facets, the playlist tabs a
 
 *Import...* and *Export...* in *Preferences > Display > Default User Interface* read and write a file with the layout, the toolbar, colours and fonts,
 and the columns and grouping of playlists. When importing, one chooses which of them to use. Files from *View > Layout > Export
-layout* have only the first two, and *Import layout* there takes only these from a theme. Themes of foobar2000 (`.fth`) go through *Import layout*, see below.
+layout* have all but colours and fonts, and *Import layout* there takes only these from a theme. Themes of foobar2000 (`.fth`) go through *Import layout*, see below.
 
 ## Advanced options
 
@@ -276,6 +276,7 @@ open a window themselves instead; those are only in the menu.
 
 *Export layout* writes JSON. `toolbar` has the main toolbar: its `bars`, its `buttons`, and in `state` where each part is. Importing such a file replaces
 the toolbar, too, but does not hide the menu, and *Undo layout change* brings both back. A file without it, as up to version 0.1.9, leaves the toolbar alone.
+`playlist` has the columns and grouping of playlists in the same way; files up to version 0.3.0 do not have it, and leave them alone.
 In `layout`, each element has a `type`, containers have `children`, and `sizes`,
 `titles` or `locked` for them. Elements this version does not know are kept and shown by name:
 
@@ -298,6 +299,8 @@ everything back as it was.
   `$reset_font()` in its pattern, and `%default_font_size%` and `%default_font_face%`. Columns of the playlist can have colours in their text, but only one font.
 - **Colours of rows**: *Playlist View > Colours* takes a script that is asked for each row and header, and a column can go on from there with its own. See
   [Colours of rows and cells](titleformat.md#colours-of-rows-and-cells).
+- **Playlists**: a column can be *Only in* or *Not in* some playlists, by their names with `;` between them. `*` stands for any text, as in `Radio*`.
+- **Hide by itself**, in the menu of a caption: the panel is open only while the mouse is on it or its caption.
 - **Sorted by**: a column can have another pattern for a click on its header, such as one that shows a rating as stars and sorts by its number.
 
 ### Themes of the original's default interface
@@ -337,7 +340,7 @@ Columns interface; *Undo the last import* in *Preferences > Display* brings back
 | Toolbars | Order, rows and which are shown, and the buttons for commands that both programs have. Filter search searches the library |
 | Artwork beside the groups | A column with covers, also if a file of an older version does not say so |
 | Columns that share the width | The same |
-| Columns and groups | Name, pattern, width and side; each level of groups. Colours in their text, patterns for sorting, and scripts for colours. Columns that are hidden, or only for some playlists, can be chosen with a right-click on the headers. Not: fonts in their text |
+| Columns and groups | Name, pattern, width and side; each level of groups. Colours in their text, patterns for sorting, and scripts for colours. Columns that are only for some playlists, too. Hidden ones can be chosen with a right-click on the headers. Not: fonts in their text |
 | Variables of the playlist view | Are put into the patterns that use them |
 | Colours | Text, background and selection, with the light or dark theme |
 | Fonts | Those of the playlist, the filters and the playlist tabs. A font that is not installed is reported |

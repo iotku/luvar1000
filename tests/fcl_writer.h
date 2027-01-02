@@ -24,11 +24,11 @@ struct Out {
     Out& item(uint32_t id, bool on) { return item(id, Out().u8(on)); }
 };
 
-struct Child { Guid guid; Bytes settings; uint32_t size = 200; bool caption = true, locked = false, hidden = false; std::string title = {}; uint32_t dpi = 96; };
+struct Child { Guid guid; Bytes settings; uint32_t size = 200; bool caption = true, locked = false, hidden = false; std::string title = {}; uint32_t dpi = 96; bool hides = false; };
 inline Bytes splitter(const std::vector<Child>& all, bool sizes = true) {
     Out o;
     o.u32(0).u32(uint32_t(all.size()));
-    for (auto& c : all) o.guid(c.guid).u32(0).u8(c.locked).u8(c.hidden).u8(c.caption).u8(0).u32(c.size).u8(0).sized(c.settings).u8(!c.title.empty()).text(c.title);
+    for (auto& c : all) o.guid(c.guid).u32(0).u8(c.locked).u8(c.hidden).u8(c.caption).u8(c.hides).u32(c.size).u8(0).sized(c.settings).u8(!c.title.empty()).text(c.title);
     if (sizes) for (auto& c : all) o.sized(Out().u32(c.size).u32(c.dpi).b);
     return o.b;
 }
@@ -62,12 +62,12 @@ inline Bytes file(const std::vector<Set>& sets, const std::vector<std::pair<Guid
     return o.b;
 }
 
-struct NewColumn { std::string name, pattern; uint32_t width = 100, side = 0; bool shown = true; std::string style = {}; };
+struct NewColumn { std::string name, pattern; uint32_t width = 100, side = 0; bool shown = true; std::string style = {}; uint32_t lists = 0; std::string playlists = {}; };
 inline Bytes columns(const std::vector<NewColumn>& all) {
     Out o;
     o.u32(uint32_t(all.size()));
     for (auto& c : all)
-        o.item(0, Out().item(0, c.name).item(1, c.pattern).item(4, c.style).item(12, "TITLE").item(5, !c.style.empty()).item(3, false).item(11, c.shown).item(8, 0u).item(7, c.side)
+        o.item(0, Out().item(0, c.name).item(1, c.pattern).item(4, c.style).item(12, "TITLE").item(5, !c.style.empty()).item(3, false).item(11, c.shown).item(8, c.lists).item(9, c.playlists).item(7, c.side)
                       .item(10, 1u).item(6, c.width).item(13, 96u).item(14, false));
     return o.b;
 }

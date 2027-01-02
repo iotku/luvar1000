@@ -50,7 +50,7 @@ class Planner {
     QStringList added_; // panels of components
     int panels_ = 0;
     bool filters_ = false; // they have their place
-    bool beside_ = false, hiding_ = false, spread_ = false;
+    bool beside_ = false, spread_ = false;
 
     void lost(const QString& what) { add(out_.missing, what); }
     QString text(const QString& what, const std::string& pattern, bool colours = false) { return patternOf(what, qt(pattern), out_.missing, qt(f_.variables), colours); }
@@ -141,7 +141,7 @@ class Planner {
             if (c.hidden) (*node)["hidden"] = true;
             if (!c.title.empty()) (*node)["title"] = named(c.title, "");
             beside_ = beside_ || (c.caption && c.captionBeside);
-            hiding_ = hiding_ || c.hidesItself;
+            if (c.hidesItself && !bare(*node)) (*node)["hides"] = true;
             children.append(*node);
             sizes.append(size);
         }
@@ -221,7 +221,6 @@ public:
         if (!added_.isEmpty()) out_.taken << "Panels of components: " + added_.join(", ");
         if (spread_) lost("Filter panels in several places: all are in the first one");
         if (beside_) lost("Captions at the side: they are above the panels");
-        if (hiding_) lost("Panels that hide by themselves: they stay open");
         if (f_.presets.size() > 1) lost("The other layouts in the file. Import it again to take another one");
     }
     void toolbars() {
@@ -250,19 +249,18 @@ public:
     void playlist() {
         if (f_.columns) {
             std::vector<Column> all;
-            QStringList hidden, some;
+            QStringList hidden;
             for (auto& c : *f_.columns) {
                 const QString name = named(c.name, "without a name"), what = "Column " + name;
-                if (c.lists == fcl::Lists::Except) lost(what + ": here it is in all playlists");
                 if (c.pinned) lost(what + ": it is not pinned");
                 const Column one{qt(c.name).simplified().left(200), text(what, c.pattern, true), std::clamp(c.width, 20, 4000), c.side == 2, c.side == 1,
-                                 c.ownSort ? text(what + ", sorting", c.sort) : "", c.ownStyle ? text(what + ", its script for colours", c.style, true) : ""};
-                if (c.shown && c.lists != fcl::Lists::Only) { all.push_back(one); continue; }
-                (c.shown ? some : hidden) << name;
+                                 c.ownSort ? text(what + ", sorting", c.sort) : "", c.ownStyle ? text(what + ", its script for colours", c.style, true) : "",
+                                 c.lists == fcl::Lists::All ? "" : qt(c.playlists).simplified().left(2000), c.lists == fcl::Lists::Except};
+                if (c.shown && !(c.lists == fcl::Lists::Only && one.lists.isEmpty())) { all.push_back(one); continue; } // only for none
+                hidden << name;
                 out_.hidden.push_back(one);
             }
             if (!hidden.isEmpty()) out_.taken << "Columns that are not shown, to choose with a right-click on the headers: " + hidden.join(", ").left(300);
-            if (!some.isEmpty()) lost("Columns that are only for some playlists. They are not shown, and can be chosen with a right-click on the headers: " + some.join(", ").left(300));
             if (all.empty()) lost("Columns: none is left, so the present ones stay");
             else {
                 out_.taken << QString("Columns of the playlist: %1").arg(all.size());

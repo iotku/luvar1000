@@ -102,6 +102,11 @@ void saveColumns(QSettings& s, const std::vector<Column>& columns) {
     writeColumns(s, "columns", columns);
     for (auto& c : columns) if (c.format == kCover) s.setValue("playlist_cover_width", c.width); // for when it comes back
 }
+bool Column::isFor(const QString& playlist) const {
+    const QStringList names = lists.split(';', Qt::SkipEmptyParts);
+    if (names.join("").trimmed().isEmpty()) return true;
+    return except != std::any_of(names.begin(), names.end(), [&](auto& n) { return QRegularExpression(QRegularExpression::anchoredPattern(QRegularExpression::escape(n.trimmed()).replace("\\*", ".*")), QRegularExpression::CaseInsensitiveOption).match(playlist).hasMatch(); });
+}
 static int side(const Column& c) { return int((c.right ? Qt::AlignRight : c.centre ? Qt::AlignHCenter : Qt::AlignLeft) | Qt::AlignVCenter); }
 
 // Model
@@ -450,6 +455,7 @@ TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent, std
     const auto widths = [this] {
         fitting_ = true;
         for (size_t i = 0; i < model_->columns().size(); ++i) setColumnWidth(int(i), model_->columns()[i].width);
+        chooseColumns();
         fitting_ = false;
         fit();
     };
@@ -461,7 +467,7 @@ TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent, std
         model_->setColumns(columns);
     }
     connect(header(), &QHeaderView::sectionResized, this, [this](int i, int, int width) {
-        if (!playlist_ || fitting_) return;
+        if (!playlist_ || fitting_ || header()->isSectionHidden(i)) return;
         auto columns = loadColumns(c_->settings());
         if (size_t(i) >= columns.size() || columns[size_t(i)].width == width) return;
         columns[size_t(i)].width = width;
@@ -545,13 +551,14 @@ void TrackView::reload(bool style) {
     const bool atHeader = top.isValid() && model_->header(top.row());
     if (style) {
         const auto columns = loadColumns(c_->settings());
-        const auto same = [](const Column& a, const Column& b) { return a.title == b.title && a.format == b.format && a.width == b.width && a.right == b.right && a.centre == b.centre && a.sort == b.sort && a.style == b.style; };
+        const auto same = [](const Column& a, const Column& b) { return a.title == b.title && a.format == b.format && a.width == b.width && a.right == b.right && a.centre == b.centre && a.sort == b.sort && a.style == b.style && a.lists == b.lists && a.except == b.except; };
         if (!std::equal(columns.begin(), columns.end(), model_->columns().begin(), model_->columns().end(), same)) model_->setColumns(columns);
         fit();
         model_->setStyle(c_->settings().value("playlist_style").toString());
         model_->setGrouping(c_->settings().value("playlist_group").toString(), coverSpace());
         resized_.stop(); // this was it
     }
+    chooseColumns();
     std::sort(selected.begin(), selected.end());
     if (!model_->setItems(p->items, p->id, style)) return model_->refresh(); // another playlist changed, or the queue
     // As few ranges as possible, also across headers: Qt goes through all of them for much of what it does.
@@ -689,6 +696,22 @@ void TrackView::fillHeaderMenu(QMenu& menu, int at) {
     for (auto& style : playlistStyles()) // without those that the entries above lead to
         if (!artistApart(style.columns) && style.name != "Group by albums, without covers") menu.addAction(style.name, this, [this, &style] { setPlaylistStyle(c_, style); });
 }
+void TrackView::chooseColumns() {
+    const auto& columns = model_->columns();
+    const core::Playlist* p = playlist_ ? c_->lists().find(c_->active()) : nullptr;
+    std::vector<bool> shown;
+    for (auto& c : columns) shown.push_back(!p || c.isFor(qt(p->name)));
+    if (std::none_of(shown.begin(), shown.end(), [](bool on) { return on; })) shown.assign(shown.size(), true); // or there would be no header to change it
+    bool changed = false;
+    for (size_t i = 0; i < shown.size() && int(i) < header()->count(); ++i) {
+        if (header()->isSectionHidden(int(i)) != shown[i]) continue;
+        const bool before = std::exchange(fitting_, true);
+        header()->setSectionHidden(int(i), !shown[i]);
+        fitting_ = before;
+        changed = true;
+    }
+    if (changed) fit();
+}
 void TrackView::fit(int keep) {
     if (!playlist_ || fitting_ || !isVisible()) return;
     if (fitted(c_->settings())) fitColumns(keep);
@@ -711,7 +734,9 @@ void TrackView::fitColumns(int keep) {
     const auto& columns = model_->columns();
     const int cover = model_->coverColumn(), count = int(columns.size());
     // Those after the one that was made wider or narrower take or give the room, else all
-    const auto free = [&](int i) { return i != cover && i != keep && (keep < 0 || keep == count - 1 || i > keep); };
+    int last = count - 1;
+    while (last > 0 && header()->isSectionHidden(last)) --last;
+    const auto free = [&](int i) { return i != cover && i != keep && !header()->isSectionHidden(i) && (keep < 0 || keep == last || i > keep); };
     int room = viewport()->width();
     double sum = 0;
     int left = 0;
@@ -738,7 +763,7 @@ void TrackView::fitColumns(int keep) {
     // As they are seen now, so that they keep their shares when the window changes
     auto now = loadColumns(c_->settings());
     if (now.size() != columns.size()) return;
-    for (int i = 0; i < count; ++i) const_cast<std::vector<Column>&>(columns)[size_t(i)].width = now[size_t(i)].width = header()->sectionSize(i);
+    for (int i = 0; i < count; ++i) if (!header()->isSectionHidden(i)) const_cast<std::vector<Column>&>(columns)[size_t(i)].width = now[size_t(i)].width = header()->sectionSize(i);
     saveColumns(c_->settings(), now);
 }
 void TrackView::resizeEvent(QResizeEvent* e) {

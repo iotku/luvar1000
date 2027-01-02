@@ -10,6 +10,7 @@
 #include "panels.h"
 #include "playlist_view.h"
 #include "script/panel.h"
+#include "theme.h"
 #include "toolbar_header.h"
 #include "visualisation.h"
 #include "waveform.h"
@@ -91,7 +92,7 @@ QJsonObject make(const QString& type, const QJsonArray& children = {}, const QJs
 bool single(const QJsonObject& node) { const Type* t = typeOf(node["type"].toString()); return t && t->kind == Type::Single; }
 QString shortName(const QJsonObject& node) { return node["type"] == "toolbar" ? "Toolbar" : nameOf(node); }
 void moveFrame(QJsonObject& from, QJsonObject& to) { // what belongs to the place within a splitter
-    for (auto* key : {"caption", "hidden", "locked", "title"}) if (from.contains(key)) to[key] = from.take(key);
+    for (auto* key : {"caption", "hidden", "locked", "hides", "title"}) if (from.contains(key)) to[key] = from.take(key);
 }
 QJsonObject fresh(const QString& type, const QJsonObject& inside = {}) {
     const Type* t = typeOf(type);
@@ -202,9 +203,10 @@ bool sameLayout(QJsonObject a, QJsonObject b) {
     return a == b && std::equal(in.begin(), in.end(), other.begin(), other.end(), [](const QJsonValue& x, const QJsonValue& y) { return sameLayout(x.toObject(), y.toObject()); });
 }
 
-QByteArray writeLayout(const QJsonObject& root, const QJsonObject& toolbar) {
+QByteArray writeLayout(const QJsonObject& root, const QJsonObject& toolbar, const QJsonObject& playlist) {
     QJsonObject o{{"version", 1}, {"layout", root}};
     if (!toolbar.isEmpty()) o["toolbar"] = toolbar;
+    if (!playlist.isEmpty()) o["playlist"] = playlist;
     return QJsonDocument(o).toJson();
 }
 QJsonObject readLayout(const QByteArray& text) {
@@ -230,23 +232,25 @@ LayoutView::~LayoutView() {
     for (auto& w : old_) delete w;
 }
 
-void LayoutView::setLayout(const QJsonObject& root, const QJsonObject& above) {
+void LayoutView::setLayout(const QJsonObject& root, const QJsonObject& above, const QJsonObject& playlist) {
     const bool both = !above.isEmpty() && toolbar.set;
     if (content_) {
-        undo_.emplace_back(layout(), both ? toolbar.now() : QJsonObject{});
+        undo_.push_back({layout(), both ? toolbar.now() : QJsonObject{}, playlist.isEmpty() ? QJsonObject{} : playlistPart(c_)});
         if (undo_.size() > kUndo) undo_.erase(undo_.begin());
     }
     root_ = filled(checked(root));
     rebuild();
     if (both) toolbar.set(above);
+    if (!playlist.isEmpty()) applyPlaylistPart(c_, playlist);
 }
 bool LayoutView::undo() {
     if (undo_.empty()) return false;
-    const auto [before, above] = std::move(undo_.back());
+    const auto [before, above, playlist] = std::move(undo_.back());
     undo_.pop_back();
     root_ = filled(before);
     rebuild();
     if (!above.isEmpty()) toolbar.set(above);
+    if (!playlist.isEmpty()) applyPlaylistPart(c_, playlist);
     return true;
 }
 
@@ -681,7 +685,7 @@ void LayoutView::fillMenu(QMenu* menu, const Path& at) {
         });
     if (columns::active(c_->settings()) && (around["type"] == "horizontal" || around["type"] == "vertical")) {
         menu->addSeparator();
-        for (auto& [name, key] : {std::pair{"Caption", "caption"}, {"Locked size", "locked"}}) {
+        for (auto& [name, key] : {std::pair{"Caption", "caption"}, {"Locked size", "locked"}, {"Hide by itself", "hides"}}) {
             auto* a = menu->addAction(name, this, [this, at, key = QString(key)] { change(at, [&](QJsonObject o) { if (o[key].toBool()) o.remove(key); else o[key] = true; return o; }); });
             a->setCheckable(true);
             a->setChecked(node[key].toBool());

@@ -1,5 +1,6 @@
 #include "frame.h"
 
+#include <QApplication>
 #include <QBoxLayout>
 #include <QContextMenuEvent>
 #include <QMenu>
@@ -12,6 +13,8 @@
 #include <utility>
 
 namespace lv::ui::columns {
+
+namespace { constexpr int kOpen = 150, kClose = 400; } // ms
 
 class Frame::Bar : public QWidget {
 public:
@@ -54,11 +57,18 @@ private:
     const QString title_;
 };
 
-bool Frame::wanted(const QJsonObject& node) { return node["caption"].toBool() || node["hidden"].toBool() || node["locked"].toBool(); }
+bool Frame::wanted(const QJsonObject& node) { return node["caption"].toBool() || node["hidden"].toBool() || node["locked"].toBool() || node["hides"].toBool(); }
 Frame* Frame::around(QWidget* panel) { return panel ? qobject_cast<Frame*>(panel->parentWidget()) : nullptr; }
 
 Frame::Frame(QWidget* panel, const QString& title, const QJsonObject& node, Qt::Orientation splitter, int size)
-    : panel_(panel), bar_(new Bar(this, title)), splitter_(splitter), caption_(node["caption"].toBool()), hidden_(node["hidden"].toBool()), locked_(node["locked"].toBool()), open_(size) {
+    : panel_(panel), bar_(new Bar(this, title)), splitter_(splitter), caption_(node["caption"].toBool()), hidden_(node["hidden"].toBool() || node["hides"].toBool()), locked_(node["locked"].toBool()), hides_(node["hides"].toBool()), open_(size) {
+    mouse_.setSingleShot(true);
+    connect(&mouse_, &QTimer::timeout, this, [this] {
+        if (!hides_) return;
+        // Not while a menu of it is open or something is dragged, as the mouse is elsewhere then
+        if (!hidden_ && (QApplication::activePopupWidget() || QApplication::mouseButtons() != Qt::NoButton)) return mouse_.start(kClose);
+        setFolded(!underMouse());
+    });
     auto* l = new QVBoxLayout(this);
     l->setContentsMargins(0, 0, 0, 0);
     l->setSpacing(0);
@@ -75,6 +85,19 @@ void Frame::showParts() {
     static_cast<QVBoxLayout*>(layout())->setStretchFactor(bar_, bar_->upright());
     layout()->setAlignment(bar_, bar_->upright() ? Qt::AlignLeft : Qt::Alignment());
     bar_->update();
+}
+void Frame::enterEvent(QEnterEvent* e) {
+    QWidget::enterEvent(e);
+    if (hides_) mouse_.start(kOpen); // not at once: it may only pass by
+}
+void Frame::leaveEvent(QEvent* e) {
+    QWidget::leaveEvent(e);
+    if (hides_) mouse_.start(kClose);
+}
+void Frame::setHidesItself(bool on) {
+    hides_ = on;
+    mouse_.stop();
+    setFolded(on && !underMouse());
 }
 QSplitter* Frame::splitterAround() const { return qobject_cast<QSplitter*>(parentWidget()); }
 
@@ -129,11 +152,12 @@ void Frame::resizeEvent(QResizeEvent* e) {
 
 int Frame::shownSize(int open) const { return hidden_ ? bar_->thickness() : open; }
 void Frame::save(QJsonObject& node) const {
-    for (auto& [key, on] : {std::pair{"caption", caption_}, {"hidden", hidden_}, {"locked", locked_}}) if (on) node[key] = true; else node.remove(key);
+    for (auto& [key, on] : {std::pair{"caption", caption_}, {"hidden", hidden_ && !hides_}, {"locked", locked_}, {"hides", hides_}}) if (on) node[key] = true; else node.remove(key);
 }
 void Frame::fillMenu(QMenu* menu) {
     const auto option = [&](const QString& name, bool on, auto set) { auto* a = menu->addAction(name, this, set); a->setCheckable(true); a->setChecked(on); };
-    option("Hidden", hidden_, [this] { setFolded(!hidden_); });
+    if (!hides_) option("Hidden", hidden_, [this] { setFolded(!hidden_); });
+    option("Hide by itself", hides_, [this] { setHidesItself(!hides_); });
     option("Locked size", locked_, [this] { setLocked(!locked_); });
     option("Caption", caption_, [this] { caption_ = !caption_; showParts(); });
 }

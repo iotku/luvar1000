@@ -1,8 +1,9 @@
 // A panel in a splitter with a caption above it: it can be hidden but for that caption, and keep its size.
 //
-// In the layout, the panel has "caption", "hidden", "locked" and "title" for it.
+// In the layout, the panel has "caption", "hidden", "locked", "hides" and "title" for it. One that hides by itself is only open while the mouse is on it.
 #pragma once
 #include <QJsonObject>
+#include <QTimer>
 #include <QWidget>
 
 class QBoxLayout;
@@ -24,6 +25,8 @@ public:
     bool locked() const { return locked_; }
     void setFolded(bool on);
     void setLocked(bool on);
+    bool hidesItself() const { return hides_; }
+    void setHidesItself(bool on);
     int openSize(int now) const { return hidden_ && open_ ? open_ : now; } // that it has, or had before it was hidden
     int shownSize(int open) const; // that it takes if this is its size while it is not hidden
     void save(QJsonObject& node) const;
@@ -32,6 +35,8 @@ public:
 
 protected:
     void resizeEvent(QResizeEvent* e) override;
+    void enterEvent(QEnterEvent* e) override;
+    void leaveEvent(QEvent* e) override;
 
 private:
     class Bar;
@@ -42,7 +47,8 @@ private:
     QWidget* panel_;
     Bar* bar_;
     const Qt::Orientation splitter_;
-    bool caption_, hidden_, locked_;
+    bool caption_, hidden_, locked_, hides_;
+    QTimer mouse_; // until it opens or closes by itself
     int open_; // its size while it is not hidden
 };
 

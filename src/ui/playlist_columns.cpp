@@ -21,7 +21,7 @@ std::vector<Column> readColumns(QSettings& s, const QString& key) {
     const int n = s.beginReadArray(key);
     for (int i = 0; i < n; ++i) {
         s.setArrayIndex(i);
-        out.push_back({s.value("title").toString(), s.value("format").toString(), std::max(20, s.value("width", 100).toInt()), s.value("right").toBool(), s.value("centre").toBool(), s.value("sort").toString(), s.value("style").toString()});
+        out.push_back({s.value("title").toString(), s.value("format").toString(), std::max(20, s.value("width", 100).toInt()), s.value("right").toBool(), s.value("centre").toBool(), s.value("sort").toString(), s.value("style").toString(), s.value("lists").toString(), s.value("except").toBool()});
     }
     s.endArray();
     return out;
@@ -39,6 +39,8 @@ void writeColumns(QSettings& s, const QString& key, const std::vector<Column>& c
         if (columns[i].centre) s.setValue("centre", true);
         if (!columns[i].sort.isEmpty()) s.setValue("sort", columns[i].sort);
         if (!columns[i].style.isEmpty()) s.setValue("style", columns[i].style);
+        if (!columns[i].lists.isEmpty()) s.setValue("lists", columns[i].lists);
+        if (columns[i].except) s.setValue("except", true);
     }
     s.endArray();
 }
