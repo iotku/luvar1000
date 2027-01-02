@@ -22,7 +22,7 @@ public:
     int thickness() const { return fontMetrics().height() + 6; }
     QSize sizeHint() const override { return {thickness(), thickness()}; }
     QSize minimumSizeHint() const override { return sizeHint(); }
-    bool upright() const { return frame_->hidden_ && frame_->splitter_ == Qt::Horizontal; } // a strip at the side, with its text turned
+    bool upright() const { return frame_->hidden_ ? frame_->splitter_ == Qt::Horizontal : frame_->beside_; } // a strip at the side, with its text turned
 
 protected:
     void paintEvent(QPaintEvent*) override {
@@ -61,7 +61,7 @@ bool Frame::wanted(const QJsonObject& node) { return node["caption"].toBool() ||
 Frame* Frame::around(QWidget* panel) { return panel ? qobject_cast<Frame*>(panel->parentWidget()) : nullptr; }
 
 Frame::Frame(QWidget* panel, const QString& title, const QJsonObject& node, Qt::Orientation splitter, int size)
-    : panel_(panel), bar_(new Bar(this, title)), splitter_(splitter), caption_(node["caption"].toBool()), hidden_(node["hidden"].toBool() || node["hides"].toBool()), locked_(node["locked"].toBool()), hides_(node["hides"].toBool()), open_(size) {
+    : panel_(panel), bar_(new Bar(this, title)), splitter_(splitter), caption_(node["caption"].toBool()), beside_(node["beside"].toBool()), hidden_(node["hidden"].toBool() || node["hides"].toBool()), locked_(node["locked"].toBool()), hides_(node["hides"].toBool()), open_(size) {
     mouse_.setSingleShot(true);
     connect(&mouse_, &QTimer::timeout, this, [this] {
         if (!hides_) return;
@@ -74,16 +74,16 @@ Frame::Frame(QWidget* panel, const QString& title, const QJsonObject& node, Qt::
     l->setSpacing(0);
     l->addWidget(bar_);
     l->addWidget(panel_, 1);
-    l->addStretch(0); // below a caption alone
+    l->addStretch(0); // after a caption alone
     showParts();
 }
 
 void Frame::showParts() {
     bar_->setVisible(caption_ || hidden_); // or there would be no way back
     panel_->setVisible(!hidden_);
-    bar_->setSizePolicy(QSizePolicy::Preferred, bar_->upright() ? QSizePolicy::Expanding : QSizePolicy::Fixed);
-    static_cast<QVBoxLayout*>(layout())->setStretchFactor(bar_, bar_->upright());
-    layout()->setAlignment(bar_, bar_->upright() ? Qt::AlignLeft : Qt::Alignment());
+    const bool upright = bar_->upright();
+    static_cast<QBoxLayout*>(layout())->setDirection(upright ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+    bar_->setSizePolicy(upright ? QSizePolicy::Fixed : QSizePolicy::Preferred, upright ? QSizePolicy::Preferred : QSizePolicy::Fixed);
     bar_->update();
 }
 void Frame::enterEvent(QEnterEvent* e) {
@@ -152,7 +152,7 @@ void Frame::resizeEvent(QResizeEvent* e) {
 
 int Frame::shownSize(int open) const { return hidden_ ? bar_->thickness() : open; }
 void Frame::save(QJsonObject& node) const {
-    for (auto& [key, on] : {std::pair{"caption", caption_}, {"hidden", hidden_ && !hides_}, {"locked", locked_}, {"hides", hides_}}) if (on) node[key] = true; else node.remove(key);
+    for (auto& [key, on] : {std::pair{"caption", caption_}, {"beside", beside_}, {"hidden", hidden_ && !hides_}, {"locked", locked_}, {"hides", hides_}}) if (on) node[key] = true; else node.remove(key);
 }
 void Frame::fillMenu(QMenu* menu) {
     const auto option = [&](const QString& name, bool on, auto set) { auto* a = menu->addAction(name, this, set); a->setCheckable(true); a->setChecked(on); };
@@ -160,6 +160,7 @@ void Frame::fillMenu(QMenu* menu) {
     option("Hide by itself", hides_, [this] { setHidesItself(!hides_); });
     option("Locked size", locked_, [this] { setLocked(!locked_); });
     option("Caption", caption_, [this] { caption_ = !caption_; showParts(); });
+    option("Caption at the side", beside_, [this] { beside_ = !beside_; showParts(); });
 }
 
 } // namespace lv::ui::columns

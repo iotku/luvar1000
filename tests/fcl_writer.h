@@ -24,11 +24,11 @@ struct Out {
     Out& item(uint32_t id, bool on) { return item(id, Out().u8(on)); }
 };
 
-struct Child { Guid guid; Bytes settings; uint32_t size = 200; bool caption = true, locked = false, hidden = false; std::string title = {}; uint32_t dpi = 96; bool hides = false; };
+struct Child { Guid guid; Bytes settings; uint32_t size = 200; bool caption = true, locked = false, hidden = false; std::string title = {}; uint32_t dpi = 96; bool hides = false, beside = false; };
 inline Bytes splitter(const std::vector<Child>& all, bool sizes = true) {
     Out o;
     o.u32(0).u32(uint32_t(all.size()));
-    for (auto& c : all) o.guid(c.guid).u32(0).u8(c.locked).u8(c.hidden).u8(c.caption).u8(c.hides).u32(c.size).u8(0).sized(c.settings).u8(!c.title.empty()).text(c.title);
+    for (auto& c : all) o.guid(c.guid).u32(c.beside).u8(c.locked).u8(c.hidden).u8(c.caption).u8(c.hides).u32(c.size).u8(0).sized(c.settings).u8(!c.title.empty()).text(c.title);
     if (sizes) for (auto& c : all) o.sized(Out().u32(c.size).u32(c.dpi).b);
     return o.b;
 }

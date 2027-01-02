@@ -465,6 +465,16 @@ ArtworkPanel::ArtworkPanel(Controller* controller, QWidget* parent) : QWidget(pa
     connect(c_, &Controller::artworkChanged, this, [this] { path_.clear(); load(); });
     load();
 }
+// Some of their rows have a font made from that of the panel
+void PlaylistManager::changeEvent(QEvent* e) {
+    Calm::changeEvent(e);
+    if (e->type() == QEvent::FontChange) QMetaObject::invokeMethod(this, &PlaylistManager::reload, Qt::QueuedConnection);
+}
+void PropertiesPanel::changeEvent(QEvent* e) {
+    Calm::changeEvent(e);
+    if (e->type() == QEvent::FontChange) QMetaObject::invokeMethod(this, &PropertiesPanel::reload, Qt::QueuedConnection);
+}
+
 void ArtworkPanel::load() {
     const core::TrackRef t = c_->viewed();
     const std::string path = t ? t->path.str() : "";

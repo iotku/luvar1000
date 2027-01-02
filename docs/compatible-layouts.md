@@ -31,9 +31,8 @@ Someone moves their layout file from foobar2000 to this player and gets **effect
 | 4 | Many elaborate themes are mostly scripts. Ours follows Spider Monkey Panel; many newer themes use JScript Panel 3 or JSplitter, and some use web views | both |
 | 5 | Things that our interfaces cannot do yet, see below | both |
 
-Gap 5, from what the import reports as lost today: side captions, filter panels in several places,
-pinned columns, fonts within columns,
-colours and fonts of single panels, and the widths of toolbars.
+Gap 5, from what the import reports as lost today: filter panels in several places,
+pinned columns, fonts within columns, colours of the album list, fonts of headers and groups, and the widths of toolbars.
 
 ## What nine real files showed
 

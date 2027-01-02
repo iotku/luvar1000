@@ -646,6 +646,8 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [ ] Clicks on captions hide and show panels without a jump of the others, also after the window was made smaller; a panel in a left/right splitter
       becomes a narrow strip with its title turned
 - [ ] Artist and album headers: scrolling, dragging tracks and covers beside the innermost groups
+- [ ] A right-click on a caption > *Caption at the side*: does it look and fold as in the original, also above another panel?
+- [ ] Preferences > Display > Columns User Interface > Colours and fonts > *Colours of*: a background for the playlist and another for Selection properties, also with the theme *System* on Plasma
 - [ ] Preferences > Display > Columns User Interface > Playlist View > Colours, with the example from `docs/titleformat.md`: the rows are striped, selected ones
       are still easy to see, also in dark colours, and scrolling a long playlist is as fast as before
 - [ ] A caption's right-click menu > Hide by itself: the panel opens when the mouse rests on it and closes afterwards, but not while a menu of it is

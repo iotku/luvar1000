@@ -6,6 +6,7 @@
 #include <QJsonObject>
 #include <QPalette>
 #include <QStyle>
+#include <QWidget>
 
 #include <cmath>
 #include <map>
@@ -13,7 +14,10 @@
 namespace lv::ui {
 
 namespace {
-const std::map<QString, const char*> kClasses = {{"playlist", "lv::ui::TrackView"}, {"album_list", "lv::ui::AlbumList"}, {"tabs", "lv::ui::PlaylistTabs"}}; // that have a font of their own
+const std::map<QString, const char*> kClasses = {{"playlist", "lv::ui::TrackView"}, {"album_list", "lv::ui::AlbumList"}, {"tabs", "lv::ui::PlaylistTabs"}, {"facets", "lv::ui::Facets"},
+                                               {"playlist_manager", "lv::ui::PlaylistManager"}, {"item_details", "lv::ui::columns::ItemDetails"}, {"properties", "lv::ui::PropertiesPanel"}}; // that have a font of their own
+constexpr char kPanel[] = "lv_look"; // property of what is dressed
+QMap<QString, QString>& colours() { static QMap<QString, QString> all; return all; } // as they are applied
 
 QMap<QString, QString> texts(const QJsonValue& v) {
     QMap<QString, QString> out;
@@ -47,14 +51,8 @@ QPalette themed(bool dark) {
     return p;
 }
 
-void applyColours(const Look& look) {
-    static const QString style = QApplication::style()->objectName();
-    static const QPalette system = QApplication::palette();
-    const bool own = look.theme == "dark" || look.theme == "light";
-    const QString wanted = own ? "fusion" : style; // other styles may ignore the palette
-    if (QApplication::style()->objectName() != wanted) QApplication::setStyle(wanted);
-    QPalette p = own ? themed(look.theme == "dark") : system;
-    const auto colour = [&](const char* name) { return QColor::fromString(look.colours.value(name)); };
+void recolour(QPalette& p, const QMap<QString, QString>& own, const QString& start) {
+    const auto colour = [&](const char* name) { return QColor::fromString(own.value(start + name)); };
     const QColor text = colour("text"), background = colour("background"), selection = colour("selection");
     if (background.isValid()) p.setColor(QPalette::Base, background);
     if (text.isValid()) p.setColor(QPalette::Text, text);
@@ -68,7 +66,28 @@ void applyColours(const Look& look) {
         p.setColor(QPalette::Highlight, selection);
         p.setColor(QPalette::HighlightedText, qGray(selection.rgb()) > 150 ? Qt::black : Qt::white);
     }
+}
+void colour(QWidget* w, const QString& panel) {
+    QPalette p; // what is not set stays that of the program
+    recolour(p, colours(), panel + '/');
+    w->setPalette(p);
+    if (panel == "artwork") { // which draws nothing beside the picture
+        w->setBackgroundRole(QPalette::Base);
+        w->setAutoFillBackground(lookColour("background", panel) != lookColour("background"));
+    }
+}
+
+void applyColours(const Look& look) {
+    static const QString style = QApplication::style()->objectName();
+    static const QPalette system = QApplication::palette();
+    const bool own = look.theme == "dark" || look.theme == "light";
+    const QString wanted = own ? "fusion" : style; // other styles may ignore the palette
+    if (QApplication::style()->objectName() != wanted) QApplication::setStyle(wanted);
+    QPalette p = own ? themed(look.theme == "dark") : system;
+    recolour(p, look.colours, "");
     QApplication::setPalette(p);
+    colours() = look.colours;
+    for (auto* w : QApplication::allWidgets()) if (const QString panel = w->property(kPanel).toString(); !panel.isEmpty()) colour(w, panel);
 }
 
 void applyFonts(const Look& look) {
@@ -82,7 +101,7 @@ void applyFonts(const Look& look) {
     };
     const QFont general = font("general", system);
     QApplication::setFont(general); // which also forgets those below
-    for (auto& [name, type] : kClasses) QApplication::setFont(font(name, general), type);
+    for (auto& [name, type] : kClasses) QApplication::setFont(font(name, name == "facets" ? font("album_list", general) : general), type);
 }
 } // namespace
 
@@ -103,7 +122,12 @@ QFont lookFont(const char* name) {
     const auto i = kClasses.find(name);
     return i == kClasses.end() ? QApplication::font() : QApplication::font(i->second);
 }
-QColor lookColour(const char* name) {
+void dress(QWidget* w, const QString& panel) {
+    w->setProperty(kPanel, panel);
+    colour(w, panel);
+}
+QColor lookColour(const char* name, const QString& panel) {
+    if (!panel.isEmpty()) if (const QColor own = QColor::fromString(colours().value(panel + '/' + name)); own.isValid()) return own;
     return QApplication::palette().color(*name == 't' ? QPalette::Text : *name == 'b' ? QPalette::Base : QPalette::Highlight);
 }
 

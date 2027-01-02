@@ -715,7 +715,9 @@ QWidget* PreferencesDialog::lookPage() {
     grid->addWidget(new QLabel("Theme"), 0, 0);
     grid->addWidget(theme, 0, 1);
     auto* fonts = new QGroupBox("Fonts");
-    const auto row = [=](QGridLayout* grid, const LookPart& part, QMap<QString, QString> Look::*which, std::function<void(QPushButton*)> look, std::function<QString()> ask) {
+    const bool single = columns::active(c_->settings()); // panels have some of their own
+    const auto of = std::make_shared<QString>(); // "playlist/", or empty for all
+    const auto row = [=](QGridLayout* grid, const LookPart& part, std::function<QString()> key, QMap<QString, QString> Look::*which, std::function<void(QPushButton*)> look, std::function<QString()> ask) {
         auto *button = new QPushButton, *reset = new QPushButton("Default");
         button->setObjectName(part.name);
         reset->setObjectName(QString("no_") + part.name);
@@ -724,38 +726,52 @@ QWidget* PreferencesDialog::lookPage() {
         grid->addWidget(button, r, 1);
         grid->addWidget(reset, r, 2);
         grid->setColumnStretch(1, 1);
-        show->push_back([=] { reset->setEnabled((*now.*which).contains(part.name)); look(button); });
-        connect(button, &QPushButton::clicked, page, [=] { if (const QString s = ask(); !s.isEmpty()) { (*now.*which)[part.name] = s; for (auto& f : *show) f(); } });
-        connect(reset, &QPushButton::clicked, page, [=] { (*now.*which).remove(part.name); for (auto& f : *show) f(); });
+        show->push_back([=] { reset->setEnabled((*now.*which).contains(key())); look(button); });
+        connect(button, &QPushButton::clicked, page, [=] { if (const QString s = ask(); !s.isEmpty()) { (*now.*which)[key()] = s; for (auto& f : *show) f(); } });
+        connect(reset, &QPushButton::clicked, page, [=] { (*now.*which).remove(key()); for (auto& f : *show) f(); });
     };
+    if (single) {
+        auto* whose = new QComboBox;
+        whose->setObjectName("colours_of");
+        whose->addItem("Everything", "");
+        for (auto& panel : kLookPanels) whose->addItem(panel.title, QString(panel.name) + '/');
+        connect(whose, &QComboBox::currentIndexChanged, page, [=] { *of = whose->currentData().toString(); for (auto& f : *show) f(); });
+        grid->addWidget(new QLabel("Colours of"), 1, 0);
+        grid->addWidget(whose, 1, 1);
+    }
     for (auto& part : kColours) {
+        const auto key = [=] { return *of + part.name; };
         const auto colour = [=] { // invalid if it is up to a theme that is not applied yet
+            if (const QColor its = QColor::fromString(now->colours.value(key())); its.isValid()) return its;
             const QColor own = QColor::fromString(now->colours.value(part.name));
             return own.isValid() || now->theme != before->theme || before->colours.contains(part.name) ? own : lookColour(part.name);
         };
-        row(grid, part, &Look::colours, [=](QPushButton* b) {
+        row(grid, part, key, &Look::colours, [=](QPushButton* b) {
             const QColor c = colour();
             QPixmap swatch(32, 16);
             swatch.fill(c.isValid() ? c : Qt::transparent);
             b->setIcon(c.isValid() ? QIcon(swatch) : QIcon());
             b->setIconSize(swatch.size());
-            b->setText(now->colours.contains(part.name) ? c.name() : "The theme's");
+            b->setText(now->colours.contains(key()) ? c.name() : of->isEmpty() ? "The theme's" : "As everything");
         }, [=]() -> QString {
             const QColor c = QColorDialog::getColor(colour().isValid() ? colour() : lookColour(part.name), page, part.title);
             return c.isValid() ? c.name() : "";
         });
     }
     auto* fontGrid = new QGridLayout(fonts);
-    for (auto& part : kFonts) {
+    std::vector<LookPart> parts(std::begin(kFonts), std::end(kFonts));
+    if (single) parts.insert(parts.end(), std::begin(kPanelFonts), std::end(kPanelFonts));
+    for (auto& part : parts) {
+        const QString other = part.name == std::string("facets") ? "album_list" : "general"; // whose it has without one of its own
         const auto font = [=] { // the one it would have: its own, else the general one
             QFont f;
-            for (const QString& name : {QString(part.name), QString("general")}) if (now->fonts.contains(name) && f.fromString(now->fonts[name])) return f;
+            for (const QString& name : {QString(part.name), other, QString("general")}) if (now->fonts.contains(name) && f.fromString(now->fonts[name])) return f;
             return before->fonts.contains(part.name) || before->fonts.contains("general") ? QFontDatabase::systemFont(QFontDatabase::GeneralFont) : lookFont(part.name);
         };
-        row(fontGrid, part, &Look::fonts, [=](QPushButton* b) {
+        row(fontGrid, part, [=] { return QString(part.name); }, &Look::fonts, [=](QPushButton* b) {
             const QFont f = font();
             b->setFont(f);
-            b->setText(now->fonts.contains(part.name) ? QString("%1, %2 pt").arg(f.family()).arg(QFontInfo(f).pointSizeF(), 0, 'g', 3) : part.name == std::string("general") ? "The system's" : "Same as everything else");
+            b->setText(now->fonts.contains(part.name) ? QString("%1, %2 pt").arg(f.family()).arg(QFontInfo(f).pointSizeF(), 0, 'g', 3) : part.name == std::string("general") ? "The system's" : other == "album_list" ? "Same as the album list" : "Same as everything else");
         }, [=]() -> QString {
             bool ok = false;
             const QFont f = QFontDialog::getFont(&ok, font(), page, part.title);
