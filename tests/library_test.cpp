@@ -7,6 +7,7 @@
 #include <sqlite3.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -30,7 +31,7 @@ static std::vector<core::Track> fake(const std::string& path) {
         if (title == "bad") throw std::runtime_error("cannot decode");
         core::Track t;
         t.path = path;
-        t.start = double(out.size());
+        t.setStart(double(out.size()));
         t.length = 1.5;
         t.tags = {{"title", title}, {"artist", "a"}, {"artist", "\xFF raw"}};
         t.info = {{"codec", "X"}};
@@ -80,8 +81,105 @@ static void addresses() {
     CHECK(l.tracks()->empty() && scan().removed == 1);
 }
 
+// Streaming address folder scan via listEach
+static void streamingAddresses() {
+    Library l(":memory:");
+    l.addFolder("afar://stream");
+    const auto make = [](const std::string& path, uint32_t subsong, const std::string& title, double length) {
+        core::Track t;
+        t.path = path;
+        t.setSubsong(subsong);
+        t.length = length;
+        t.tags = core::Fields::List{{"title", title}};
+        t.info = core::Fields::List{{"codec", "FLAC"}};
+        return t;
+    };
+    std::vector<core::Track> there{
+        make("afar://stream/a/1.flac", 0, "One", 10),
+        make("afar://stream/a/2.flac", 0, "Sub0", 3),
+        make("afar://stream/a/2.flac", 1, "Sub1", 4),
+        make("afar://stream/b/3.mp3", 0, "Three", 5),
+    };
+    int failMode = 0; // 0: ok, 1: throw immediately, 2: throw after emitting some tracks
+    size_t sawLooking = 0;
+    ScanOptions o;
+    o.looking = [&](size_t n) { sawLooking = n; };
+    o.listEach = [&](const std::string& folder, const std::function<void(core::Track&&)>& take, const std::function<void(size_t)>& looking) {
+        CHECK(folder == "afar://stream");
+        if (failMode == 1) throw Error("offline");
+        take(make("afar://other/ignored.flac", 0, "Outside", 1)); // outside root
+        size_t sent = 0;
+        for (const auto& t : there) {
+            take(core::Track(t));
+            if (looking) looking(++sent);
+            if (failMode == 2 && sent == 2) throw Error("dropped");
+        }
+    };
+    const auto scan = [&] { return l.scan([](const std::string&) -> std::vector<core::Track> { CHECK(false); return {}; }, {}, nullptr, o); };
+
+    // Initial add (including consecutive multi-subsong at same address path)
+    {
+        const auto r = scan();
+        CHECK(r.added == 3 && !r.updated && !r.unchanged && !r.removed && sawLooking == 4);
+        const auto all = l.tracks();
+        CHECK(all->size() == 4 && all->at(0).values("title")[0] == "One");
+        CHECK(all->at(1).path == "afar://stream/a/2.flac" && all->at(1).subsong() == 0 && all->at(1).values("title")[0] == "Sub0");
+        CHECK(all->at(2).path == "afar://stream/a/2.flac" && all->at(2).subsong() == 1 && all->at(2).values("title")[0] == "Sub1" && all->at(2).length == 4);
+        CHECK(all->at(3).size == -1 && all->at(3).modified == 0);
+    }
+    const int64_t added = l.tracks()->at(1).added;
+    // Unchanged rescan
+    { const auto r = scan(); CHECK(r.unchanged == 3 && !r.added && !r.updated && !r.removed); }
+    // Update one subsong of the multi-subsong path
+    there[2].tags = core::Fields::List{{"title", "Sub1b"}};
+    {
+        const auto r = scan();
+        CHECK(r.updated == 1 && r.unchanged == 2 && !r.added && !r.removed);
+        CHECK(l.tracks()->size() == 4 && l.tracks()->at(2).values("title")[0] == "Sub1b" && l.tracks()->at(1).added == added);
+    }
+    // Immediate exception and mid-stream exception preserve existing tracks
+    failMode = 1;
+    { const auto r = scan(); CHECK(r.errors.size() == 1 && !r.removed && l.tracks()->size() == 4); }
+    failMode = 2;
+    { const auto r = scan(); CHECK(r.errors.size() == 1 && !r.removed && l.tracks()->size() == 4); }
+    failMode = 0;
+    // Empty listing is treated as unreachable, preserving tracks
+    const auto saved = std::exchange(there, {});
+    { const auto r = scan(); CHECK(r.errors.empty() && !r.removed && l.tracks()->size() == 4); }
+    // Removal of one path
+    there = {saved[1], saved[2], saved[3]};
+    { const auto r = scan(); CHECK(r.removed == 1 && r.unchanged == 2 && l.tracks()->size() == 3); }
+    // Batching over 200 paths in a single streaming scan
+    there.clear();
+    for (int i = 0; i < 250; ++i) {
+        char buf[64];
+        std::snprintf(buf, sizeof buf, "afar://stream/bulk/%03d.flac", i);
+        there.push_back(make(buf, 0, "T" + std::to_string(i), 2));
+    }
+    { const auto r = scan(); CHECK(r.added == 250 && r.removed == 2 && l.tracks()->size() == 250); }
+    { const auto r = scan(); CHECK(r.unchanged == 250 && !r.added && !r.updated && !r.removed); }
+    there.resize(200);
+    { const auto r = scan(); CHECK(r.unchanged == 200 && r.removed == 50 && l.tracks()->size() == 200); }
+}
+
+static void checkFileNumbers() {
+    const auto make = [](const char* path) { core::Track t; t.path = path; return t; };
+    CHECK(fileNumbers({}).empty() && countFiles({}) == 0);
+    CHECK(fileNumbers({make("a")}) == std::vector<uint32_t>{0} && countFiles({make("a")}) == 1);
+    CHECK((fileNumbers({make("a"), make("b"), make("c")}) == std::vector<uint32_t>{0, 1, 2}));
+    CHECK((fileNumbers({make("a"), make("a"), make("b"), make("c"), make("c"), make("c"), make("d")}) == std::vector<uint32_t>{0, 0, 1, 2, 2, 2, 3}));
+    CHECK(countFiles({make("a"), make("a"), make("b"), make("c"), make("c"), make("c"), make("d")}) == 4);
+    // Unsorted inputs fall back to hash map and match exact first-seen numbering
+    CHECK((fileNumbers({make("a"), make("c"), make("c"), make("b"), make("a"), make("d"), make("b")}) == std::vector<uint32_t>{0, 1, 1, 2, 0, 3, 2}));
+    CHECK(countFiles({make("a"), make("c"), make("c"), make("b"), make("a"), make("d"), make("b")}) == 4);
+    CHECK((fileNumbers({make("c"), make("b"), make("a"), make("b"), make("c")}) == std::vector<uint32_t>{0, 1, 2, 1, 0}));
+    CHECK((fileNumbers({make("b"), make("b"), make("a"), make("b")}) == std::vector<uint32_t>{0, 0, 1, 0}));
+}
+
 int main() {
     addresses();
+    streamingAddresses();
+    checkFileNumbers();
     char dir[] = "/tmp/luvar-library-XXXXXX";
     CHECK(mkdtemp(dir));
     const std::string root = fs::canonical(dir), music = root + "/music", drive = root + "/drive", db = root + "/data/library.db";
@@ -104,7 +202,7 @@ int main() {
         auto r = l.scan(fake, [&](size_t done, size_t total) { CHECK(done == ++last && total == 4); });
         CHECK(r.added == 3 && r.errors.size() == 1 && r.errors[0].find("broken.ogg: cannot decode") != std::string::npos && last == 4);
         const auto t = l.tracks();
-        CHECK(t->size() == 4 && (*t)[2].path == music + "/deep/er/b.MP3" && (*t)[3].start == 1 && (*t)[3].length == 1.5 && (*t)[3].modified == 1000);
+        CHECK(t->size() == 4 && (*t)[2].path == music + "/deep/er/b.MP3" && (*t)[3].start() == 1 && (*t)[3].length == 1.5 && (*t)[3].modified == 1000);
         CHECK((*t)[3].values("artist") == (std::vector<std::string>{"a", "\xFF raw"}) && *(*t)[0].information("codec") == "X" && (*t)[0].added > 0);
         CHECK(core::Query("title IS three").select(*t, 0) == std::vector<size_t>{3});
     }
@@ -182,22 +280,22 @@ int main() {
         s.addFolder(root + "/s");
         const Reader reader = [&](const std::string& path) {
             auto out = fake(path);
-            if (path.back() == 'e') for (auto& t : out) { t.sheet = path; t.path = root + "/s/disc.flac"; t.size = 77; t.modified = 88; }
+            if (path.back() == 'e') for (auto& t : out) { t.setSheet(path); t.path = root + "/s/disc.flac"; t.size = 77; t.modified = 88; }
             return out;
         };
         CHECK(s.scan(reader).added == 2 && s.tracks()->size() == 2); // without the whole file
         const core::Track t = s.tracks()->at(1);
-        CHECK(t.path == root + "/s/disc.flac" && t.sheet == root + "/s/disc.cue" && t.size == 77 && t.modified == 88);
+        CHECK(t.path == root + "/s/disc.flac" && t.sheet() == root + "/s/disc.cue" && t.size == 77 && t.modified == 88);
         CHECK(s.scan(reader).unchanged == 2);
         for (auto& [from, to] : {std::pair{"/s/disc.flac", "/s/other.flac"}, std::pair{"/s/other.flac", "/s/disc.flac"}}) { // the file, but not its sheet
             s.moved({{root + from, root + to}, {root + "/none", root + "/s/none"}});
-            CHECK(s.tracks()->size() == 2 && s.tracks()->at(0).path == root + to && s.tracks()->at(1).path == root + to && s.tracks()->at(1).sheet == root + "/s/disc.cue");
+            CHECK(s.tracks()->size() == 2 && s.tracks()->at(0).path == root + to && s.tracks()->at(1).path == root + to && s.tracks()->at(1).sheet() == root + "/s/disc.cue");
         }
         fs::remove(root + "/s/disc.cue");
-        CHECK(s.scan(reader).removed == 1 && s.tracks()->size() == 1 && s.tracks()->at(0).sheet.empty()); // which is back now
+        CHECK(s.scan(reader).removed == 1 && s.tracks()->size() == 1 && s.tracks()->at(0).sheet().empty()); // which is back now
     }
     { // which entries show the same music twice
-        const auto make = [](const char* path, const char* sheet) { core::Track t; t.path = path; t.sheet = sheet; return t; };
+        const auto make = [](const char* path, const char* sheet) { core::Track t; t.path = path; t.setSheet(sheet); return t; };
         const auto doubles = [](const std::vector<core::Track>& all) {
             std::vector<const core::Track*> each;
             for (auto& t : all) each.push_back(&t);
@@ -338,7 +436,7 @@ int main() {
         l2.addFolder(m);
         l2.scan([&](const std::string& path) {
             auto out = fake(path);
-            if (path.ends_with(".cue")) for (auto& t : out) { t.sheet = path; t.path = m + "/in/sheet/s.flac"; }
+            if (path.ends_with(".cue")) for (auto& t : out) { t.setSheet(path); t.path = m + "/in/sheet/s.flac"; }
             for (auto& t : out) t.tags = {{"title", t.values("title")[0]}, {"artist", "A"}};
             return out;
         });
@@ -431,7 +529,7 @@ int main() {
         const std::string file = root + "/data/playlists.db";
         core::Playlists p(1);
         core::Track x;
-        x.path = "/x.flac"; x.sheet = "/x.cue"; x.subsong = 2; x.start = 1.25; x.end = 9; x.length = 7.75; x.size = 5; x.modified = 6; x.added = 7;
+        x.path = "/x.flac"; x.setSheet("/x.cue"); x.setSubsong(2); x.setStart(1.25); x.setEnd(9); x.length = 7.75; x.size = 5; x.modified = 6; x.added = 7;
         x.tags = {{"title", "\xFF"}, {"title", "b"}};
         x.info = {{"codec", "X"}};
         const auto a = p.create("A"), b = p.create("B"), c = p.create("C");
@@ -452,7 +550,7 @@ int main() {
         CHECK(got.size() == 2 && got[0].name == "C" && got[0].query == "ALL" && got[0].keepSorted && got[1].name == "A" && got[1].items.size() == 2);
         CHECK(got[1].items[0].id == p.find(a)->items[0].id);
         const core::Track& y = *got[1].items[1].track;
-        CHECK(y.path == x.path && y.sheet == x.sheet && y.subsong == 2 && y.start == 1.25 && y.end == 9 && y.length == 7.75 && y.size == 5 && y.modified == 6 && y.added == 7 && y.tags == x.tags && y.info == x.info);
+        CHECK(y.path == x.path && y.sheet() == x.sheet() && y.subsong() == 2 && y.start() == 1.25 && y.end() == 9 && y.length == 7.75 && y.size == 5 && y.modified == 6 && y.added == 7 && y.tags == x.tags && y.info == x.info);
         core::Playlists q(1);
         q.load(got);
         CHECK(q.create("new") > got[1].items[1].id); // no id is given twice

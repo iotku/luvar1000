@@ -147,7 +147,7 @@ Controller::Controller(const std::string& libraryPath, const std::string& playli
     connect(&fill_, &QTimer::timeout, this, &Controller::fill);
     readPool_.setMaxThreadCount(8);
     std::vector<Unread> left; // from last time
-    for (auto& p : lists_.all()) for (auto& i : p.items) if (i.track->info.empty() && !i.track->modified && !audio::isAddress(i.track->path)) left.push_back({i.track, true, i.track->subsong > 0});
+    for (auto& p : lists_.all()) for (auto& i : p.items) if (i.track->info.empty() && !i.track->modified && !audio::isAddress(i.track->path)) left.push_back({i.track, true, i.track->subsong() > 0});
     read(left);
 }
 
@@ -394,7 +394,7 @@ void Controller::find(const QStringList& paths, std::function<void(const std::ve
         // Known tracks need no reading, and the others are read after they are shown.
         const auto known = library_.tracks();
         std::unordered_multimap<std::string, size_t> where;
-        for (size_t i = 0; i < known->size(); ++i) where.emplace(((*known)[i].sheet.empty() ? (*known)[i].path : (*known)[i].sheet).str(), i);
+        for (size_t i = 0; i < known->size(); ++i) where.emplace(((*known)[i].sheet().empty() ? (*known)[i].path : (*known)[i].sheet()).str(), i);
         std::vector<TrackRef> tracks;
         std::vector<Unread> unread;
         std::set<const Track*> chosen; // by a playlist file, which knows what it wants
@@ -571,7 +571,7 @@ void Controller::read(const std::vector<Unread>& tracks) {
 
 // A decoder may have been installed or set up since
 void Controller::readAgain() {
-    if (track_ && track_->info.empty() && !audio::isAddress(track_->path)) read({{track_, true, track_->subsong > 0}});
+    if (track_ && track_->info.empty() && !audio::isAddress(track_->path)) read({{track_, true, track_->subsong() > 0}});
 }
 
 void Controller::fill() {
@@ -730,7 +730,9 @@ void Controller::scan(const Scope& scope) {
         options.folders = scope.folders;
         options.files = scope.files;
         options.readers = [this](const std::string& path) { return readers(path); };
-        options.list = [&](const std::string& address, const std::function<void(size_t)>& looking) { return listFolder(offers, address, looking); };
+        options.listEach = [&](const std::string& address, const std::function<void(core::Track&&)>& take, const std::function<void(size_t)>& looking) {
+            listFolderEach(offers, address, take, looking);
+        };
         options.looking = [&](size_t found) { if (due()) QMetaObject::invokeMethod(this, [this, found] { emit scanProgress(found, 0); }); };
         options.partly = [this] { QMetaObject::invokeMethod(this, [this] { emit libraryGrew(); }); };
         library::ScanResult r;
@@ -767,12 +769,12 @@ void Controller::scan(const Scope& scope) {
 }
 
 std::vector<Track> Controller::changeNow(const Track& t, const std::function<void(const std::string&)>& change) const {
-    if (!t.sheet.empty() || t.start > 0 || t.end > 0) throw library::Error("tags of cue sheet tracks cannot be edited: " + t.path);
+    if (!t.sheet().empty() || t.start() > 0 || t.end() > 0) throw library::Error("tags of cue sheet tracks cannot be edited: " + t.path);
     change(t.path);
     auto fresh = readTracks(t.path);
     for (auto& f : fresh) {
         f.added = t.added;
-        if (f.subsong == t.subsong) keep(core::statistics().retagged(t, f));
+        if (f.subsong() == t.subsong()) keep(core::statistics().retagged(t, f));
     }
     return fresh;
 }
@@ -1136,7 +1138,7 @@ void Controller::useOffers(std::vector<components::Offer> offers) {
             for (auto& i : p.items) {
                 if (!i.track->info.empty() || audio::isAddress(i.track->path)) continue;
                 const std::string kind = std8(QFileInfo(qt(i.track->path)).suffix().toLower());
-                if (std::binary_search(now.begin(), now.end(), kind) && !std::binary_search(before.begin(), before.end(), kind) && seen.insert(i.track.get()).second) waiting.push_back({i.track, true, i.track->subsong > 0});
+                if (std::binary_search(now.begin(), now.end(), kind) && !std::binary_search(before.begin(), before.end(), kind) && seen.insert(i.track.get()).second) waiting.push_back({i.track, true, i.track->subsong() > 0});
             }
         if (!waiting.empty()) read(waiting);
     }
@@ -1663,7 +1665,7 @@ void Controller::keepPlace() {
     if (!track) return;
     const auto at = lists_.playing();
     if (player_) status_ = player_->status();
-    const QJsonObject o{{"list", QString::number(at.list)}, {"index", double(at.index == SIZE_MAX ? 0 : at.index)}, {"path", QString(QByteArray::fromStdString(track->path.str()).toBase64())}, {"subsong", double(track->subsong)}, {"start", track->start},
+    const QJsonObject o{{"list", QString::number(at.list)}, {"index", double(at.index == SIZE_MAX ? 0 : at.index)}, {"path", QString(QByteArray::fromStdString(track->path.str()).toBase64())}, {"subsong", double(track->subsong())}, {"start", track->start()},
                         {"position", pending_ ? pending_->position : status_.position}, {"paused", pending_ ? pending_->paused : status_.state == State::Paused}};
     settings_->setValue("resume", QJsonDocument(o).toJson(QJsonDocument::Compact));
 }
@@ -1676,7 +1678,7 @@ void Controller::leave() {
     settings_->sync(); // the program may be started again before this one is quite gone
 }
 audio::Track Controller::forPlayer(const Track& t) const {
-    audio::Track out{t.path, t.subsong, t.start, t.end, t.tags};
+    audio::Track out{t.path, t.subsong(), t.start(), t.end(), t.tags};
     if (const auto s = streams_.find(t.path); s != streams_.end()) out.stream = s->second;
     return out;
 }
@@ -1693,7 +1695,7 @@ void Controller::resume() {
     const auto* list = lists_.find(o["list"].toString().toULongLong());
     if (!list) return;
     const std::string path = QByteArray::fromBase64(o["path"].toString().toLatin1()).toStdString();
-    const auto same = [&](size_t i) { const auto& t = *list->items[i].track; return t.path == path && t.subsong == uint32_t(o["subsong"].toInt()) && t.start == o["start"].toDouble(); };
+    const auto same = [&](size_t i) { const auto& t = *list->items[i].track; return t.path == path && t.subsong() == uint32_t(o["subsong"].toInt()) && t.start() == o["start"].toDouble(); };
     size_t index = size_t(std::max(0.0, o["index"].toDouble()));
     if (index >= list->items.size() || !same(index)) for (index = 0; index < list->items.size() && !same(index);) ++index;
     if (index == list->items.size()) return;

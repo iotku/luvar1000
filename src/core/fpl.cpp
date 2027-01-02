@@ -84,7 +84,7 @@ std::vector<Track> parseFpl(std::string_view data) {
                 if (!path.empty() && path[0] != '/' && !isWindowsPath(path)) path = "\\\\" + path; // server\share\...
             }
             t.path = path;
-            t.subsong = r.word();
+            t.setSubsong(r.word());
             if (flags & kHasInfo) {
                 t.size = int64_t(r.number(8));
                 if (t.size < 0) t.size = -1;

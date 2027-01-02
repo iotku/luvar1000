@@ -70,6 +70,7 @@ public:
     library::Library& library() { return library_; }
     struct Scope { bool all = true; std::vector<std::string> folders, files; }; // all, or only these
     std::vector<core::TrackRef*> ownTracks(); // that are kept beside the playlists
+    std::vector<core::TrackRef> resolveTracks(const std::vector<bridge::TrackData>& data, const std::function<void(const core::TrackRef&, const bridge::TrackData&)>& fresh = {}) const; // those of the library if they are in it; fresh: gets the others
     void refreshLists();   // from the library
     void giveBackMemory(); // that is free, to the system
     void rescan() { rescan(Scope{}); }
@@ -409,7 +410,7 @@ private:
     void dropCommanders(const std::string& path = ""); // of this component, or all, once they are done
     void followPlayback();
     // Folders of the library that only components know. In the thread of a scan
-    std::vector<core::Track> listFolder(const std::vector<components::Offer>& offers, const std::string& address, const std::function<void(size_t)>& looking);
+    void listFolderEach(const std::vector<components::Offer>& offers, const std::string& address, const std::function<void(core::Track&&)>& take, const std::function<void(size_t)>& looking);
     void rescanAddresses();
     // For kinds of files: where ours, or FFmpeg before a decoder in native/, goes first, and what ours may not play
     struct Own { std::set<std::string> first, ffmpeg, off; };

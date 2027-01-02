@@ -125,12 +125,14 @@ void drawEdges(QPainter* p, const QRect& r, const CellStyle& s, const QPalette& 
 }
 
 void MarkedDelegate::paint(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index) const {
+    if (skip && skip(index)) return p->fillRect(option.rect, option.palette.color(QPalette::Active, QPalette::Base)); // over the stripes
     const CellStyle cell = this->style ? this->style(index) : CellStyle{};
     const bool selected = option.state & QStyle::State_Selected, idle = !(option.state & QStyle::State_Active);
     const auto one = [&](const QColor& usual, const QColor& chosen, const QColor& chosenIdle) { return !selected ? usual : idle && chosenIdle.isValid() ? chosenIdle : chosen; };
     const QColor ground = one(cell.back, cell.selectedBack, cell.idleBack);
     QColor ink = one(cell.text, cell.selectedText, cell.idleText);
     QStyleOptionViewItem o = option;
+    if (prepare) prepare(o, index);
     if (ground.isValid()) {
         p->fillRect(o.rect, ground);
         if (selected && !ink.isValid()) ink = o.palette.color(idle ? QPalette::Inactive : QPalette::Active, QPalette::HighlightedText);

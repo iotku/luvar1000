@@ -463,7 +463,7 @@ static void columns() {
     emit c->styleChanged();
     CHECK(titles() == "Track no|Title / track artist|Artist/album|Duration|Genre" && ownColumns(c->settings()).size() == 1 && !loadColumns(c->settings())[0].centre);
     press({"Grouping", "Decades"});
-    CHECK(v->model()->groups().size() == 1 && v->model()->groups()[0].title == "1990s" && ticked({"Grouping", "Decades"}));
+    CHECK(v->model()->groups().size() == 1 && v->model()->groupTitle(v->model()->groups()[0]) == "1990s" && ticked({"Grouping", "Decades"}));
     PlaylistViewPage again(c.get());
     CHECK(again.findChild<QComboBox*>("grouping")->currentText() == "Decades" && again.findChild<QTableWidget*>("columns")->rowCount() == 6);
     again.reset();
@@ -1072,7 +1072,7 @@ static void gains() {
     opus->tags = {{"title", "C"}, {"r128_track_gain", "-512"}};
     auto sheet = std::make_shared<core::Track>(*tracks[0]);
     sheet->path = path("lib/d.flac");
-    sheet->sheet = path("lib/d.cue");
+    sheet->setSheet(path("lib/d.cue"));
     {
         PropertiesDialog d(c.get(), {tracks[0], tracks[1], opus, sheet}, &w);
         d.setAttribute(Qt::WA_DeleteOnClose, false);

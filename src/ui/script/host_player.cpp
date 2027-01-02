@@ -128,7 +128,7 @@ void Host::addPlayer(Members m) {
     m.method("fb", "TitleFormat", [](const Args& a) { return Value(std::make_shared<Format>(a.text(0))); });
     const auto evaluate = [this](const Format& f, const core::TrackRef& t) {
         const auto playing = c_->state() == State::Stopped ? nullptr : c_->track();
-        const bool same = playing && (playing == t || (playing->path == t->path && playing->subsong == t->subsong));
+        const bool same = playing && (playing == t || (playing->path == t->path && playing->subsong() == t->subsong()));
         return Value(qt(same ? f.format(*playing, c_->extra()) : f.format(*t)));
     };
     m.method<Format>("Eval", [this, evaluate](Format& f, const Args&) {
@@ -152,7 +152,7 @@ void Host::addTracks(Members m) {
     using H = Handle;
     m.get<H>("Path", [](H& h) { return Value(qt(h.track->path)); });
     m.get<H>("RawPath", [](H& h) { return Value(audio::isAddress(h.track->path) ? qt(h.track->path) : "file://" + qt(h.track->path)); });
-    m.get<H>("SubSong", [](H& h) { return Value(h.track->subsong); });
+    m.get<H>("SubSong", [](H& h) { return Value(h.track->subsong()); });
     m.get<H>("FileSize", [](H& h) { return Value(h.track->size); });
     m.get<H>("Length", [](H& h) { return Value(h.track->length); });
     m.method<H>("Compare", [](H& h, const Args& a) { return Value(a.object<H>(0).get() == &h); });

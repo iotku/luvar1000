@@ -30,10 +30,21 @@
 #include <climits>
 #include <set>
 #include <tuple>
+#include <unordered_set>
 
 namespace lv::ui {
 
-namespace { constexpr char kRows[] = "application/x-luvar-rows"; constexpr int kEmpty = INT_MIN, kOuter = INT_MIN / 2; constexpr char kLevel = '\n'; }
+namespace {
+constexpr char kRows[] = "application/x-luvar-rows";
+constexpr int kEmpty = INT_MIN, kOuter = INT_MIN / 2;
+constexpr char kLevel = '\n';
+uint64_t hashTitle(std::string_view s) {
+    if (s.empty()) return 0; // 0 is reserved for empty strings (skipped in multi-level grouping)
+    uint64_t h = 14695981039346656037ull;
+    for (const char c : s) h = (h ^ uint8_t(c)) * 1099511628211ull;
+    return h ? h : 1;
+}
+} // namespace
 
 const std::vector<Column>& defaultColumns() {
     static const std::vector<Column> all = {
@@ -130,6 +141,8 @@ bool TrackModel::setItems(const std::vector<core::Item>& items, uint64_t list, b
     std::copy(put, put + long(common), first);
     if (count > common) items_.insert(first + long(common), put + long(common), put + long(count));
     else items_.erase(first + long(common), last);
+    if (items_.empty()) std::vector<core::Item>().swap(items_);
+    else if (items_.capacity() > items_.size() * 2 && items_.capacity() > 4096) items_.shrink_to_fit();
     list_ = list;
     arrange(from, before, count);
     endResetModel();
@@ -223,7 +236,7 @@ void CellStyle::apply(const QString& said) {
 void TrackModel::setGrouping(const QString& pattern, const CoverSpace& covers) {
     if (pattern == pattern_ && covers == space_) return;
     beginResetModel();
-    if (pattern != pattern_) { keys_.clear(); titles_.clear(); }
+    if (pattern != pattern_) keys_.clear();
     pattern_ = pattern;
     space_ = covers;
     const QStringList levels = pattern.split(kLevel, Qt::SkipEmptyParts);
@@ -233,12 +246,23 @@ void TrackModel::setGrouping(const QString& pattern, const CoverSpace& covers) {
     arrange();
     endResetModel();
 }
-std::string TrackModel::titlesOf(const core::Track& t) const { // of all levels, a line for each
-    std::string all;
-    for (auto& f : levels_) { std::string one = f(t); std::erase(one, kLevel); all += one + kLevel; }
+void TrackModel::hashTitles(const core::Track& t, uint64_t* out) const {
+    for (size_t l = 0; l < levels_.size(); ++l) {
+        std::string one = levels_[l](t);
+        std::erase(one, kLevel);
+        out[l] = hashTitle(one);
+    }
     std::string last = groupFormat_(t);
     if (!levels_.empty()) std::erase(last, kLevel);
-    return all + last;
+    out[levels_.size()] = hashTitle(last);
+}
+QString TrackModel::groupTitle(const Group& g) const {
+    if (g.first >= items_.size()) return {};
+    const core::Track& t = *items_[g.first].track;
+    if (levels_.empty()) return qt(groupFormat_(t));
+    std::string s = size_t(g.level) < levels_.size() ? levels_[size_t(g.level)](t) : groupFormat_(t);
+    std::erase(s, kLevel);
+    return qt(s);
 }
 std::vector<core::TitleFormat> TrackModel::grouping() const {
     if (pattern_.isEmpty()) return {};
@@ -258,59 +282,86 @@ void TrackModel::arrange(size_t first, const std::vector<core::Item>& before, si
     rowOf_.clear();
     if ((pattern_.isEmpty() && !space_.width) || items_.empty()) { // nothing to keep, nor the room for it, which clear() does
         const auto drop = [](auto& what) { std::decay_t<decltype(what)>().swap(what); };
-        drop(groups_); drop(outer_); drop(rows_); drop(rowOf_); drop(keys_); drop(titles_);
+        drop(groups_); drop(outer_); drop(rows_); drop(rowOf_); drop(keys_);
+        if (items_.empty()) { drop(tall_); tallLimit_ = 2048; }
+        else if (tall_.size() > 2048) pruneTall();
         return;
     }
-    if (titles_.size() > 2 * items_.size() + 1000) { keys_.clear(); titles_.clear(); } // mostly of tracks that are gone
-    // Titles are worked out once for each track, as a long playlist would otherwise be slow to edit.
-    std::unordered_map<const core::Track*, uint32_t> known;
-    if (keys_.size() + count == items_.size() + before.size()) {
-        const auto old = keys_.begin() + long(first);
-        for (size_t i = 0; i < before.size(); ++i) known.emplace(before[i].track.get(), old[long(i)]);
-        if (count > before.size()) keys_.insert(old, count - before.size(), 0);
-        else keys_.erase(old, old + long(before.size() - count));
+    const size_t stride = levels_.size() + 1;
+    // Titles are hashed once per track, as a long playlist would otherwise be slow to edit.
+    std::vector<uint64_t> oldKeys;
+    std::unordered_map<const core::Track*, size_t> known;
+    if (keys_.size() + count * stride == (items_.size() + before.size()) * stride) {
+        const auto old = keys_.begin() + long(first * stride);
+        if (!before.empty()) {
+            oldKeys.assign(old, old + long(before.size() * stride));
+            known.reserve(before.size());
+            for (size_t i = 0; i < before.size(); ++i) known.emplace(before[i].track.get(), i);
+        }
+        if (count > before.size()) keys_.insert(old, (count - before.size()) * stride, 0);
+        else if (count < before.size()) keys_.erase(old, old + long((before.size() - count) * stride));
     } else { // there are none yet
-        keys_.resize(items_.size());
+        keys_.resize(items_.size() * stride);
         first = 0;
         count = items_.size();
     }
     for (size_t i = first; i < first + count; ++i) {
         const core::Track* t = items_[i].track.get();
-        const auto [at, fresh] = known.try_emplace(t);
-        if (fresh) at->second = titles_.emplace(titlesOf(*t), uint32_t(titles_.size())).first->second;
-        keys_[i] = at->second;
+        uint64_t* dst = keys_.data() + i * stride;
+        if (i > first && t == items_[i - 1].track.get()) {
+            std::copy_n(dst - stride, stride, dst);
+        } else if (!known.empty()) {
+            if (const auto at = known.find(t); at != known.end()) std::copy_n(oldKeys.data() + at->second * stride, stride, dst);
+            else hashTitles(*t, dst);
+        } else {
+            hashTitles(*t, dst);
+        }
     }
     known = {};
-    std::vector<const std::string*> names(titles_.size());
-    for (auto& [name, key] : titles_) names[key] = &name;
+    oldKeys = {};
+    const auto sameKeys = [&](size_t a, size_t b, size_t upto) {
+        const uint64_t* pa = keys_.data() + a * stride;
+        const uint64_t* pb = keys_.data() + b * stride;
+        for (size_t l = 0; l < upto; ++l) if (pa[l] != pb[l]) return false;
+        return true;
+    };
     rowOf_.resize(items_.size());
     for (size_t from = 0, to; from < items_.size(); from = to) {
-        for (to = from + 1; to < items_.size() && keys_[to] == keys_[from];) ++to;
-        const std::string* name = names[keys_[from]];
-        QString title = qt(*name);
+        for (to = from + 1; to < items_.size() && sameKeys(from, to, stride);) ++to;
         bool shown = !pattern_.isEmpty();
         if (!levels_.empty()) { // headers for the levels that change here
-            const QStringList now = title.split(kLevel), before = from ? qt(*names[keys_[from - 1]]).split(kLevel) : QStringList{};
             bool other = !from;
-            for (int level = 0; level < int(levels_.size()); ++level) {
-                other = other || now[level] != before[level];
-                if (!other || now[level].isEmpty()) continue;
+            for (size_t level = 0; level < levels_.size(); ++level) {
+                const uint64_t cur = keys_[from * stride + level];
+                other = other || cur != keys_[(from - 1) * stride + level];
+                if (!other || cur == 0) continue;
                 size_t end = to;
-                while (end < items_.size() && qt(*names[keys_[end]]).split(kLevel).mid(0, level + 1) == now.mid(0, level + 1)) ++end;
+                while (end < items_.size() && sameKeys(from, end, level + 1)) ++end;
                 rows_.push_back(kOuter + int(outer_.size()));
-                outer_.push_back({now[level], int(rows_.size()), 0, from, end - from, level});
+                outer_.push_back({int(rows_.size()), 0, uint32_t(from), uint32_t(end - from), int(level)});
             }
-            title = now.last();
-            shown = !title.isEmpty();
+            shown = keys_[from * stride + levels_.size()] != 0;
         }
         if (shown) rows_.push_back(-1 - int(groups_.size()));
-        groups_.push_back({title, int(rows_.size()), padded(from, to - from), from, to - from, int(levels_.size())});
+        groups_.push_back({int(rows_.size()), padded(from, to - from), uint32_t(from), uint32_t(to - from), int(levels_.size())});
         for (size_t i = from; i < to; ++i) { rowOf_[i] = int(rows_.size()); rows_.push_back(int(i)); }
         for (int i = int(to - from); i < groups_.back().rows; ++i) rows_.push_back(kEmpty);
     }
+    const auto trim = [](auto& v) { if (v.capacity() > v.size() * 2 && v.capacity() > 4096) v.shrink_to_fit(); };
+    trim(groups_); trim(outer_); trim(rows_); trim(rowOf_); trim(keys_);
+    tallLimit_ = 2048;
+    if (tall_.size() > 2048) pruneTall();
+}
+void TrackModel::pruneTall() {
+    std::unordered_set<std::string> live;
+    live.reserve(groups_.size());
+    for (auto& g : groups_) live.insert(items_[g.first].track->path.str());
+    std::erase_if(tall_, [&](auto& e) { return !live.count(e.first); });
+    tallLimit_ = std::max<size_t>(2048, tall_.size() * 2);
 }
 void TrackModel::setCover(const std::string& path, double tall) {
     if (const auto [at, added] = tall_.emplace(path, tall); !added && std::exchange(at->second, tall) == tall) return;
+    if (tall_.size() > tallLimit_) pruneTall();
     for (size_t g = 0; g < groups_.size(); ++g) {
         if (items_[groups_[g].first].track->path != path) continue;
         const int rows = padded(groups_[g].first, groups_[g].count), change = rows - groups_[g].rows;
@@ -439,19 +490,42 @@ TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent, std
     setObjectName(playlist ? "playlist" : "results");
     setModel(model_);
     auto* cells = new MarkedDelegate(this);
+    cells->skip = [this](const QModelIndex& i) { return model_->item(i.row()) == SIZE_MAX; };
+    cells->prepare = [this](QStyleOptionViewItem& o, const QModelIndex& i) { // desktops draw a row as one piece, for which a table says too little
+        using Option = QStyleOptionViewItem;
+        o.state.setFlag(QStyle::State_HasFocus, false); // see paintEvent()
+        o.state.setFlag(QStyle::State_MouseOver, under_.isValid() && under_.row() == i.row());
+        const int at = header()->visualIndex(i.column());
+        const auto seen = [&](int from, int step) { for (int v = from; v >= 0 && v < header()->count(); v += step) if (!header()->isSectionHidden(header()->logicalIndex(v))) return true; return false; };
+        const bool first = !seen(at - 1, -1), last = !seen(at + 1, 1);
+        o.viewItemPosition = first && last ? Option::OnlyOne : first ? Option::Beginning : last ? Option::End : Option::Middle;
+    };
     cells->style = [this](const QModelIndex& i) {
-        const CellStyle row = row_ ? *row_ : model_->styled() ? model_->style(i.row(), -1, palette()) : CellStyle{};
-        return i.column() == model_->coverColumn() ? CellStyle{} : model_->styled(i.column()) ? model_->style(i.row(), i.column(), palette(), row) : row;
+        if (i.column() == model_->coverColumn()) return CellStyle{};
+        CellStyle row;
+        if (model_->styled()) {
+            if (cachedRow_ != i.row()) {
+                cachedRow_ = i.row();
+                row_ = model_->style(i.row(), -1, palette());
+            }
+            row = *row_;
+        }
+        return model_->styled(i.column()) ? model_->style(i.row(), i.column(), palette(), row) : row;
     };
     setItemDelegate(cells);
-    setRootIsDecorated(false);
-    setUniformRowHeights(true);
-    setItemsExpandable(false);
-    setAllColumnsShowFocus(true);
+    setShowGrid(false);
+    setCornerButtonEnabled(false);
+    setSelectionBehavior(SelectRows);
+    setTabKeyNavigation(false); // Tab goes on to the next panel
     setSelectionMode(ExtendedSelection);
     setAlternatingRowColors(true);
     setWordWrap(false);
     setDragEnabled(true);
+    setDragDropOverwriteMode(false);
+    verticalHeader()->hide();
+    verticalHeader()->setMinimumSectionSize(1);
+    verticalHeader()->setSectionResizeMode(QHeaderView::Fixed);
+    updateRowHeight();
     if (playlist) {
         setAcceptDrops(true);
         setDragDropMode(DragDrop);
@@ -459,6 +533,7 @@ TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent, std
         setDropIndicatorShown(false); // see dropLine()
     }
     header()->setSectionsClickable(true);
+    header()->setSectionsMovable(true);
     header()->setHighlightSections(false);
     header()->setStretchLastSection(false);
     header()->setFirstSectionMovable(true);
@@ -510,7 +585,7 @@ TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent, std
     connect(&scroll_, &QTimer::timeout, this, [this] {
         const int y = band_ ? band_->to.y() : 0, beyond = y < 0 ? y : std::max(0, y - viewport()->height() + 1);
         if (!beyond) return;
-        const int step = verticalScrollMode() == ScrollPerItem ? 1 : std::max(1, rowHeight());
+        const int step = verticalScrollMode() == ScrollPerItem ? 1 : std::max(1, itemRowHeight());
         verticalScrollBar()->setValue(verticalScrollBar()->value() + (beyond < 0 ? -1 : 1) * std::min(10, 1 + std::abs(beyond) / 20) * step);
         viewport()->update(); // it was moved along with the rows
         moveBand(band_->to);
@@ -531,7 +606,7 @@ TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent, std
         connect(c_, &Controller::styleChanged, this, &TrackView::showStyle);
         showStyle();
     }
-    connect(this, &QTreeView::doubleClicked, this, &TrackView::activate);
+    connect(this, &QTableView::doubleClicked, this, &TrackView::activate);
     connect(c_, &Controller::trackChanged, model_, &TrackModel::refresh);
     connect(c_, &Controller::songChanged, model_, &TrackModel::refresh);
     connect(c_, &Controller::statisticsChanged, model_, &TrackModel::refresh);
@@ -571,7 +646,9 @@ void TrackView::reload(bool style) {
     }
     chooseColumns();
     std::sort(selected.begin(), selected.end());
+    const int oldRows = model_->rowCount();
     if (!model_->setItems(p->items, p->id, style)) return model_->refresh(); // another playlist changed, or the queue
+    if (oldRows > 4096 && model_->rowCount() < oldRows / 2) c_->giveBackMemory();
     // As few ranges as possible, also across headers: Qt goes through all of them for much of what it does.
     QItemSelection again;
     int from = -1, to = -1;
@@ -582,14 +659,14 @@ void TrackView::reload(bool style) {
         const uint64_t id = p->items[item].id;
         if (!selected.empty() && std::binary_search(selected.begin(), selected.end(), id)) { if (from < 0) from = r; to = r; }
         else add();
-        if (id == current) selectionModel()->setCurrentIndex(model_->index(r, 0), QItemSelectionModel::NoUpdate);
+        if (id == current) selectionModel()->setCurrentIndex(model_->index(r, firstVisibleColumn()), QItemSelectionModel::NoUpdate);
     }
     add();
     selected_.start(); // the tracks may be new, or gone
     selectionModel()->select(again, QItemSelectionModel::Select);
     if (first < p->items.size()) {
         const int r = model_->row(first);
-        scrollTo(model_->index(r - (r > 0 && model_->header(r - 1) && (atHeader || !first)), 0), PositionAtTop);
+        scrollTo(model_->index(r - (r > 0 && model_->header(r - 1) && (atHeader || !first)), firstVisibleColumn()), PositionAtTop);
     }
 }
 
@@ -617,7 +694,7 @@ TrackModel::CoverSpace TrackView::coverSpace(int width) const {
     const int given = model_->columns()[size_t(column)].width - 4; // also while the column is wider
     return {width, row, std::clamp(given, 16, width), c_->settings().value("playlist_cover_square", false).toBool()};
 }
-void TrackView::showStyle() { reload(true); }
+void TrackView::showStyle() { updateRowHeight(); reload(true); }
 void TrackView::headerMenu(const QPoint& at) {
     const QPointer<QMenu> menu = new QMenu(this); // not on the stack: if the layout changes while it is open, it goes with us
     fillHeaderMenu(*menu, header()->logicalIndexAt(at));
@@ -792,13 +869,29 @@ void TrackView::fitColumns(int keep) {
     for (int i = 0; i < count; ++i) if (!header()->isSectionHidden(i)) const_cast<std::vector<Column>&>(columns)[size_t(i)].width = now[size_t(i)].width = header()->sectionSize(i);
     saveColumns(c_->settings(), now);
 }
+void TrackView::updateRowHeight() {
+    const int h = QFontMetrics(lookFont("playlist")).height() + 4;
+    if (verticalHeader()->defaultSectionSize() != h) verticalHeader()->setDefaultSectionSize(h);
+}
+int TrackView::firstVisibleColumn() const {
+    for (int i = 0; i < header()->count(); ++i) {
+        const int logical = header()->logicalIndex(i);
+        if (!header()->isSectionHidden(logical)) return logical;
+    }
+    return 0;
+}
 void TrackView::resizeEvent(QResizeEvent* e) {
-    QTreeView::resizeEvent(e);
+    QTableView::resizeEvent(e);
     fit();
 }
 void TrackView::showEvent(QShowEvent* e) {
-    QTreeView::showEvent(e);
+    QTableView::showEvent(e);
+    updateRowHeight();
     fit();
+}
+void TrackView::changeEvent(QEvent* e) {
+    QTableView::changeEvent(e);
+    if (e->type() == QEvent::FontChange || e->type() == QEvent::StyleChange) updateRowHeight();
 }
 void TrackView::moved(int, int from, int to) {
     if (!playlist_ || moving_) return;
@@ -815,18 +908,10 @@ void TrackView::moved(int, int from, int to) {
         setPlaylistStyle(c_, columns, c_->settings().value("playlist_group").toString());
     });
 }
-void TrackView::drawRow(QPainter* p, const QStyleOptionViewItem& o, const QModelIndex& index) const {
-    const auto* group = model_->header(index.row());
-    if (!group) {
-        if (model_->item(index.row()) == SIZE_MAX) return;
-        if (model_->styled()) row_ = model_->style(index.row(), -1, palette());
-        QTreeView::drawRow(p, o, index);
-        row_.reset();
-        return;
-    }
-    const CellStyle own = model_->styled() ? model_->style(index.row(), -1, palette()) : CellStyle{};
-    if (own.back.isValid()) p->fillRect(QRect(0, o.rect.y(), viewport()->width(), o.rect.height()), own.back);
-    const QRect r(group->level * 14, o.rect.y(), viewport()->width() - group->level * 14, o.rect.height());
+void TrackView::drawHeader(QPainter* p, const QRect& rect, const TrackModel::Group& group, int row) const {
+    const CellStyle own = model_->styled() ? model_->style(row, -1, palette()) : CellStyle{};
+    if (own.back.isValid()) p->fillRect(rect, own.back);
+    const QRect r(group.level * 14, rect.y(), viewport()->width() - group.level * 14, rect.height());
     const bool dark = palette().color(QPalette::Base).lightness() < 128;
     const QColor colour = dark ? palette().color(QPalette::Highlight).lighter(150) : palette().color(QPalette::Highlight).darker(110);
     QFont f = font();
@@ -834,23 +919,24 @@ void TrackView::drawRow(QPainter* p, const QStyleOptionViewItem& o, const QModel
     p->setFont(f);
     p->setPen(own.text.isValid() ? own.text : colour);
     const QFontMetrics m(f);
-    const QString text = m.elidedText(group->title, Qt::ElideRight, r.width() - 12);
+    const QString text = m.elidedText(model_->groupTitle(group), Qt::ElideRight, r.width() - 12);
     p->drawText(r.adjusted(4, 0, 0, 0), Qt::AlignLeft | Qt::AlignVCenter, text);
     const int from = r.x() + m.horizontalAdvance(text) + 14;
     if (own.lineColour.isValid()) p->setPen(own.lineColour);
     if (from < r.right() - 8 && own.line.value_or(true)) p->drawLine(from, r.center().y(), r.right() - 4, r.center().y());
-    drawEdges(p, QRect(0, o.rect.y(), viewport()->width(), o.rect.height()), own, palette());
+    drawEdges(p, rect, own, palette());
 }
 void TrackView::coverKnown(const QString& path, double tall) {
     // Rows that come or go must not move what is being looked at
     const QPersistentModelIndex top = indexAt({0, 0});
-    const QPersistentModelIndex next = top.isValid() ? model_->index(model_->row(std::min(model_->itemFrom(top.row()), model_->items().size() - 1)), 0) : QModelIndex();
+    const int col = firstVisibleColumn();
+    const QPersistentModelIndex next = top.isValid() ? model_->index(model_->row(std::min(model_->itemFrom(top.row()), model_->items().size() - 1)), col) : QModelIndex();
     const bool looking = top.isValid();
     const int rows = model_->rowCount();
     model_->setCover(std8(path), tall);
     if (looking && model_->rowCount() != rows) {
         const int r = next.row();
-        scrollTo(top.isValid() ? QModelIndex(top) : model_->index(r - (r > 0 && model_->header(r - 1)), 0), PositionAtTop); // it was one of the empty rows
+        scrollTo(top.isValid() ? QModelIndex(top) : model_->index(r - (r > 0 && model_->header(r - 1)), col), PositionAtTop); // it was one of the empty rows
     }
     if (model_->rowCount() != rows) fit();
     viewport()->update();
@@ -866,14 +952,38 @@ int TrackView::dropLine(const QPoint& at) const {
 }
 void TrackView::showDropLine(int y) { if (std::exchange(line_, y) != y) viewport()->update(); }
 void TrackView::dragMoveEvent(QDragMoveEvent* e) {
-    QTreeView::dragMoveEvent(e);
+    QTableView::dragMoveEvent(e);
     showDropLine(e->isAccepted() ? dropLine(e->position().toPoint()) : -1);
 }
-void TrackView::dragLeaveEvent(QDragLeaveEvent* e) { showDropLine(-1); QTreeView::dragLeaveEvent(e); }
-void TrackView::dropEvent(QDropEvent* e) { showDropLine(-1); QTreeView::dropEvent(e); }
+void TrackView::dragLeaveEvent(QDragLeaveEvent* e) { showDropLine(-1); QTableView::dragLeaveEvent(e); }
+void TrackView::dropEvent(QDropEvent* e) { showDropLine(-1); QTableView::dropEvent(e); }
 
 void TrackView::paintEvent(QPaintEvent* e) {
-    QTreeView::paintEvent(e);
+    cachedRow_ = -1;
+    row_.reset();
+    QTableView::paintEvent(e);
+    cachedRow_ = -1;
+    row_.reset();
+    if (const QModelIndex at = currentIndex(); hasFocus() && model_->item(at.row()) != SIZE_MAX) {
+        QStyleOptionFocusRect o;
+        o.initFrom(this);
+        o.state |= QStyle::State_KeyboardFocusChange;
+        o.backgroundColor = palette().color(selectionModel()->isSelected(at) ? QPalette::Highlight : QPalette::Base);
+        o.rect = QRect(-horizontalOffset(), rowViewportPosition(at.row()), header()->length(), rowHeight(at.row()));
+        QPainter p(viewport());
+        style()->drawPrimitive(QStyle::PE_FrameFocusRect, &o, &p, this);
+    }
+    if (model_->grouped()) {
+        const int h = itemRowHeight(), count = model_->rowCount();
+        if (h > 0 && count > 0) {
+            const int first = std::max(0, (e->rect().top() + verticalOffset()) / h);
+            const int last = std::min(count - 1, (e->rect().bottom() + verticalOffset()) / h);
+            QPainter p(viewport());
+            for (int r = first; r <= last; ++r)
+                if (const auto* group = model_->header(r))
+                    drawHeader(&p, QRect(0, rowViewportPosition(r), viewport()->width(), rowHeight(r)), *group, r);
+        }
+    }
     paintCovers();
     if (line_ < 0 && !band_) return;
     QPainter p(viewport());
@@ -910,7 +1020,7 @@ void TrackView::paintCovers() {
         p.setClipping(false);
         p.fillRect(place, palette().color(QPalette::Base)); // over the stripes and the selection
         const QSizeF room = space.room(g->count);
-        constexpr double kMost = 1200; // pixels; so that all that are seen at once fit into the cache
+        constexpr double kMost = 768; // pixels; so that all that are seen at once fit into the cache
         const auto& track = model_->items()[g->first].track;
         const QPixmap* cover = covers_.get(track, (room * std::min(ratio, kMost / std::max(room.width(), room.height()))).toSize());
         if (!cover) cover = covers_.last(track);
@@ -920,7 +1030,7 @@ void TrackView::paintCovers() {
         p.drawPixmap(QRectF(QPointF(x + (place.width() - shown.width()) / 2, y + 2 + (space.square ? std::max(0.0, (std::min(room.width(), room.height()) - shown.height()) / 2) : 0)), shown), *cover, QRectF(cover->rect()));
     }
 }
-int TrackView::rowHeight() const { return visualRect(indexAt({0, 0})).height(); } // of one that is seen, as Qt would search long for others
+int TrackView::itemRowHeight() const { return verticalHeader()->defaultSectionSize(); }
 QRect TrackView::bandRect() const {
     const QPoint from = band_->from - QPoint(horizontalOffset(), verticalOffset());
     return QRect(QPoint(std::min(from.x(), band_->to.x()), std::min(from.y(), band_->to.y())), QSize(std::abs(from.x() - band_->to.x()), std::abs(from.y() - band_->to.y())));
@@ -932,7 +1042,7 @@ void TrackView::moveBand(const QPoint& to) {
     viewport()->update(old.adjusted(-2, -2, 2, 2));
     viewport()->update(now.adjusted(-2, -2, 2, 2));
     QItemSelection touched = band_->before;
-    const int height = rowHeight(), rows = model_->rowCount();
+    const int height = itemRowHeight(), rows = model_->rowCount();
     const int left = now.left() + horizontalOffset(), top = now.top() + verticalOffset(), bottom = top + now.height();
     if (height > 0 && rows && band_->from != to + QPoint(horizontalOffset(), verticalOffset()) && left < header()->length() && bottom >= 0 && top < rows * height)
         touched.merge({model_->index(std::max(0, top) / height, 0), model_->index(std::min(rows - 1, bottom / height), model_->columnCount() - 1)}, QItemSelectionModel::Select);
@@ -943,19 +1053,19 @@ void TrackView::endBand() {
     scroll_.stop();
     viewport()->update();
     // Keys go on from the track where it ended
-    const int height = rowHeight();
+    const int height = itemRowHeight();
     if (const int y = band_->to.y() + verticalOffset(); height > 0 && y >= 0)
-        if (const QModelIndex at = model_->index(std::min(y / height, model_->rowCount() - 1), 0); model_->item(at.row()) != SIZE_MAX && selectionModel()->isSelected(at)) selectionModel()->setCurrentIndex(at, QItemSelectionModel::NoUpdate);
+        if (const QModelIndex at = model_->index(std::min(y / height, model_->rowCount() - 1), firstVisibleColumn()); model_->item(at.row()) != SIZE_MAX && selectionModel()->isSelected(at)) selectionModel()->setCurrentIndex(at, QItemSelectionModel::NoUpdate);
     band_.reset();
 }
 void TrackView::mouseMoveEvent(QMouseEvent* e) {
     if (band_ && !(e->buttons() & Qt::LeftButton)) endBand(); // let go where we did not see it
     if (band_) moveBand(e->position().toPoint());
-    if (!apart_) QTreeView::mouseMoveEvent(e);
+    if (!apart_) QTableView::mouseMoveEvent(e);
 }
 void TrackView::mouseReleaseEvent(QMouseEvent* e) {
     if (e->button() == Qt::LeftButton) endBand();
-    if (!std::exchange(apart_, false)) QTreeView::mouseReleaseEvent(e);
+    if (!std::exchange(apart_, false)) QTableView::mouseReleaseEvent(e);
 }
 void TrackView::mousePressEvent(QMouseEvent* e) {
     // A header stands for its tracks
@@ -963,7 +1073,7 @@ void TrackView::mousePressEvent(QMouseEvent* e) {
     const auto* group = e->button() == Qt::MiddleButton ? nullptr : model_->header(at.row());
     endBand();
     apart_ = group || model_->isGap(at.row()) || (!at.isValid() && e->button() == Qt::LeftButton);
-    if (!apart_) return QTreeView::mousePressEvent(e);
+    if (!apart_) return QTableView::mousePressEvent(e);
     if (!group) {
         if (e->button() != Qt::LeftButton) return;
         const bool more = e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier);
@@ -982,7 +1092,7 @@ void TrackView::mousePressEvent(QMouseEvent* e) {
 void TrackView::showPlaying() {
     const auto p = c_->lists().playing(); // even if it is so short that it is over already
     if (!c_->track() || p.list != model_->list() || p.index >= model_->items().size()) return;
-    const QModelIndex i = model_->index(model_->row(p.index), 0);
+    const QModelIndex i = model_->index(model_->row(p.index), firstVisibleColumn());
     scrollTo(i);
     if (selection().size() <= 1) setCurrentIndex(i);
 }
@@ -1036,7 +1146,9 @@ void TrackView::copySelected() {
     const auto tracks = selectedTracks();
     if (tracks.empty()) return;
     copied.tracks.clear();
-    for (auto& t : tracks) copied.tracks.push_back(std::make_shared<const core::Track>(*t));
+    copied.tracks.reserve(tracks.size());
+    core::Packer packer(tracks.size() <= 1 ? 0 : uint32_t(std::min<size_t>(64 * 1024, tracks.size() * 512)));
+    for (auto& t : tracks) copied.tracks.push_back(std::make_shared<const core::Track>(t->detached(packer)));
     copied.mark = QByteArray::number(QDateTime::currentMSecsSinceEpoch());
     auto* m = new QMimeData;
     m->setData(kClipboard, copied.mark);
@@ -1099,12 +1211,12 @@ std::vector<size_t> TrackView::queued() const {
     for (const size_t r : selection()) {
         const auto& i = model_->items()[r];
         if (playlist_) ids.insert(i.id);
-        else tracks.insert({i.track->path, i.track->subsong, i.track->start});
+        else tracks.insert({i.track->path, i.track->subsong(), i.track->start()});
     }
     std::vector<size_t> out;
     size_t at = 0;
     for (auto& q : c_->lists().queue()) {
-        if (playlist_ ? q.list == model_->list() && ids.count(q.item) : tracks.count({q.track->path, q.track->subsong, q.track->start})) out.push_back(at);
+        if (playlist_ ? q.list == model_->list() && ids.count(q.item) : tracks.count({q.track->path, q.track->subsong(), q.track->start()})) out.push_back(at);
         ++at;
     }
     return out;
@@ -1170,6 +1282,43 @@ void TrackView::contextMenuEvent(QContextMenuEvent* e) {
     menu->exec(e->globalPos());
     delete menu;
 }
+QModelIndex TrackView::moveCursor(CursorAction how, Qt::KeyboardModifiers) {
+    const int rows = model_->rowCount(), column = firstVisibleColumn();
+    const auto track = [&](int row, int step) { // the nearest that way, or else the other way
+        row = std::clamp(row, 0, std::max(0, rows - 1));
+        for (const int way : {step, -step})
+            for (int r = row; r >= 0 && r < rows; r += way) if (model_->item(r) != SIZE_MAX) return model_->index(r, column);
+        return QModelIndex();
+    };
+    const QModelIndex now = currentIndex();
+    if (!now.isValid()) return track(0, 1);
+    const int page = std::max(1, viewport()->height() / std::max(1, itemRowHeight()) - 1);
+    switch (how) {
+    case MoveUp: case MovePrevious: return track(now.row() - 1, -1);
+    case MoveDown: case MoveNext: return track(now.row() + 1, 1);
+    case MovePageUp: return track(now.row() - page, -1);
+    case MovePageDown: return track(now.row() + page, 1);
+    case MoveHome: return track(0, 1);
+    case MoveEnd: return track(rows - 1, -1);
+    case MoveLeft: case MoveRight: {
+        auto* bar = horizontalScrollBar();
+        const bool left = (how == MoveLeft) != isRightToLeft();
+        bar->setValue(bar->value() + (left ? -bar->singleStep() : bar->singleStep()));
+        return now;
+    }
+    }
+    return now;
+}
+bool TrackView::viewportEvent(QEvent* e) {
+    const bool done = Steady<QTableView>::viewportEvent(e);
+    const auto type = e->type();
+    if (type != QEvent::HoverEnter && type != QEvent::HoverMove && type != QEvent::HoverLeave) return done;
+    const QModelIndex now = type == QEvent::HoverLeave ? QModelIndex() : indexAt(static_cast<QHoverEvent*>(e)->position().toPoint());
+    const int before = under_.isValid() ? under_.row() : -1;
+    under_ = now;
+    if (before != now.row()) for (const int row : {before, now.row()}) if (row >= 0) viewport()->update(0, rowViewportPosition(row), viewport()->width(), rowHeight(row));
+    return done;
+}
 void TrackView::keyPressEvent(QKeyEvent* e) {
     const auto plain = e->modifiers() & ~Qt::KeypadModifier;
     if (e->key() == Qt::Key_Delete && plain == Qt::NoModifier) removeSelected();
@@ -1179,7 +1328,7 @@ void TrackView::keyPressEvent(QKeyEvent* e) {
     else if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && plain == Qt::NoModifier) activate(currentIndex());
     else if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && plain == Qt::AltModifier) showProperties();
     else if (e->key() == Qt::Key_Q && plain == Qt::NoModifier) enqueueSelected();
-    else QTreeView::keyPressEvent(e);
+    else QTableView::keyPressEvent(e);
 }
 
 } // namespace lv::ui

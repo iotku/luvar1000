@@ -191,9 +191,9 @@ void WaveformSeekbar::showEvent(QShowEvent*) { load(); }
 void WaveformSeekbar::load() {
     if (!isVisible()) return; // it is not read for nothing
     const core::TrackRef t = c_->state() == Controller::State::Stopped ? nullptr : c_->track();
-    if (t ? track_ && t->path == track_->path && t->subsong == track_->subsong && t->start == track_->start && t->end == track_->end : !track_) return;
+    if (t ? track_ && t->path == track_->path && t->subsong() == track_->subsong && t->start() == track_->start && t->end() == track_->end : !track_) return;
     track_.reset();
-    if (t) track_ = audio::Track{t->path.str(), t->subsong, t->start, t->end};
+    if (t) track_ = audio::Track{t->path.str(), t->subsong(), t->start(), t->end()};
     known_ = t ? t->length : 0;
     const unsigned mine = ++wanted_; // ends what is under way
     pool_.clear();

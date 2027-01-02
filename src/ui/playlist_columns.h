@@ -46,6 +46,8 @@ class MarkedDelegate : public QStyledItemDelegate { // draws them
 public:
     static constexpr int kRole = Qt::UserRole + 40; // of the model: the text with marks, if it has any
     using QStyledItemDelegate::QStyledItemDelegate;
+    std::function<bool(const QModelIndex&)> skip;       // if set and true, leaves the cell unpainted (group headers and cover gaps)
+    std::function<void(QStyleOptionViewItem&, const QModelIndex&)> prepare; // if set, what the view knows better than Qt
     std::function<CellStyle(const QModelIndex&)> style; // if set
     void paint(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index) const override;
 };

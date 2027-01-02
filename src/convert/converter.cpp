@@ -101,7 +101,7 @@ std::vector<std::string> convert(const std::vector<core::Track>& tracks, const s
         if (!settings.replace) throw Error("already exists: " + out);
     }
     const auto start = [&](const core::Track& t) {
-        const audio::Track what{t.path, t.subsong, t.start, t.end, t.tags, [cancel] { return cancel && *cancel; }};
+        const audio::Track what{t.path, t.subsong(), t.start(), t.end(), t.tags, [cancel] { return cancel && *cancel; }};
         auto source = audio::cutToTrack(open(what), what);
         if (source->info().format.dop) throw Error("cannot convert DSD that is kept as DoP");
         return source;

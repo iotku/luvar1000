@@ -23,7 +23,7 @@ std::string Statistics::key(const Track& t) {
         (out += value) += kSplit;
     }
     if (title && more) return out;
-    return byPath(t.path) + std::to_string(t.subsong) + kSplit + std::to_string(int64_t(t.start * 1000));
+    return byPath(t.path) + std::to_string(t.subsong()) + kSplit + std::to_string(int64_t(t.start() * 1000));
 }
 
 void Statistics::load(Entries all) {

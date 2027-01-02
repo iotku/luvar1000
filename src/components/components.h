@@ -103,6 +103,7 @@ public:
     void filmFrom(uint32_t rate, uint32_t width, uint32_t height) { worker_.filmFrom(rate, width, height); }
     void filmStep(uint32_t number, const bridge::SoundData& sound) { worker_.filmStep(number, sound); }
     // The tracks in a folder that only this component knows; none if it does not. May take minutes
+    bool listFolder(const std::string& address, const std::function<void(core::Track&&)>& take, const std::function<void(size_t)>& progress);
     std::optional<std::vector<core::Track>> listFolder(const std::string& address, const std::function<void(size_t)>& progress);
     void listen();                                // what tell() says of playback goes to the component from now on
     void answerTags(uint32_t number, bridge::TagResult result) { worker_.answerTags(number, result); }

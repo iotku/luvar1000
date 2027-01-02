@@ -30,7 +30,7 @@ public:
     const std::vector<Field>& fields() const { return fields_; }
     void setFields(std::vector<Field> fields);
     QTreeView* column(size_t i) const;
-    bool busy() const { return shown_ != version_ || wait_.isActive(); }
+    bool busy() const { return dirty_ || shown_ != version_ || wait_.isActive(); }
     void fillColumnMenu(QMenu* menu, size_t column);
     // A panel of the layout can have columns of its own instead of those in the settings. All such panels are one chain: each shows what is left by
     // those before it, and what is selected is that of all of them.
@@ -42,6 +42,9 @@ public:
 
 signals:
     void chainChanged(); // it now has its own, or no longer
+
+protected:
+    void showEvent(QShowEvent* e) override;
 
 private:
     class View;
@@ -91,6 +94,9 @@ private:
     QList<int> widths() const;
     bool filling_ = false;   // what changes now is not by the user
     bool typed_ = false;     // the filter, since the playlist was filled
+    bool wasShown_ = false;
+    bool dirty_ = false;     // the library changed while nobody saw this
+    std::vector<QStringList> savedNames_; // selection kept while hidden across a library change
     std::shared_ptr<std::atomic<bool>> stop_;
     QTimer wait_, send_;     // while something is typed, or the cursor moves on
     uint64_t version_ = 0, shown_ = 0;

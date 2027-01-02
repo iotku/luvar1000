@@ -30,6 +30,7 @@ struct ScanOptions {
     std::function<std::string(const std::string& path)> readers;
     // The tracks in a folder that is an address, see isAddress(). Those are read by who lists them. Throws if it cannot.
     std::function<std::vector<core::Track>(const std::string& folder, const std::function<void(size_t)>& looking)> list;
+    std::function<void(const std::string& folder, const std::function<void(core::Track&&)>& take, const std::function<void(size_t)>& looking)> listEach;
     std::function<void(size_t)> looking;     // files found so far, from several threads
     std::function<void()> partly;            // tracks() has some of the new ones, during a long scan
 };

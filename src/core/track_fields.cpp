@@ -24,6 +24,18 @@ bool Track::has(std::string_view tag) const {
     for (auto& [name, value] : tags) if (name == tag) return true;
     return false;
 }
+Track Track::detached() const {
+    Packer alone(0);
+    return detached(alone);
+}
+Track Track::detached(Packer& p) const {
+    Track out = *this;
+    out.path = p.path(path.str());
+    if (!sheet().empty()) out.setSheet(p.path(sheet().str()));
+    out.tags = p.fields(tags.pack());
+    out.info = p.fields(info.pack());
+    return out;
+}
 
 std::string formatTime(double seconds, bool milliseconds) {
     const bool negative = seconds < 0;
@@ -190,7 +202,7 @@ Value trackField(const Track& t, std::string_view name) {
     if (name == "filename_ext") return yes(file);
     if (name == "directoryname") return folder.empty() ? kMissing : yes(folder.substr(folder.rfind('/') + 1));
     if (name == "path" || name == "_path_raw") return yes(t.path);
-    if (name == "subsong") return yes(std::to_string(t.subsong));
+    if (name == "subsong") return yes(std::to_string(t.subsong()));
     if (name == "filesize") return t.size >= 0 ? yes(std::to_string(t.size)) : kMissing;
     if (name == "filesize_natural") return t.size >= 0 ? yes(formatSize(t.size)) : kMissing;
     if (name == "last_modified") return t.modified ? yes(formatDate(t.modified)) : kMissing;

@@ -16,7 +16,7 @@ namespace lv::ui {
 enum class ArtworkKind { Front, Back, Disc, Artist };
 // Slow; null if there is none. A front is any picture if none is said to be one. With components, also for what only those know, which may wait for a server
 // until unwanted() says so.
-QImage findArtwork(const core::Track& track, const components::Decoders* components = nullptr, const std::function<bool()>& unwanted = {}, ArtworkKind kind = ArtworkKind::Front);
+QImage findArtwork(const core::Track& track, const components::Decoders* components = nullptr, const std::function<bool()>& unwanted = {}, ArtworkKind kind = ArtworkKind::Front, QSize target = {}, double* aspect = nullptr);
 
 // The same as a JPEG file, or PNG if some of it is transparent, no larger than components need. which: as bridge::SourceQuestion
 bridge::Bytes artworkFile(const core::Track& track, const components::Decoders* components, const std::function<bool()>& unwanted, uint32_t which);
@@ -45,7 +45,7 @@ private:
     struct Wanted { QString key; core::TrackRef track; QSize room; };
     void next();
     Controller* c_;
-    QCache<QString, QPixmap> cache_{32000}; // kilobytes
+    QCache<QString, QPixmap> cache_{20000}; // kilobytes. All that are seen at once have to fit, also on a screen of 3840 pixels that stands upright
     QHash<QString, QString> last_; // by path: the key of the last one
     std::vector<Wanted> wanted_;
     QString loading_; // its key

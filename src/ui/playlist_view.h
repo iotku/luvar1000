@@ -13,7 +13,7 @@
 #include <QColor>
 #include <QItemSelection>
 #include <QMimeData>
-#include <QTreeView>
+#include <QTableView>
 
 #include <unordered_map>
 
@@ -79,8 +79,9 @@ public:
     void setCover(const std::string& path, double tall);
     const CoverSpace& coverSpace() const { return space_; }
     int rowsWith(const CoverSpace& covers) const; // how many there would be
-    struct Group { QString title; int row, rows; size_t first, count; int level = 0; }; // rows without the header; first: of its tracks
+    struct Group { int row, rows; uint32_t first, count; int level = 0; }; // rows without the header; first: of its tracks
     const std::vector<Group>& groups() const { return groups_; }
+    QString groupTitle(const Group& group) const;
     const Group* header(int row) const;      // null if this is no header
     size_t item(int row) const;              // SIZE_MAX if this is no track
     size_t itemFrom(int row) const;          // the first at or after it
@@ -121,20 +122,21 @@ private:
     uint64_t list_ = 0;
     // Grouping
     void arrange(size_t from = 0, const std::vector<core::Item>& before = {}, size_t count = 0); // after `count` entries from there took the place of these
-    std::string titlesOf(const core::Track& track) const;
+    void hashTitles(const core::Track& track, uint64_t* out) const;
     QString pattern_;
     core::TitleFormat groupFormat_;
     std::vector<core::TitleFormat> levels_; // of the groups around the innermost ones, if there are several levels
     std::vector<Group> outer_;              // and these groups. The rows of each begin after its header
     CoverSpace space_;
     std::unordered_map<std::string, double> tall_; // what is known of covers, by the first tracks of groups
+    size_t tallLimit_ = 2048;
+    void pruneTall();
     int padded(size_t first, size_t count) const { return padded(first, count, space_); }
     int padded(size_t first, size_t count, const CoverSpace& space) const { const auto known = tall_.find(items_[first].track->path); return std::max(int(count), space.rows(known == tall_.end() ? 1 : known->second)); }
     std::vector<Group> groups_;
     std::vector<int> rows_;   // item, or -1 - group for a header, or kOuter + one of outer_, or kEmpty
     std::vector<int> rowOf_;  // of each item
-    std::vector<uint32_t> keys_;                          // of each item: its group's title
-    std::unordered_map<std::string, uint32_t> titles_;    // and the number of each
+    std::vector<uint64_t> keys_; // (levels_.size() + 1) hashes per item: group titles (0 = empty)
 };
 
 void openFolderOf(const core::Track& track); // in the file manager
@@ -143,12 +145,13 @@ void openFolderOf(const core::Track& track); // in the file manager
 bool canDrop(const QMimeData* data);
 void dropOn(Controller* c, uint64_t list, size_t at, const QMimeData* data, Qt::DropAction action);
 
-class TrackView : public Steady<QTreeView> {
+class TrackView : public Steady<QTableView> {
     Q_OBJECT
 
 public:
     TrackView(Controller* controller, bool playlist, QWidget* parent = nullptr, std::function<bool()> resting = {}); // playlist: shows the active one
     TrackModel* model() const { return model_; }
+    QHeaderView* header() const { return horizontalHeader(); }
     std::vector<size_t> selection() const; // rows, in order
     std::vector<core::TrackRef> selectedTracks() const;
     void fillHeaderMenu(QMenu& menu, int column = -1); // of the columns, as for a right-click on this one
@@ -181,12 +184,17 @@ protected:
     void dragLeaveEvent(QDragLeaveEvent* e) override;
     void dropEvent(QDropEvent* e) override;
     void paintEvent(QPaintEvent* e) override;
-    void drawRow(QPainter* p, const QStyleOptionViewItem& o, const QModelIndex& index) const override;
+    QModelIndex moveCursor(CursorAction how, Qt::KeyboardModifiers keys) override; // by rows, where a table would go by cells
+    bool viewportEvent(QEvent* e) override;
     void keyPressEvent(QKeyEvent* e) override;
     void resizeEvent(QResizeEvent* e) override;
     void showEvent(QShowEvent* e) override;
+    void changeEvent(QEvent* e) override;
 
 private:
+    void drawHeader(QPainter* p, const QRect& rect, const TrackModel::Group& group, int row) const;
+    void updateRowHeight();
+    int firstVisibleColumn() const;
     void fit(int keep = -1); // the columns to the window, if that is wanted, or else the cover to what is free; keep: the one whose width is right
     void fitColumns(int keep);
     void chooseColumns(); // those for this playlist
@@ -209,6 +217,8 @@ private:
     const bool playlist_;
     QTimer selected_, resized_;
     Covers covers_;
+    mutable int cachedRow_ = -1;
+    QPersistentModelIndex under_; // the mouse
     mutable std::optional<CellStyle> row_; // of the one that is drawn just now, before its columns say more
     int line_ = -1; // see dropLine()
     bool apart_ = false; // the mouse was pressed where there is no track, which Qt is not to know
@@ -217,7 +227,7 @@ private:
     std::optional<Band> band_;
     QTimer scroll_; // while the mouse is held above or below the view
     QRect bandRect() const; // as seen
-    int rowHeight() const;
+    int itemRowHeight() const;
     void moveBand(const QPoint& to);
     void endBand();
     bool fitting_ = false, moving_ = false; // not by the user

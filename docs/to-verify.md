@@ -706,6 +706,15 @@ gdb -p "$(pgrep -n luvar1000)" -batch -ex 'thread apply all bt' > lockup.txt 2>&
 - [ ] With Geiss installed but nothing of it open, no worker for it while music plays; one while its panel or window is open.
       *Tell it what is played in the background* (right-click in *Preferences > Components*) is off for it, and on for foo_navidrome
 - [ ] There, foo_navidrome still scrobbles and shows what is playing
+- [ ] With the changes for large libraries of 2027-01-02: the same figure again, after the start, with the whole server in a playlist, and after an evening
+- [ ] The playlist, which is drawn by another part of Qt since then: the arrow keys, Page up and down, Home and End go from track to track over the
+      headers of groups, Tab goes to the next panel, and the row under the mouse and the chosen one look right in your desktop's style
+- [ ] Dragging tracks within a playlist, from the album list and to a file manager still works, and so does moving and resizing columns
+- [ ] The album list: open artists and albums stay open when Navidrome updates it, also while it is in a tab that is not shown, and *All Music*
+      stays closed if you closed it. The same for what is chosen in the facets
+- [ ] A rescan of the Navidrome library finds all songs, and the second one right after it changes none
+- [ ] Covers in the playlist are sharp enough in a wide cover column. They are kept at up to 768 pixels now, where it was 1200
+- [ ] A track from Navidrome goes on over a short loss of the network. Only 2 seconds are decoded ahead once it is being copied to the disk, where it was 10
 
 ## Scripted panels
 

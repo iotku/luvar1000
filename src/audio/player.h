@@ -69,6 +69,7 @@ public:
     void setFades(const Fades& fades);
     void setAhead(double files, double servers); // seconds to decode ahead; from servers more than what it waits for at first
     Status status() const;
+    size_t infoCount() const;
     // For visualisations: the latest frames that reached the ear, before the volume. Zeros where there are none.
     struct Sound { uint32_t rate = 0, channels = 0, mask = 0; std::vector<float> samples; }; // interleaved
     Sound sound(size_t frames) const;
@@ -91,7 +92,11 @@ private:
     void jump(size_t track, double position, const Fades::One* fade = nullptr); // with mutex_ held; without fade it ends abruptly
     void processAgain();                    // what is not heard yet, without the source; with mutex_ held
     void forget();                          // of done_, what is heard
-    double ahead(size_t track) const { return std::max(streams(track) ? aheadServers_ : aheadFiles_, fill_ + 1); }
+    double ahead(size_t track) const {
+        const auto i = infos_.find(track);
+        const bool kept = i != infos_.end() && i->second.kept;
+        return std::max(!kept && streams(track) ? aheadServers_ : aheadFiles_, fill_ + 1);
+    }
     bool streams(size_t track) const { return track < queue_.size() && isAddress(queue_[track].path); }
     void updatePosition();
     void fail(const std::string& message);
@@ -113,6 +118,8 @@ private:
     std::condition_variable changed_;
     std::shared_ptr<bridge::Processor> chain_;
     std::vector<Track> queue_;
+    size_t pruned_ = 0; // entries before this in queue_ have been cleared (when streamingQueue_ is true)
+    bool streamingQueue_ = false; // play() was called with more = true, so skipTo() will not jump backwards
     std::map<size_t, TrackInfo> infos_;
     std::deque<Item> buffer_;
     double buffered_ = 0;

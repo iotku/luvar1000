@@ -405,9 +405,21 @@ static void changingDsps() {
 
 // How much is read before it is heard, and how long a server may take, as set
 static void ahead() {
+    struct Kept : Source {
+        std::unique_ptr<Source> s;
+        TrackInfo i;
+        explicit Kept(std::unique_ptr<Source> inner) : s(std::move(inner)), i(s->info()) { i.kept = true; }
+        const TrackInfo& info() const override { return i; }
+        bool read(Block& b) override { return s->read(b); }
+        void seek(double to) override { s->seek(to); }
+    };
     auto r = std::make_shared<Record>();
     const std::string file = wav("long.wav", Samples(44100 * 2 * 40, 0.5), 44100, 2, 16);
-    Player p([&](const Track&) { return openNative({file}); }, std::make_unique<Recorder>(r, 1), nullptr);
+    Player p([&](const Track& t) -> std::unique_ptr<Source> {
+        auto s = openNative({file});
+        if (t.path == "fake://kept") return std::make_unique<Kept>(std::move(s));
+        return s;
+    }, std::make_unique<Recorder>(r, 1), nullptr);
     const auto rests = [&](double at) { // no more than that
         eventually([&] { return p.status().buffered > at - 0.5; });
         std::this_thread::sleep_for(300ms);
@@ -419,6 +431,37 @@ static void ahead() {
     rests(12);
     p.play({{"fake://far", 0}});
     rests(20);
+    p.setAhead(4, 20);
+    p.play({{"fake://kept", 0}});
+    rests(4);
+    p.stop();
+
+    { // Old infos_ and queue_ entries are pruned as tracks advance
+        std::vector<Track> queue;
+        std::vector<std::weak_ptr<int>> held;
+        for (unsigned i = 0; i < 6; ++i) {
+            Track t{wav("prune" + std::to_string(i) + ".wav", noise(44100 / 2 * 2, 16, i), 44100, 2, 16), 0};
+            auto marker = std::make_shared<int>(int(i));
+            held.push_back(marker);
+            t.cancelled = [marker] { return !marker; };
+            queue.push_back(std::move(t));
+        }
+        auto rec = std::make_shared<Record>();
+        Player q(openNative, std::make_unique<Recorder>(rec));
+        q.play({queue[0]}, 0, 0, true);
+        for (size_t i = 1; i < queue.size(); ++i) {
+            eventually([&] { return q.status().waiting; });
+            CHECK(q.setNext(queue[i]));
+        }
+        eventually([&] { return q.status().waiting; });
+        CHECK(q.setNext(std::nullopt));
+        queue.clear();
+        q.wait();
+        CHECK(q.status().errors.empty() && q.status().track == 5);
+        CHECK(q.infoCount() == 2);
+        for (size_t i = 0; i < 4; ++i) CHECK(held[i].expired());
+        CHECK(!held[4].expired() && !held[5].expired());
+    }
 
     const int listening = socket(AF_INET, SOCK_STREAM, 0);
     sockaddr_in a{};

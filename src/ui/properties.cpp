@@ -70,7 +70,7 @@ std::vector<Section> details(const std::vector<core::TrackRef>& tracks) {
     field("Folder", "$directory_path(%path%)", true);
     field("Path", "%path%");
     if (!several) field("Subsong", "%subsong%");
-    add("Cue sheet", [](const core::Track& t) { return std::string(t.sheet); }, false);
+    add("Cue sheet", [](const core::Track& t) { return std::string(t.sheet()); }, false);
     if (several) {
         std::set<std::string> files; // tracks may share one
         int64_t size = 0;

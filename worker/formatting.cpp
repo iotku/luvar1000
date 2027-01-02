@@ -123,7 +123,7 @@ service_factory_single_t<Common> g_common;
 lv::core::Track describeTrack(const playable_location& location, const file_info* info, const t_filestats& stats) {
     lv::core::Track t;
     try { t.path = playerPath(location.get_path()); } catch (std::exception const&) { t.path = std::string(location.get_path()); }
-    t.subsong = location.get_subsong();
+    t.setSubsong(location.get_subsong());
     if (stats.m_size != filesize_invalid) t.size = int64_t(stats.m_size);
     if (stats.m_timestamp != filetimestamp_invalid) t.modified = int64_t(stats.m_timestamp / 10000000) - 11644473600;
     if (!info) return t;

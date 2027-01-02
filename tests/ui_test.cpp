@@ -115,6 +115,7 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QTreeView>
+#include <QTreeWidget>
 #include <QUrl>
 #include <QWindow>
 
@@ -179,7 +180,10 @@ static QAction* action(MainWindow& w, const QString& menu, const QString& name) 
 }
 
 static AlbumList* albums(MainWindow& w) { return w.layout()->findChild<AlbumList*>(); }
-static QTreeWidgetItem* allMusic(const AlbumList* a) { return a->tree()->topLevelItem(a->tree()->topLevelItemCount() - 1); } // below the sections
+static QModelIndex allMusic(const AlbumList* a) {
+    const auto* m = a->tree()->model();
+    return m->index(m->rowCount() - 1, 0); // below the sections
+}
 
 static void menus(const char* file) {
     auto c = open();
@@ -530,7 +534,7 @@ static void foreignPlaylist() {
     c->addFiles({qt(path("lists/old.fpl")), qt(path("lists/bad.fpl"))}, c->active(), 0);
     CHECK(until([&] { return count == 5 && ::count(*c) == 5 && !c->unread(); }));
     const auto& items = c->lists().find(c->active())->items;
-    CHECK(items[0].track->values("title")[0] == "B" && items[3].track->values("title")[0] == "A" && items[0].track->sheet == path("lists/Disc/disc.cue"));
+    CHECK(items[0].track->values("title")[0] == "B" && items[3].track->values("title")[0] == "A" && items[0].track->sheet() == path("lists/Disc/disc.cue"));
     CHECK(items[1].track->path == path("music/Ann/known.wav") && items[2].track->path == "D:\\gone\\x.wav");
     CHECK(items[4].track->path == path("lists/Disc/disc.wav") && items[4].track->length == 3);
     CHECK(c->messages().size() == 1 && c->messages()[0].contains("bad.fpl"));
@@ -555,12 +559,13 @@ static void counts() {
     c->setFileTypes("", "");
     CHECK(c->excludedTypes().isEmpty());
     CHECK(until([&] { return !c->scanning() && c->library().tracks()->size() == 3; }) && library::countFiles(*c->library().tracks()) == 2);
-    CHECK(until([&] { return !albums(w)->busy() && allMusic(albums(w))->text(0) == "All Music (2)"; }));
-    auto* root = allMusic(albums(w));
+    CHECK(until([&] { return !albums(w)->busy() && allMusic(albums(w)).data().toString() == "All Music (2)"; }));
+    const auto* model = albums(w)->tree()->model();
+    const QModelIndex root = allMusic(albums(w));
     QStringList names;
-    for (int i = 0; i < root->childCount(); ++i) names.append(root->child(i)->text(0));
+    for (int i = 0; i < model->rowCount(root); ++i) names.append(model->index(i, 0, root).data().toString());
     CHECK(names.contains("P (1)"));
-    root->setSelected(true);
+    albums(w)->tree()->selectionModel()->select(root, QItemSelectionModel::Select);
     CHECK(albums(w)->selectedTracks().size() == 3);
     // The same when the folder is added itself, whether the library knows it or not
     c->addFiles({qt(path("music"))}, c->active(), 0);
@@ -572,7 +577,7 @@ static void counts() {
         p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
         CHECK(until([&] { return !c->scanning() && c->library().tracks()->size() == (out ? 2 : 3); }));
         CHECK(c->library().sheets()->size() == 1);
-        for (auto& t : *c->library().tracks()) if (out) CHECK(t.sheet.empty());
+        for (auto& t : *c->library().tracks()) if (out) CHECK(t.sheet().empty());
         p.reject();
     }
     { // in the preferences, where they are gone from the list as soon as that is applied
@@ -583,7 +588,7 @@ static void counts() {
         for (auto* b : p.findChildren<QPushButton*>()) if (b->text() == "Remove" && b->parentWidget() == folders->parentWidget()) b->click();
         CHECK(folders->count() == 0);
         p.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
-        CHECK(c->library().tracks()->empty() && !allMusic(albums(w))->childCount()); // the scan has not even begun
+        CHECK(c->library().tracks()->empty() && !albums(w)->tree()->model()->rowCount(allMusic(albums(w)))); // the scan has not even begun
         p.reject();
     }
     CHECK(until([&] { return !c->scanning(); }) && c->library().tracks()->empty());
@@ -2165,11 +2170,12 @@ static void filtering() {
     auto* view = list->findChild<QComboBox*>();
     const auto text = [&] {
         CHECK(until([&] { return !list->busy(); }));
+        const auto* m = list->tree()->model();
         QStringList out;
-        const std::function<void(QTreeWidgetItem*, int)> visit = [&](QTreeWidgetItem* item, int depth) {
-            out.append(QString(depth, ' ') + item->text(0));
-            item->setExpanded(true);
-            for (int i = 0; i < item->childCount(); ++i) visit(item->child(i), depth + 1);
+        const std::function<void(const QModelIndex&, int)> visit = [&](const QModelIndex& item, int depth) {
+            out.append(QString(depth, ' ') + item.data().toString());
+            list->tree()->expand(item);
+            for (int i = 0; i < m->rowCount(item); ++i) visit(m->index(i, 0, item), depth + 1);
         };
         visit(allMusic(list), 0);
         return out;
@@ -2181,7 +2187,7 @@ static void filtering() {
         filtered.push_back(text());
         CHECK(filtered.back()[0] == "All Music (4500)");
     }
-    allMusic(list)->child(0)->setSelected(true);
+    list->tree()->selectionModel()->select(list->tree()->model()->index(0, 0, allMusic(list)), QItemSelectionModel::Select);
     CHECK(!list->selectedTracks().empty() && list->selectedTracks()[0]->path.str().starts_with("fake://wanted/"));
     // While something else is typed; what is half typed matches nothing
     for (const char* t : {"c", "comment IS", "comment IS no", "nothing like it"}) { filter->setText(t); until([] { return false; }, 105); }
@@ -2496,6 +2502,14 @@ static void facets() {
     CHECK(numbers() == "243"); // in the order of dates, those without one last, then of track numbers
     const uint64_t own = c->active();
     CHECK(until([&] { return count(*c) == 3; }) && c->active() == own && c->lists().all().size() == 2);
+    f->hide(); // it holds nothing of a library that changed meanwhile, and knows what was chosen
+    emit c->libraryChanged();
+    CHECK(f->busy() && f->selectedTracks().empty() && f->column(0)->model()->rowCount() == 1);
+    emit c->libraryChanged();
+    until([] { return false; }, 200);
+    CHECK(count(*c) == 3);
+    f->setVisible(true);
+    CHECK(column(1) == "All (2)|Abe (3)|Zed (1)" && numbers() == "243");
     choose(0, {4}); // Rock has none by Abe: all again
     CHECK(column(1) == "All (1)|Zed (2)" && f->column(1)->selectionModel()->selectedRows().value(0).row() == 0 && numbers() == "10");
     choose(0, {0});
@@ -2941,19 +2955,21 @@ static void media() {
     c->library().addFolder(path("music"));
     c->watchFolders();
     c->rescan();
-    CHECK(until([&] { return allMusic(albums(w))->text(0) == "All Music (2)"; }) && allMusic(albums(w))->isExpanded());
-    const auto folder = [&] { return allMusic(albums(w))->child(0); };
-    CHECK(folder()->text(0) == "music (2)");
-    folder()->setExpanded(true);
-    CHECK(folder()->childCount() == 2);
-    folder()->setSelected(true);
+    auto* tree = albums(w)->tree();
+    auto* model = tree->model();
+    CHECK(until([&] { return allMusic(albums(w)).data().toString() == "All Music (2)"; }) && tree->isExpanded(allMusic(albums(w))));
+    const auto folder = [&] { return model->index(0, 0, allMusic(albums(w))); };
+    CHECK(folder().data().toString() == "music (2)");
+    tree->expand(folder());
+    CHECK(model->rowCount(folder()) == 2);
+    tree->selectionModel()->select(folder(), QItemSelectionModel::Select);
     sendToCurrent(c.get(), albums(w)->selectedTracks(), "");
     CHECK(count(*c) == 2);
 
     // A new file is noticed, and the tree stays open
     wav("music/three.wav", 1);
     CHECK(until([&] { return c->library().tracks()->size() == 3; }, 20000));
-    CHECK(until([&] { return folder() && folder()->text(0) == "music (3)"; }) && folder()->isExpanded());
+    CHECK(until([&] { return folder().isValid() && folder().data().toString() == "music (3)"; }) && tree->isExpanded(folder()));
 
     // Editing tags shows up in the playlist and in the file
     PropertiesDialog d(c.get(), {c->lists().find(c->active())->items[0].track, c->lists().find(c->active())->items[1].track}, &w);
@@ -4196,7 +4212,7 @@ static void groups() {
     const auto columns = loadColumns(c->settings());
     setPlaylistStyle(c.get(), columns, kAlbumHeader);
     CHECK(m->rowCount() == 7 && m->header(0) && m->header(3) && !m->header(1));
-    CHECK(m->groups()[0].title == "Artist - [2001] One (FLAC)" && m->item(0) == SIZE_MAX && m->item(4) == 2 && m->row(4) == 6);
+    CHECK(m->groupTitle(m->groups()[0]) == "Artist - [2001] One (FLAC)" && m->item(0) == SIZE_MAX && m->item(4) == 2 && m->row(4) == 6);
     CHECK(v->selection() == std::vector<size_t>{3} && v->currentIndex().row() == 5); // stays selected
     const auto names = [&] { QString s; for (auto& i : m->items()) s += qt(i.track->values("title")[0]); return s; };
 
@@ -4380,7 +4396,50 @@ static void gaps() {
     for (const int first : {0, 2, 4}) m->setCover(path("none/") + std::to_string(first) + ".flac", 1);
     const int last = m->row(1), next = m->row(2) - 1; // of the first album, and the second one's header
     CHECK(next - last > 3 && m->header(next) && m->item(last + 1) == SIZE_MAX && m->item(next - 1) == SIZE_MAX);
+    { // Keys go from track to track, over headers and empty rows
+        const auto key = [&](int k, Qt::KeyboardModifiers keys = {}) { QTest::keyClick(&v, Qt::Key(k), keys); return v.selection(); };
+        using Rows = std::vector<size_t>;
+        v.setCurrentIndex(m->index(m->row(1), 0));
+        CHECK(key(Qt::Key_Down) == Rows({2}) && key(Qt::Key_Up) == Rows({1}) && key(Qt::Key_End) == Rows({5}) && key(Qt::Key_Down) == Rows({5}));
+        CHECK(key(Qt::Key_Home) == Rows({0}) && key(Qt::Key_Up) == Rows({0}) && key(Qt::Key_PageDown).size() == 1 && v.selection()[0] > 2 && key(Qt::Key_PageUp).size() == 1 && v.selection()[0] < 3);
+        key(Qt::Key_Home);
+        CHECK(key(Qt::Key_Down, Qt::ShiftModifier) == Rows({0, 1}) && key(Qt::Key_End, Qt::ShiftModifier) == Rows({0, 1, 2, 3, 4, 5}));
+        key(Qt::Key_Home);
+        const int row = v.currentIndex().row();
+        CHECK(key(Qt::Key_Right) == Rows({0}) && key(Qt::Key_Tab) == Rows({0}) && v.currentIndex().row() == row); // not from cell to cell
+        v.verticalScrollBar()->setValue(0);
+        v.clearSelection();
+    }
     const auto at = [&](int row, double part = 0.5) { const QRect r = v.visualRect(m->index(row, 3)); return QPoint(r.center().x(), r.y() + int(r.height() * part)); };
+    { // The mouse is over a whole row, whose cells are one piece
+        struct Spy : QProxyStyle {
+            std::vector<std::pair<int, int>> over{};
+            void drawControl(ControlElement what, const QStyleOption* o, QPainter* p, const QWidget* w) const override {
+                if (const auto* i = qstyleoption_cast<const QStyleOptionViewItem*>(o); i && what == CE_ItemViewItem && i->state & State_MouseOver) const_cast<Spy*>(this)->over.push_back({i->index.row(), int(i->viewItemPosition)});
+                QProxyStyle::drawControl(what, o, p, w);
+            }
+        } spy;
+        v.setStyle(&spy);
+        const int row = m->row(3);
+        const QPointF p = v.visualRect(m->index(row, 3)).center();
+        QHoverEvent over(QEvent::HoverMove, p, v.viewport()->mapToGlobal(p), {-1, -1});
+        QApplication::sendEvent(v.viewport(), &over);
+        v.viewport()->grab();
+        int cells = 0, begins = 0, ends = 0;
+        for (auto& [r, where] : spy.over) { CHECK(r == row); ++cells; begins += where == QStyleOptionViewItem::Beginning; ends += where == QStyleOptionViewItem::End; }
+        CHECK(cells > 2 && begins == 1 && ends == 1);
+        QHoverEvent off(QEvent::HoverLeave, {-1, -1}, {-1, -1}, p);
+        QApplication::sendEvent(v.viewport(), &off);
+        spy.over.clear();
+        v.viewport()->grab();
+        CHECK(spy.over.empty());
+        v.setStyle(nullptr);
+    }
+    { // No stripes there
+        const QImage seen = v.viewport()->grab().toImage().convertToFormat(QImage::Format_RGB32);
+        const auto colour = [&](int row) { const QRect r = v.visualRect(m->index(row, 3)); return QColor(seen.pixel((QPointF(r.right() - 3, r.y() + 3) * seen.devicePixelRatio()).toPoint())); };
+        for (const int row : {last + 1, last + 2, next}) CHECK(colour(row) == v.palette().color(QPalette::Active, QPalette::Base));
+    }
     const auto mouse = [&](QEvent::Type type, QPoint p, Qt::MouseButton button = Qt::LeftButton, Qt::KeyboardModifiers keys = {}) {
         QMouseEvent e(type, p, v.viewport()->mapToGlobal(p), type == QEvent::MouseMove ? Qt::NoButton : button, type == QEvent::MouseButtonRelease ? Qt::NoButton : button, keys);
         QApplication::sendEvent(v.viewport(), &e);
@@ -4859,7 +4918,7 @@ static void componentPages() {
         c->addFiles({song.fileName(), wav("tone.wav", 60)}, c->active(), 0);
         CHECK(until([&] { return count(*c) == 4; }));
         c->playItem(c->active(), 1);
-        CHECK(until([&] { return level(*c) == 0.25 * 32768; }) && c->track()->subsong == 1);
+        CHECK(until([&] { return level(*c) == 0.25 * 32768; }) && c->track()->subsong() == 1);
 
         // The status bar names the decoder and the output, and leads to their settings
         auto *decoder = w.findChild<QToolButton*>("decoder"), *output = w.findChild<QToolButton*>("output");
@@ -4884,12 +4943,12 @@ static void componentPages() {
             CHECK(until([&] { return level(*c) == 0.25 * 32768 && c->status().position > 0.3; }));
             const double at = c->status().position;
             change(true);
-            CHECK(again() == 2 && c->state() == State::Playing && c->track()->subsong == 1 && c->status().position >= at);
+            CHECK(again() == 2 && c->state() == State::Playing && c->track()->subsong() == 1 && c->status().position >= at);
             CHECK(until([&] { return level(*c) == 0.5 * 32768; }));
             c->playOrPause();
             const double paused = c->status().position;
             change(false);
-            CHECK(again() == 3 && c->state() == State::Paused && c->track()->subsong == 1 && std::abs(c->status().position - paused) < 0.2);
+            CHECK(again() == 3 && c->state() == State::Paused && c->track()->subsong() == 1 && std::abs(c->status().position - paused) < 0.2);
             until([] { return false; }, 200);
             CHECK(c->state() == State::Paused);
             c->playOrPause();
@@ -5084,9 +5143,9 @@ static void componentPages() {
         bridge::setEnvironment("LUVAR_FAKE_HOLD", nullptr);
         c->removeComponent("foo_other");
         CHECK(until([&] { return !c->examining() && c->offers().size() == 1; }));
-        CHECK(c->state() == State::Playing && c->track()->subsong == 1);
+        CHECK(c->state() == State::Playing && c->track()->subsong() == 1);
         c->playItem(c->active(), 2);
-        CHECK(until([&] { return level(*c) == 0.25 * 32768 && c->track()->subsong == 2; }));
+        CHECK(until([&] { return level(*c) == 0.25 * 32768 && c->track()->subsong() == 2; }));
 
         // A library that the component shows is in the menu. The fake one makes a playlist and plays its second
         // track, both with addresses that only the component knows; it leaves the third to our own decoder
@@ -5341,7 +5400,7 @@ static void convertedOnce() {
         to(name, 96000, rate, {track, track, track});
         const auto parts = library::readTracks(path(name));
         CHECK(parts.size() == 3 && parts[0].length + parts[1].length + parts[2].length == 3);
-        for (int i = 0; i < 3; ++i) CHECK(std::abs(parts[size_t(i)].start - i) < 0.03);
+        for (int i = 0; i < 3; ++i) CHECK(std::abs(parts[size_t(i)].start() - i) < 0.03);
     }
 }
 
@@ -6519,7 +6578,13 @@ static void statisticsOfTracks() {
         c->settings().setValue("album_list/views", QStringList{"r", "$if2(%rating%,none)|%title%"});
         AlbumList a(c.get());
         a.QWidget::show();
-        const auto groups = [&] { QStringList out; for (int i = 0; i < allMusic(&a)->childCount(); ++i) out.append(allMusic(&a)->child(i)->text(0)); return out.join('|'); };
+        const auto groups = [&] {
+            const auto* m = a.tree()->model();
+            const QModelIndex top = allMusic(&a);
+            QStringList out;
+            for (int i = 0; i < m->rowCount(top); ++i) out.append(m->index(i, 0, top).data().toString());
+            return out.join('|');
+        };
         CHECK(until([&] { return groups().startsWith("4") && groups().contains("none"); }));
         c->rate({item(0)}, 2);
         CHECK(until([&] { return groups().startsWith("2"); }));
@@ -6591,14 +6656,17 @@ static void albumSections() {
     };
     AlbumList* a = albums(w);
     CHECK(a);
+    auto* tree = a->tree();
+    auto* model = tree->model();
     const auto top = [&] {
         CHECK(until([&] { return !a->busy(); }));
         QStringList out;
-        for (int i = 0; i < a->tree()->topLevelItemCount(); ++i) out.append(a->tree()->topLevelItem(i)->text(0));
+        for (int i = 0; i < model->rowCount(); ++i) out.append(model->index(i, 0).data().toString());
         return out.join('|');
     };
-    const auto row = [&](const QString& name) -> QTreeWidgetItem* { for (int i = 0; i < a->tree()->topLevelItemCount(); ++i) if (auto* t = a->tree()->topLevelItem(i); t->text(0).startsWith(name)) return t; return nullptr; };
-    const auto inside = [&](QTreeWidgetItem* i) { CHECK(i); i->setExpanded(true); QStringList out; for (int n = 0; n < i->childCount(); ++n) out.append(i->child(n)->text(0)); return out; };
+    const auto row = [&](const QString& name) -> QModelIndex { for (int i = 0; i < model->rowCount(); ++i) if (const QModelIndex t = model->index(i, 0); t.data().toString().startsWith(name)) return t; return {}; };
+    const auto child = [&](const QModelIndex& i, int n) { return model->index(n, 0, i); };
+    const auto inside = [&](const QModelIndex& i) { CHECK(i.isValid()); tree->expand(i); QStringList out; for (int n = 0; n < model->rowCount(i); ++n) out.append(model->index(n, 0, i).data().toString()); return out; };
     CHECK(top() == "All Music (0)" || top().startsWith("All Music")); // without a server, as ever
     CHECK(AlbumList::sections(c->settings()).size() == 5); // on at first, and seen once there is something in them
     c->settings().setValue("album_list/sections", "none"); // as 0.2.1 stored it without being asked
@@ -6606,53 +6674,62 @@ static void albumSections() {
     fill("fake://server", 120, 3);
     // Nothing was played yet. The albums are not counted again below
     CHECK(top() == "Starred (1)|Recently Added (200)|Random Albums (200)|All Music (240)");
-    CHECK(inside(row("Starred")) == QStringList{"Artist - Album 3 (1)"} && inside(row("Starred")->child(0)) == QStringList{"02. b"});
-    CHECK(row("Random")->childIndicatorPolicy() == QTreeWidgetItem::ShowIndicator && inside(row("Random")).size() == 100);
+    CHECK(inside(row("Starred")) == QStringList{"Artist - Album 3 (1)"} && inside(child(row("Starred"), 0)) == QStringList{"02. b"});
+    CHECK(model->hasChildren(row("Random")) && inside(row("Random")).size() == 100);
     const QStringList random = inside(row("Random"));
     CHECK(QSet<QString>(random.begin(), random.end()).size() == 100);
 
     const auto track = [&](int album, int n) { for (auto& t : *c->library().tracks()) if (t.path == "fake://server/" + std::to_string(album * 2 + n) + ".flac") return core::TrackRef(c->library().tracks(), &t); CHECK(!"there"); return core::TrackRef(); };
     const auto play = [&](int album, int64_t plays, int64_t last) { c->changeStatistics({track(album, 0)}, [=](core::Statistic& s, auto&) { s.plays = plays; s.last = last; }); };
     inside(row("Random"))[0];
-    row("Random")->child(0)->setSelected(true);
-    const QString chosen = row("Random")->child(0)->text(0);
+    tree->selectionModel()->select(child(row("Random"), 0), QItemSelectionModel::Select);
+    const QString chosen = child(row("Random"), 0).data().toString();
     play(5, 3, 1000);
     play(7, 9, 500);
     CHECK(until([&] { return top() == "Starred (1)|Recently Added (200)|Most Played (4)|Recently Played (4)|Random Albums (200)|All Music (240)"; }));
     CHECK((inside(row("Most")) == QStringList{"Artist - Album 7 (2)", "Artist - Album 5 (2)"}));
     CHECK((inside(row("Recently Played")) == QStringList{"Artist - Album 5 (2)", "Artist - Album 7 (2)"}));
-    CHECK((inside(row("Most")->child(0)) == QStringList{"01. a", "02. b"}));
+    CHECK((inside(child(row("Most"), 0)) == QStringList{"01. a", "02. b"}));
     // The rest stayed as it was
-    CHECK(inside(row("Random")) == random && a->tree()->selectedItems().size() == 1 && a->tree()->selectedItems()[0]->text(0) == chosen && row("Starred")->isExpanded());
+    CHECK(inside(row("Random")) == random && tree->selectionModel()->selectedRows().size() == 1 && tree->selectionModel()->selectedRows()[0].data().toString() == chosen && tree->isExpanded(row("Starred")));
     CHECK(a->selectedTracks().size() == 2);
     play(5, 10, 1000);
-    CHECK(until([&] { return inside(row("Most"))[0] == "Artist - Album 5 (2)"; }) && row("Most")->isExpanded());
+    CHECK(until([&] { return inside(row("Most"))[0] == "Artist - Album 5 (2)"; }) && tree->isExpanded(row("Most")));
 
     // All Music stays closed when the library changes, until something else is looked for
     const auto changed = [&] { emit c->libraryChanged(); CHECK(top().endsWith("All Music (240)")); };
-    CHECK(row("All Music")->isExpanded());
+    CHECK(tree->isExpanded(row("All Music")));
     changed();
-    CHECK(row("All Music")->isExpanded());
-    row("All Music")->setExpanded(false);
+    CHECK(tree->isExpanded(row("All Music")));
+    tree->collapse(row("All Music"));
     changed();
     changed();
-    CHECK(!row("All Music")->isExpanded() && row("Most")->isExpanded());
-    row("All Music")->setExpanded(true);
+    CHECK(!tree->isExpanded(row("All Music")) && tree->isExpanded(row("Most")));
+    tree->expand(row("All Music"));
     changed();
-    CHECK(row("All Music")->isExpanded() && row("All Music")->childCount() == 120);
-    row("All Music")->setExpanded(false);
+    CHECK(tree->isExpanded(row("All Music")) && model->rowCount(row("All Music")) == 120);
+    tree->collapse(row("All Music"));
+
+    // While it is hidden it holds nothing of a library that changed, and then it is as it was
+    a->hide();
+    emit c->libraryChanged();
+    CHECK(a->busy() && !model->rowCount());
+    emit c->libraryChanged();
+    a->setVisible(true);
+    CHECK(top().endsWith("All Music (240)") && !tree->isExpanded(row("All Music")) && tree->isExpanded(row("Most")) && !tree->isExpanded(child(row("Most"), 0)) && tree->isExpanded(child(row("Most"), 1)));
+
     a->findChild<QLineEdit*>("album_filter")->setText("ALL");
-    CHECK(until([&] { return !a->busy(); }) && row("All Music")->isExpanded());
+    CHECK(until([&] { return !a->busy(); }) && tree->isExpanded(row("All Music")));
     a->findChild<QLineEdit*>("album_filter")->clear();
 
     // It is each track once, also along with a section
-    a->tree()->clearSelection();
-    row("All Music")->setSelected(true);
+    tree->clearSelection();
+    tree->selectionModel()->select(row("All Music"), QItemSelectionModel::Select);
     CHECK(a->selectedTracks().size() == 240);
-    row("Most")->setSelected(true);
+    tree->selectionModel()->select(row("Most"), QItemSelectionModel::Select);
     CHECK(a->selectedTracks().size() == 240);
-    a->tree()->clearSelection();
-    row("Most")->child(0)->setSelected(true);
+    tree->clearSelection();
+    tree->selectionModel()->select(child(row("Most"), 0), QItemSelectionModel::Select);
     CHECK(a->selectedTracks().size() == 2 && a->selectedTracks()[0]->path == "fake://server/10.flac");
 
     // The filter is for them, too
@@ -6684,6 +6761,20 @@ static void albumSections() {
     p.findChild<QPushButton*>("reset_page")->click();
     apply();
     CHECK(until([&] { return top().startsWith("Starred (1)|"); }) && !c->settings().contains("album_list/sections"));
+
+    // Hidden while a large library is being sorted: that does not bring anything back
+    fill("fake://many", 1600, 3);
+    CHECK(top().endsWith("All Music (3440)"));
+    tree->expand(row("Most"));
+    emit c->libraryChanged();
+    emit c->libraryChanged(); // perhaps of use again, so that it is only put together anew
+    fill("fake://more", 1600, 3);
+    a->hide();
+    emit c->libraryChanged();
+    until([] { return false; }, 1500);
+    CHECK(a->busy() && !model->rowCount());
+    a->setVisible(true);
+    CHECK(top().endsWith("All Music (6640)") && tree->isExpanded(row("Most")));
 }
 
 static void preferences() {
@@ -6721,10 +6812,11 @@ static void preferences() {
     auto* f = w.layout()->findChild<Facets*>();
     const auto entries = [&] {
         CHECK(until([&] { return !a->busy(); }));
+        const auto* m = a->tree()->model();
         QStringList out;
-        auto* top = allMusic(a);
-        for (int i = 0; i < top->childCount(); ++i) out.append(top->child(i)->text(0));
-        return top->text(0) + ": " + out.join("|");
+        const QModelIndex top = allMusic(a);
+        for (int i = 0; i < m->rowCount(top); ++i) out.append(m->index(i, 0, top).data().toString());
+        return top.data().toString() + ": " + out.join("|");
     };
     const uint64_t mine = c->active();
     const auto lists_ = [&] { QStringList out; for (auto& p : c->lists().all()) out.append(qt(p.name) + "=" + QString::number(p.items.size())); return out.join("|"); };
@@ -6771,13 +6863,13 @@ static void preferences() {
     view->setCurrentIndex(0);
     CHECK(entries() == "All Music: A|Z");
     // Clicks
-    const auto select = [&](int i) { a->tree()->setCurrentItem(allMusic(a)->child(i)); };
-    const auto at = [&](int i) { return a->tree()->visualItemRect(allMusic(a)->child(i)).center(); };
+    const auto select = [&](int i) { a->tree()->setCurrentIndex(a->tree()->model()->index(i, 0, allMusic(a))); };
+    const auto at = [&](int i) { return a->tree()->visualRect(a->tree()->model()->index(i, 0, allMusic(a))).center(); };
     pick("album_list/double_click", "send");
     pick("album_list/middle_click", "new");
     apply();
     select(0);
-    emit a->tree()->itemDoubleClicked(a->tree()->currentItem(), 0);
+    emit a->tree()->doubleClicked(a->tree()->currentIndex());
     CHECK(lists_() == first + "=3" && !a->tree()->expandsOnDoubleClick());
     click(a->tree()->viewport(), Qt::MiddleButton, at(1));
     CHECK(lists_() == first + "=3|Z=1" && c->active() != mine);
@@ -6800,7 +6892,7 @@ static void preferences() {
     select(0);
     CHECK(until([&] { return lists_() == first + "=3|Z=3|Library view=1" && c->active() != mine; }));
     enter(a->tree()); // opens it
-    CHECK(a->tree()->currentItem()->isExpanded());
+    CHECK(a->tree()->isExpanded(a->tree()->currentIndex()));
     one->click();
     apply();
     CHECK(entries() == "All Music (4): Abe - One (2)|Abe - Two (1)|Zed - Two (1)" && view->count() == 6);
@@ -7175,7 +7267,7 @@ static void files() {
         if (const auto to = qEnvironmentVariable("LUVAR_PICTURES"); !to.isEmpty()) { d.QDialog::show(); CHECK(d.grab().save(to + "/converter.png")); d.hide(); }
         CHECK(whole["pattern"] == "new/%filename%" && finish(convertTracks(c.get(), tracks(), whole, &w)).isEmpty());
         const auto parts = library::readTracks(path("converted/whole.flac"));
-        CHECK(parts.size() == 2 && std::abs(parts[1].start - 1) < 0.001 && std::abs(parts[1].length - 1) < 0.001);
+        CHECK(parts.size() == 2 && std::abs(parts[1].start() - 1) < 0.001 && std::abs(parts[1].length - 1) < 0.001);
         join->setCurrentIndex(0);
         CHECK(!each->isHidden() && d.current()["joined_pattern"] == "whole");
     }
@@ -8218,15 +8310,17 @@ static void sameAlbumList() {
     c->rescan();
     CHECK(until([&] { return !c->scanning(); }));
     AlbumList* a = albums(w);
-    const auto* top = allMusic(a);
-    CHECK(top->text(0) == "All Music (2)");
+    const QPersistentModelIndex top = allMusic(a);
+    CHECK(top.data().toString() == "All Music (2)");
+    int resets = 0;
+    QObject::connect(a->tree()->model(), &QAbstractItemModel::modelReset, &w, [&] { ++resets; });
     LayoutView* l = w.layout();
     const QJsonObject list{{"type", "album_list"}}, empty{{"type", "empty"}};
     const auto with = [](const char* type, QJsonArray children) { return QJsonObject{{"type", type}, {"children", children}}; };
     const auto shown = [&](const QJsonObject& layout) {
         l->setLayout(layout);
         QApplication::processEvents();
-        return a->isVisible() && a->width() > 50 && allMusic(a) == top && l->isAncestorOf(a);
+        return a->isVisible() && a->width() > 50 && !resets && top.isValid() && allMusic(a) == top && l->isAncestorOf(a);
     };
     for (auto& p : presets()) {
         const bool has = shape(p.layout).contains("album_list");
@@ -10149,25 +10243,24 @@ int main(int argc, char** argv) {
         library::ScanOptions options;
         options.list = [&](const std::string&, const auto&) { return tracks; };
         c->library().scan([](const std::string&) { return std::vector<core::Track>{}; }, {}, nullptr, options);
-        auto* tree = albums(w)->tree();
         auto* filter = w.findChild<QLineEdit*>("album_filter");
+        const auto topText = [&] { return allMusic(albums(w)).data().toString(); };
         QElapsedTimer clock;
         clock.start();
         emit c->libraryChanged();
-        CHECK(until([&] { return tree->topLevelItem(0)->text(0) == QString("All Music (%1)").arg(n); }, 60000));
+        CHECK(until([&] { return topText() == QString("All Music (%1)").arg(n); }, 60000));
         std::printf("all shown: %lld ms\n", clock.elapsed());
         const auto type = [&](const QString& text, bool letters) {
             until([] { return false; }, 300);
-            const auto* before = tree->topLevelItem(0);
-            const QString was = before->text(0);
+            const QString was = topText();
             qint64 hang = 0, last = 0;
             clock.restart();
             if (letters) for (int i = 1; i <= text.size(); ++i) { filter->setText(text.left(i)); until([] { return false; }, 120); }
             else filter->setText(text);
             const qint64 typed = clock.elapsed();
             last = typed;
-            until([&] { hang = std::max(hang, clock.elapsed() - last); last = clock.elapsed(); return tree->topLevelItem(0)->text(0) != was && !albums(w)->busy(); }, 60000);
-            std::printf("%-24s %5lld ms after the last letter, hanging for %3lld ms, %s\n", qPrintable(text + (letters ? " (typed)" : "")), clock.elapsed() - typed, hang, qPrintable(tree->topLevelItem(0)->text(0)));
+            until([&] { hang = std::max(hang, clock.elapsed() - last); last = clock.elapsed(); return topText() != was && !albums(w)->busy(); }, 60000);
+            std::printf("%-24s %5lld ms after the last letter, hanging for %3lld ms, %s\n", qPrintable(text + (letters ? " (typed)" : "")), clock.elapsed() - typed, hang, qPrintable(topText()));
             std::fflush(stdout);
         };
         for (const bool letters : {false, true}) for (const char* text : {"night river", "artist HAS golden", "zzz", "cafe", ""}) type(text, letters && *text);
@@ -10274,7 +10367,7 @@ int main(int argc, char** argv) {
         lap("scan");
         emit c->libraryChanged();
         lap("album list, in the background");
-        CHECK(until([&] { return albums(w)->tree()->topLevelItem(0)->text(0) == QString("All Music (%1)").arg(n); }, 60000));
+        CHECK(until([&] { return allMusic(albums(w)).data().toString() == QString("All Music (%1)").arg(n); }, 60000));
         lap("until it shows");
         albums(w)->tree()->selectAll();
         sendToCurrent(c.get(), albums(w)->selectedTracks(), "");
@@ -10308,7 +10401,7 @@ int main(int argc, char** argv) {
                 qint64 hang = 0;
                 QElapsedTimer all;
                 all.start();
-                const auto there = [&] { hang = std::max(hang, clock.restart()); const auto* top = albums(w) ? albums(w)->tree()->topLevelItem(0) : nullptr; return !albums(w) || (top && top->text(0) == QString("All Music (%1)").arg(n)); };
+                const auto there = [&] { hang = std::max(hang, clock.restart()); return !albums(w) || allMusic(albums(w)).data().toString() == QString("All Music (%1)").arg(n); };
                 CHECK(until(there, 60000));
                 std::printf("layout %s: %lld ms, drawn in %lld ms, album list %lld ms later, hanging for %lld ms\n", qPrintable(preset.name), set, drawn, all.elapsed(), hang);
                 std::fflush(stdout);
@@ -10324,7 +10417,7 @@ int main(int argc, char** argv) {
         lap("window");
         CHECK(until([&] { return c->libraryLoaded(); }));
         lap("library loaded");
-        CHECK(until([&] { return albums(again)->tree()->topLevelItem(0)->text(0) == QString("All Music (%1)").arg(n); }, 60000));
+        CHECK(until([&] { return allMusic(albums(again)).data().toString() == QString("All Music (%1)").arg(n); }, 60000));
         lap("album list");
     }
     else return 2;

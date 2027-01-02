@@ -306,7 +306,7 @@ static void decoders() {
     Decoders d(offers);
     CHECK(d.handles("/music/a.FAKE") && !d.handles("/music/a.flac") && !d.handles("/music.fake/a") && d.extensions() == std::vector<std::string>{"fake"});
     const auto tracks = d.read(file("song.fake", "12345"));
-    CHECK(tracks.size() == 3 && tracks[2].subsong == 2 && tracks[2].length == 2.5 && tracks[0].size == 5);
+    CHECK(tracks.size() == 3 && tracks[2].subsong() == 2 && tracks[2].length == 2.5 && tracks[0].size == 5);
     CHECK(tracks[1].values("artist") == (std::vector<std::string>{"A", "B1"}) && *tracks[0].information("codec") == "Fake");
     CHECK_THROWS(d.open({"/a.flac"}, false), audio::Error);
     CHECK(Decoders({}).extensions().empty());
@@ -390,11 +390,18 @@ static void commands() {
     }, {}}, given);
     const auto track = [](const char* path, const char* sheet = "", double start = 0, double end = 0) {
         core::Track t;
-        t.path = path; t.sheet = sheet; t.start = start; t.end = end;
+        t.path = path; t.setSheet(sheet); t.setStart(start); t.setEnd(end);
         t.tags = {{"title", "T"}, {"comment", "gone"}};
         return std::make_shared<const core::Track>(t);
     };
     host.runCommand(offers[0].commands[0].id, {track("/m/a.flac"), track("/m/broken.flac"), track("/m/b.flac", "/m/b.cue", 0, 0.5), track("/m/b.flac", "/m/b.cue", 0.5, 2)});
+    { // Of very many tracks the parts of files are all known to the end, as their numbers say nothing
+        Given many;
+        for (int i = 0; i < 2000; ++i) many.add(*track("/m/b.flac", "/m/b.cue", i, i + 1));
+        for (int i = 0; i < 2000; ++i) many.add(*track(("/m/" + std::to_string(i) + ".flac").c_str()));
+        const auto first = many.find("/m/b.cue", 1);
+        CHECK(first && first->path == "/m/b.flac" && first->end() == 1 && many.find("/m/b.cue", 1999 * 75 + 1) && many.find("/m/1999.flac", 0) && !many.find("/m/0.flac", 0));
+    }
     std::lock_guard l(mutex);
     CHECK(opened.size() == 4 && opened[0].path == "/m/a.flac" && opened[3].path == "/m/b.flac" && opened[3].start == 0.5 && opened[3].end == 2);
     CHECK(told.size() == 1 && told[0].kind == bridge::PlayerCommand::Tag && told[0].tracks.size() == 4);
@@ -402,7 +409,7 @@ static void commands() {
     CHECK((t[0].path == "/m/a.flac" && t[0].tags == bridge::Fields{{"BPM", "20"}, {"GENRE", "A"}, {"Genre", "B"}, {"COMMENT", ""}}));
     CHECK((t[1].tags == bridge::Fields{{"PROBLEM", "cannot be read"}}));
     CHECK(t[2].path == "/m/b.cue" && t[2].tags[0].second == "5" && t[3].path == "/m/b.cue" && t[3].tags[0].second == "15");
-    CHECK(given->find(t[3].path, t[3].subsong)->start == 0.5 && given->find(t[2].path, t[2].subsong)->end == 0.5 && !given->find("/m/c.flac", 0));
+    CHECK(given->find(t[3].path, t[3].subsong)->start() == 0.5 && given->find(t[2].path, t[2].subsong)->end() == 0.5 && !given->find("/m/c.flac", 0));
     // Covers, also of the one that plays, by what is known here
     std::vector<bridge::SourceAnswer> answers;
     std::condition_variable more;

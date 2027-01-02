@@ -23,7 +23,7 @@ namespace lv::ui {
 namespace {
 
 constexpr qint64 kMost = 16 << 20; // of an answer. No page comes near, but music would never end
-constexpr qint64 kPart = 1 << 20, kAhead = 4 << 20; // of one with parts: in each, and how much waits here at most
+constexpr qint64 kPart = 1 << 20, kAhead = 2 << 20; // of one with parts: in each, and how much waits here at most
 
 struct SystemProxy : QNetworkProxyFactory {
     QList<QNetworkProxy> queryProxy(const QNetworkProxyQuery& q) override { return systemProxyForQuery(q); }
@@ -198,6 +198,7 @@ struct WebParts::Shared {
     // Kept with their connections for what comes next. Each serves one at a time, as Qt opens only six connections to a server for
     // all of a manager, and one that a component leaves open would hold up the others.
     std::vector<std::unique_ptr<QNetworkAccessManager>> spare;
+    std::unique_ptr<QTimer> idle; // only for the thread; drops spare managers after 30 s of rest
     bool checked = true; // whether the certificates of those were
     std::map<uint32_t, std::unique_ptr<Parts>> all; // only for the thread
 
@@ -210,15 +211,25 @@ struct WebParts::Shared {
     }
     void end(uint32_t number) {
         { std::lock_guard lock(mutex); numbers.erase(number); }
-        const auto at = all.find(number);
-        if (at == all.end()) return;
-        if (at->second && at->second->checked == checked && spare.size() < 4) spare.push_back(at->second->leave());
-        all.erase(at);
+        if (const auto at = all.find(number); at != all.end()) {
+            if (at->second && at->second->checked == checked && spare.size() < 4) spare.push_back(at->second->leave());
+            all.erase(at);
+        }
+        if (!over && all.empty() && !spare.empty()) {
+            if (!idle) {
+                idle = std::make_unique<QTimer>();
+                idle->setSingleShot(true);
+                idle->setInterval(30000);
+                QObject::connect(idle.get(), &QTimer::timeout, &inside, [this] { if (all.empty()) spare.clear(); });
+            }
+            idle->start();
+        }
     }
     void take(const bridge::SourceQuestion& q) {
         if (over) return;
         if (q.kind == bridge::SourceQuestion::Close) return end(q.source);
         if (q.kind == bridge::SourceQuestion::Web) {
+            if (idle) idle->stop();
             try {
                 const audio::Network set = audio::networkNow();
                 if (std::exchange(checked, set.checkCertificates) != set.checkCertificates) spare.clear(); // not over a connection that nobody checked
@@ -239,7 +250,7 @@ WebParts::WebParts(Answer answer) : shared_(std::make_unique<Shared>(std::move(a
 WebParts::~WebParts() {
     shared_->over = true;
     if (!shared_->started) return;
-    QMetaObject::invokeMethod(&shared_->inside, [s = shared_.get()] { s->all.clear(); s->spare.clear(); s->thread.quit(); });
+    QMetaObject::invokeMethod(&shared_->inside, [s = shared_.get()] { s->idle.reset(); s->all.clear(); s->spare.clear(); s->thread.quit(); });
     shared_->thread.wait();
 }
 bool WebParts::ask(const bridge::SourceQuestion& q) {

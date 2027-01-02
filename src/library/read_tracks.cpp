@@ -58,8 +58,8 @@ core::Track wholeFile(const std::string& path, std::string* sheet, bool* divided
 
 // False if the part lies outside the file.
 bool cut(core::Track& t, const audio::Track& part) {
-    t.start = part.start;
-    t.end = part.end;
+    t.setStart(part.start);
+    t.setEnd(part.end);
     if (t.length > 0) t.length = (part.end > 0 ? std::min(part.end, t.length) : t.length) - part.start;
     else if (part.end > 0) t.length = part.end - part.start;
     if (t.length <= 0) return false;
@@ -87,7 +87,7 @@ std::vector<core::Track> readTracks(const std::string& path) {
             auto file = files.find(part.path);
             if (file == files.end()) file = files.emplace(part.path, wholeFile(part.path, nullptr, nullptr)).first;
             core::Track t = file->second;
-            t.sheet = path;
+            t.setSheet(path);
             if (cut(t, part)) out.push_back(std::move(t));
         }
         return out;

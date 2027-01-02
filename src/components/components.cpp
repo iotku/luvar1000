@@ -332,7 +332,7 @@ void Host::tellLibrary(const std::shared_ptr<const std::vector<core::Track>>& tr
             for (auto& [name, value] : *fields) { all = bridge::hashOf(value, bridge::hashOf(name, all)); letters += name.size() + value.size() + 8; }
             all = bridge::hashOf("", all);
         }
-        const uint64_t key = bridge::trackKey(t.path, t.subsong);
+        const uint64_t key = bridge::trackKey(t.path, t.subsong());
         now.emplace_back(key, all);
         if (const auto* b = before(key); b && b->second == all) continue;
         part.tracks.push_back(fromTrack(t));
@@ -355,13 +355,16 @@ bool Host::openSettings(uint32_t page) { return worker_.openSettings(component_.
 void Host::openViewer(const std::string& viewer) { worker_.openViewer(component_.path, viewer, viewer); }
 void Host::openVisual(const std::string& id) { worker_.openVisual(component_.path, id); }
 void Host::showPanel(const std::string& id, const bridge::Bytes& settings, uint32_t width, uint32_t height) { worker_.showPanel(component_.path, id, settings, width, height); }
+bool Host::listFolder(const std::string& address, const std::function<void(core::Track&&)>& take, const std::function<void(size_t)>& progress) {
+    core::Packer packer(4096); // small blocks so discarded tracks release memory immediately
+    const auto keep = [&](bridge::TrackData&& data) {
+        take(toTrack(data, packer));
+    };
+    return worker_.listFolder(component_.path, address, keep, progress);
+}
 std::optional<std::vector<core::Track>> Host::listFolder(const std::string& address, const std::function<void(size_t)>& progress) {
     std::vector<core::Track> out;
-    core::Packer packer;
-    const auto keep = [&](const bridge::TrackData& data) { // packed at once, as a server may have hundreds of thousands
-        out.push_back(toTrack(data, packer));
-    };
-    if (!worker_.listFolder(component_.path, address, keep, progress)) return {};
+    if (!listFolder(address, [&](core::Track&& t) { out.push_back(std::move(t)); }, progress)) return {};
     return out;
 }
 void Host::listen() { worker_.listen(component_.path); }
@@ -638,7 +641,7 @@ std::vector<core::Track> Decoders::read(const std::string& path) {
         count = std::min(info.subsongs, 10000u);
         core::Track t;
         t.path = path;
-        t.subsong = i;
+        t.setSubsong(i);
         t.length = info.length;
         if (there) { t.size = int64_t(s.st_size); t.modified = int64_t(s.st_mtime); }
         describe(t, info.tech, info.tags);
@@ -655,7 +658,7 @@ static void appendPacked(std::string& out, std::string_view name, std::string_vi
 core::Track toTrack(const bridge::TrackData& data, core::Packer& packer) {
     core::Track t;
     t.path = packer.path(data.path);
-    t.subsong = data.subsong;
+    t.setSubsong(data.subsong);
     if (!data.known) return t;
     t.length = std::isfinite(data.length) && data.length > 0 ? data.length : 0;
     std::string info, tags;
@@ -688,7 +691,7 @@ core::Track toTrack(const bridge::TrackData& data) {
 bridge::TrackData fromTrack(const core::Track& t) {
     bridge::TrackData out;
     out.path = t.path;
-    out.subsong = t.subsong;
+    out.subsong = t.subsong();
     out.known = true;
     out.length = t.length;
     for (auto& [name, value] : t.info) out.tech.emplace_back(name, value);

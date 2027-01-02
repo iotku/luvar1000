@@ -9,27 +9,41 @@
 
 namespace lv::components {
 
+namespace {
+constexpr size_t kMostGiven = 512;
+} // namespace
+
 // Tracks of a cue sheet are known by the sheet, as they share a file. Where they start tells them apart
 bridge::TrackData Given::add(const core::Track& t) {
-    const bool part = !t.sheet.empty() || t.start > 0 || t.end > 0;
-    const std::string path = part && !t.sheet.empty() ? std::string(t.sheet) : std::string(t.path);
-    const uint32_t subsong = part ? uint32_t(std::lround(t.start * 75)) + 1 : t.subsong;
+    const bool part = !t.sheet().empty() || t.start() > 0 || t.end() > 0;
+    const std::string path = part && !t.sheet().empty() ? std::string(t.sheet()) : std::string(t.path);
+    const uint32_t subsong = part ? uint32_t(std::lround(t.start() * 75)) + 1 : t.subsong();
     bridge::TrackData out = fromTrack(t);
     out.path = path;
     out.subsong = subsong;
+    core::Track copy = t.detached();
+    const std::pair<std::string, uint32_t> key{path, subsong};
     std::lock_guard lock(mutex_);
-    tracks_.insert_or_assign({path, subsong}, t);
+    const bool known = !tracks_.insert_or_assign(key, std::move(copy)).second;
+    if (known) std::erase(order_, key);
+    if (part) return out; // never forgotten, as its number says nothing to anybody else
+    order_.push_back(key);
+    while (order_.size() > kMostGiven) {
+        tracks_.erase(order_.front());
+        order_.pop_front();
+    }
     return out;
 }
 std::optional<core::Track> Given::find(const std::string& path, uint32_t subsong) const {
     std::lock_guard lock(mutex_);
     const auto found = tracks_.find({path, subsong});
     if (found != tracks_.end()) return found->second;
-    return playing_ && playing_->path == path && playing_->subsong == subsong ? playing_ : std::nullopt;
+    return playing_ && playing_->path == path && playing_->subsong() == subsong ? playing_ : std::nullopt;
 }
 void Given::play(const core::Track& track) {
+    core::Track copy = track.detached();
     std::lock_guard lock(mutex_);
-    playing_ = track;
+    playing_ = std::move(copy);
 }
 
 struct Sources::State {
@@ -132,7 +146,7 @@ void Sources::run(const std::shared_ptr<State>& s) {
                 audio::Track t;
                 t.path = q.path;
                 t.subsong = q.subsong;
-                if (known) { t.path = known->path; t.subsong = known->subsong; t.start = known->start; t.end = known->end; }
+                if (known) { t.path = known->path; t.subsong = known->subsong(); t.start = known->start(); t.end = known->end(); }
                 t.cancelled = [s] { return bool(s->over); };
                 auto source = s->supply.open(t);
                 const audio::TrackInfo& info = source->info();
@@ -149,7 +163,7 @@ void Sources::run(const std::shared_ptr<State>& s) {
                 open[q.number] = std::move(source);
             } else if (q.kind == Kind::Cover) {
                 auto t = s->given ? s->given->find(q.path, q.subsong) : std::nullopt;
-                if (!t) { t.emplace(); t->path = q.path; t->subsong = q.subsong; }
+                if (!t) { t.emplace(); t->path = q.path; t->setSubsong(q.subsong); }
                 if (s->supply.cover) a.picture = s->supply.cover(*t, q.source, [s] { return bool(s->over); });
             } else {
                 const auto at = open.find(q.source);

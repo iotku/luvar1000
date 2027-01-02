@@ -487,9 +487,9 @@ void ArtworkPanel::load() {
     if (path.empty()) { image_ = {}; scaled_ = {}; return update(); }
     pool_.clear(); // those not begun are no longer wanted
     pool_.start([this, path, t, room, mine = ++wanted_, kind = kind_, components = c_->decoders()] {
-        QImage image = findArtwork(*t, components.get(), [this] { return bool(gone_); }, kind);
-        const bool reduced = image.width() > room.width() || image.height() > room.height(); // large ones take tens of megabytes
-        if (reduced) image = image.scaled(room, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        QImage image = findArtwork(*t, components.get(), [this] { return bool(gone_); }, kind, room);
+        const bool reduced = !image.isNull() && (image.width() >= room.width() || image.height() >= room.height()); // large ones take tens of megabytes
+        if (image.width() > room.width() || image.height() > room.height()) image = image.scaled(room, Qt::KeepAspectRatio, Qt::SmoothTransformation);
         QMetaObject::invokeMethod(this, [this, path, image, reduced, mine] {
             if (path != path_ || mine != wanted_) return;
             reduced_ = reduced;

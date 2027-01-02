@@ -32,7 +32,7 @@ bool tidy(std::vector<size_t>& which, size_t size) {
     return which.empty() || which.back() < size;
 }
 
-std::string identity(const Track& t) { return t.path.str() + '\0' + t.sheet.str() + '\0' + std::to_string(t.subsong) + '\0' + std::to_string(t.start); }
+std::string identity(const Track& t) { return t.path.str() + '\0' + t.sheet().str() + '\0' + std::to_string(t.subsong()) + '\0' + std::to_string(t.start()); }
 
 } // namespace
 
@@ -193,15 +193,28 @@ Playlists::Step Playlists::apply(Playlist& p, Step step) {
             after_ = before;
         }
     }
-    const auto old = p.items.begin() + from;
-    const auto common = long(std::min(step.count, step.items.size()));
-    std::swap_ranges(old, old + common, step.items.begin());
-    if (grown > 0) {
-        p.items.insert(old + common, std::make_move_iterator(step.items.begin() + common), std::make_move_iterator(step.items.end()));
-        step.items.resize(size_t(common));
+    if (p.items.empty()) {
+        p.items = std::move(step.items);
+        std::vector<Item>().swap(step.items);
+    } else if (step.items.empty() && from == 0 && size_t(to) == p.items.size()) {
+        step.items = std::move(p.items);
+        std::vector<Item>().swap(p.items);
     } else {
-        step.items.insert(step.items.end(), std::make_move_iterator(old + common), std::make_move_iterator(p.items.begin() + to));
-        p.items.erase(old + common, p.items.begin() + to);
+        const auto old = p.items.begin() + from;
+        const auto common = long(std::min(step.count, step.items.size()));
+        std::swap_ranges(old, old + common, step.items.begin());
+        if (grown > 0) {
+            p.items.insert(old + common, std::make_move_iterator(step.items.begin() + common), std::make_move_iterator(step.items.end()));
+            step.items.resize(size_t(common));
+            if (step.items.empty()) std::vector<Item>().swap(step.items);
+            else if (step.items.capacity() > step.items.size() * 2 && step.items.capacity() > 4096) step.items.shrink_to_fit();
+        } else {
+            step.items.reserve(step.count);
+            step.items.insert(step.items.end(), std::make_move_iterator(old + common), std::make_move_iterator(p.items.begin() + to));
+            p.items.erase(old + common, p.items.begin() + to);
+            if (p.items.empty()) std::vector<Item>().swap(p.items);
+            else if (p.items.capacity() > p.items.size() * 2 && p.items.capacity() > 4096) p.items.shrink_to_fit();
+        }
     }
     p.revision = nextRevision_++;
     return {step.at, size_t(to - from + grown), std::move(step.items)};
@@ -238,6 +251,7 @@ bool Playlists::insert(uint64_t list, size_t at, const std::vector<TrackRef>& tr
     if (!p || p->automatic()) return false;
     if (tracks.empty()) return true;
     std::vector<Item> added;
+    added.reserve(tracks.size());
     for (auto& t : tracks) added.push_back({nextId_++, t});
     return change(list, {std::min(at, p->items.size()), 0, std::move(added)});
 }
@@ -245,6 +259,7 @@ bool Playlists::replace(uint64_t list, const std::vector<TrackRef>& tracks) {
     const Playlist* p = find(list);
     if (!p) return false;
     std::vector<Item> items;
+    items.reserve(tracks.size());
     for (auto& t : tracks) items.push_back({nextId_++, t});
     return change(list, {0, p->items.size(), std::move(items)});
 }
@@ -254,6 +269,7 @@ bool Playlists::erase(uint64_t list, std::vector<size_t> which) {
     if (which.empty()) return true;
     const size_t from = which.front(), to = which.back() + 1;
     std::vector<Item> kept;
+    kept.reserve(to - from - which.size());
     for (size_t i = from, w = 0; i < to; ++i) {
         if (which[w] == i) ++w;
         else kept.push_back(p->items[i]);
@@ -337,17 +353,18 @@ void Playlists::refresh(const std::shared_ptr<const std::vector<Track>>& library
     };
     const auto ref = [&](size_t i) { return TrackRef(library, &(*library)[i]); };
     const auto same = [](const Track& a, const Track& b) {
-        return a.tags == b.tags && a.info == b.info && a.length == b.length && a.size == b.size && a.modified == b.modified && a.added == b.added && a.end == b.end;
+        return a.tags == b.tags && a.info == b.info && a.length == b.length && a.size == b.size && a.modified == b.modified && a.added == b.added && a.end() == b.end();
     };
     std::unordered_map<const Track*, std::pair<TrackRef, bool>> renewed; // by what they were, and whether they differ
     std::vector<TrackRef> held;                                          // keeps those keys from being used again
+    Packer packer; // for those that are gone from the library
     const auto renew = [&](TrackRef& track) {
         if (!track) return false;
         const auto [at, fresh] = renewed.try_emplace(track.get());
         if (fresh) {
             held.push_back(track);
             if (const size_t k = place(*track); k != SIZE_MAX) at->second = {ref(k), !same(*track, (*library)[k])};
-            else at->second = {track->added ? std::make_shared<const Track>(*track) : track, false}; // files outside the library are fine
+            else at->second = {track->added ? std::make_shared<const Track>(track->detached(packer)) : track, false}; // files outside the library are fine
         }
         track = at->second.first;
         return at->second.second;
@@ -403,11 +420,11 @@ template <class F> void Playlists::eachTrack(F change) {
 
 void Playlists::moved(const std::map<std::string, std::string>& paths) {
     eachTrack([known = std::make_shared<const std::map<std::string, std::string>>(paths)](TrackRef& track) {
-        const auto file = known->find(track->path), sheet = known->find(track->sheet);
+        const auto file = known->find(track->path), sheet = known->find(track->sheet());
         if (file == known->end() && sheet == known->end()) return false;
         Track t = *track;
         if (file != known->end()) t.path = file->second;
-        if (sheet != known->end()) t.sheet = sheet->second;
+        if (sheet != known->end()) t.setSheet(sheet->second);
         track = std::make_shared<const Track>(std::move(t));
         return true;
     });

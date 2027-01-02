@@ -644,7 +644,7 @@ private:
                 if (!QDir().mkpath(QFileInfo(qt(v.path)).path())) throw audio::Error("cannot make its folder");
                 RenderSettings s = settings_;
                 s.track = v.track;
-                now_ = std::make_unique<VideoRender>(open_, audio::Track{v.track.path, v.track.subsong, v.track.start, v.track.end, v.track.tags}, v.path, std::move(s));
+                now_ = std::make_unique<VideoRender>(open_, audio::Track{v.track.path, v.track.subsong(), v.track.start(), v.track.end(), v.track.tags}, v.path, std::move(s));
             }
             const auto state = now_->go(kAtOnce);
             timer_.setInterval(state == VideoRender::State::Waiting ? 2 : 0);

@@ -33,11 +33,11 @@ std::vector<ScannedTrack> planScan(const std::vector<core::Track>& tracks, Album
     for (auto& t : tracks) {
         if (const auto [at, added] = files.emplace(t.path, out.size()); !added) {
             const core::Track& other = out[at->second].track;
-            if (other.subsong != t.subsong || other.start != t.start) out[at->second].error = "holds several tracks, which cannot have tags of their own";
+            if (other.subsong() != t.subsong() || other.start() != t.start()) out[at->second].error = "holds several tracks, which cannot have tags of their own";
             continue;
         }
         ScannedTrack s{t};
-        if (!t.sheet.empty() || t.start > 0 || t.end > 0) s.error = "is a track of a cue sheet, which cannot have tags of its own";
+        if (!t.sheet().empty() || t.start() > 0 || t.end() > 0) s.error = "is a track of a cue sheet, which cannot have tags of its own";
         if (albums == Albums::One) s.album = 0;
         if (albums == Albums::ByTags && t.has("album")) s.album = known.emplace(core::lower(key(t)), known.size()).first->second;
         out.push_back(std::move(s));
@@ -60,7 +60,7 @@ bool scanGain(std::vector<ScannedTrack>& tracks, const Open& open, size_t thread
                 ScannedTrack& t = tracks[n];
                 try {
                     if (t.error.empty()) {
-                        const audio::Track what{t.track.path, t.track.subsong, 0, 0, {}};
+                        const audio::Track what{t.track.path, t.track.subsong(), 0, 0, {}};
                         const auto source = open(what);
                         double seconds = 0;
                         for (audio::Block b; source->read(b); b = {}) {

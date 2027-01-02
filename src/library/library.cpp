@@ -19,6 +19,7 @@
 #include <set>
 #include <shared_mutex>
 #include <sstream>
+#include <string_view>
 #include <utility>
 #include <sys/stat.h>
 #include <thread>
@@ -32,7 +33,7 @@ using core::Track;
 
 constexpr int kVersion = 3;
 
-bool inside(const std::string& path, const std::string& folder) {
+bool inside(std::string_view path, std::string_view folder) {
     return path.size() > folder.size() && path.compare(0, folder.size(), folder) == 0 && (folder.back() == '/' || path[folder.size()] == '/');
 }
 
@@ -237,48 +238,57 @@ void Library::read() {
     auto all = std::make_shared<std::vector<Track>>();
     { Statement count(db_, "SELECT count(*) FROM tracks"); if (count.step()) all->reserve(size_t(count.integer(0))); }
     core::Packer packer;
-    Statement s(db_, "SELECT path, subsong, start, finish, length, size, modified, added, tags, info, audio, audio_size, audio_modified FROM tracks ORDER BY path, number");
     const auto roots = folders();
     const Types wanted = types();
     auto sheets = std::make_shared<Sheets>();
     bool hidden = false;
-    while (s.step()) {
-        const std::string file = s.text(0);
-        if (std::none_of(roots.begin(), roots.end(), [&](auto& f) { return inside(file, f); })) { hidden = true; continue; }
-        if (!wanted.allow(file)) { // which audio files a sheet names matters all the same, to those who move them
-            if (const std::string audio = s.text(10); !audio.empty()) sheets->emplace(audio, file);
-            else hidden = true;
-            continue;
+    bool anySheet = false;
+    {
+        Statement s(db_, "SELECT path, subsong, start, finish, length, size, modified, added, tags, info, audio, audio_size, audio_modified FROM tracks ORDER BY path, number");
+        while (s.step()) {
+            const std::string file = s.text(0);
+            if (std::none_of(roots.begin(), roots.end(), [&](auto& f) { return inside(file, f); })) { hidden = true; continue; }
+            if (!wanted.allow(file)) { // which audio files a sheet names matters all the same, to those who move them
+                if (const std::string audio = s.text(10); !audio.empty()) sheets->emplace(audio, file);
+                else hidden = true;
+                continue;
+            }
+            Track t;
+            t.path = packer.path(file);
+            t.setSubsong(uint32_t(s.integer(1)));
+            t.setStart(s.real(2));
+            t.setEnd(s.real(3));
+            t.length = s.real(4);
+            t.size = s.integer(5);
+            t.modified = s.integer(6);
+            t.added = s.integer(7);
+            t.tags = packer.fields(s.text(8));
+            t.info = packer.fields(s.text(9));
+            if (const std::string audio = s.text(10); !audio.empty()) {
+                t.setSheet(std::exchange(t.path, packer.path(audio)));
+                t.size = s.integer(11);
+                t.modified = s.integer(12);
+                anySheet = true;
+            } else if (isAddress(file)) { // what a scan compares is no size or date there
+                t.size = s.integer(11);
+                t.modified = s.integer(12);
+            }
+            all->push_back(std::move(t));
         }
-        Track t;
-        t.path = packer.path(file);
-        t.subsong = uint32_t(s.integer(1));
-        t.start = s.real(2);
-        t.end = s.real(3);
-        t.length = s.real(4);
-        t.size = s.integer(5);
-        t.modified = s.integer(6);
-        t.added = s.integer(7);
-        t.tags = packer.fields(s.text(8));
-        t.info = packer.fields(s.text(9));
-        if (const std::string audio = s.text(10); !audio.empty()) {
-            t.sheet = std::exchange(t.path, packer.path(audio));
-            t.size = s.integer(11);
-            t.modified = s.integer(12);
-        } else if (isAddress(file)) { // what a scan compares is no size or date there
-            t.size = s.integer(11);
-            t.modified = s.integer(12);
-        }
-        all->push_back(std::move(t));
     }
     // The database keeps them, so that a file is there again when its sheet goes
-    std::vector<const Track*> each;
-    for (auto& t : *all) each.push_back(&t);
-    const auto doubles = findDoubles(each);
-    for (auto* t : each) if (!t->sheet.empty()) sheets->emplace(t->path, t->sheet);
-    size_t kept = 0;
-    for (size_t i = 0; i < all->size(); ++i) if (!doubles[i]) { if (kept != i) (*all)[kept] = std::move((*all)[i]); ++kept; }
-    all->resize(kept);
+    if (anySheet) {
+        std::vector<const Track*> each;
+        each.reserve(all->size());
+        for (auto& t : *all) each.push_back(&t);
+        const auto doubles = findDoubles(each);
+        for (auto* t : each) if (!t->sheet().empty()) sheets->emplace(t->path, t->sheet());
+        size_t kept = 0;
+        for (size_t i = 0; i < all->size(); ++i) if (!doubles[i]) { if (kept != i) (*all)[kept] = std::move((*all)[i]); ++kept; }
+        all->resize(kept);
+    }
+    if (all->capacity() > all->size() + 1024) all->shrink_to_fit();
+    sqlite3_db_release_memory(db_);
     std::lock_guard lock(mutex_);
     tracks_ = std::move(all);
     sheets_ = std::move(sheets);
@@ -336,7 +346,7 @@ void Library::removeFolder(const std::string& path) {
     auto left = std::make_shared<std::vector<Track>>();
     left->reserve(before->size());
     for (auto& t : *before) {
-        const std::string file = (t.sheet.empty() ? t.path : t.sheet).str();
+        const std::string file = (t.sheet().empty() ? t.path : t.sheet()).str();
         if (std::any_of(roots.begin(), roots.end(), [&](auto& f) { return inside(file, f); })) left->push_back(t);
     }
     std::lock_guard now(mutex_);
@@ -384,7 +394,7 @@ bool onNetwork(const std::string& path) {
 ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, size_t)>& progress, const std::atomic<bool>* cancel, const ScanOptions& options) {
     std::lock_guard one(scanning_);
     const auto stopped = [cancel] { return cancel && *cancel; };
-    const auto within = [](const std::string& path, const std::vector<std::string>& in) { return std::any_of(in.begin(), in.end(), [&](auto& f) { return inside(path, f); }); };
+    const auto within = [](std::string_view path, const std::vector<std::string>& in) { return std::any_of(in.begin(), in.end(), [&](auto& f) { return inside(path, f); }); };
     const auto readBy = [&](const std::string& path) { return options.readers ? options.readers(path) : std::string(); };
     ScanResult result;
     const auto roots = folders();
@@ -396,28 +406,150 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
     result.errors = std::move(walk.errors);
     auto unreadable = walk.doubtful(); // folders whose tracks must stay
     std::map<std::string, Stamp>& found = walk.files;
-    std::vector<Track> afar; // what is at the addresses
-    std::unordered_map<const std::string*, std::vector<uint32_t>> listed; // which of them each path in found has
-    for (auto& root : addresses) {
-        if (stopped()) break;
-        bool any = false;
-        try {
-            if (!options.list) throw Error("no component knows it");
-            for (auto& t : options.list(root, options.looking)) {
-                const std::string path = t.path;
-                if (!inside(path, root)) continue;
-                any = true;
-                const auto at = found.try_emplace(path).first;
-                at->second = {contents(t, at->second.modified), 0, 0};
-                listed[&at->first].push_back(uint32_t(afar.size()));
-                afar.push_back(std::move(t));
-            }
-        } catch (const std::exception& e) { any = false; if (!stopped()) result.errors.push_back(root + ": " + e.what()); }
-        if (!any) unreadable.push_back(root);
-    }
+
     const Types types = this->types();
     const auto wanted = [&](const std::string& path) { return types.allow(path) || isSheet(path); }; // sheets are only hidden, see read()
-    std::set<std::string> missing; // of the single files
+    std::set<std::string, std::less<>> named(options.files.begin(), options.files.end()); // changed twice in a second, they may look the same
+
+    struct KnownEntry {
+        uint64_t offset = 0;
+        uint32_t size = 0;
+        bool seen = false;
+        int64_t modified = 0, fileSize = 0, added = 0;
+    };
+    std::vector<char> knownPaths;
+    std::vector<KnownEntry> known;
+    const auto pathOf = [&](const KnownEntry& e) -> std::string_view { return {knownPaths.data() + e.offset, e.size}; };
+    struct Failed { Stamp stamp; std::string readers; };
+    std::map<std::string, Failed> failed;
+    {
+        std::lock_guard lock(database_);
+        { Statement count(db_, "SELECT count(*) FROM tracks WHERE number = 0"); if (count.step()) known.reserve(size_t(count.integer(0))); }
+        Statement s(db_, "SELECT path, modified, size, added FROM tracks WHERE number = 0 ORDER BY path");
+        bool sorted = true;
+        while (s.step()) {
+            const std::string path = s.text(0);
+            if (!known.empty() && pathOf(known.back()) > path) sorted = false;
+            const uint64_t offset = knownPaths.size();
+            knownPaths.insert(knownPaths.end(), path.begin(), path.end());
+            known.push_back({offset, uint32_t(path.size()), false, s.integer(1), s.integer(2), s.integer(3)});
+        }
+        if (!sorted) std::sort(known.begin(), known.end(), [&](const KnownEntry& a, const KnownEntry& b) { return pathOf(a) < pathOf(b); });
+        Statement f(db_, "SELECT path, modified, size, folder, readers FROM failed");
+        while (f.step()) failed.emplace(f.text(0), Failed{{f.integer(1), f.integer(2), f.integer(3)}, f.text(4)});
+    }
+    const auto findKnown = [&](std::string_view path) -> KnownEntry* {
+        const auto i = std::lower_bound(known.begin(), known.end(), path, [&](const KnownEntry& e, std::string_view p) { return pathOf(e) < p; });
+        return i != known.end() && pathOf(*i) == path ? &*i : nullptr;
+    };
+
+    const int64_t now = int64_t(time(nullptr));
+    using Clock = std::chrono::steady_clock;
+    auto shown = Clock::now();
+    Clock::duration pause = std::chrono::seconds(10);
+
+    if (!addresses.empty()) {
+        struct PendingAddress {
+            std::string path;
+            Stamp stamp;
+            int64_t added = 0;
+            bool existed = false;
+            std::vector<Track> tracks;
+        };
+        std::vector<PendingAddress> batch;
+        auto batchBegan = Clock::now();
+        const auto flushBatch = [&](bool more) {
+            if (batch.empty()) return;
+            std::unique_lock lock(database_);
+            {
+                Transaction t(db_);
+                Statement delTracks(db_, "DELETE FROM tracks WHERE path = ?"), delFailed(db_, "DELETE FROM failed WHERE path = ?");
+                Statement insert(db_, "INSERT INTO tracks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                for (auto& p : batch) {
+                    delTracks.run(p.path);
+                    delFailed.run(p.path);
+                    failed.erase(p.path);
+                    ++(p.existed ? result.updated : result.added);
+                    for (size_t i = 0; i < p.tracks.size(); ++i) {
+                        const Track& x = p.tracks[i];
+                        insert.run(p.path, int64_t(i), int64_t(x.subsong()), x.start(), x.end(), x.length, p.stamp.size, p.stamp.modified, p.added, x.tags.pack(), x.info.pack(),
+                                   x.sheet().empty() ? std::string() : x.path.str(), x.size, x.modified);
+                    }
+                    p.tracks.clear();
+                }
+                t.commit();
+            }
+            batch.clear();
+            if (const auto start = Clock::now(); more && options.partly && !stopped() && start - shown > pause) {
+                read();
+                lock.unlock();
+                options.partly();
+                shown = Clock::now();
+                pause = std::max(pause, (shown - start) * 30);
+            }
+        };
+
+        for (auto& root : addresses) {
+            if (stopped()) break;
+            bool any = false;
+            std::string groupPath;
+            std::vector<Track> groupTracks;
+            const auto finishGroup = [&] {
+                if (groupTracks.empty()) return;
+                Stamp stamp;
+                for (const auto& t : groupTracks) stamp.modified = contents(t, stamp.modified);
+                KnownEntry* k = findKnown(groupPath);
+                if (k) {
+                    if (k->seen) { groupTracks.clear(); groupPath.clear(); return; }
+                    k->seen = true;
+                    if (same({k->modified, k->fileSize}, stamp) && !named.count(groupPath)) {
+                        ++result.unchanged;
+                        groupTracks.clear();
+                        groupPath.clear();
+                        return;
+                    }
+                }
+                if (batch.empty()) batchBegan = Clock::now();
+                batch.push_back({std::move(groupPath), stamp, k ? k->added : now, k != nullptr, std::move(groupTracks)});
+                groupPath.clear();
+                groupTracks.clear();
+                if (batch.size() >= 200 || Clock::now() - batchBegan >= std::chrono::seconds(5)) flushBatch(true);
+            };
+            const auto take = [&](Track&& t) {
+                if (stopped()) return;
+                std::string path = t.path.str();
+                if (!inside(path, root)) return;
+                any = true;
+                if (!wanted(path)) return;
+                if (!groupTracks.empty() && path != groupPath) finishGroup();
+                if (groupTracks.empty()) groupPath = std::move(path);
+                groupTracks.push_back(std::move(t));
+            };
+            try {
+                if (options.listEach) options.listEach(root, take, options.looking);
+                else if (options.list) {
+                    for (auto& t : options.list(root, options.looking)) {
+                        if (stopped()) break;
+                        take(std::move(t));
+                    }
+                } else throw Error("no component knows it");
+                if (!stopped()) finishGroup();
+                flushBatch(false);
+            } catch (const std::exception& e) {
+                any = false;
+                groupTracks.clear();
+                groupPath.clear();
+                if (stopped()) flushBatch(false);
+                else {
+                    batch.clear();
+                    result.errors.push_back(root + ": " + e.what());
+                }
+            }
+            if (!any) unreadable.push_back(root);
+        }
+    }
+
+    std::set<std::string, std::less<>> missing; // of the single files
     if (!options.all)
         for (auto& path : options.files) {
             struct stat s{};
@@ -428,136 +560,145 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
 
     std::erase_if(found, [&](auto& f) { return !wanted(f.first); });
 
-    struct Known { Stamp stamp; int64_t added; };
-    std::map<std::string, Known> known;
-    struct Failed { Stamp stamp; std::string readers; };
-    std::map<std::string, Failed> failed;
-    {
-        std::lock_guard lock(database_);
-        Statement s(db_, "SELECT path, modified, size, added FROM tracks WHERE number = 0");
-        while (s.step()) known.emplace(s.text(0), Known{{s.integer(1), s.integer(2)}, s.integer(3)});
-        Statement f(db_, "SELECT path, modified, size, folder, readers FROM failed");
-        while (f.step()) failed.emplace(f.text(0), Failed{{f.integer(1), f.integer(2), f.integer(3)}, f.text(4)});
-    }
-    // Gone: what was looked for in vain, and what is in no folder of the library any more
-    const auto isGone = [&](const std::string& path) {
-        if (found.count(path)) return false;
-        return missing.count(path) || !wanted(path) || !within(path, roots) || (within(path, looked) && !within(path, unreadable));
-    };
-    std::vector<std::string> gone;
-    for (auto& [path, k] : known) if (isGone(path)) gone.push_back(path);
-    size_t goneFailures = 0;
-    for (auto& [path, f] : failed) if (isGone(path) && !known.count(path)) { gone.push_back(path); ++goneFailures; }
     std::vector<std::pair<std::string, Stamp>> work;
-    const std::set<std::string> named(options.files.begin(), options.files.end()); // changed twice in a second, they may look the same
     for (auto& [path, stamp] : found) {
-        const auto k = known.find(path);
+        KnownEntry* k = findKnown(path);
+        if (k) k->seen = true;
         const auto f = failed.find(path);
-        if (k != known.end() && same(k->second.stamp, stamp) && !named.count(path)) ++result.unchanged;
+        if (k && same({k->modified, k->fileSize}, stamp) && !named.count(path)) ++result.unchanged;
         else if (f != failed.end() && same(f->second.stamp, stamp) && f->second.readers == readBy(path) && (!isSheet(path) || f->second.stamp.folder == stamp.folder)) ++result.failedBefore;
         else work.emplace_back(path, stamp);
     }
 
-    // Reading waits for the disk more than for the processor. The database is written from here only.
-    struct Read { std::vector<Track> tracks; std::string error; bool readable = true; };
-    std::vector<Read> reads(work.size());
-    enum : char { Waiting, Done, Left };
-    std::vector<std::atomic<char>> ready(work.size());
-    std::atomic<size_t> next{0};
-    std::vector<std::thread> readers;
-    struct Join { std::vector<std::thread>& t; std::atomic<size_t>& next; ~Join() { next = SIZE_MAX / 2; for (auto& r : t) r.join(); } } join{readers, next};
-    const size_t count = std::min<size_t>(work.size(), std::any_of(roots.begin(), roots.end(), [](auto& f) { return onNetwork(f); }) ? 8 : std::clamp(std::thread::hardware_concurrency(), 2u, 8u));
-    for (size_t i = 0; i < count; ++i)
-        readers.emplace_back([&] {
-            for (size_t n; !stopped() && (n = next++) < work.size();) {
-                try {
-                    const auto l = listed.find(&found.find(work[n].first)->first);
-                    if (l == listed.end()) reads[n].tracks = reader(work[n].first);
-                    else for (const uint32_t i : l->second) reads[n].tracks.push_back(std::move(afar[i]));
-                    if (reads[n].tracks.empty()) reads[n].error = "no tracks";
-                }
-                catch (const std::exception& e) { reads[n].error = e.what(); }
-                catch (...) { reads[n].error = "unknown error"; }
-                if (!reads[n].error.empty()) reads[n].readable = isReadable(work[n].first);
-                ready[n] = Done;
-                ready[n].notify_one();
-            }
-            // Wakes the writer if we stopped early.
-            if (stopped()) for (auto& r : ready) { char waiting = Waiting; r.compare_exchange_strong(waiting, Left); r.notify_one(); }
-        });
-
-    const int64_t now = int64_t(time(nullptr));
-    const auto remove = [&](const std::string& path) { for (auto* sql : {"DELETE FROM tracks WHERE path = ?", "DELETE FROM failed WHERE path = ?"}) Statement(db_, sql).run(path); };
-    using Clock = std::chrono::steady_clock;
-    auto shown = Clock::now();
-    Clock::duration pause = std::chrono::seconds(10);
-    size_t at = 0;
-    // Stores what was read from there up to end. After a stop, only what read well: the rest may have failed because of it.
-    const auto store = [&](size_t end) {
-        Transaction t(db_);
-        Statement insert(db_, "INSERT INTO tracks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-        for (; at < end; ++at) {
-            const auto& [path, stamp] = work[at];
-            Read& r = reads[at];
-            if (ready[at] != Done || (stopped() && !r.error.empty())) continue;
-            const auto k = known.find(path);
-            if (!r.error.empty() && types.allow(path)) result.errors.push_back(r.error.find(path) == r.error.npos ? path + ": " + r.error : r.error);
-            if (!r.readable) continue; // the connection was lost, say: what is known stays, and the next scan tries again
-            remove(path);
-            if (!r.error.empty()) {
-                if (k != known.end()) ++result.removed;
-                // One that is still being written may read well later without looking any different
-                if (now - std::max(stamp.modified, isSheet(path) ? stamp.folder : 0) > 60)
-                    Statement(db_, "INSERT INTO failed VALUES (?, ?, ?, ?, ?)").run(path, stamp.size, stamp.modified, stamp.folder, readBy(path));
-                continue;
-            }
-            ++(k == known.end() ? result.added : result.updated);
-            const int64_t added = k == known.end() ? now : k->second.added;
-            for (size_t i = 0; i < r.tracks.size(); ++i) {
-                const Track& x = r.tracks[i];
-                insert.run(path, int64_t(i), int64_t(x.subsong), x.start, x.end, x.length, stamp.size, stamp.modified, added, x.tags.pack(), x.info.pack(),
-                           x.sheet.empty() ? std::string() : x.path.str(), x.size, x.modified);
-            }
-            r = {};
-        }
-        t.commit();
+    // Gone: what was looked for in vain, and what is in no folder of the library any more
+    const auto isGone = [&](std::string_view path) {
+        if (!within(path, roots) || (within(path, looked) && !within(path, unreadable))) return true;
+        if (!missing.empty() && missing.count(path)) return true;
+        if (!types.restrict.empty() || !types.exclude.empty()) return !wanted(std::string(path));
+        return false;
     };
-    while (at < work.size() && !stopped()) {
-        // At most this much is lost if the program is killed: 200 files, or 5 seconds where they come slowly
-        const auto began = Clock::now();
-        size_t end = at;
-        while (end < work.size() && end < at + 200 && !stopped() && (end == at || Clock::now() - began < std::chrono::seconds(5))) {
-            ready[end].wait(Waiting);
-            if (progress && !stopped()) progress(end + 1, work.size());
-            ++end;
+    std::vector<std::string> gone;
+    for (const auto& e : known) {
+        if (e.seen) continue;
+        const std::string_view path = pathOf(e);
+        if (isGone(path)) gone.emplace_back(path);
+    }
+    size_t goneFailures = 0;
+    for (auto& [path, f] : failed)
+        if (!found.count(path) && isGone(path) && !findKnown(path)) { gone.push_back(path); ++goneFailures; }
+
+    // Reading waits for the disk more than for the processor. The database is written from here only.
+    if (!work.empty()) {
+        struct Read { std::vector<Track> tracks; std::string error; bool readable = true; };
+        std::vector<Read> reads(work.size());
+        enum : char { Waiting, Done, Left };
+        std::vector<std::atomic<char>> ready(work.size());
+        std::atomic<size_t> next{0};
+        std::vector<std::thread> readers;
+        struct Join { std::vector<std::thread>& t; std::atomic<size_t>& next; ~Join() { next = SIZE_MAX / 2; for (auto& r : t) r.join(); } } join{readers, next};
+        const size_t count = std::min<size_t>(work.size(), std::any_of(roots.begin(), roots.end(), [](auto& f) { return onNetwork(f); }) ? 8 : std::clamp(std::thread::hardware_concurrency(), 2u, 8u));
+        for (size_t i = 0; i < count; ++i)
+            readers.emplace_back([&] {
+                for (size_t n; !stopped() && (n = next++) < work.size();) {
+                    try {
+                        reads[n].tracks = reader(work[n].first);
+                        if (reads[n].tracks.empty()) reads[n].error = "no tracks";
+                    }
+                    catch (const std::exception& e) { reads[n].error = e.what(); }
+                    catch (...) { reads[n].error = "unknown error"; }
+                    if (!reads[n].error.empty()) reads[n].readable = isReadable(work[n].first);
+                    ready[n] = Done;
+                    ready[n].notify_one();
+                }
+                // Wakes the writer if we stopped early.
+                if (stopped()) for (auto& r : ready) { char waiting = Waiting; r.compare_exchange_strong(waiting, Left); r.notify_one(); }
+            });
+
+        size_t at = 0;
+        // Stores what was read from there up to end. After a stop, only what read well: the rest may have failed because of it.
+        const auto store = [&](size_t end) {
+            Transaction t(db_);
+            Statement delTracks(db_, "DELETE FROM tracks WHERE path = ?"), delFailed(db_, "DELETE FROM failed WHERE path = ?");
+            Statement insert(db_, "INSERT INTO tracks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+            Statement insertFailed(db_, "INSERT INTO failed VALUES (?, ?, ?, ?, ?)");
+            for (; at < end; ++at) {
+                const auto& [path, stamp] = work[at];
+                Read& r = reads[at];
+                if (ready[at] != Done || (stopped() && !r.error.empty())) continue;
+                const KnownEntry* k = findKnown(path);
+                if (!r.error.empty() && types.allow(path)) result.errors.push_back(r.error.find(path) == r.error.npos ? path + ": " + r.error : r.error);
+                if (!r.readable) continue; // the connection was lost, say: what is known stays, and the next scan tries again
+                delTracks.run(path);
+                delFailed.run(path);
+                if (!r.error.empty()) {
+                    if (k) ++result.removed;
+                    // One that is still being written may read well later without looking any different
+                    if (now - std::max(stamp.modified, isSheet(path) ? stamp.folder : 0) > 60)
+                        insertFailed.run(path, stamp.size, stamp.modified, stamp.folder, readBy(path));
+                    continue;
+                }
+                ++(k ? result.updated : result.added);
+                const int64_t added = k ? k->added : now;
+                for (size_t i = 0; i < r.tracks.size(); ++i) {
+                    const Track& x = r.tracks[i];
+                    insert.run(path, int64_t(i), int64_t(x.subsong()), x.start(), x.end(), x.length, stamp.size, stamp.modified, added, x.tags.pack(), x.info.pack(),
+                               x.sheet().empty() ? std::string() : x.path.str(), x.size, x.modified);
+                }
+                r = {};
+            }
+            t.commit();
+        };
+        while (at < work.size() && !stopped()) {
+            // At most this much is lost if the program is killed: 200 files, or 5 seconds where they come slowly
+            const auto began = Clock::now();
+            size_t end = at;
+            while (end < work.size() && end < at + 200 && !stopped() && (end == at || Clock::now() - began < std::chrono::seconds(5))) {
+                ready[end].wait(Waiting);
+                if (progress && !stopped()) progress(end + 1, work.size());
+                ++end;
+            }
+            if (stopped()) break;
+            std::unique_lock lock(database_);
+            store(end);
+            if (const auto start = Clock::now(); options.partly && at < work.size() && start - shown > pause) {
+                read();
+                lock.unlock();
+                options.partly();
+                shown = Clock::now();
+                pause = std::max(pause, (shown - start) * 30);
+            }
         }
-        if (stopped()) break;
-        std::unique_lock lock(database_);
-        store(end);
-        if (const auto start = Clock::now(); options.partly && at < work.size() && start - shown > pause) {
-            read();
-            lock.unlock();
-            options.partly();
-            shown = Clock::now();
-            pause = std::max(pause, (shown - start) * 30);
+        if (stopped()) { // the files being read are finished, and the next scan goes on from there
+            for (auto& r : readers) r.join();
+            readers.clear();
+            std::lock_guard lock(database_);
+            store(work.size());
         }
     }
-    if (stopped()) { // the files being read are finished, and the next scan goes on from there
-        for (auto& r : readers) r.join();
-        readers.clear();
-    }
+
+    // Free scan temporaries before loading the new snapshot so they do not overlap in memory
+    std::vector<std::pair<std::string, Stamp>>().swap(work);
+    std::vector<KnownEntry>().swap(known);
+    std::vector<char>().swap(knownPaths);
+    failed.clear();
+    walk.files.clear();
+    missing.clear();
+    named.clear();
+
     std::lock_guard lock(database_);
-    if (stopped()) store(work.size());
     if (!stopped() && !gone.empty()) {
         Transaction t(db_);
-        for (auto& path : gone) remove(path);
+        Statement delTracks(db_, "DELETE FROM tracks WHERE path = ?"), delFailed(db_, "DELETE FROM failed WHERE path = ?");
+        for (auto& path : gone) { delTracks.run(path); delFailed.run(path); }
         t.commit();
         result.removed += gone.size() - goneFailures;
     }
+    std::vector<std::string>().swap(gone);
     bool hidden;
     { std::lock_guard quiet(mutex_); hidden = hidden_; }
     const size_t before = tracks()->size();
     if (result.added || result.updated || result.removed || hidden) read();
+    sqlite3_db_release_memory(db_);
     result.returned = hidden && tracks()->size() != before;
     return result;
 }
@@ -565,10 +706,10 @@ ScanResult Library::scan(const Reader& reader, const std::function<void(size_t, 
 std::vector<bool> findDoubles(const std::vector<const Track*>& tracks) {
     struct File { bool alone = false; std::map<std::string, size_t> sheets; std::string best; bool divided = false; };
     std::unordered_map<std::string, File> files; // only those that sheets name
-    for (auto* t : tracks) if (!t->sheet.empty()) ++files[t->path.str()].sheets[t->sheet.str()];
+    for (auto* t : tracks) if (!t->sheet().empty()) ++files[t->path.str()].sheets[t->sheet().str()];
     std::vector<bool> out(tracks.size());
     if (files.empty()) return out;
-    for (auto* t : tracks) if (t->sheet.empty()) if (const auto f = files.find(t->path.str()); f != files.end()) f->second.alone = true;
+    for (auto* t : tracks) if (t->sheet().empty()) if (const auto f = files.find(t->path.str()); f != files.end()) f->second.alone = true;
     for (auto& [path, f] : files) {
         size_t most = 0;
         for (auto& [sheet, count] : f.sheets) if (count > most) { most = count; f.best = sheet; }
@@ -578,16 +719,32 @@ std::vector<bool> findDoubles(const std::vector<const Track*>& tracks) {
         const auto f = files.find(tracks[i]->path.str());
         if (f == files.end()) continue;
         const bool sheetCounts = f->second.divided || !f->second.alone;
-        out[i] = tracks[i]->sheet.empty() ? sheetCounts : !sheetCounts || tracks[i]->sheet.str() != f->second.best;
+        out[i] = tracks[i]->sheet().empty() ? sheetCounts : !sheetCounts || tracks[i]->sheet().str() != f->second.best;
     }
     return out;
 }
 
 std::vector<uint32_t> fileNumbers(const std::vector<Track>& tracks) {
-    std::unordered_map<std::string, uint32_t> numbers;
     std::vector<uint32_t> out;
     out.reserve(tracks.size());
-    for (auto& t : tracks) out.push_back(numbers.emplace(t.path, uint32_t(numbers.size())).first->second);
+    if (tracks.empty()) return out;
+    std::string prev = tracks[0].path.str();
+    out.push_back(0);
+    for (size_t i = 1; i < tracks.size(); ++i) {
+        std::string cur = tracks[i].path.str();
+        if (cur == prev) out.push_back(out.back());
+        else if (cur > prev) { out.push_back(out.back() + 1); prev = std::move(cur); }
+        else {
+            std::unordered_map<std::string, uint32_t> numbers;
+            numbers.reserve(out.back() + 1);
+            for (size_t j = 0; j < i; ++j)
+                if (j == 0 || out[j] != out[j - 1]) numbers.emplace(tracks[j].path.str(), out[j]);
+            out.push_back(numbers.emplace(std::move(cur), uint32_t(numbers.size())).first->second);
+            for (++i; i < tracks.size(); ++i)
+                out.push_back(numbers.emplace(tracks[i].path.str(), uint32_t(numbers.size())).first->second);
+            break;
+        }
+    }
     return out;
 }
 size_t countFiles(const std::vector<Track>& tracks) {

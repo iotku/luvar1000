@@ -4,6 +4,7 @@
 #include "bridge/worker_client.h"
 #include "core/track.h"
 
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -27,6 +28,7 @@ struct Supply { Open open{}; Cover cover{}; Web web{}; Parts parts{}; };
 class Given {
     mutable std::mutex mutex_;
     std::map<std::pair<std::string, uint32_t>, core::Track> tracks_;
+    std::deque<std::pair<std::string, uint32_t>> order_;
     std::optional<core::Track> playing_;
 
 public:
