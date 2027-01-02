@@ -90,6 +90,8 @@ void Player::jump(size_t track, double position, const Fades::One* fade) {
 void Player::play(std::vector<Track> queue, size_t first, double start, bool more, bool paused) {
     std::lock_guard lock(mutex_);
     queue_ = std::move(queue);
+    pruned_ = 0;
+    streamingQueue_ = more;
     more_ = more;
     infos_.clear();
     status_.errors.clear();
@@ -146,6 +148,7 @@ Player::Status Player::status() const {
     if (auto i = infos_.find(s.track); i != infos_.end()) s.info = i->second;
     return s;
 }
+size_t Player::infoCount() const { std::lock_guard lock(mutex_); return infos_.size(); }
 
 Player::Sound Player::sound(size_t frames) const {
     std::lock_guard lock(mutex_);
@@ -376,6 +379,9 @@ void Player::updatePosition() {
     status_.song = heard_[i].song;
     status_.underruns = output_->underruns();
     heard_.erase(heard_.begin(), heard_.begin() + long(i));
+    const size_t keep = track > 0 ? track - 1 : 0;
+    infos_.erase(infos_.begin(), infos_.lower_bound(keep));
+    if (streamingQueue_) for (; pruned_ < keep && pruned_ < queue_.size(); ++pruned_) queue_[pruned_] = {};
 }
 
 void Player::give(Block block, double gain, bool outputScales) {

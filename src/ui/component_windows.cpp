@@ -304,11 +304,11 @@ void Controller::changeTags(uint64_t from, const QString& component, const bridg
     auto& work = asked.work;
     for (auto& t : c.tracks) {
         auto track = given.find(t.path, t.subsong);
-        if (!track && track_ && track_->path == t.path && track_->subsong == t.subsong) track = *track_; // it asked what is played
+        if (!track && track_ && track_->path == t.path && track_->subsong() == t.subsong) track = *track_; // it asked what is played
         if (!track) {
             track.emplace();
             track->path = t.path;
-            track->subsong = t.subsong;
+            track->setSubsong(t.subsong);
         }
         TagChanges changes;
         for (auto& [name, value] : t.tags) {
@@ -323,7 +323,7 @@ void Controller::changeTags(uint64_t from, const QString& component, const bridg
     if (rule == TagRule::Never) return settle(std::move(asked), false);
     // One that is played again may be asked for again
     const auto same = [](const TagRequest& a, const TagRequest& b) {
-        return a.component == b.component && std::equal(a.work.begin(), a.work.end(), b.work.begin(), b.work.end(), [](auto& x, auto& y) { return x.first.path == y.first.path && x.first.subsong == y.first.subsong && x.second == y.second; });
+        return a.component == b.component && std::equal(a.work.begin(), a.work.end(), b.work.begin(), b.work.end(), [](auto& x, auto& y) { return x.first.path == y.first.path && x.first.subsong() == y.first.subsong() && x.second == y.second; });
     };
     if (const auto before = std::find_if(tagRequests_.begin(), tagRequests_.end(), [&](auto& r) { return same(r, asked); }); before != tagRequests_.end()) {
         before->from.push_back(asked.from[0]);
@@ -532,8 +532,10 @@ void Controller::closeWindows() {
 
 // Folders that only components know
 
-std::vector<core::Track> Controller::listFolder(const std::vector<components::Offer>& offers, const std::string& address, const std::function<void(size_t)>& looking) {
+void Controller::listFolderEach(const std::vector<components::Offer>& offers, const std::string& address, const std::function<void(core::Track&&)>& take, const std::function<void(size_t)>& looking) {
     std::string problem;
+    bool started = false;
+    const auto forward = [&](core::Track&& t) { started = true; take(std::move(t)); };
     for (auto& o : offers) {
         if (o.decoders.empty()) continue;
         try {
@@ -544,8 +546,11 @@ std::vector<core::Track> Controller::listFolder(const std::vector<components::Of
                 if (quit_) break;
                 lister_ = host;
             }
-            if (auto found = host->listFolder(address, looking)) return std::move(*found);
-        } catch (const std::exception& e) { problem = o.component.name + ": " + e.what(); }
+            if (host->listFolder(address, forward, looking)) return;
+        } catch (const std::exception& e) {
+            problem = o.component.name + ": " + e.what();
+            if (started) break;
+        }
     }
     throw library::Error(problem.empty() ? "no installed component knows this address" : problem);
 }
@@ -586,11 +591,26 @@ void Controller::obey(uint64_t from, const QString& component, const bridge::Pla
 
     std::vector<core::TrackRef> tracks;
     std::vector<Unread> unread;
+    size_t freshTracks = 0;
     const auto unpack = [&] {
-        core::Packer packer(c.tracks.size() <= 1 ? 0 : std::min<uint32_t>(256 * 1024, uint32_t(c.tracks.size()) * 512));
+        const auto lib = library_.tracks();
+        const bool sorted = !lib->empty() && library_.sheets()->empty();
+        core::Packer packer(c.tracks.size() <= 1 ? 0 : std::min<uint32_t>(64 * 1024, uint32_t(c.tracks.size()) * 512));
+        tracks.reserve(c.tracks.size());
         for (auto& t : c.tracks) {
+            if (sorted) {
+                auto it = std::lower_bound(lib->begin(), lib->end(), t.path, [](const core::Track& a, const std::string& p) { return a.path.str() < p; });
+                for (; it != lib->end() && it->path == t.path; ++it) {
+                    if (it->subsong() == t.subsong && it->sheet().empty() && it->start() == 0) {
+                        tracks.push_back(core::TrackRef(lib, &*it));
+                        goto matched;
+                    }
+                }
+            }
             tracks.push_back(std::make_shared<const core::Track>(components::toTrack(t, packer)));
+            ++freshTracks;
             if (!t.known || !audio::isAddress(t.path)) unread.push_back({tracks.back(), true}); // files are better read here
+        matched:;
         }
     };
     const auto known = std::find_if(w.keys.begin(), w.keys.end(), [&](auto& k) { return k.second == c.list; });
@@ -615,7 +635,7 @@ void Controller::obey(uint64_t from, const QString& component, const bridge::Pla
         const bool done = lists_.insert(list, c.index == bridge::kEnd ? SIZE_MAX : c.index, tracks);
         change(done);
         if (done) read(unread);
-        if (done && (inserted_ += tracks.size()) >= 1000) share_.start();
+        if (done && freshTracks && (inserted_ += freshTracks) >= 1000) share_.start();
         return;
     }
     case Kind::Activate: return setActive(list);
@@ -791,7 +811,7 @@ void Controller::tellFollowers() {
                     const std::string path = t.path;
                     if (!audio::isAddress(path)) continue;
                     l.more = true;
-                    if (s.entries) l.add(uint32_t(i), path, t.subsong);
+                    if (s.entries) l.add(uint32_t(i), path, t.subsong());
                 }
                 size += l.packed.size();
             }

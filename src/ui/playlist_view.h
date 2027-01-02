@@ -127,6 +127,8 @@ private:
     std::vector<Group> outer_;              // and these groups. The rows of each begin after its header
     CoverSpace space_;
     std::unordered_map<std::string, double> tall_; // what is known of covers, by the first tracks of groups
+    size_t tallLimit_ = 2048;
+    void pruneTall();
     int padded(size_t first, size_t count) const { return padded(first, count, space_); }
     int padded(size_t first, size_t count, const CoverSpace& space) const { const auto known = tall_.find(items_[first].track->path); return std::max(int(count), space.rows(known == tall_.end() ? 1 : known->second)); }
     std::vector<Group> groups_;

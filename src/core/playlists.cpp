@@ -32,7 +32,7 @@ bool tidy(std::vector<size_t>& which, size_t size) {
     return which.empty() || which.back() < size;
 }
 
-std::string identity(const Track& t) { return t.path.str() + '\0' + t.sheet.str() + '\0' + std::to_string(t.subsong) + '\0' + std::to_string(t.start); }
+std::string identity(const Track& t) { return t.path.str() + '\0' + t.sheet().str() + '\0' + std::to_string(t.subsong()) + '\0' + std::to_string(t.start()); }
 
 } // namespace
 
@@ -337,7 +337,7 @@ void Playlists::refresh(const std::shared_ptr<const std::vector<Track>>& library
     };
     const auto ref = [&](size_t i) { return TrackRef(library, &(*library)[i]); };
     const auto same = [](const Track& a, const Track& b) {
-        return a.tags == b.tags && a.info == b.info && a.length == b.length && a.size == b.size && a.modified == b.modified && a.added == b.added && a.end == b.end;
+        return a.tags == b.tags && a.info == b.info && a.length == b.length && a.size == b.size && a.modified == b.modified && a.added == b.added && a.end() == b.end();
     };
     std::unordered_map<const Track*, std::pair<TrackRef, bool>> renewed; // by what they were, and whether they differ
     std::vector<TrackRef> held;                                          // keeps those keys from being used again
@@ -347,7 +347,7 @@ void Playlists::refresh(const std::shared_ptr<const std::vector<Track>>& library
         if (fresh) {
             held.push_back(track);
             if (const size_t k = place(*track); k != SIZE_MAX) at->second = {ref(k), !same(*track, (*library)[k])};
-            else at->second = {track->added ? std::make_shared<const Track>(*track) : track, false}; // files outside the library are fine
+            else at->second = {track->added ? std::make_shared<const Track>(track->detached()) : track, false}; // files outside the library are fine
         }
         track = at->second.first;
         return at->second.second;
@@ -403,11 +403,11 @@ template <class F> void Playlists::eachTrack(F change) {
 
 void Playlists::moved(const std::map<std::string, std::string>& paths) {
     eachTrack([known = std::make_shared<const std::map<std::string, std::string>>(paths)](TrackRef& track) {
-        const auto file = known->find(track->path), sheet = known->find(track->sheet);
+        const auto file = known->find(track->path), sheet = known->find(track->sheet());
         if (file == known->end() && sheet == known->end()) return false;
         Track t = *track;
         if (file != known->end()) t.path = file->second;
-        if (sheet != known->end()) t.sheet = sheet->second;
+        if (sheet != known->end()) t.setSheet(sheet->second);
         track = std::make_shared<const Track>(std::move(t));
         return true;
     });

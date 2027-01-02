@@ -107,7 +107,7 @@ bool run(const std::vector<Job>& jobs, const Settings& settings, const Open& ope
     const auto stopped = [&] { return cancel && *cancel; };
     std::set<std::pair<dev_t, ino_t>> originals; // however they are called
     const auto which = [](const std::string& path) { struct stat s{}; return stat(path.c_str(), &s) ? std::pair<dev_t, ino_t>{} : std::pair<dev_t, ino_t>{s.st_dev, s.st_ino}; };
-    for (auto& j : jobs) for (auto& t : j.tracks) for (const std::string& path : {t.path.str(), t.sheet.str()}) if (!path.empty()) originals.insert(which(path));
+    for (auto& j : jobs) for (auto& t : j.tracks) for (const std::string& path : {t.path.str(), t.sheet().str()}) if (!path.empty()) originals.insert(which(path));
     originals.erase(std::pair<dev_t, ino_t>{}); // those that are gone
     std::mutex making;
     bool made = false;

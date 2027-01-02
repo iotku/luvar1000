@@ -29,6 +29,7 @@
 #include <climits>
 #include <set>
 #include <tuple>
+#include <unordered_set>
 
 namespace lv::ui {
 
@@ -256,6 +257,8 @@ void TrackModel::arrange(size_t first, const std::vector<core::Item>& before, si
     if ((pattern_.isEmpty() && !space_.width) || items_.empty()) { // nothing to keep, nor the room for it, which clear() does
         const auto drop = [](auto& what) { std::decay_t<decltype(what)>().swap(what); };
         drop(groups_); drop(outer_); drop(rows_); drop(rowOf_); drop(keys_); drop(titles_);
+        if (items_.empty()) { drop(tall_); tallLimit_ = 2048; }
+        else if (tall_.size() > 2048) pruneTall();
         return;
     }
     if (titles_.size() > 2 * items_.size() + 1000) { keys_.clear(); titles_.clear(); } // mostly of tracks that are gone
@@ -305,9 +308,19 @@ void TrackModel::arrange(size_t first, const std::vector<core::Item>& before, si
         for (size_t i = from; i < to; ++i) { rowOf_[i] = int(rows_.size()); rows_.push_back(int(i)); }
         for (int i = int(to - from); i < groups_.back().rows; ++i) rows_.push_back(kEmpty);
     }
+    tallLimit_ = 2048;
+    if (tall_.size() > 2048) pruneTall();
+}
+void TrackModel::pruneTall() {
+    std::unordered_set<std::string> live;
+    live.reserve(groups_.size());
+    for (auto& g : groups_) live.insert(items_[g.first].track->path.str());
+    std::erase_if(tall_, [&](auto& e) { return !live.count(e.first); });
+    tallLimit_ = std::max<size_t>(2048, tall_.size() * 2);
 }
 void TrackModel::setCover(const std::string& path, double tall) {
     if (const auto [at, added] = tall_.emplace(path, tall); !added && std::exchange(at->second, tall) == tall) return;
+    if (tall_.size() > tallLimit_) pruneTall();
     for (size_t g = 0; g < groups_.size(); ++g) {
         if (items_[groups_[g].first].track->path != path) continue;
         const int rows = padded(groups_[g].first, groups_[g].count), change = rows - groups_[g].rows;
@@ -892,7 +905,7 @@ void TrackView::paintCovers() {
         p.setClipping(false);
         p.fillRect(place, palette().color(QPalette::Base)); // over the stripes and the selection
         const QSizeF room = space.room(g->count);
-        constexpr double kMost = 1200; // pixels; so that all that are seen at once fit into the cache
+        constexpr double kMost = 768; // pixels; so that all that are seen at once fit into the cache
         const auto& track = model_->items()[g->first].track;
         const QPixmap* cover = covers_.get(track, (room * std::min(ratio, kMost / std::max(room.width(), room.height()))).toSize());
         if (!cover) cover = covers_.last(track);
@@ -1018,7 +1031,16 @@ void TrackView::copySelected() {
     const auto tracks = selectedTracks();
     if (tracks.empty()) return;
     copied.tracks.clear();
-    for (auto& t : tracks) copied.tracks.push_back(std::make_shared<const core::Track>(*t));
+    copied.tracks.reserve(tracks.size());
+    core::Packer packer(tracks.size() <= 1 ? 0 : uint32_t(std::min<size_t>(64 * 1024, tracks.size() * 512)));
+    for (auto& t : tracks) {
+        core::Track copy = *t;
+        copy.path = packer.path(t->path.str());
+        if (!t->sheet().empty()) copy.setSheet(packer.path(t->sheet().str()));
+        copy.tags = packer.fields(t->tags.pack());
+        copy.info = packer.fields(t->info.pack());
+        copied.tracks.push_back(std::make_shared<const core::Track>(std::move(copy)));
+    }
     copied.mark = QByteArray::number(QDateTime::currentMSecsSinceEpoch());
     auto* m = new QMimeData;
     m->setData(kClipboard, copied.mark);
@@ -1081,12 +1103,12 @@ std::vector<size_t> TrackView::queued() const {
     for (const size_t r : selection()) {
         const auto& i = model_->items()[r];
         if (playlist_) ids.insert(i.id);
-        else tracks.insert({i.track->path, i.track->subsong, i.track->start});
+        else tracks.insert({i.track->path, i.track->subsong(), i.track->start()});
     }
     std::vector<size_t> out;
     size_t at = 0;
     for (auto& q : c_->lists().queue()) {
-        if (playlist_ ? q.list == model_->list() && ids.count(q.item) : tracks.count({q.track->path, q.track->subsong, q.track->start})) out.push_back(at);
+        if (playlist_ ? q.list == model_->list() && ids.count(q.item) : tracks.count({q.track->path, q.track->subsong(), q.track->start()})) out.push_back(at);
         ++at;
     }
     return out;

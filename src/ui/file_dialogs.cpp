@@ -722,7 +722,7 @@ ProgressDialog* writeStatistics(Controller* c, const Tracks& tracks, QWidget* pa
     std::set<std::string> files;
     for (auto& t : tracks) {
         const auto s = core::statistics().get(*t);
-        if (s.empty() || audio::isAddress(t->path) || !t->sheet.empty() || t->start > 0 || t->end > 0 || !files.insert(t->path).second) continue;
+        if (s.empty() || audio::isAddress(t->path) || !t->sheet().empty() || t->start() > 0 || t->end() > 0 || !files.insert(t->path).second) continue;
         library::TagChanges tags;
         if (s.plays) tags = {{"play_count", {std::to_string(s.plays)}}, {"first_played", {core::formatDate(s.first)}}, {"last_played", {core::formatDate(s.last)}}};
         if (s.rating) tags["rating"] = {std::to_string(s.rating)};
@@ -760,7 +760,7 @@ void addStatisticsActions(QMenu* menu, Controller* c, const Tracks& tracks, QWid
     }
     menu->addSeparator();
     const bool any = std::any_of(tracks.begin(), tracks.end(), [](auto& t) { return !core::statistics().get(*t).empty(); });
-    const auto file = [](auto& t) { return !audio::isAddress(t->path) && t->sheet.empty() && t->start <= 0 && t->end <= 0; };
+    const auto file = [](auto& t) { return !audio::isAddress(t->path) && t->sheet().empty() && t->start() <= 0 && t->end() <= 0; };
     menu->addAction("Write to file tags", c, [=] { writeStatistics(c, tracks, parent); })->setEnabled(any && std::any_of(tracks.begin(), tracks.end(), file));
     menu->addAction("Read from file tags", c, [=] { readStatistics(c, tracks); })
         ->setEnabled(std::any_of(tracks.begin(), tracks.end(), [](auto& t) { for (auto* name : {"play_count", "rating", "first_played", "last_played", "first_played_timestamp", "last_played_timestamp"}) if (t->has(name)) return true; return false; }));
@@ -779,7 +779,7 @@ void addStatisticsActions(QMenu* menu, Controller* c, const Tracks& tracks, QWid
 // MP3 tag types
 
 bool TagTypesDialog::suits(const core::Track& t) {
-    return !audio::isAddress(t.path) && t.sheet.empty() && qt(t.path).endsWith(".mp3", Qt::CaseInsensitive);
+    return !audio::isAddress(t.path) && t.sheet().empty() && qt(t.path).endsWith(".mp3", Qt::CaseInsensitive);
 }
 
 TagTypesDialog::TagTypesDialog(Controller* controller, const Tracks& tracks, QWidget* parent)
@@ -1145,7 +1145,7 @@ static void askToDelete(Controller* c, const Tracks& tracks, QWidget* parent) {
     for (auto& t : tracks) {
         if (audio::isAddress(t->path)) return;
         files.insert(t->path);
-        parts = parts || t->start > 0 || t->end > 0 || t->subsong || !t->sheet.empty();
+        parts = parts || t->start() > 0 || t->end() > 0 || t->subsong() || !t->sheet().empty();
     }
     if (files.empty()) return;
     auto* ask = new QMessageBox(QMessageBox::Question, "Delete files", files.size() == 1 ? "Move this file to the trash?\n" + qt(*files.begin()) : QString("Move %1 files to the trash?").arg(files.size()), QMessageBox::Cancel, parent);

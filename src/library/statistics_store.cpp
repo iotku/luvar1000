@@ -10,8 +10,11 @@ StatisticsStore::~StatisticsStore() { sqlite3_close(db_); }
 core::Statistics::Entries StatisticsStore::load() {
     std::lock_guard lock(mutex_);
     core::Statistics::Entries out;
-    Statement s(db_, "SELECT track, plays, first, last, rating FROM statistics ORDER BY track");
-    while (s.step()) out.emplace_hint(out.end(), s.text(0), core::Statistic{s.integer(1), s.integer(2), s.integer(3), int(s.integer(4))});
+    {
+        Statement s(db_, "SELECT track, plays, first, last, rating FROM statistics ORDER BY track");
+        while (s.step()) out.emplace_hint(out.end(), s.text(0), core::Statistic{s.integer(1), s.integer(2), s.integer(3), int(s.integer(4))});
+    }
+    sqlite3_db_release_memory(db_);
     return out;
 }
 

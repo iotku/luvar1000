@@ -335,7 +335,7 @@ void MainWindow::makeMenus() {
     edit->addSeparator();
     add(edit, "Remove &duplicates", "", [this] {
         auto seen = std::make_shared<std::set<std::tuple<std::string, uint32_t, double>>>();
-        removeWhere([seen](const core::Track& t) { return !seen->insert({t.path, t.subsong, t.start}).second; });
+        removeWhere([seen](const core::Track& t) { return !seen->insert({t.path, t.subsong(), t.start()}).second; });
     });
     add(edit, "Remove dea&d items", "", [this] { removeWhere([](const core::Track& t) { return !audio::isAddress(t.path) && !QFileInfo::exists(qt(t.path)); }); });
 

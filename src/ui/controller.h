@@ -409,7 +409,7 @@ private:
     void dropCommanders(const std::string& path = ""); // of this component, or all, once they are done
     void followPlayback();
     // Folders of the library that only components know. In the thread of a scan
-    std::vector<core::Track> listFolder(const std::vector<components::Offer>& offers, const std::string& address, const std::function<void(size_t)>& looking);
+    void listFolderEach(const std::vector<components::Offer>& offers, const std::string& address, const std::function<void(core::Track&&)>& take, const std::function<void(size_t)>& looking);
     void rescanAddresses();
     // For kinds of files: where ours, or FFmpeg before a decoder in native/, goes first, and what ours may not play
     struct Own { std::set<std::string> first, ffmpeg, off; };

@@ -51,7 +51,7 @@ GainPage::GainPage(const std::vector<core::TrackRef>& tracks, QWidget* parent)
         row.before.read(t.tags);
         row.now = row.before;
         if (audio::isAddress(t.path)) row.fixed = "This is not a file";
-        else if (!t.sheet.empty() || t.start > 0 || t.end > 0) row.fixed = "A track of a cue sheet has no tags of its own";
+        else if (!t.sheet().empty() || t.start() > 0 || t.end() > 0) row.fixed = "A track of a cue sheet has no tags of its own";
         else if (files[t.path] > 1) row.fixed = "Several of these tracks are in one file, which has only one set of tags";
         rows_.push_back(row);
         for (int column = 0; column < 5; ++column) {

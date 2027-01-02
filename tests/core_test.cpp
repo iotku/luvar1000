@@ -630,7 +630,7 @@ static void fpl() {
     f.add("");
     const std::string all = f.file();
     const auto t = parseFpl(all);
-    CHECK(t.size() == 4 && t[0].path == "C:\\M\\100% %20.flac" && t[0].subsong == 2 && t[0].length == 61.5 && t[0].size == 5000);
+    CHECK(t.size() == 4 && t[0].path == "C:\\M\\100% %20.flac" && t[0].subsong() == 2 && t[0].length == 61.5 && t[0].size == 5000);
     CHECK(t[0].tags.list() == (Fields::List{{"title", "One"}, {"artist", "A"}, {"artist", "B"}, {"comment", "c"}}) && t[0].information("codec") == "FLAC");
     CHECK(t[1].path == "http://host/live" && t[1].length == 0 && t[1].size == -1 && t[1].values("title")[0] == "Radio");
     CHECK(t[2].path == "/home/x/a.mp3" && t[2].tags.empty() && t[3].path == "\\\\nas\\m\\b.mp3" && t[3].length == 0);
@@ -685,18 +685,23 @@ static void movedFiles() {
     // Which track of a file
     std::vector<Track> in(3, track("/m/x.sid", 0));
     std::vector<const Track*> all;
-    for (uint32_t i = 0; i < 3; ++i) { in[i].subsong = i; in[i].length = 10 + 10 * i; in[i].tags = {{"title", "T" + std::to_string(i)}}; all.push_back(&in[i]); }
+    for (uint32_t i = 0; i < 3; ++i) { in[i].setSubsong(i); in[i].length = 10 + 10 * i; in[i].tags = {{"title", "T" + std::to_string(i)}}; all.push_back(&in[i]); }
     Track want = track("C:\\x.sid");
-    CHECK(choose(all, want) == all[0] && (want.subsong = 1, choose(all, want) == all[1]) && (want.tags = {{"title", "T0"}}, choose(all, want) == all[0]));
-    want.tags = {}; want.subsong = 9;
+    CHECK(choose(all, want) == all[0] && (want.setSubsong(1), choose(all, want) == all[1]) && (want.tags = {{"title", "T0"}}, choose(all, want) == all[0]));
+    want.tags = {}; want.setSubsong(9);
     CHECK(!choose(all, want) && choose({all[2]}, want) == all[2]);
-    for (uint32_t i = 0; i < 3; ++i) { in[i].subsong = 0; in[i].start = i; in[i].end = i + 1; in[i].tags = {{"tracknumber", "0" + std::to_string(i + 1)}}; in[i].length = 1; }
-    want.subsong = 3;
-    CHECK(choose(all, want) == all[2] && (want.subsong = 0, !choose(all, want)));
+    for (uint32_t i = 0; i < 3; ++i) { in[i].setSubsong(0); in[i].setStart(i); in[i].setEnd(i + 1); in[i].tags = {{"tracknumber", "0" + std::to_string(i + 1)}}; in[i].length = 1; }
+    want.setSubsong(3);
+    CHECK(choose(all, want) == all[2] && (want.setSubsong(0), !choose(all, want)));
 }
 
 static void fields() {
-    const Fields::List all = {{"artist", "A"}, {"artist", ""}, {"", "no name"}, {"my own", "x"}, {"\x80 raw", "\xFF"}, {"\x01", "1"}, {"title", "Caf\u00e9"}};
+    static_assert(sizeof(Packed) == sizeof(void*));
+    static_assert(sizeof(Fields) == sizeof(void*));
+    static_assert(sizeof(Path) == sizeof(void*));
+    static_assert(sizeof(Track) <= 64);
+
+    const Fields::List all = {{"artist", "A"}, {"artist", ""}, {"", "no name"}, {"", ""}, {"my own", "x"}, {"\x80 raw", "\xFF"}, {"\x01", "1"}, {"\x02", "2"}, {"\x03", "3"}, {"\x04", "4"}, {"title", "Caf\u00e9"}};
     const Fields f = all;
     CHECK(f.list() == all && Fields::unpack(f.pack()) == f && Fields::unpack(f.pack()).list() == all);
     CHECK(f.pack().substr(0, 9) == std::string("artist\0A\0", 9)); // as databases made before have it
@@ -726,6 +731,186 @@ static void fields() {
     many.clear();
     CHECK(last == album(199));
     for (const char* p : {"", "a", "/", "/a", "a/", "a/b", "/a/b/", "//", "http://h/x"}) CHECK(Path(p) == p && Path(p).empty() == !*p && Packer().path(p).str() == p);
+    CHECK(Packer().path(std::string("a\0b", 3)).str() == "a" && Packer().path(std::string("\0x", 2)).empty());
+
+    // Compact (<64 KB) and large (>64 KB escape header) Path and Fields
+    {
+        const std::string bigDir = "/" + std::string(70000, 'd') + "/track.flac";
+        const std::string bigFile = std::string(70000, 'f');
+        CHECK(Path(bigDir) == bigDir && Path(bigFile) == bigFile);
+        const Fields::List bigCommon = {{"comment", std::string(70000, 'c')}, {"album", "Huge"}, {"title", "One"}};
+        const Fields::List bigOwn = {{"album", "Normal"}, {"lyrics", std::string(70000, 'l')}};
+        CHECK(Fields(bigCommon).list() == bigCommon && Fields(bigOwn).list() == bigOwn);
+
+        // Large block where both selfOffset and commonOffset exceed 0xFFFF, while kRef still targets <0xFFFF safely
+        Packer large(160 * 1024);
+        const Fields first = large.fields(Fields(Fields::List{{"album", "Shared Album Name"}, {"title", "First"}}).pack());
+        const Path hugePath = large.path(bigDir);
+        const Fields after = large.fields(Fields(Fields::List{{"album", "Shared Album Name"}, {"artist", "Later Artist"}, {"title", "After"}}).pack());
+        const Fields after2 = large.fields(Fields(Fields::List{{"album", "Shared Album Name"}, {"artist", "Later Artist"}, {"title", "After 2"}}).pack());
+        const Fields after3 = large.fields(Fields(Fields::List{{"album", "Shared Album Name"}, {"artist", "Later Artist"}, {"date", "2025"}, {"title", "After 3"}}).pack());
+        CHECK(first.list() == (Fields::List{{"album", "Shared Album Name"}, {"title", "First"}}));
+        CHECK(hugePath == bigDir);
+        CHECK(after.list() == (Fields::List{{"album", "Shared Album Name"}, {"artist", "Later Artist"}, {"title", "After"}}));
+        CHECK(after2.list() == (Fields::List{{"album", "Shared Album Name"}, {"artist", "Later Artist"}, {"title", "After 2"}}));
+        CHECK(after3.list() == (Fields::List{{"album", "Shared Album Name"}, {"artist", "Later Artist"}, {"date", "2025"}, {"title", "After 3"}}));
+        const auto valuePtr = [](const Fields& fs, std::string_view key) -> const char* {
+            for (auto& [k, v] : fs) if (k == key) return v.data();
+            return nullptr;
+        };
+        CHECK(valuePtr(first, "album") == valuePtr(after, "album"));       // kRef from >=0xFFFF into <0xFFFF
+        CHECK(valuePtr(first, "album") == valuePtr(after3, "album"));      // kRef from >=0xFFFF into <0xFFFF
+        CHECK(valuePtr(after, "artist") == valuePtr(after2, "artist"));    // common_ hit with commonOffset >= 0xFFFF
+        CHECK(valuePtr(after, "artist") != valuePtr(after3, "artist"));    // >=0xFFFF field is not put in 16-bit fieldPool_
+    }
+
+    // New Navidrome & movement tags, and per-track Navidrome tags keeping album common intact
+    {
+        const Fields::List nav = {
+            {"album", "Subsonic Album"}, {"year", "9"}, {"navidrome_starred", "1"}, {"navidrome_rating", "5"},
+            {"navidrome_play_count", "42"}, {"navidrome_last_played", "2026-01-01"},
+            {"movementname", "Allegro"}, {"movementnumber", "1"}, {"movementtotal", "4"}, {"title", "Track 1"}};
+        const Fields::List nav2 = {
+            {"album", "Subsonic Album"}, {"year", "9"}, {"navidrome_starred", "1"}, {"navidrome_rating", "3"},
+            {"navidrome_play_count", "7"}, {"navidrome_last_played", "2026-02-02"},
+            {"movementname", "Allegro"}, {"movementnumber", "1"}, {"movementtotal", "4"}, {"title", "Track 2"}};
+        Packer p;
+        const Fields a = p.fields(Fields(nav).pack()), b = p.fields(Fields(nav2).pack());
+        CHECK(a.list() == nav && b.list() == nav2);
+        const auto valuePtr = [](const Fields& fs, std::string_view key) -> const char* {
+            for (auto& [k, v] : fs) if (k == key) return v.data();
+            return nullptr;
+        };
+        // "year"="9" is 3 bytes encoded (not kRef-interned), so identical pointer proves album common was shared
+        CHECK(valuePtr(a, "year") != nullptr && valuePtr(a, "year") == valuePtr(b, "year"));
+    }
+
+    // Compilation album packing: varying artist still interns shared common fields via kRef and saves space
+    {
+        std::vector<Fields::List> expected;
+        std::vector<Fields> packed;
+        // 20 tracks * ~220 bytes of shared metadata = ~4400 bytes naively, fits comfortably in a single 2500-byte block via kRef
+        Packer p(2500);
+        for (int i = 0; i < 20; ++i) {
+            Fields::List l = {
+                {"artist", "Guest Artist " + std::to_string(i)},
+                {"album", "Ultimate Compilation Vol. 1"},
+                {"album artist", "Various Artists"},
+                {"date", "2024-06-15"},
+                {"genre", "Electronic"},
+                {"genre", "Electronic"}, // duplicate within the same track
+                {"compilation", "1"},
+                {"replaygain_album_gain", "-7.85 dB"},
+                {"replaygain_album_peak", "0.987654"},
+                {"musicbrainz_albumid", "12345678-1234-1234-1234-1234567890ab"},
+                {"custom_tag", "Repeated Custom Value"},
+                {"title", "Track " + std::to_string(i)}};
+            packed.push_back(p.fields(Fields(l).pack()));
+            expected.push_back(std::move(l));
+        }
+        const auto valuePtr = [](const Fields& fs, std::string_view key) -> const char* {
+            for (auto& [k, v] : fs) if (k == key) return v.data();
+            return nullptr;
+        };
+        for (size_t i = 0; i < packed.size(); ++i) CHECK(packed[i].list() == expected[i]);
+        // First and last tracks share the exact same in-block bytes (all 20 fit in one 2500-byte block via kRef)
+        for (const char* key : {"album", "album artist", "date", "genre", "replaygain_album_gain", "replaygain_album_peak", "musicbrainz_albumid", "custom_tag"})
+            CHECK(valuePtr(packed.front(), key) != nullptr && valuePtr(packed.front(), key) == valuePtr(packed.back(), key));
+    }
+
+    // Identical Fields (like CBR Track::info) and Paths share the exact same entry via whole_ dedup with safe refcounting
+    {
+        const Fields::List info = {{"codec", "MP3"}, {"samplerate", "44100"}, {"channels", "2"}, {"bitrate", "320"}, {"rating", "5"}};
+        std::vector<Fields> infos;
+        std::vector<Path> sheets;
+        {
+            Packer p;
+            const std::string raw = Fields(info).pack();
+            for (int i = 0; i < 10; ++i) {
+                infos.push_back(p.fields(raw));
+                sheets.push_back(p.path("/music/Album/Album.cue"));
+            }
+        }
+        const auto valuePtr = [](const Fields& fs, std::string_view key) -> const char* {
+            for (auto& [k, v] : fs) if (k == key) return v.data();
+            return nullptr;
+        };
+        // "rating"="5" is 3 bytes encoded (never kRef-interned), so identical pointer proves whole_ dedup
+        for (size_t i = 1; i < infos.size(); ++i) {
+            CHECK(infos[i] == infos[0] && valuePtr(infos[i], "rating") == valuePtr(infos[0], "rating"));
+            CHECK(sheets[i] == sheets[0]);
+        }
+        const Fields survivor = infos.back();
+        const Path sheetSurvivor = sheets.back();
+        infos.clear();
+        sheets.clear();
+        CHECK(survivor.list() == info && sheetSurvivor == "/music/Album/Album.cue");
+    }
+
+    // string_view lifetime returned by Track::information() outlives Fields::Iterator (including kRef-interned fields)
+    {
+        std::vector<Track> tracks(3);
+        {
+            Packer p;
+            tracks[0].info = p.fields(Fields({{"codec", "FLAC"}, {"samplerate", "44100"}, {"channels", "2"}, {"bitrate", "900"}, {"custom_encoder", "libFLAC 1.4.3"}}).pack());
+            tracks[1].info = p.fields(Fields({{"codec", "FLAC"}, {"samplerate", "48000"}, {"channels", "2"}, {"bitrate", "950"}, {"custom_encoder", "libFLAC 1.4.3"}}).pack());
+            tracks[2].info = p.fields(Fields({{"codec", "FLAC"}, {"samplerate", "96000"}, {"channels", "2"}, {"bitrate", "950"}, {"custom_encoder", "libFLAC 1.4.3"}}).pack());
+        }
+        tracks[0] = Track{};
+        tracks[1] = Track{};
+        std::optional<std::string_view> codec, encoder, rate;
+        {
+            codec = tracks[2].information("codec");
+            encoder = tracks[2].information("custom_encoder");
+            rate = tracks[2].information("samplerate");
+        }
+        CHECK(codec && *codec == "FLAC" && encoder && *encoder == "libFLAC 1.4.3" && rate && *rate == "96000");
+    }
+
+    // Track::detached() preserves all fields and does not share the library block
+    {
+        Track orig;
+        {
+            Packer p;
+            orig.path = p.path("/music/Band/Album/01.flac");
+            orig.setSheet(p.path("/music/Band/Album/Album.cue"));
+            orig.setSubsong(2);
+            orig.setStart(12.5);
+            orig.setEnd(245.75);
+            orig.tags = p.fields(Fields({{"artist", "Band"}, {"album", "Album"}, {"title", "Song"}}).pack());
+            orig.info = p.fields(Fields({{"codec", "FLAC"}, {"samplerate", "44100"}, {"channels", "2"}}).pack());
+            orig.length = 233.25;
+            orig.size = 12345678;
+            orig.modified = 1700000001;
+            orig.added = 1700000099;
+        }
+        const Track shallow = orig;
+        const Track det = orig.detached();
+        CHECK(det.path == orig.path && det.sheet() == orig.sheet() && det.subsong() == orig.subsong() && det.start() == orig.start() && det.end() == orig.end());
+        CHECK(det.tags == orig.tags && det.info == orig.info && det.length == orig.length && det.size == orig.size && det.modified == orig.modified && det.added == orig.added);
+        CHECK(shallow.information("codec")->data() == orig.information("codec")->data());
+        CHECK(det.information("codec")->data() != orig.information("codec")->data());
+        CHECK(det.tags.begin()->second.data() != orig.tags.begin()->second.data());
+        orig = Track{};
+        CHECK(det.path == "/music/Band/Album/01.flac" && det.sheet() == "/music/Band/Album/Album.cue" && det.information("codec") == "FLAC" && det.values("title") == (std::vector<std::string>{"Song"}));
+        const Track emptyDet = Track{}.detached();
+        CHECK(emptyDet.path.empty() && emptyDet.sheet().empty() && emptyDet.tags.empty() && emptyDet.info.empty());
+        // Copy-on-write on PartPtr: mutating a copy leaves original untouched, clearing all fields frees Part
+        Track cue;
+        cue.setSheet("/a.cue");
+        cue.setStart(1.5);
+        cue.setEnd(5.5);
+        cue.setSubsong(1);
+        Track cueCopy = cue;
+        cueCopy.setStart(2.5);
+        cueCopy.setSheet("");
+        CHECK(cue.sheet() == "/a.cue" && cue.start() == 1.5 && cue.end() == 5.5 && cue.subsong() == 1);
+        CHECK(cueCopy.sheet().empty() && cueCopy.start() == 2.5 && cueCopy.end() == 5.5 && cueCopy.subsong() == 1);
+        cueCopy.setStart(0);
+        cueCopy.setEnd(0);
+        cueCopy.setSubsong(0);
+        CHECK(!cueCopy.part_ && cueCopy.sheet().empty() && cueCopy.start() == 0 && cueCopy.end() == 0 && cueCopy.subsong() == 0);
+    }
 }
 
 static void fileNames() {

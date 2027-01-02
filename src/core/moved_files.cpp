@@ -22,7 +22,7 @@ std::string join(const std::string& folder, const std::vector<std::string>& part
     for (size_t i = from; i < to; ++i) out += "/" + parts[i];
     return out;
 }
-const Path& fileOf(const Track& t) { return t.sheet.empty() ? t.path : t.sheet; }
+const Path& fileOf(const Track& t) { return t.sheet().empty() ? t.path : t.sheet(); }
 
 } // namespace
 
@@ -53,7 +53,7 @@ std::string MovedFiles::find(const Track& listed) {
     const auto [from, to] = byName_.equal_range(small.back());
     for (auto i = from; i != to; ++i) {
         const Track& t = library_[i->second];
-        const bool whole = t.sheet.empty() && t.start == 0 && t.end == 0 && !listed.subsong; // so that both mean all of the file
+        const bool whole = t.sheet().empty() && t.start() == 0 && t.end() == 0 && !listed.subsong(); // so that both mean all of the file
         const bool sameSize = whole && listed.size > 0 && listed.size == t.size;
         if (whole && !sameSize && listed.length > 0 && t.length > 0 && std::fabs(listed.length - t.length) > 2) continue;
         const std::string path = fileOf(t).str();
@@ -99,13 +99,13 @@ const Track* choose(const std::vector<const Track*>& inFile, const Track& listed
     const Track* best = nullptr;
     int most = 0;
     for (const Track* t : inFile) {
-        const bool part = !t->sheet.empty() || t->start > 0 || t->end > 0;
-        if (part && !listed.subsong) return nullptr; // the whole file
+        const bool part = !t->sheet().empty() || t->start() > 0 || t->end() > 0;
+        if (part && !listed.subsong()) return nullptr; // the whole file
         const auto same = [&](const char* tag) { const auto v = listed.values(tag); return !v.empty() && v == t->values(tag); };
         const auto number = t->values("tracknumber");
         // Decoders may number tracks from 0 or 1, so what is known of them says more
         const int score = 4 * same("title") + 2 * same("tracknumber") + 2 * (listed.length > 0 && std::fabs(listed.length - t->length) < 1)
-                        + (part ? !number.empty() && toInteger(number[0]) == listed.subsong : t->subsong == listed.subsong);
+                        + (part ? !number.empty() && toInteger(number[0]) == listed.subsong() : t->subsong() == listed.subsong());
         if (score > most) { most = score; best = t; }
     }
     return best;

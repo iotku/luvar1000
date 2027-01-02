@@ -18,7 +18,7 @@ std::vector<Decoded> decodeAll(const std::vector<core::Track>& tracks, const Ope
                                const std::function<void(size_t, size_t, const Decoded&)>& progress, const std::atomic<bool>* cancel) {
     std::vector<Decoded> all, out;
     std::set<std::pair<std::string, uint32_t>> known;
-    for (auto& t : tracks) if (known.emplace(t.path, t.subsong).second) all.push_back({t});
+    for (auto& t : tracks) if (known.emplace(t.path, t.subsong()).second) all.push_back({t});
     if (!threads) threads = std::max(1u, std::thread::hardware_concurrency());
     const auto stopped = [&] { return cancel && *cancel; };
     std::atomic<size_t> next{0};
@@ -31,7 +31,7 @@ std::vector<Decoded> decodeAll(const std::vector<core::Track>& tracks, const Ope
                 const auto begin = std::chrono::steady_clock::now();
                 std::unique_ptr<audio::Source> source;
                 try {
-                    audio::Track what{d.track.path, d.track.subsong, 0, 0, {}};
+                    audio::Track what{d.track.path, d.track.subsong(), 0, 0, {}};
                     what.strict = strict;
                     source = open(what);
                     for (audio::Block b; !stopped() && source->read(b); b = {}) d.length += b.seconds();

@@ -28,8 +28,11 @@ public:
     const std::vector<Field>& fields() const { return fields_; }
     void setFields(std::vector<Field> fields);
     QTreeView* column(size_t i) const;
-    bool busy() const { return shown_ != version_ || wait_.isActive(); }
+    bool busy() const { return dirty_ || shown_ != version_ || wait_.isActive(); }
     void fillColumnMenu(QMenu* menu, size_t column);
+
+protected:
+    void showEvent(QShowEvent* e) override;
 
 private:
     class View;
@@ -73,6 +76,9 @@ private:
     std::vector<char> left_; // which tracks are chosen in all columns
     bool filling_ = false;   // what changes now is not by the user
     bool typed_ = false;     // the filter, since the playlist was filled
+    bool wasShown_ = false;
+    bool dirty_ = false;     // the library changed while nobody saw this
+    std::vector<QStringList> savedNames_; // selection kept while hidden across a library change
     std::shared_ptr<std::atomic<bool>> stop_;
     QTimer wait_, send_;     // while something is typed, or the cursor moves on
     uint64_t version_ = 0, shown_ = 0;

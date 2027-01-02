@@ -182,15 +182,39 @@ Facets::Facets(Controller* controller, QWidget* parent) : QWidget(parent), c_(co
     connect(&wait_, &QTimer::timeout, this, &Facets::rebuild);
     connect(&send_, &QTimer::timeout, this, &Facets::send);
     pool_.setMaxThreadCount(1);
-    connect(c_, &Controller::libraryChanged, this, &Facets::rebuild);
-    connect(c_, &Controller::libraryGrew, this, &Facets::rebuild);
-    connect(c_, &Controller::statisticsChanged, this, [this] {
+    const auto dropHidden = [this] {
+        if (stop_) *stop_ = true;
+        if (savedNames_.empty() && built_.common) {
+            savedNames_.reserve(views_.size());
+            for (auto* v : views_) savedNames_.push_back(v->names());
+        }
+        built_ = {};
+        left_.clear();
+        filling_ = true;
+        for (auto* v : views_) v->model->fill({}, {}, {});
+        filling_ = false;
+        dirty_ = true;
+    };
+    const auto onLibrary = [this, dropHidden] {
+        if (wasShown_ && !isVisible()) return dropHidden();
+        rebuild();
+    };
+    connect(c_, &Controller::libraryChanged, this, onLibrary);
+    connect(c_, &Controller::libraryGrew, this, onLibrary);
+    connect(c_, &Controller::statisticsChanged, this, [this, dropHidden] {
         if (!core::usesStatistics(std8(filter_->text())) && std::none_of(fields_.begin(), fields_.end(), [](auto& f) { return core::usesStatistics(std8(f.format)); })) return;
         built_.columns.clear();
+        if (wasShown_ && !isVisible()) return dropHidden();
         rebuild();
     });
     makeColumns();
     rebuild();
+}
+
+void Facets::showEvent(QShowEvent* e) {
+    QWidget::showEvent(e);
+    wasShown_ = true;
+    if (std::exchange(dirty_, false)) rebuild();
 }
 
 QTreeView* Facets::column(size_t i) const { return views_[i]; }
@@ -215,6 +239,7 @@ void Facets::setFields(std::vector<Field> fields) {
     fields_ = stored_ = std::move(fields);
     built_ = Built{built_.common, built_.columns, nullptr}; // what stays is of use; its columns are found by format
     left_.clear();
+    savedNames_.clear();
     makeColumns();
     rebuild();
 }
@@ -253,13 +278,14 @@ void Facets::fillColumnMenu(QMenu* menu, size_t column) {
 }
 
 void Facets::rebuild() {
+    dirty_ = false;
     const uint64_t version = ++version_;
     if (stop_) *stop_ = true;
     stop_ = std::make_shared<std::atomic<bool>>(false);
     const auto library = c_->library().tracks();
     std::vector<std::string> formats;
     for (auto& f : fields_) formats.push_back(std8(f.format));
-    const auto work = [library, last = built_, formats, stop = stop_, filter = std8(filter_->text().trimmed())] {
+    const auto work = [library, last = built_.common && built_.common->library == library ? built_ : Built{}, formats, stop = stop_, filter = std8(filter_->text().trimmed())] {
         Built out;
         out.common = last.common && last.common->library == library ? last.common : arrange(library);
         for (auto& f : formats) {
@@ -352,7 +378,7 @@ void Facets::narrow(size_t from) {
                     if (const uint32_t id = v.ids[k]; last[id] != files[t]) { last[id] = files[t]; ++count[id]; }
             std::vector<Model::Row> rows;
             for (uint32_t id = 0; id < count.size(); ++id) if (count[id]) rows.push_back({id, count[id]});
-            const QStringList names = view->names();
+            const QStringList names = from == 0 && i < savedNames_.size() ? savedNames_[i] : view->names();
             const int scrolled = view->verticalScrollBar()->value();
             const QString all = c_->libraryLoaded() ? QString("All (%1)").arg(rows.size()) : "Loading...";
             view->model->fill(built_.columns[i], std::move(rows), all);
@@ -365,6 +391,7 @@ void Facets::narrow(size_t from) {
         for (size_t t = 0; t < tracks; ++t)
             if (left_[t]) left_[t] = std::any_of(v.ids.begin() + v.first[t], v.ids.begin() + v.first[t + 1], [&](uint32_t id) { return wanted[id]; });
     }
+    if (from == 0) savedNames_.clear();
     filling_ = false;
 }
 

@@ -13,7 +13,7 @@ Tracks::Tracks(Controller* controller) : c_(controller) {
     connect(c_, &Controller::listsChanged, this, [this] { refresh(false); });
     connect(c_, &Controller::libraryChanged, this, [this] { refresh(true); });
 }
-std::string Tracks::key(const core::Track& t) { return t.path.str() + '\n' + std::to_string(t.subsong) + '\n' + std::to_string(t.start); }
+std::string Tracks::key(const core::Track& t) { return t.path.str() + '\n' + std::to_string(t.subsong()) + '\n' + std::to_string(t.start()); }
 
 HandleRef Tracks::handle(const core::TrackRef& track) {
     if (!track) return nullptr;

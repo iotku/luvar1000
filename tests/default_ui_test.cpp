@@ -1069,7 +1069,7 @@ static void gains() {
     opus->tags = {{"title", "C"}, {"r128_track_gain", "-512"}};
     auto sheet = std::make_shared<core::Track>(*tracks[0]);
     sheet->path = path("lib/d.flac");
-    sheet->sheet = path("lib/d.cue");
+    sheet->setSheet(path("lib/d.cue"));
     {
         PropertiesDialog d(c.get(), {tracks[0], tracks[1], opus, sheet}, &w);
         d.setAttribute(Qt::WA_DeleteOnClose, false);
