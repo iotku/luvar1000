@@ -291,7 +291,7 @@ ComponentPage::ComponentPage(Controller* controller, QWidget* parent)
     connect(c_, &Controller::componentsChanged, this, [this] { // some may be gone, or be another version now, such as the native one. The preferences show what is selected anew
         for (auto i = sessions_.begin(); i != sessions_.end();) {
             const auto next = std::next(i);
-            if (std::none_of(c_->offers().begin(), c_->offers().end(), [&](auto& o) { return qt(o.component.name) == i->first && i->second->of(o); })) close(i);
+            if (std::none_of(c_->offers().begin(), c_->offers().end(), [&](auto& o) { return qt(o.component.name) == i->first && i->second->of(o) && !c_->turnedOff(o.component); })) close(i);
             i = next;
         }
     });
@@ -388,7 +388,7 @@ void ComponentPage::present() {
     }
     hideDescribed();
     open_->show();
-    if (offer == c_->offers().end()) return say("");
+    if (offer == c_->offers().end() || c_->turnedOff(offer->component)) return say("");
     if (const auto i = sessions_.find(component_); i != sessions_.end() && !i->second->of(*offer)) close(i);
     if (offer->describedPage(page_)) return presentDescribed(*offer);
     auto& s = sessions_[component_];
@@ -424,7 +424,7 @@ void ComponentPage::present() {
         again_->show();
         return;
     }
-    if (!s->host) return say("Starting Wine...");
+    if (!s->host) return say(components::usesWindows() ? "Starting Wine..." : "Starting...");
     s->work->start([c = c_, page = page_, size = area_->maximumViewportSize(), host = s->host, weak = std::weak_ptr(s), self = QPointer(this)] {
         try { host->showPage(page, uint32_t(std::max(size.width(), 1)), uint32_t(std::max(size.height(), 1))); }
         catch (const std::exception& e) {

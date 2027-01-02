@@ -19,6 +19,7 @@ namespace lv::bridge { class ChainHost; }
 
 namespace lv::components {
 
+bool usesWindows(); // whether those for Windows can be used: the build option WINDOWS_COMPONENTS
 enum class Kind { Wine64, Wine32, Native }; // which worker it needs. Native: compiled for Linux, without Wine
 const char* nameOf(Kind kind);              // such as "64-bit"
 

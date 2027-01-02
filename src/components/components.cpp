@@ -76,7 +76,7 @@ Found search(const fs::path& folder) {
     Found out;
     for (auto& p : all) {
         const auto kind = kindOf(p);
-        if (!kind || (!out.name.empty() && core::lower(out.name) != core::lower(p.stem().string()))) continue;
+        if (!kind || (*kind != Kind::Native && !usesWindows()) || (!out.name.empty() && core::lower(out.name) != core::lower(p.stem().string()))) continue;
         if (out.name.empty()) out.name = p.stem().string();
         fs::path& to = out.files[size_t(*kind)];
         if (to.empty()) to = p;
@@ -182,7 +182,7 @@ Component Store::install(const std::string& file) {
         }
         else unpackZip(file, temporary);
         const Found f = search(temporary);
-        if (f.name.empty() || f.name[0] == '.') throw std::runtime_error("there is no component in " + file);
+        if (f.name.empty() || f.name[0] == '.') throw std::runtime_error((usesWindows() ? "there is no component in " : "this " APP_NAME " was built without Wine, and there is no component for Linux in ") + file);
         const fs::path to = fs::path(folder_) / f.name, old = temporary + "-old";
         std::error_code none;
         chmod(temporary.c_str(), 0755);
@@ -204,6 +204,14 @@ void Store::remove(const std::string& name) {
 }
 
 // Workers
+
+bool usesWindows() {
+#ifdef WITHOUT_WINDOWS_COMPONENTS
+    return !environment("LUVAR_WORKER").empty(); // a test, which has something in place of Wine
+#else
+    return true;
+#endif
+}
 
 const char* nameOf(Kind kind) { return kind == Kind::Native ? "native" : kind == Kind::Wine64 ? "64-bit" : "32-bit"; }
 

@@ -408,6 +408,9 @@ A component's 64-bit version is used if it has one, else its 32-bit one. Both ki
 - *Preferences > Components* lists components by name, version and module, which is the file: one may hold several.
   Right-click for *About*, which shows what the component says of its author and license, and *Remove*. Those of our
   own come last, in grey and marked *(Native)*, and stay.
+- The check mark before a component turns it off and on. One that is off stays installed with its settings, but nothing of it runs, so it
+  takes no memory, and its pages, panels, menus, DSPs and files that only it plays are away. Music that it added to the library stays listed.
+  A component that comes with the player, such as foo_navidrome, also runs only once its settings were applied for the first time.
 - *Parametric equalizer* is for headphone corrections: *Load file...* takes the `ParametricEQ.txt` that
   [AutoEq](https://autoeq.app) has for a model, and applies it exactly, with its preamp. To hear what the filters do without the change in volume, compare with a
   text that has only the line `Preamp:`. The text can also be written by hand, in the format of

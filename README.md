@@ -110,7 +110,8 @@ with this version, so please [report problems here](https://github.com/iotku/luv
 
 To set it up:
 
-1. Enter your server in *Preferences > Tools > Navidrome*, and press *Apply*. Until then it does nothing.
+1. Enter your server in *Preferences > Tools > Navidrome*, and press *Apply*. Until then it does nothing and takes no memory.
+   The check mark in *Preferences > Components* turns it off again.
 2. In *Preferences > Media Library > Library viewers*, select its viewer, press *Add to Media Library*,
    then *OK*.
 
@@ -145,6 +146,9 @@ Those of PipeWire, JACK and [QuickJS](docs/scripted-panels.md#the-engine) are op
     nix develop
     cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build
     tools/build-worker.sh          # or: x64, x86, --clean
+
+Without components for Windows, add `-DWINDOWS_COMPONENTS=OFF` to the first `cmake`. The player then never uses Wine and needs no worker.
+It still has its own DSPs and decoders, and components for Linux such as Navidrome. `-DNATIVE_COMPONENTS=OFF` leaves those out, too.
 
 `build-worker.sh` writes the worker, `shared.dll` and a test component to `worker/build/x64`
 and `worker/build/Win32`. Its first run downloads the Microsoft C++ runtime and Windows SDK

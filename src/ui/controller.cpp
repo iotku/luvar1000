@@ -893,7 +893,7 @@ void Controller::loadComponents() {
     const auto installed = componentStore_.list(nativeComponents());
     std::vector<components::Offer> known;
     const QJsonArray saved = QJsonDocument::fromJson(settings_->value("components").toByteArray()).array();
-    for (auto& c : installed)
+    for (auto& c : installed) {
         for (auto v : saved) {
             const QJsonObject o = v.toObject();
             if (o["path"].toString() != qt(c.path) || qint64(o["changed"].toDouble()) != stamp(c)) continue;
@@ -917,6 +917,8 @@ void Controller::loadComponents() {
             known.push_back(std::move(offer));
             break;
         }
+        if (turnedOff(c) && (known.empty() || known.back().component.path != c.path)) known.emplace_back().component = c; // asked once it is on
+    }
     const bool complete = known.size() == installed.size();
     offers_ = std::move(known);
     dsps_ = readDsps(QJsonDocument::fromJson(settings_->value("dsps").toByteArray()).array());
@@ -928,7 +930,8 @@ void Controller::examineComponents() {
     ++examining_;
     emit componentsChanged();
     log("Asking the components what they offer");
-    componentPool_.start([this, look = ++look_, native = nativeComponents(), before = settings_->value("components_taken_over").toStringList()] {
+    const QStringList off = settings_->value("components_off").toStringList();
+    componentPool_.start([this, off, look = ++look_, native = nativeComponents(), before = settings_->value("components_taken_over").toStringList()] {
         const auto all = componentStore_.list(native);
         for (auto& c : all) { // the first time that a native one is used: it goes on with the settings of the version for Windows
             const QString name = qt(c.name);
@@ -946,8 +949,12 @@ void Controller::examineComponents() {
                 for (auto& line : taken.unclear) report(name + ": this folder is not known here, so set it anew: " + qt(line));
             });
         }
-        auto offers = components::examine(all);
-        QMetaObject::invokeMethod(this, [this, look, offers = std::move(offers)]() mutable {
+        std::vector<components::Component> on, left; // those that are off are not even loaded
+        for (auto& c : all) (off.contains(qt(c.name)) ? left : on).push_back(c);
+        auto offers = components::examine(on);
+        for (auto& c : left) offers.emplace_back().component = c;
+        std::sort(offers.begin(), offers.end(), [](auto& a, auto& b) { return core::compareNatural(a.component.name, b.component.name) < 0; });
+        QMetaObject::invokeMethod(this, [this, look, off, offers = std::move(offers)]() mutable {
             --examining_;
             if (look != look_) { // there is a later one, which may have ended before
                 if (!examining_) emit componentsChanged();
@@ -956,6 +963,11 @@ void Controller::examineComponents() {
             QJsonArray all;
             const QJsonArray saved = QJsonDocument::fromJson(settings_->value("components").toByteArray()).array();
             for (auto& o : offers) {
+                if (off.contains(qt(o.component.name))) { // what it said before is good for when it is on again
+                    for (const auto& s : saved) if (s.toObject()["path"].toString() == qt(o.component.path)) all.append(s);
+                    for (auto& b : offers_) if (b.component.path == o.component.path) o.versions = b.versions;
+                    continue;
+                }
                 if (!o.problem.empty()) {
                     report("Component " + qt(o.component.name) + ": " + qt(o.problem));
                     // What it offered before stays of use if it is still the same file, so that a DSP that is heard goes on
@@ -1081,10 +1093,12 @@ void Controller::renewDecoders() { useDecoders(nullptr); }
 
 void Controller::useOffers(std::vector<components::Offer> offers) {
     for (auto& o : offers) {
-        if (!rests(o.component)) continue;
+        const bool off = turnedOff(o.component);
+        if (!off && !rests(o.component)) continue;
         components::Offer less; // so nothing starts it
         less.component = o.component;
         less.versions = o.versions;
+        if (off) { o = std::move(less); continue; }
         less.settings = o.settings;
         less.described = o.described;
         less.problem = o.problem;
@@ -1168,13 +1182,24 @@ void Controller::setNative(const QString& name, bool on) {
     if (all.contains(name) == on) return;
     if (on) all.append(name); else all.removeAll(name);
     settings_->setValue("native_components", all);
-    for (auto& o : offers_) {
-        if (qt(o.component.name) != name) continue;
-        restartListeners(o.component.path); // both at once would report each track twice
-        for (auto& [key, w] : windows_) // and what is open belongs to the version that is not used any more
-            if (key.path == o.component.path) if (const auto host = w.host.lock()) componentPool_.start([host] { try { host->close(); } catch (const std::exception&) {} });
-    }
+    for (auto& o : offers_) if (qt(o.component.name) == name) endComponent(o.component.path); // both at once would report each track twice
     examineComponents();
+}
+void Controller::endComponent(const std::string& path) {
+    restartListeners(path);
+    for (auto& [key, w] : windows_)
+        if (key.path == path) if (const auto host = w.host.lock()) componentPool_.start([host] { try { host->close(); } catch (const std::exception&) {} });
+}
+bool Controller::turnedOff(const components::Component& c) const { return settings_->value("components_off").toStringList().contains(qt(c.name)); }
+void Controller::setTurnedOff(const QString& name, bool off) {
+    QStringList all = settings_->value("components_off").toStringList();
+    if (all.contains(name) == off) return;
+    if (off) all.append(name); else all.removeAll(name);
+    if (all.isEmpty()) settings_->remove("components_off"); else settings_->setValue("components_off", all);
+    log(name + (off ? " is turned off" : " is turned on"));
+    if (!off) return examineComponents();
+    for (auto& o : offers_) if (qt(o.component.name) == name) endComponent(o.component.path);
+    useOffers(offers_); // without what it has
 }
 void Controller::removeComponent(const QString& name) {
     for (auto& o : offers_) if (o.component.name == std8(name)) restartListeners(o.component.path);
@@ -1185,6 +1210,8 @@ void Controller::removeComponent(const QString& name) {
     useOffers(std::move(left));
     answerTags(name, TagAnswer::Refuse);
     settings_->remove("tag_changes/" + name); // if it ever comes back, it asks
+    QStringList off = settings_->value("components_off").toStringList(); // and is on
+    if (off.removeAll(name)) settings_->setValue("components_off", off);
     const auto now = componentStore_.list(nativeComponents());
     if (std::any_of(now.begin(), now.end(), [&](auto& c) { return c.name == std8(name); })) examineComponents(); // the player has one of its own
 }

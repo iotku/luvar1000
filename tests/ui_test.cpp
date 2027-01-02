@@ -8803,6 +8803,48 @@ static void describedComponent() {
         use(true);
         d.reject();
     }
+    { // Turned off: nothing of it runs or is shown, until it is on again
+        const auto workers = [&] { // processes of ours that have a component
+            int n = 0;
+            for (auto& e : std::filesystem::directory_iterator("/proc")) {
+                std::ifstream stat(e.path() / "stat"), line(e.path() / "cmdline");
+                std::string pid, name, state, parent, command;
+                if (stat >> pid >> name >> state >> parent && parent == std::to_string(getpid()) && state != "Z" && std::getline(line, command) && command.find("fake-worker") != command.npos) ++n;
+            }
+            return n;
+        };
+        PreferencesDialog d(c.get(), &w);
+        d.setAttribute(Qt::WA_DeleteOnClose, false);
+        d.show();
+        d.showPage("Tools\nFake server");
+        CHECK(until([&] { for (auto* one : d.findChildren<DescribedPage*>()) if (one->isVisible() && one->filled()) return true; return false; }));
+        CHECK(entry("Fake browser") && workers() > 0);
+        const auto row = [&]() -> QTreeWidgetItem* { for (auto* t : d.findChildren<QTreeWidget*>()) for (auto* i : t->findItems("foo_described", Qt::MatchExactly, 2)) return i; return nullptr; };
+        const auto says = [&](const char* what) { for (auto* l : layout->findChildren<QLabel*>()) if (l->isVisible() && l->text().contains(what)) return true; return false; };
+        d.showPage("Components");
+        CHECK(row() && row()->checkState(0) == Qt::Checked);
+        row()->setCheckState(0, Qt::Unchecked);
+        CHECK(until([&] { return c->turnedOff(c->offers()[0].component) && workers() == 0; }));
+        CHECK(row() && row()->checkState(0) == Qt::Unchecked && row()->text(0).endsWith("(turned off)") && !entry("Fake browser") && !entry("Fake lyrics") && says("turned off"));
+        CHECK(c->offers().size() == 1 && c->offers()[0].settings.empty() && !c->offers()[0].listens && c->offers()[0].component.both);
+        inBothColours(d, "component-off");
+        c->examineComponents(); // also then it is left alone
+        CHECK(until([&] { return !c->examining(); }) && workers() == 0 && !entry("Fake browser") && c->offers()[0].problem.empty());
+        c->playItem(c->active(), 0); // and when something new plays
+        until([] { return false; }, 500);
+        CHECK(workers() == 0);
+        {
+            auto again = open(); // the next time, too, without looking at it
+            CHECK(!again->examining() && again->offers().size() == 1 && again->turnedOff(again->offers()[0].component) && again->offers()[0].viewers.empty());
+        }
+        row()->setCheckState(0, Qt::Checked);
+        CHECK(until([&] { return !c->turnedOff(c->offers()[0].component) && !c->examining() && entry("Fake browser"); }));
+        same();
+        CHECK(until([&] { return layout->findChild<DescribedText*>() && layout->findChild<DescribedText*>()->isVisible(); }));
+        d.showPage("Tools\nFake server");
+        CHECK(until([&] { for (auto* one : d.findChildren<DescribedPage*>()) if (one->isVisible() && one->filled()) return true; return false; }));
+        d.reject();
+    }
     c->removeComponent("foo_described");
     CHECK(until([&] { return !layout->findChild<DescribedText*>(); }));
     CHECK(until([&] { for (auto* l : layout->findChildren<QLabel*>()) if (l->isVisible() && l->text().contains("not installed")) return true; return false; }));

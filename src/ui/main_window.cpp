@@ -815,7 +815,7 @@ void MainWindow::showVisual(const QString& component, const QString& id, const Q
     l->addWidget(v);
     connect(v, &ComponentVisual::settingsChanged, d, [this, key, v] { c_->settings().setValue(key, QByteArray(reinterpret_cast<const char*>(v->settings().data()), qsizetype(v->settings().size()))); });
     connect(c_, &Controller::componentsChanged, d, [this, component, d] {
-        if (std::none_of(c_->offers().begin(), c_->offers().end(), [&](auto& o) { return qt(o.component.name) == component; })) d->close(); // it was removed
+        if (std::none_of(c_->offers().begin(), c_->offers().end(), [&](auto& o) { return qt(o.component.name) == component && !c_->turnedOff(o.component); })) d->close(); // it was removed
     });
     d->show();
 }

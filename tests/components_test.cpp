@@ -173,6 +173,24 @@ static void nativeOnes() {
     CHECK_THROWS(s.install(file("foo_far.so", library(8))), std::runtime_error); // MIPS
 }
 
+// Built without Wine, those for Windows are as if they were not there. Otherwise all stays as above
+static void withoutWine() {
+    const std::string worker = getenv("LUVAR_WORKER");
+    bridge::setEnvironment("LUVAR_WORKER", nullptr); // that would be used in place of Wine
+    Store s((g_dir / "without-wine").string(), {});
+    const std::string windows = file("foo_only.dll", dll(true)), all = (g_dir / "foo_all.fb2k-component").string();
+    if (usesWindows()) CHECK(s.install(windows).kind == Kind::Wine64);
+    else {
+        CHECK_THROWS(s.install(windows), std::runtime_error);
+        const Component c = s.install(all);
+        CHECK(c.kind == Kind::Native && !c.both && s.list().size() == 1);
+        fs::create_directories(g_dir / "without-wine/foo_only"); // of another build
+        fs::copy_file(windows, g_dir / "without-wine/foo_only/foo_only.dll");
+        CHECK(s.list().size() == 1);
+    }
+    bridge::setEnvironment("LUVAR_WORKER", worker.c_str());
+}
+
 // The first start of the native foo_navidrome where the one for Windows was used
 static void takingOver() {
     const auto entries = [](const std::map<std::string, std::string>& all) {
@@ -457,7 +475,7 @@ int main(int argc, char** argv) {
     bridge::setEnvironment("LUVAR_WINEPREFIX", (g_dir / "wine").c_str());
     const std::string t = argv[1];
     if (t == "archive") archive();
-    else if (t == "store") { store(); nativeOnes(); takingOver(); }
+    else if (t == "store") { store(); nativeOnes(); withoutWine(); takingOver(); }
     else if (t == "chain") chain();
     else if (t == "decoders") decoders();
     else if (t == "commands") commands();

@@ -78,7 +78,7 @@ ComponentsPage::ComponentsPage(Controller* controller, QWidget* parent) : QWidge
     layout->addLayout(row);
     layout->addWidget(note_);
     connect(install, &QPushButton::clicked, this, [this] {
-        c_->installComponents(QFileDialog::getOpenFileNames(this, "Install components", {}, "Components (*.fb2k-component *.zip *.dll *.so);;All files (*)"));
+        c_->installComponents(QFileDialog::getOpenFileNames(this, "Install components", {}, components::usesWindows() ? "Components (*.fb2k-component *.zip *.dll *.so);;All files (*)" : "Components (*.fb2k-component *.zip *.so);;All files (*)"));
     });
     const auto removeIt = [this](const QTreeWidgetItem* i) {
         if (!i) return;
@@ -135,6 +135,9 @@ ComponentsPage::ComponentsPage(Controller* controller, QWidget* parent) : QWidge
     });
     connect(again, &QPushButton::clicked, c_, [this] { c_->examineComponents(); });
     connect(settings_, &QPushButton::clicked, this, [this] { if (const auto* i = list_->currentItem()) c_->openComponentSettings(i->data(0, kModule).toString()); });
+    connect(list_, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* i, int column) { // later, as the list is made anew then
+        if (column == 0) QMetaObject::invokeMethod(this, [this, module = i->data(0, kModule).toString(), off = i->checkState(0) != Qt::Checked] { c_->setTurnedOff(module, off); }, Qt::QueuedConnection);
+    });
     connect(list_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* i) { if (i->data(0, Qt::UserRole).toBool()) c_->openComponentSettings(i->data(0, kModule).toString()); });
     connect(list_, &QTreeWidget::currentItemChanged, remove, [this, remove](QTreeWidgetItem* i) { remove->setEnabled(i && !i->data(0, kStays).toBool()); settings_->setEnabled(i && i->data(0, Qt::UserRole).toBool()); explain(); });
     remove->setEnabled(false);
@@ -145,13 +148,15 @@ ComponentsPage::ComponentsPage(Controller* controller, QWidget* parent) : QWidge
 
 void ComponentsPage::explain() {
     const auto* i = list_->currentItem();
-    note_->setText(c_->examining() ? "Looking at the components. Starting Wine for the first time takes a minute."
+    note_->setText(c_->examining() ? (components::usesWindows() ? "Looking at the components. Starting Wine for the first time takes a minute." : "Looking at the components.")
                    : i ? i->data(0, kDetails).toString()
-                       : "Windows components run under Wine, in processes of their own. If one crashes, the player goes on.");
+                   : components::usesWindows() ? "Windows components run under Wine, in processes of their own. If one crashes, the player goes on. Those without a check mark are turned off, and nothing of them runs."
+                       : "Components run in processes of their own. If one crashes, the player goes on. Those without a check mark are turned off, and nothing of them runs. This " APP_NAME " was built without Wine, so it uses only components for Linux.");
 }
 void ComponentsPage::reload() {
     const auto* before = list_->currentItem();
     const QString current = before ? before->text(0) : "", module = before ? before->data(0, kModule).toString() : "";
+    QSignalBlocker quiet(list_); // what is set here is no wish of the user
     list_->clear();
     for (auto& o : c_->offers()) {
         QStringList what;
@@ -163,7 +168,9 @@ void ComponentsPage::reload() {
         for (auto& c : o.main) what.append("Menu command: " + qt(c.menu.empty() ? "" : c.menu[0] + " > ") + qt(c.name));
         if (o.listens) what.append(c_->toldInBackground(o) ? "Is told what is played" : "Is told what is played only while it is open");
         if (const auto rule = c_->tagRule(qt(o.component.name)); rule != Controller::TagRule::Ask) what.append(rule == Controller::TagRule::Always ? "May change tags without asking" : "May not change tags");
-        if (!o.problem.empty()) what = {"Cannot be used: " + qt(o.problem).simplified()};
+        const bool off = c_->turnedOff(o.component);
+        if (off) what = {"Turned off, so nothing of it runs. Its pages, panels, menus and DSPs come back with the check mark"};
+        else if (!o.problem.empty()) what = {"Cannot be used: " + qt(o.problem).simplified()};
         else if (c_->rests(o.component)) what = {"Does nothing until its settings are applied for the first time"};
         else if (what.isEmpty()) what = {"Nothing that is supported (DSPs, decoders, library viewers, panels and commands for tracks are)"};
         QStringList files;
@@ -173,7 +180,8 @@ void ComponentsPage::reload() {
         auto versions = o.versions;
         if (versions.empty()) versions.push_back({}); // it does not say, or could not be asked
         for (auto& v : versions) {
-            auto* i = new QTreeWidgetItem(list_, {(v.name.empty() ? name : qt(v.name).simplified()) + (native ? " (Native)" : "") + (o.problem.empty() ? "" : " (cannot be used)"), qt(v.version).simplified(), name});
+            auto* i = new QTreeWidgetItem(list_, {(v.name.empty() ? name : qt(v.name).simplified()) + (native ? " (Native)" : "") + (off ? " (turned off)" : o.problem.empty() ? "" : " (cannot be used)"), qt(v.version).simplified(), name});
+            i->setCheckState(0, off ? Qt::Unchecked : Qt::Checked);
             i->setData(0, Qt::UserRole, !o.settings.empty());
             i->setData(0, kModule, name);
             i->setData(0, kStays, o.component.included && !o.component.both);
@@ -186,11 +194,14 @@ void ComponentsPage::reload() {
     const auto ours = [&](const std::string& name, const QString& about, const char* tip) { // grey, as they cannot be removed
         auto* i = new QTreeWidgetItem(list_, {shown(components::builtIn().component, name), APP_VERSION, APP_NAME});
         i->setDisabled(true);
+        i->setCheckState(0, Qt::Checked);
         i->setData(0, kAbout, qt(name) + " " APP_VERSION "\nPart of " APP_NAME ", which is under the MIT license.\n\n" + about);
         for (int k = 0; k < 3; ++k) i->setToolTip(k, tip);
     };
     for (auto& d : components::builtIn().dsps) ours(d.name, qt(components::aboutBuiltIn(d.guid)), "Part of " APP_NAME ", without Wine. The page DSP Manager adds it");
     for (auto& d : native::decoders()) ours(d.name, qt(d.about), "Part of " APP_NAME ", without Wine. Used for its files unless a component is");
+    quiet.unblock();
+    if (!list_->currentItem()) emit list_->currentItemChanged(nullptr, nullptr); // for the buttons
     for (auto* i : list_->findItems(current, Qt::MatchExactly)) if (i->data(0, kModule) == module) list_->setCurrentItem(i);
     explain();
 }
@@ -567,7 +578,7 @@ void DspPage::reload() {
     for (size_t n = 0; n < c_->dsps().size(); ++n) {
         const auto& d = c_->dsps()[n];
         const bool usable = !d.component.path.empty();
-        auto* i = new QTreeWidgetItem(active_, {shown(d.component, d.name) + (usable ? "" : " (not installed)"), usable && d.hasConfig ? "…" : "", "✕"});
+        auto* i = new QTreeWidgetItem(active_, {shown(d.component, d.name) + (usable ? "" : c_->turnedOff(d.component) ? " (turned off)" : " (not installed)"), usable && d.hasConfig ? "…" : "", "✕"});
         i->setData(0, Qt::UserRole, uint(n));
         i->setFlags(i->flags() & ~Qt::ItemIsDropEnabled); // between rows only
         i->setCheckState(0, d.off ? Qt::Unchecked : Qt::Checked);

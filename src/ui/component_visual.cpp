@@ -167,9 +167,10 @@ void ComponentVisual::present() {
     if (taken_) return;
     const auto* o = offer();
     if (!o) {
-        if (c_->examining()) return say("Starting Wine...");
+        if (c_->examining()) return say(components::usesWindows() ? "Starting Wine..." : "Starting...");
         const auto there = std::find_if(c_->offers().begin(), c_->offers().end(), [&](auto& o) { return qt(o.component.name) == component_; });
         return say(there == c_->offers().end() ? name_ + " needs the component " + component_ + ", which is not installed"
+                   : c_->turnedOff(there->component) ? name_ + " needs the component " + component_ + ", which is turned off in Preferences > Components"
                    : there->problem.empty()    ? "The component " + component_ + " does not have " + name_
                                                : name_ + " cannot be shown: " + qt(there->problem));
     }

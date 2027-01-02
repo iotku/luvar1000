@@ -28,6 +28,10 @@ foo_navidrome, *Version to use > Native, without Wine*. The same place leads bac
 - [ ] Offline copies, if you use them: a song plays without the server
 - [ ] The memory of `luvar-host` and of the player with the whole library in a playlist, after playing for a while and after *All Songs* in
       the browser. Several covers and songs at once still load (after the changes for less memory, 2027-01-01)
+- [ ] *Preferences > Components*: take away the check mark of foo_navidrome. Its `luvar-host` (or Wine worker) is gone from btop, its pages and menus
+      too, also after a restart. With the check mark back, all of it works as before, with the same settings
+- [ ] The same with a visualisation or OpenLyrics in the layout: its place says that it is turned off, and it comes back
+- [ ] A build with `-DWINDOWS_COMPONENTS=OFF`: starts, plays, and has Navidrome. Components for Windows are not listed
 - [ ] After `tools/build-worker.sh`: OpenLyrics and MilkDrop show the title of what plays, also when their window is opened in the middle of it
 - [x] (2027-01-01) With Preferences open, change foo_navidrome between *Native* and *For Windows* a few times and open its pages each time, also *Media Library >
       Navidrome*: they show, instead of "..." or the player ending. A window of the version that was in use closes

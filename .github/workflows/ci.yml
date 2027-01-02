@@ -69,6 +69,7 @@ jobs:
           - { name: default, options: "" }
           - { name: asan, options: "-DSANITIZE=ON" }
           - { name: tsan, options: "-DSANITIZE_THREAD=ON" }
+          - { name: no-wine, options: "-DWINDOWS_COMPONENTS=OFF" }
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 2G
