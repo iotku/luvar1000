@@ -359,10 +359,10 @@ static void removedLists() {
     CHECK(c->lists().redo(large) && whole());
     c->edited();
     // It cannot be read: nothing happens
+    const std::weak_ptr<const core::Track> gone = c->lists().find(large)->items[5].track;
     CHECK(c->lists().replace(large, {}));
     store();
-    CHECK(until([&] { return files() == 1 && c->lists().away().size() == 1; }));
-    CHECK(until([&] { static int n = 0; return ++n > 20; })); // it is not only being written
+    CHECK(until([&] { return gone.expired() && files() == 1 && c->lists().away().size() == 1; })); // it is written, however slow the disk. Until then it comes from memory
     for (auto& f : QDir(folder).entryList(QDir::Files)) CHECK(QFile::rename(folder + "/" + f, folder + "/x" + f));
     CHECK(!c->lists().undo(large) && c->lists().find(large)->items.empty() && !c->console().filter("Cannot bring the entries back").isEmpty());
     for (auto& f : QDir(folder).entryList(QDir::Files)) if (!f.startsWith("x")) CHECK(QFile::remove(folder + "/" + f));
