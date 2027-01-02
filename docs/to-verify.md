@@ -6,9 +6,9 @@ until someone has tried it on a real system. Tick an item, or note what happened
 Replace `hw:CARD=X,DEV=0` with a name from `build/luvar-play -l`. Start with the volume low: `hw:`
 bypasses the desktop volume.
 
-## foo_navidrome without Wine (branch `native-components`)
+## foo_navidrome without Wine
 
-Build the branch, and also `tools/build-worker.sh`, as the protocol has changed. (Again on 2027-01-01: it is version 30 now.) Then *Preferences > Components*, right-click
+Build also `tools/build-worker.sh`, as the protocol has changed since 0.2.1: it is version 30 now. Then *Preferences > Components*, right-click
 foo_navidrome, *Version to use > Native, without Wine*. The same place leads back to the version for Windows, whose settings stay.
 
 - [ ] The server, user name and other settings are there without typing them again, and *Test Connection* says "Connected!"
@@ -89,7 +89,7 @@ Library and components:
 - [ ] OpenLyrics finds lyrics for a new song by itself
 - [ ] Navidrome: an album plays without gaps, with covers and seeking, and each song is counted once
 
-The Flatpak (that of 0.2.1):
+The Flatpak (that of 0.3.0):
 
 - [ ] Media keys, a key for all programs, a component, and *Open containing folder*
 

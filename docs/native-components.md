@@ -1,6 +1,6 @@
 # Components compiled for Linux
 
-*In work on the branch `native-components`; nothing of it is in a release.*
+*New in 0.3.0.*
 
 A foobar2000 component can be compiled for Linux from its own source with the foobar2000 SDK, and then needs no Wine. What it
 does with music carries over: decoders, DSPs, library folders on servers, tags, covers, commands, playlists. Windows made with

@@ -1,6 +1,6 @@
 # Porting a component with an AI
 
-*New, and only on the branch `native-components`.*
+*New in 0.3.0. Things may still change.*
 
 What an AI needs to make a foobar2000 component for Windows run natively in this player. Give it this file, this repository and the source of the component.
 It writes two files and changes nothing in the component: a **recipe** (`CMakeLists.txt`) and a **description** of its settings (`page.qml`).

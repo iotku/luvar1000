@@ -249,6 +249,8 @@ If a component comes with both a 64-bit and a 32-bit version, the player uses th
 
 ### Navidrome
 
+This is about the version for Windows. The player comes with one that needs no Wine, see [Native components](native-components.md).
+
 - Desktop: it works very well with a real server. Its library window shows the server's music. As a network location in
   the library, the server's songs are in the album list, and looking through them does not wait for the server.
 - Automated testing, without a real server: a library of 20,000 made-up songs loads, and the window follows light and dark colours.

@@ -2,25 +2,27 @@ An early version. It works, but expect rough edges, and keep backups of files yo
 
 ## New
 
-- **Album list**: *Starred*, *Recently Added*, *Most Played*, *Recently Played* and *Random Albums* above *All Music*, which they do not change.
-  They are there if the library has a server, and otherwise can be turned on under *Preferences > Media Library > Album List*. *Starred* needs
-  `foo_navidrome`; what is played most goes by what was played in this player.
-- **Menus**: submenus, names and marks are as in the original, and *Help* explains title formatting and search queries.
-- **Converter**: warns before files that have lost sound already, such as MP3s, are converted to such a format again.
+- **Navidrome without Wine**: `foo_navidrome` 1.56.0 comes with the player, compiled for Linux, with its settings, browser and lyrics. Enter your server
+  under *Preferences > Tools > Navidrome*; until then it does nothing. If you have the version for Windows, that one stays in use:
+  right-click it in *Preferences > Components*, *Version to use*, to change. The native one takes over its settings.
+  If something does not work in it, please [tell us](https://github.com/iotku/luvar1000/issues) first, not its author.
+- **For authors of components**: with its source, a foobar2000 component can be compiled for Linux, mostly without changing it.
+  See [Your component on Linux](https://github.com/iotku/luvar1000/blob/main/docs/component-authors.md).
+- **Menus**: commands that components have for the menus of the window are there, and can have keys.
+- **Album list**: *Starred*, *Recently Added* and the others above *All Music* are on by default, as *Additional Sections* under
+  *Preferences > Media Library > Album List*.
+- **Library**: cue sheets (`.cue`) are left out at first. Empty *Exclude* under *Preferences > Media Library* to have them back.
 
 ## Fixed
 
-- **Navidrome browser** (`foo_navidrome` 1.53 or newer): dragging something out of it no longer crashes the component. Dropping it into a playlist
-  is new and little tried so far, above all on Wayland.
-- **Navidrome browser**: with a large library, a click no longer takes seconds.
-- **Memory**: large playlists that were removed, and large steps of *Undo*, leave memory after a minute. A track in several playlists is loaded once.
-- **Spectrum**: needs a third less of the CPU.
+- **MilkDrop** no longer ends at its start if the process that compiles shaders fails. It tries again.
+- **Album list**: *All Music* stays closed when the library changes.
 
 What is known of components is in the [list of tested components](https://github.com/iotku/luvar1000/blob/main/docs/components.md).
 
 If you build it yourself, build the worker again, too, with `tools/build-worker.sh`. The player does not work with that of an older version.
 
-For what came before, see the notes of [0.2.0](https://github.com/iotku/luvar1000/releases/tag/v0.2.0).
+For what came before, see the notes of [0.2.1](https://github.com/iotku/luvar1000/releases/tag/v0.2.1).
 
 ## Known
 

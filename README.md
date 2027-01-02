@@ -98,21 +98,24 @@ says what the sandbox allows and why.
 
 ## Navidrome
 
-[foo_navidrome](https://github.com/santiagorod92/foo_navidrome), a separate project, is a Windows component for
-[Navidrome](https://www.navidrome.org) music servers. It runs here with more than playback:
+[foo_navidrome](https://github.com/santiagorod92/foo_navidrome), a separate project, is a component for
+[Navidrome](https://www.navidrome.org) music servers. It comes with the player, compiled for Linux, and needs no Wine. Its author has nothing to do
+with this version, so please [report problems here](https://github.com/iotku/luvar1000/issues) first. It does more than playback:
 
 - The server's songs are in the album list, filters, searches and autoplaylists like local files, and
   looking through them does not wait for the server
 - Covers from the server, in the player and in the desktop's player widget
 - Scrobbling to the server, if you turn it on in the component's settings
-- Its browser, and its settings inside Preferences, also under Wayland
+- Its browser and lyrics as windows or panels, and its settings inside Preferences
 
 To set it up:
 
-1. Install the component under *Preferences > Components*.
-2. Enter your server in *Preferences > Tools > Navidrome*.
-3. In *Preferences > Media Library > Library viewers*, select its viewer, press *Add to Media Library*,
+1. Enter your server in *Preferences > Tools > Navidrome*, and press *Apply*. Until then it does nothing.
+2. In *Preferences > Media Library > Library viewers*, select its viewer, press *Add to Media Library*,
    then *OK*.
+
+The version for Windows works as well. If it is installed it stays in use: right-click it in *Preferences > Components*, *Version to use*, to change.
+The native one takes over its settings.
 
 `docs/interface.md` has more on [music servers](docs/interface.md#music-servers-in-the-library).
 
@@ -127,6 +130,7 @@ To set it up:
 - `src/convert/` the converter, described in `docs/converter.md`
 - `src/audio/` decoding, gapless playback and output, described in `docs/audio.md`
 - `worker/` the Windows side, a separate CMake project
+- `native/component/` components compiled for Linux, described in `docs/native-components.md` and, for authors, `docs/component-authors.md`
 - `docs/sdk.md` our copy of the foobar2000 SDK, what we changed in it and how to update it
 - `docs/bridge-protocol.md` wire format, `docs/bridge-findings.md` test results,
   `docs/components.md` the components that were tried

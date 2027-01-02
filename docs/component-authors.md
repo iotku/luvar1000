@@ -1,6 +1,6 @@
 # Your component on Linux, without Wine
 
-*This is new, and only on the branch `native-components`. Until a release has it, things may still change.*
+*New in 0.3.0. Things may still change.*
 
 Most components run in this player under Wine as they are, and nothing has to be done for that. If you have the source of one, you can
 also compile it for Linux, with the same foobar2000 SDK. It then starts faster, takes less memory, and works on ARM.
