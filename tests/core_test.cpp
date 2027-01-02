@@ -72,6 +72,9 @@ static void titleformat() {
     // What a script says about a cell, for those who ask for it
     CHECK(shown("$offset_colour($rgb(10,200,5),$rgb(255,255,255),20)") == "#19DC1E#" && shown("$offset_colour($rgb(10,200,5),$rgb(0,0,0),20)") == "#00B400#" && shown("$offset_colour($rgb(9,9,9),$rgb(9,9,9),999)") == "#090909#");
     CHECK(shown("$calculate_blend_target($rgb(200,100,90))$calculate_blend_target($rgb(100,100,100))") == "#000000##FFFFFF#" && shown("$set_style(text,$rgb(1,2,3))").empty());
+    format("$set_font(Sans,$add(10,4),bold)a[$set_format(font-size: 3)]$reset_font()$reset_format()", "a", 0);
+    CHECK(TitleFormat("$set_font(Sans,$add(10,4),bold;italic)a$reset_font()$set_format(font-size: 3, x)")(Track{}, [](std::string_view name) { return name == TitleFormat::kFonts ? std::optional(Value{"", true}) : std::nullopt; })
+          == "\6" "fSans\5" "14\5" "bold;italic\6a\6r\6\6sfont-size: 3\5 x\6");
     format("$set_style(text,$rgb(1,2,3))a$offset_colour($rgb(1,1,1),$rgb(2,2,2),1)$calculate_blend_target($rgb(1,1,1))", "a", 0);
     CHECK(TitleFormat("$set_style(back,%title%)x")(sample(), [](std::string_view n) { return n == TitleFormat::kStyles ? std::optional(Value{"", true}) : std::nullopt; }).starts_with("\4back\5"));
     for (const char* bad : {"[a", "a]", "%a", "'a", "$upper(a", "$upper", "$if(a,b", "$"}) format(bad, "[SYNTAX ERROR IN FORMATTING STRING]");

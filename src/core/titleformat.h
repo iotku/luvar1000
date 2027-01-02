@@ -33,6 +33,9 @@ public:
     static constexpr char kColours[] = "\3";
     // And one that has this gets what $set_style() says about a cell: \4, its arguments with \5 between them, \4.
     static constexpr char kStyles[] = "\4";
+    // And one that has this gets the fonts of $set_font() and $set_format(): \6, f or s, the arguments with \5 between them, \6.
+    // Each holds on top of those before it, up to \6r\6.
+    static constexpr char kFonts[] = "\6";
 
     struct Node;
     struct Context { const Track& track; const Extra& extra; std::map<std::string, std::string> variables; };

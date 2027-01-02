@@ -4,6 +4,7 @@
 #include "file_dialogs.h"
 #include "dialogs.h"
 #include "playlist_columns.h"
+#include "columns/interface.h"
 #include "places.h"
 
 #include <QActionGroup>
@@ -174,6 +175,8 @@ core::TitleFormat::Extra TrackModel::extraOf(size_t at, std::function<std::optio
     return [more = std::move(more), usual = list_ ? c_->extra(list_, at) : core::TitleFormat::Extra{}](std::string_view name) -> std::optional<core::Value> {
         if (more) if (auto v = more(name)) return v;
         if (name == "is_dark" || name == "is_light") { const bool on = (lookColour("background", "playlist").lightness() < 128) == (name == "is_dark"); return core::Value{on ? "1" : "?", on}; }
+        if (name == "default_font_size") return core::Value{std8(QString::number(QFontInfo(lookFont("playlist")).pointSizeF(), 'f', 1)), true};
+        if (name == "default_font_face") return core::Value{std8(lookFont("playlist").family()), true};
         if (name.starts_with("_system_")) {
             const QDateTime now = QDateTime::currentDateTime();
             for (auto& [what, n] : std::initializer_list<std::pair<const char*, qint64>>{{"_system_year", now.date().year()}, {"_system_month", now.date().month()}, {"_system_day", now.date().day()},
@@ -407,7 +410,7 @@ QVariant TrackModel::data(const QModelIndex& i, int role) const {
     if (role == MarkedDelegate::kRole && !marked_[column]) return {};
     if (role == Qt::DisplayRole || role == Qt::ToolTipRole || role == MarkedDelegate::kRole) {
         const auto extra = extraOf(row, role != MarkedDelegate::kRole ? std::function<std::optional<core::Value>(std::string_view)>() : [](std::string_view name) {
-            return name == core::TitleFormat::kColours ? std::optional(core::Value{"", true}) : std::nullopt;
+            return name == core::TitleFormat::kColours || name == core::TitleFormat::kFonts ? std::optional(core::Value{"", true}) : std::nullopt;
         });
         const QString text = qt(formats_[column](list_ && c_->isPlaying(list_, items_[row].id) ? *c_->track() : *items_[row].track, extra)).replace('\n', ' ');
         return marked_[column] && role != MarkedDelegate::kRole ? unmarked(text) : text;
@@ -634,7 +637,7 @@ void TrackView::reload(bool style) {
     const bool atHeader = top.isValid() && model_->header(top.row());
     if (style) {
         const auto columns = loadColumns(c_->settings());
-        const auto same = [](const Column& a, const Column& b) { return a.title == b.title && a.format == b.format && a.width == b.width && a.right == b.right && a.centre == b.centre && a.sort == b.sort && a.style == b.style && a.lists == b.lists && a.except == b.except; };
+        const auto same = [](const Column& a, const Column& b) { return a.title == b.title && a.format == b.format && a.width == b.width && a.right == b.right && a.centre == b.centre && a.sort == b.sort && a.style == b.style && a.lists == b.lists && a.except == b.except && a.pinned == b.pinned; };
         if (!std::equal(columns.begin(), columns.end(), model_->columns().begin(), model_->columns().end(), same)) model_->setColumns(columns);
         fit();
         model_->setStyle(c_->settings().value("playlist_style").toString());
@@ -704,20 +707,19 @@ void TrackView::fillHeaderMenu(QMenu& menu, int at) {
     const int cover = model_->coverColumn();
     const auto check = [](QAction* a, bool on) { a->setCheckable(true); a->setChecked(on); };
     // All there are: ours, those of the user, and what else is shown
-    auto* shown = menu.addMenu("Columns");
     std::vector<Column> all = builtInColumns();
+    const auto known = ownColumns(c_->settings());
+    for (auto& c : all) for (auto& own : known) if (own.pinned && sameColumn(c, own)) c = own;
     const auto add = [&](const Column& c) { if (c.format != kCover && std::none_of(all.begin(), all.end(), [&](auto& x) { return sameColumn(x, c); })) all.push_back(c); };
-    for (auto& c : ownColumns(c_->settings())) add(c);
+    for (auto& c : known) add(c);
     for (auto& c : columns) add(c);
-    for (size_t i = 0; i < all.size(); ++i) {
-        const Column& one = all[i];
-        if (i == builtInColumns().size()) shown->addSeparator();
+    const auto entry = [&](QMenu* to, const Column& one) {
         const auto here = std::find_if(columns.begin(), columns.end(), [&](auto& c) { return sameColumn(c, one); });
         const long place = here == columns.end() ? -1 : here - columns.begin();
-        auto* a = shown->addAction(QString(place < 0 ? one.title : here->title).replace('&', "&&"), this, [=, this]() mutable {
+        auto* a = to->addAction(QString(place < 0 ? one.title : here->title).replace('&', "&&"), this, [=, this]() mutable {
             if (place < 0) columns.push_back(one);
             else {
-                if (auto own = ownColumns(c_->settings()); !isBuiltIn(one)) { // or it would be lost
+                if (auto own = ownColumns(c_->settings()); !isBuiltIn(one) || columns[size_t(place)].pinned) { // or it would be lost
                     std::erase_if(own, [&](auto& c) { return sameColumn(c, one); });
                     own.push_back(columns[size_t(place)]);
                     storeOwnColumns(c_->settings(), own);
@@ -728,6 +730,17 @@ void TrackView::fillHeaderMenu(QMenu& menu, int at) {
         });
         check(a, place >= 0);
         a->setEnabled(place < 0 || columns.size() > 1);
+    };
+    const auto isPinned = [&](const Column& c) { const auto here = std::find_if(columns.begin(), columns.end(), [&](auto& x) { return sameColumn(x, c); }); return here == columns.end() ? c.pinned : here->pinned; };
+    std::vector<Column> pinned;
+    for (auto& c : all) if (isPinned(c)) pinned.push_back(c);
+    std::stable_sort(pinned.begin(), pinned.end(), [](auto& a, auto& b) { return QString::localeAwareCompare(a.title, b.title) < 0; });
+    for (auto& c : pinned) entry(&menu, c);
+    if (!pinned.empty()) menu.addSeparator();
+    auto* shown = menu.addMenu("Columns");
+    for (size_t i = 0; i < all.size(); ++i) {
+        if (i == builtInColumns().size()) shown->addSeparator();
+        if (!isPinned(all[i])) entry(shown, all[i]);
     }
     const auto more = [this] { emit c_->preferencesWanted("Playlist View"); };
     shown->addSeparator();
@@ -744,6 +757,11 @@ void TrackView::fillHeaderMenu(QMenu& menu, int at) {
             }));
             check(a, right == now.right && (now.right || centre == now.centre));
         }
+        if (now.pinned || columns::active(c_->settings()))
+            check(menu.addAction("Pin to this menu", this, [=, this]() mutable {
+                columns[size_t(at)].pinned = !now.pinned;
+                setPlaylistStyle(c_, columns, group);
+            }), now.pinned);
     }
     auto* groups = menu.addMenu("Grouping");
     auto* one = new QActionGroup(groups);

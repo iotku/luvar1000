@@ -72,6 +72,7 @@ private:
     void change(const Path& at, const std::function<QJsonObject(QJsonObject)>& how);
     void rebuild();
     QJsonObject filled(QJsonObject node) const; // with panels where places wait for the component that now is there
+    void linkFacets();
     void lockHandles(QSplitter* splitter, const QJsonArray& locked) const;
     void outline(const Path& at);
 

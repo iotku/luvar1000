@@ -13,6 +13,7 @@
 #include <QFontDatabase>
 #include <QHeaderView>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QLabel>
 #include <QListWidget>
 #include <QPushButton>
@@ -56,13 +57,12 @@ class Planner {
     const std::set<QString>& installed_;
     QStringList added_; // panels of components
     int panels_ = 0;
-    bool filters_ = false; // they have their place
-    bool spread_ = false;
+    int places_ = 0; // of filters
 
     void lost(const QString& what) { add(out_.missing, what); }
     QString text(const QString& what, const std::string& pattern, bool colours = false) { return patternOf(what, qt(pattern), out_.missing, qt(f_.variables), colours); }
 
-    void filter(const fcl::Panel& p) {
+    void filter(const fcl::Panel& p, QJsonObject& to, int width = 0) { // one more column there
         const QString name = qt(p.text).trimmed();
         if (name.isEmpty()) return lost(p.settingsRead ? "A filter panel without a field" : "A filter panel whose settings could not be read");
         QString pattern = name;
@@ -74,10 +74,33 @@ class Planner {
         if (tags == QStringList{"album artist", "artist"}) tags.removeLast(); // which the first one does by itself
         QString all = '%' + tags.takeLast() + '%';
         while (!tags.isEmpty()) all = "$if2(%" + tags.takeLast() + "%," + all + ')';
-        const Pattern one{name, all};
-        if (std::find(out_.filters.begin(), out_.filters.end(), one) != out_.filters.end()) return;
-        if (out_.filters.size() == Facets::kMost) return lost("Filter " + name + ": there are too many");
-        out_.filters.push_back(one);
+        QJsonArray there = to["columns"].toArray();
+        const QJsonArray one{name, all};
+        if (there.contains(one)) return;
+        if (there.size() == qsizetype(Facets::kMost)) return lost("Filter " + name + ": there are too many");
+        there.append(one);
+        to["columns"] = there;
+        if (!width) return;
+        QJsonArray widths = to["widths"].toArray();
+        widths.append(width);
+        to["widths"] = widths;
+    }
+    std::optional<QJsonObject> filters(const fcl::Panel& p, bool stacked, int width = 0) { // null: it has no field
+        QJsonObject one{{"type", "facets"}, {"stacked", stacked}, {"filter", false}};
+        filter(p, one, width);
+        if (!one.contains("columns")) return {};
+        ++places_;
+        ++panels_;
+        return one;
+    }
+    QJsonObject settled(QJsonObject node, bool shared) { // shared: as there is one place only, its columns are those of the settings
+        QJsonArray children;
+        for (auto c : node["children"].toArray()) children.append(settled(c.toObject(), shared));
+        if (!children.isEmpty()) node["children"] = children;
+        if (node["type"] != "facets" || !shared) return node;
+        for (auto c : node["columns"].toArray()) out_.filters.push_back({c.toArray()[0].toString(), c.toArray()[1].toString()});
+        for (auto* key : {"columns", "widths", "filter"}) node.remove(key);
+        return node;
     }
 
     QStringList buttons(const std::vector<Guid>& commands, bool read) {
@@ -108,6 +131,11 @@ class Planner {
         if (stacked) more[0] = '|' + name(more[0]);
         one["bars"] = QJsonArray::fromStringList(all + more);
         if (next.contains("buttons")) one["buttons"] = next["buttons"];
+        if (const QJsonObject more = next["widths"].toObject(); !more.isEmpty()) {
+            QJsonObject widths = one["widths"].toObject();
+            for (auto i = more.begin(); i != more.end(); ++i) widths[i.key()] = i.value();
+            one["widths"] = widths;
+        }
         return true;
     }
 
@@ -116,25 +144,26 @@ class Planner {
         // A spectrum is a toolbar where it is among them, and a panel elsewhere
         const bool strip = !stacked && std::ranges::all_of(p.children, [](auto& c) { return barOf(c.guid); }) && std::ranges::any_of(p.children, [](auto& c) { return c.guid != panels::kSpectrum; });
         QJsonArray children, sizes;
-        int place = -1; // of the filters, if it is here
+        int place = -1; // of filters that the next one can go to
         for (auto& c : p.children) {
             const int size = std::max(1, c.size);
-            if (c.guid == panels::kFilter) { // all of them are one panel
-                filter(c);
-                if (place >= 0) sizes[place] = std::min(sizes[place].toInt() + size, 32767);
-                else if (filters_) spread_ = true;
-                else {
-                    filters_ = true;
+            if (c.guid == panels::kFilter && !c.caption && !c.hidden) { // those beside each other are one panel
+                if (place >= 0 && place == int(children.size()) - 1) {
+                    QJsonObject one = children.last().toObject();
+                    filter(c, one, size);
+                    children[place] = one;
+                    sizes[place] = std::min(sizes[place].toInt() + size, 32767);
+                } else if (const auto one = filters(c, stacked, size)) {
                     place = int(children.size());
-                    children.append(QJsonObject{{"type", "facets"}, {"stacked", stacked}});
+                    children.append(*one);
                     sizes.append(size);
-                    ++panels_;
                 }
                 continue;
             }
             if (barOf(c.guid) && c.guid != panels::kSpectrum && c.hidden) { lost("Toolbars within the layout that are hidden"); continue; }
             auto node = strip ? bar(c) : panel(c);
             if (!node) continue;
+            if (bare(*node) && !stacked) (*node)["widths"] = QJsonObject{{(*node)["bars"][0].toString(), std::clamp(size, 20, 5000)}};
             if (bare(*node) && !c.caption && !c.hidden && !children.isEmpty()) {
                 QJsonObject last = children.last().toObject();
                 if (bare(last) && !last.contains("caption") && !last.contains("hidden") && join(last, *node, stacked)) {
@@ -147,6 +176,7 @@ class Planner {
             if (c.locked && !(bare(*node) && !c.caption && !c.hidden)) (*node)["locked"] = true; // toolbars have their height anyway
             if (c.hidden) (*node)["hidden"] = true;
             if (!c.title.empty()) (*node)["title"] = named(c.title, "");
+            else if (c.guid == panels::kFilter) (*node)["title"] = named(c.text, "Filter");
             if (c.caption && c.captionBeside) (*node)["beside"] = true;
             if (c.hidesItself && !bare(*node)) (*node)["hides"] = true;
             children.append(*node);
@@ -178,10 +208,7 @@ public:
         if (p.guid == panels::kTabs) return tabs(p);
         if (p.guid.none()) return QJsonObject{{"type", "empty"}};
         if (p.guid == panels::kFilter) { // alone in a tab, or in the window
-            filter(p);
-            if (std::exchange(filters_, true)) { spread_ = true; return {}; }
-            ++panels_;
-            return QJsonObject{{"type", "facets"}};
+            return filters(p, false);
         }
         if (p.guid == panels::kPlaylistTabs) {
             const auto inside = p.children.empty() ? std::nullopt : panel(p.children[0]);
@@ -224,9 +251,10 @@ public:
         const auto& one = f_.presets[preset];
         out_.layout = panel(one.panel).value_or(QJsonObject{{"type", "empty"}});
         out_.taken << QString("Layout %1: %2 panels").arg(named(one.name, "without a name")).arg(panels_);
+        if (places_) out_.layout = settled(out_.layout, places_ == 1);
         if (!out_.filters.empty()) out_.taken << QString("Filters, as columns of one Facets panel: %1").arg(out_.filters.size());
+        else if (places_ > 1) out_.taken << QString("Filters in several places, as %1 Facets panels that are linked").arg(places_);
         if (!added_.isEmpty()) out_.taken << "Panels of components: " + added_.join(", ");
-        if (spread_) lost("Filter panels in several places: all are in the first one");
         if (f_.presets.size() > 1) lost("The other layouts in the file. Import it again to take another one");
     }
     void toolbars() {
@@ -244,11 +272,11 @@ public:
             }
             if (bars.contains(ours) || bars.contains(QString("|") + ours)) continue;
             bars << (row && !bars.isEmpty() ? "|" : "") + QString(ours);
+            if (t.width > 0) out_.barWidths[ours] = std::clamp(t.width, 20, 5000);
             row = false;
         }
         if (bars.isEmpty()) return;
         out_.taken << QString("Toolbars: %1").arg(bars.size());
-        lost("Widths of toolbars");
         if (!bars.contains("Menu") && !bars.contains("|Menu")) bars.prepend("Menu"); // there has to be one
         out_.bars = bars;
     }
@@ -258,10 +286,9 @@ public:
             QStringList hidden;
             for (auto& c : *f_.columns) {
                 const QString name = named(c.name, "without a name"), what = "Column " + name;
-                if (c.pinned) lost(what + ": it is not pinned");
                 const Column one{qt(c.name).simplified().left(200), text(what, c.pattern, true), std::clamp(c.width, 20, 4000), c.side == 2, c.side == 1,
                                  c.ownSort ? text(what + ", sorting", c.sort) : "", c.ownStyle ? text(what + ", its script for colours", c.style, true) : "",
-                                 c.lists == fcl::Lists::All ? "" : qt(c.playlists).simplified().left(2000), c.lists == fcl::Lists::Except};
+                                 c.lists == fcl::Lists::All ? "" : qt(c.playlists).simplified().left(2000), c.lists == fcl::Lists::Except, c.pinned};
                 if (c.shown && !(c.lists == fcl::Lists::Only && one.lists.isEmpty())) { all.push_back(one); continue; } // only for none
                 hidden << name;
                 out_.hidden.push_back(one);
@@ -377,8 +404,8 @@ QString patternOf(const QString& what, const QString& old, QStringList& missing,
         if (core::TitleFormat(std8(all))(core::Track{}).empty()) now = all + now;
         else add(missing, what + ": the variables that it uses");
     }
-    for (auto& [name, font] : {std::pair{"$set_font(", true}, {"$set_format(", true}, {"$rgb(", false}, {"$hsl(", false}, {"$blend(", false}, {"$transition(", false}, {"$set_style(", false}})
-        if ((font || !colours) && old.contains(name, Qt::CaseInsensitive)) { add(missing, what + (colours ? ": fonts within its text" : ": colours and fonts within its text")); break; }
+    for (auto* name : {"$set_font(", "$set_format(", "$rgb(", "$hsl(", "$blend(", "$transition(", "$set_style("})
+        if (!colours && old.contains(name, Qt::CaseInsensitive)) { add(missing, what + ": colours and fonts within its text"); break; }
     now = oneLine(now);
     check(what, now, missing);
     return now;
@@ -441,6 +468,8 @@ void take(QSettings& s, const Plan& p) {
     if (p.windowTitle) s.setValue("window_title", *p.windowTitle);
     if (p.statusBar) s.setValue("status_bar", *p.statusBar);
     if (p.bars) s.setValue("window/bars", *p.bars);
+    if (p.bars && p.barWidths.isEmpty()) s.remove("window/bar_widths");
+    else if (p.bars) s.setValue("window/bar_widths", QJsonDocument(p.barWidths).toJson(QJsonDocument::Compact));
     if (p.bars && p.bars->contains("Playback buttons")) buttons::store(s, p.buttons);
     if (!p.filters.empty()) Facets::store(s, p.filters);
 }

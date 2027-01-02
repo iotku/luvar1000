@@ -21,11 +21,11 @@ namespace {
 const QStringList kFirst{"Playlist switcher"};
 constexpr char kButtons[] = "Playback buttons"; // as it is saved, from when it had no others
 
-class LateBar : public QToolBar { // its content is made when it is first shown, as most never are
+class LateBar : public SizedBar { // its content is made when it is first shown, as most never are
     std::function<QWidget*()> make_;
 
 public:
-    LateBar(const QString& title, std::function<QWidget*()> make) : QToolBar(title), make_(std::move(make)) {}
+    LateBar(const QString& title, std::function<QWidget*()> make) : SizedBar(title), make_(std::move(make)) {}
     void setVisible(bool on) override {
         if (const auto make = on ? std::exchange(make_, nullptr) : nullptr) addWidget(make());
         QToolBar::setVisible(on);
@@ -34,7 +34,7 @@ public:
 QString nameOf(const QToolBar* bar) { return bar->property("bar").toString(); }
 } // namespace
 
-ToolbarHeader::ToolbarHeader(Controller* controller, QWidget* content, const QJsonObject& node) : c_(controller), buttonBar_(new QToolBar("Buttons")),
+ToolbarHeader::ToolbarHeader(Controller* controller, QWidget* content, const QJsonObject& node) : c_(controller), buttonBar_(new SizedBar("Buttons")),
     bare_(node["bare"].toBool() && node["children"][0]["type"] == "empty" && node["children"][0]["wanted"].toString().isEmpty()), empty_(new QToolBar) {
     setWindowFlags(Qt::Widget);
     connect(c_, &Controller::componentsChanged, this, [this] { if (!buttonBar_->actions().isEmpty()) fillButtons(); }); // their commands come and go
@@ -62,6 +62,8 @@ ToolbarHeader::ToolbarHeader(Controller* controller, QWidget* content, const QJs
     hint->setMinimumWidth(1); // it is cut off where there is less room
     empty_->addWidget(hint);
     for (auto* bar : bars_) for (auto signal : {&QAction::toggled, &QAction::triggered}) connect(bar->toggleViewAction(), signal, this, &ToolbarHeader::showEmpty); // by the menu, it is hidden between the two
+    widths_ = node["widths"].toObject();
+    setWidths(bars_, widths_, nameOf);
     setCentralWidget(content);
     content->setHidden(bare_);
     QStringList wanted;
@@ -105,6 +107,7 @@ void ToolbarHeader::save(QJsonObject& node) const {
     if (isVisible()) was = shown(); // else nothing has a place yet
     node["bars"] = QJsonArray::fromStringList(was);
     if (isVisible()) node["state"] = QString(saveState().toBase64());
+    if (widths_.isEmpty()) node.remove("widths"); else node["widths"] = widths_;
     if (buttons_.isEmpty()) node.remove("buttons"); else node["buttons"] = QJsonArray::fromStringList(buttons_);
 }
 void ToolbarHeader::lock(bool on) {
@@ -150,6 +153,8 @@ QMenu* ToolbarHeader::createPopupMenu() {
     m->addSeparator();
     m->addAction("Reset toolbar", this, [this] {
         arrange(kFirst);
+        widths_ = {};
+        setWidths(bars_, widths_, nameOf);
         buttons_.clear();
         fillButtons();
     });

@@ -21,7 +21,7 @@ class PatternTable : public QWidget {
     Q_OBJECT
 
 public:
-    struct Row { QString name, pattern; int width = 100; bool right = false, centre = false, shown = true; QString sort = {}, style = {}, lists = {}; bool except = false; };
+    struct Row { QString name, pattern; int width = 100; bool right = false, centre = false, shown = true; QString sort = {}, style = {}, lists = {}; bool except = false, pinned = false; };
     PatternTable(const char* name, bool columns, int most = 100, int least = 1, QWidget* parent = nullptr);
     ~PatternTable() override;
     void setRows(const std::vector<Row>& rows);

@@ -77,6 +77,15 @@ files, they give nothing, so a pattern can be used there as it is.
 - `$blend(colour1,colour2,part,total)` is a colour between two others: `$blend($rgb(0,128,0),$rgb(255,0,0),%bitrate%,320)`
 - `$transition(text,colour1,colour2)` goes from one colour to the other within a text
 
+## Fonts
+
+These work in the columns of the playlist and in *Item details*, and give nothing elsewhere. Rows do not become higher.
+
+- `$set_font(Sans,14,bold;italic)` gives the text that follows a font, a size in points, and any of `bold`, `italic` and `underline`; `$reset_font()` ends it
+- `$set_format(font-size: 14; font-weight: bold)` changes only what it names: also `font-family`, `font-style: italic` and `text-decoration: underline`.
+  `$reset_format()` ends it
+- `%default_font_size%` and `%default_font_face%` are what the panel has otherwise, as in `$set_format(font-size: $add(%default_font_size%,2))`
+
 ## Colours of rows and cells
 
 In the Columns interface, a script says how each row of the playlist looks, and each column can have one more. For example, every second row darker, and a line

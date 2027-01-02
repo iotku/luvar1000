@@ -2,6 +2,8 @@
 #pragma once
 #include "library_actions.h"
 
+#include <QJsonObject>
+#include <QPointer>
 #include <QTimer>
 #include <QTreeView>
 #include <QWidget>
@@ -30,6 +32,16 @@ public:
     QTreeView* column(size_t i) const;
     bool busy() const { return dirty_ || shown_ != version_ || wait_.isActive(); }
     void fillColumnMenu(QMenu* menu, size_t column);
+    // A panel of the layout can have columns of its own instead of those in the settings. All such panels are one chain: each shows what is left by
+    // those before it, and what is selected is that of all of them.
+    void restore(const QJsonObject& node); // "columns": a title and a pattern each, "widths", and "filter": whether the first one has the box for that
+    void save(QJsonObject& node) const;
+    bool own() const { return own_; }
+    void follow(Facets* before); // null: it is the first, or not in a chain
+    void setInLayout() { inLayout_ = true; } // so that it can have them
+
+signals:
+    void chainChanged(); // it now has its own, or no longer
 
 protected:
     void showEvent(QShowEvent* e) override;
@@ -73,7 +85,13 @@ private:
     QSplitter* splitter_;
     std::vector<View*> views_;
     Built built_;
-    std::vector<char> left_; // which tracks are chosen in all columns
+    std::vector<char> left_; // which tracks are chosen in all columns, here and before
+    bool own_ = false, inLayout_ = false, box_ = true;
+    QList<int> widths_; // of its own columns
+    QPointer<Facets> before_, after_;
+    const Facets* last() const { return after_ ? after_->last() : this; }
+    void passOn(); // what is left, to the next one
+    QList<int> widths() const;
     bool filling_ = false;   // what changes now is not by the user
     bool typed_ = false;     // the filter, since the playlist was filled
     bool wasShown_ = false;

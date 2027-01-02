@@ -218,6 +218,12 @@ Value datePart(Context& c, const Nodes& a, size_t from, size_t size) {
 // Colours: 0xBBGGRR for ordinary and for selected text, see TitleFormat::kColours
 struct Colour { uint32_t usual = 0; std::optional<uint32_t> selected; };
 bool coloured(const Context& c) { return c.extra && c.extra(TitleFormat::kColours); }
+Value font(Context& c, const Nodes& a, char kind) {
+    if (!c.extra || !c.extra(TitleFormat::kFonts)) return {};
+    std::string out = std::string(TitleFormat::kFonts) + kind;
+    for (size_t i = 0; i < a.size(); ++i) out += (i ? "\5" : "") + text(c, a, i);
+    return {out + TitleFormat::kFonts, false};
+}
 std::string write(const Colour& c) {
     char s[24];
     if (c.selected) std::snprintf(s, sizeof s, "\3%06X|%06X\3", unsigned(c.usual), unsigned(*c.selected));
@@ -456,6 +462,11 @@ const std::unordered_map<std::string, Function>& functions() {
             for (size_t i = 0; i < a.size(); ++i) out += (i ? "\5" : "") + text(c, a, i);
             return {out + TitleFormat::kStyles, false};
         }}},
+
+        {"set_font", {1, 3, F { return font(c, a, 'f'); }}},
+        {"set_format", {1, many, F { return font(c, a, 's'); }}},
+        {"reset_font", {0, 0, F { return font(c, a, 'r'); }}},
+        {"reset_format", {0, 0, F { return font(c, a, 'r'); }}},
 
         // Paths
         {"filename", {1, 1, F { const Value v = run(a[0], c); return {pathPart(v.text, "name"), v.truth}; }}},
