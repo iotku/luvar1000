@@ -40,7 +40,7 @@ void begin(QSettings& s) {
     for (auto* k : {"layout", "columns", "playlist_group", "playlist_style", "playlist_cover", "playlist_fit", "window/toolbars", "window/buttons", "facets/columns"}) s.remove(k); // colours, fonts and texts are as they were
     s.setValue("layout", writeLayout(firstLayout()));
     s.setValue("playlist_group", "%album artist%\n['['%date%']' ]%album%" LV_DISC);
-    saveColumns(s, {{"Cover", kCover, 130}, {"No.", "%tracknumber%", 45, true}, {"Title", "%title%", 330}, {"Artist", "%artist%", 220}, {"Codec", "%codec%", 60}, {"Length", "%length%", 60, true}});
+    saveColumns(s, {{"Cover", kCover, 130}, {"No.", "%tracknumber%", 45, true}, {"Title", "%title%", 330}, {"Artist", "%artist%", 220}, {"Codec", "%codec%", 60}, {"Duration", "[%length%]", 60, true}});
 }
 
 void switchTo(QSettings& s, bool columns) {

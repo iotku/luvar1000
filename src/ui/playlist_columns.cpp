@@ -24,6 +24,7 @@ std::vector<Column> readColumns(QSettings& s, const QString& key) {
         out.push_back({s.value("title").toString(), s.value("format").toString(), std::max(20, s.value("width", 100).toInt()), s.value("right").toBool(), s.value("centre").toBool(), s.value("sort").toString(), s.value("style").toString(), s.value("lists").toString(), s.value("except").toBool()});
     }
     s.endArray();
+    for (auto& c : out) if (c.title == "Length" && c.format == "%length%") c.format = "[%length%]"; // that of the Columns interface up to 0.3.0, which showed ? if it is not known
     return out;
 }
 void writeColumns(QSettings& s, const QString& key, const std::vector<Column>& columns) {
