@@ -300,6 +300,9 @@ everything back as it was.
 - **Colours of rows**: *Playlist View > Colours* takes a script that is asked for each row and header, and a column can go on from there with its own. See
   [Colours of rows and cells](titleformat.md#colours-of-rows-and-cells).
 - **Playlists**: a column can be *Only in* or *Not in* some playlists, by their names with `;` between them. `*` stands for any text, as in `Radio*`.
+- **Caption at the side**, in the same menus: the caption takes a strip of the width instead of the height.
+- **Colours and fonts of single panels**: *Preferences > Display > Columns User Interface > Colours and fonts*. *Colours of* chooses a kind of panel; what is not set there is as
+  for everything. All panels of a kind look the same.
 - **Hide by itself**, in the menu of a caption: the panel is open only while the mouse is on it or its caption.
 - **Sorted by**: a column can have another pattern for a click on its header, such as one that shows a rating as stars and sorts by its number.
 
@@ -332,7 +335,7 @@ Columns interface; *Undo the last import* in *Preferences > Display* brings back
 
 | Of the file | Becomes |
 |---|---|
-| Splitters, tabs, captions, hidden and locked panels | The same. Captions at the side go above the panel. |
+| Splitters, tabs, captions, hidden and locked panels | The same, also captions at the side |
 | Playlist view, playlist tabs, switcher, artwork, item details, item properties, spectrum, album list | Our panels |
 | Filter panels | Columns of one Facets panel, where the first of them was |
 | Buttons, seekbar, volume, playback order, filter search and output device within the layout | Toolbars there, as high as they need. Those in a row, or one above the other, become one. Menus stay at the top of the window |
@@ -342,13 +345,13 @@ Columns interface; *Undo the last import* in *Preferences > Display* brings back
 | Columns that share the width | The same |
 | Columns and groups | Name, pattern, width and side; each level of groups. Colours in their text, patterns for sorting, and scripts for colours. Columns that are only for some playlists, too. Hidden ones can be chosen with a right-click on the headers. Not: fonts in their text |
 | Variables of the playlist view | Are put into the patterns that use them |
-| Colours | Text, background and selection, with the light or dark theme |
-| Fonts | Those of the playlist, the filters and the playlist tabs. A font that is not installed is reported |
+| Colours | Text, background and selection, with the light or dark theme; also those of the playlist, filters, playlist switcher, item properties, item details and artwork. Not: those of the album list, as its number in the files is not known |
+| Fonts | Those of the same panels and of the playlist tabs. Not: those of headers and groups. A font that is not installed is reported |
 | Window title, status bar text | The same |
 
 A file that is cut off or damaged is refused. If only one part of it is damaged, the others can be taken over, and the list says so.
 
-In a layout file, a panel in a splitter can have `caption`, `hidden`, `locked` (each `true`) and `title`.
+In a layout file, a panel in a splitter can have `caption`, `beside` (the caption is at the side), `hidden`, `locked` (each `true`) and `title`.
 
 ## Components
 

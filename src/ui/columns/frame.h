@@ -1,6 +1,6 @@
-// A panel in a splitter with a caption above it: it can be hidden but for that caption, and keep its size.
+// A panel in a splitter with a caption above or beside it: it can be hidden but for that caption, and keep its size.
 //
-// In the layout, the panel has "caption", "hidden", "locked", "hides" and "title" for it. One that hides by itself is only open while the mouse is on it.
+// In the layout, the panel has "caption", "beside", "hidden", "locked", "hides" and "title" for it. One that hides by itself is only open while the mouse is on it.
 #pragma once
 #include <QJsonObject>
 #include <QTimer>
@@ -47,7 +47,7 @@ private:
     QWidget* panel_;
     Bar* bar_;
     const Qt::Orientation splitter_;
-    bool caption_, hidden_, locked_, hides_;
+    bool caption_, beside_, hidden_, locked_, hides_;
     QTimer mouse_; // until it opens or closes by itself
     int open_; // its size while it is not hidden
 };

@@ -27,8 +27,15 @@ namespace {
 using fcl::Guid;
 namespace panels = fcl::panels;
 
-const Guid kPlaylistColours = Guid::of("C882D3AC-C014-44DF-9C7E-2DADF37645A0"), kPlaylistFont = Guid::of("19F8E0B3-E822-4F07-B200-D4A67E4872F9"),
-           kTabsFont = Guid::of("942C36A4-4E28-4CEA-9644-F223C9A838EC"), kFilterFont = Guid::of("D93F1EF3-4AEE-4632-B5BF-0220CEC76DED");
+struct Named { const char* name; Guid guid; };
+const Named kPanelColours[] = { // by the names in kLookPanels
+    {"playlist", Guid::of("C882D3AC-C014-44DF-9C7E-2DADF37645A0")}, {"facets", Guid::of("4D6774AF-C292-44AC-8A8F-3B0855DCBDF4")},
+    {"playlist_manager", Guid::of("EB38A997-3B5F-4126-8746-262AA9C1F94B")}, {"properties", Guid::of("862F8A37-16E0-4A74-B27E-2B73DB567D0F")},
+    {"item_details", Guid::of("4E20CEED-42F6-4743-8EB3-610454457E19")}, {"artwork", Guid::of("E32DCBA9-A2BF-4901-AB43-228628071410")}};
+const Named kFontsOf[] = { // by the names of fonts
+    {"playlist", Guid::of("19F8E0B3-E822-4F07-B200-D4A67E4872F9")}, {"facets", Guid::of("D93F1EF3-4AEE-4632-B5BF-0220CEC76DED")},
+    {"playlist_manager", Guid::of("70A5C273-67AB-4BB6-B61C-F7975A6871FD")}, {"properties", Guid::of("755FBB3D-A8D4-46F3-B0BA-005B0A10A01A")},
+    {"item_details", Guid::of("77F3FA70-E39C-46F8-8E8A-6ECC64DDE234")}, {"tabs", Guid::of("942C36A4-4E28-4CEA-9644-F223C9A838EC")}};
 
 const char* barOf(const Guid& guid) { // ours for a toolbar
     static const std::pair<Guid, const char*> all[] = {{panels::kMenu, "Menu"}, {panels::kButtons, "Playback buttons"}, {panels::kOrder, "Playback order"}, {panels::kSpectrum, "Spectrum"},
@@ -50,7 +57,7 @@ class Planner {
     QStringList added_; // panels of components
     int panels_ = 0;
     bool filters_ = false; // they have their place
-    bool beside_ = false, spread_ = false;
+    bool spread_ = false;
 
     void lost(const QString& what) { add(out_.missing, what); }
     QString text(const QString& what, const std::string& pattern, bool colours = false) { return patternOf(what, qt(pattern), out_.missing, qt(f_.variables), colours); }
@@ -140,7 +147,7 @@ class Planner {
             if (c.locked && !(bare(*node) && !c.caption && !c.hidden)) (*node)["locked"] = true; // toolbars have their height anyway
             if (c.hidden) (*node)["hidden"] = true;
             if (!c.title.empty()) (*node)["title"] = named(c.title, "");
-            beside_ = beside_ || (c.caption && c.captionBeside);
+            if (c.caption && c.captionBeside) (*node)["beside"] = true;
             if (c.hidesItself && !bare(*node)) (*node)["hides"] = true;
             children.append(*node);
             sizes.append(size);
@@ -220,7 +227,6 @@ public:
         if (!out_.filters.empty()) out_.taken << QString("Filters, as columns of one Facets panel: %1").arg(out_.filters.size());
         if (!added_.isEmpty()) out_.taken << "Panels of components: " + added_.join(", ");
         if (spread_) lost("Filter panels in several places: all are in the first one");
-        if (beside_) lost("Captions at the side: they are above the panels");
         if (f_.presets.size() > 1) lost("The other layouts in the file. Import it again to take another one");
     }
     void toolbars() {
@@ -295,6 +301,15 @@ public:
             if (*from && !(*from)->empty()) { *to = text(name, **from); out_.taken << name; }
         if (f_.statusBar == false) lost("The status bar cannot be hidden");
     }
+    static QString coloursOf(const Look& look) {
+        QStringList out;
+        for (auto& name : look.colours.keys()) {
+            const auto panel = std::ranges::find_if(kLookPanels, [&](auto& k) { return name.startsWith(QString(k.name) + '/'); });
+            const QString one = panel == std::end(kLookPanels) ? name : QString(panel->title);
+            if (!out.contains(one)) out << one;
+        }
+        return out.join(", ");
+    }
     void look(bool dark, const Look& now) {
         Look look = now;
         bool any = false;
@@ -305,13 +320,18 @@ public:
             bool others = false;
             for (auto& c : dark ? f_.dark : f_.light) {
                 if (c.scheme != 3) continue;
-                if (!c.of.none() && c.of != kPlaylistColours) { others = true; continue; }
+                QString start;
+                if (!c.of.none()) {
+                    const auto panel = std::ranges::find(kPanelColours, c.of, &Named::guid);
+                    if (panel == std::end(kPanelColours)) { others = true; continue; }
+                    start = QString(panel->name) + '/';
+                }
                 for (auto& [name, colour] : {std::pair{"text", c.text}, {"background", c.background}, {"selection", c.selection}})
-                    if (colour) look.colours[name] = QColor(QRgb(*colour)).name();
+                    if (colour) look.colours[start + name] = QColor(QRgb(*colour)).name();
             }
-            if (others) lost("Colours of single panels: all have those of the playlist");
+            if (others) lost("Colours of a panel that is not known here");
             if (*f_.mode == 2 && !look.colours.isEmpty()) look.theme = dark ? "dark" : "light"; // the colours fit only this one
-            out_.taken << (look.colours.isEmpty() ? QString("Theme: ") + (look.theme.isEmpty() ? "the system's" : dark ? "dark" : "light") : QString("Colours: %1, on the %2 theme").arg(QStringList(look.colours.keys()).join(", "), dark ? "dark" : "light"));
+            out_.taken << (look.colours.isEmpty() ? QString("Theme: ") + (look.theme.isEmpty() ? "the system's" : dark ? "dark" : "light") : QString("Colours: %1, on the %2 theme").arg(coloursOf(look), dark ? "dark" : "light"));
             any = true;
         }
         if (f_.fonts.size() >= 2) {
@@ -320,8 +340,10 @@ public:
                 for (size_t i = 2; i < f_.fonts.size(); ++i) if (f_.fonts[i].of == of && f_.fonts[i].kind != 3) f = f_.fonts[i].kind == 2 ? &f_.fonts[i] : &f_.fonts[f_.fonts[i].kind == 1];
                 return f;
             };
+            std::vector<std::pair<QString, const fcl::Font*>> all{{"album_list", &f_.fonts[0]}};
+            for (auto& k : kFontsOf) all.emplace_back(k.name, find(k.guid, k.name == QString("tabs")));
             QStringList names;
-            for (auto& [name, font] : {std::pair{"playlist", find(kPlaylistFont, 0)}, {"album_list", find(kFilterFont, 0)}, {"tabs", find(kTabsFont, 1)}}) {
+            for (auto& [name, font] : all) {
                 if (font->kind != 2 || font->family.empty() || font->points < 3 || font->points > 200) continue;
                 const QString family = qt(font->family).simplified().left(100);
                 look.fonts[name] = fontOf(family, font->points, font->weight, font->italic, out_.missing);
@@ -330,7 +352,7 @@ public:
             }
             if (!names.isEmpty()) out_.taken << "Fonts: " + names.join(", ");
             for (size_t i = 2; i < f_.fonts.size(); ++i)
-                if (f_.fonts[i].kind == 2 && f_.fonts[i].of != kPlaylistFont && f_.fonts[i].of != kTabsFont && f_.fonts[i].of != kFilterFont) lost("Fonts of other panels than playlist, tabs and filters");
+                if (f_.fonts[i].kind == 2 && std::ranges::find(kFontsOf, f_.fonts[i].of, &Named::guid) == std::end(kFontsOf)) lost("Fonts of headers, groups and panels that have no font of their own here");
         }
         if (any) out_.look = look;
     }

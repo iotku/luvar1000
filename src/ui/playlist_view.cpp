@@ -160,7 +160,7 @@ void TrackModel::setStyle(const QString& script) {
 core::TitleFormat::Extra TrackModel::extraOf(size_t at, std::function<std::optional<core::Value>(std::string_view)> more) const {
     return [more = std::move(more), usual = list_ ? c_->extra(list_, at) : core::TitleFormat::Extra{}](std::string_view name) -> std::optional<core::Value> {
         if (more) if (auto v = more(name)) return v;
-        if (name == "is_dark" || name == "is_light") { const bool on = (QApplication::palette().color(QPalette::Base).lightness() < 128) == (name == "is_dark"); return core::Value{on ? "1" : "?", on}; }
+        if (name == "is_dark" || name == "is_light") { const bool on = (lookColour("background", "playlist").lightness() < 128) == (name == "is_dark"); return core::Value{on ? "1" : "?", on}; }
         if (name.starts_with("_system_")) {
             const QDateTime now = QDateTime::currentDateTime();
             for (auto& [what, n] : std::initializer_list<std::pair<const char*, qint64>>{{"_system_year", now.date().year()}, {"_system_month", now.date().month()}, {"_system_day", now.date().day()},

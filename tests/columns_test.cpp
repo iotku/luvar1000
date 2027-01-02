@@ -21,7 +21,9 @@
 #include <QAbstractTextDocumentLayout>
 #include <QApplication>
 #include <QDialogButtonBox>
+#include <QColorDialog>
 #include <QComboBox>
+#include <QMenu>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
@@ -275,6 +277,31 @@ static void frames() {
     for (int i = 0; i < 3; ++i) { frame(i)->setFolded(true); QApplication::processEvents(); }
     for (int i = 0; i < 3; ++i) CHECK(frame(i)->folded());
     for (int i = 0; i < 3; ++i) { frame(i)->setFolded(false); QApplication::processEvents(); CHECK(frame(i)->panel()->isVisible() && frame(i)->height() > 40); }
+
+    // A caption at the side takes width instead of height, and is a strip above the others while the panel is hidden
+    {
+        QJsonObject beside = panel("properties", true);
+        beside["beside"] = true;
+        w.layout()->setLayout({{"type", "horizontal"}, {"sizes", QJsonArray{300, 700}}, {"children", QJsonArray{
+            QJsonObject{{"type", "vertical"}, {"sizes", QJsonArray{300, 300}}, {"children", QJsonArray{beside, panel("artwork", true)}}}, panel("playlist", false)}}});
+        QApplication::processEvents();
+        const auto one = [&] { auto* f = qobject_cast<columns::Frame*>(w.layout()->findChildren<QSplitter*>()[1]->widget(0)); CHECK(f); return f; };
+        const auto its = [&] { return w.layout()->layout()["children"].toArray()[0].toObject()["children"].toArray()[0].toObject(); };
+        auto* bar = one()->findChild<QWidget*>("caption");
+        CHECK(bar->height() == one()->height() && bar->width() < 40 && one()->panel()->height() == one()->height() && one()->panel()->x() == bar->width() && its()["beside"].toBool());
+        picture(w, "columns-beside");
+        QTest::mouseClick(bar, Qt::LeftButton);
+        QApplication::processEvents();
+        CHECK(one()->folded() && one()->height() < 40 && bar->width() == one()->width());
+        QTest::mouseClick(bar, Qt::LeftButton);
+        QApplication::processEvents();
+        CHECK(!one()->folded() && bar->height() == one()->height() && bar->width() < 40);
+        QMenu menu;
+        one()->fillMenu(&menu);
+        for (auto* a : menu.actions()) if (a->text() == "Caption at the side") { CHECK(a->isChecked()); a->trigger(); }
+        QApplication::processEvents();
+        CHECK(bar->width() == one()->width() && bar->height() < 40 && !its().contains("beside") && its()["caption"].toBool());
+    }
 
     // One that hides by itself opens under the mouse, and closes once that is elsewhere
     {
@@ -587,6 +614,18 @@ static void planning() {
     CHECK((*some.columns)[0].isFor("mine 2") && !(*some.columns)[0].isFor("Other") && !(*some.columns)[1].isFor("radio") && (*some.columns)[1].isFor("Radios") && (*some.columns)[2].isFor("x"));
     CHECK(in(some.layout, {1})["hides"].toBool() && some.missing.isEmpty());
 
+    // Captions at the side; colours and fonts of single panels, and those of panels that we do not have
+    const Guid tree = Guid::of("DA66E8F3-D210-4AD2-89D4-9B2CC58D0235");
+    const auto own = columns::plan(fcl::read(file({layout(kRow, splitter({{kPlaylistView, {}, 500, false}, {kProperties, {}, 200, true, false, false, {}, 96, false, true}})),
+        {Guid::of("165946E7-6165-4680-A08E-84B5768458E8"), "", Out().item(4, 1).item(2, colour({}, 0xFFFFFF, 0x101010, 0x804020)).item(3, Out().u32(3).item(0, colour(Guid::of("862F8A37-16E0-4A74-B27E-2B73DB567D0F"), 0x0000FF, 0x000020, 0xFF0000))
+            .item(0, colour(Guid::of("C882D3AC-C014-44DF-9C7E-2DADF37645A0"), 0xFFFFFF, 0x200000, 0x804020)).item(0, colour(tree, 0, 0, 0))).b},
+        {Guid::of("A806A9CD-4117-43DA-805E-FE4EB348C90C"), "", Out().item(0, fclwriter::font({}, "DejaVu Sans", 90)).item(1, fclwriter::font({}, "DejaVu Sans", 80)).item(2, Out().u32(2).item(0, fclwriter::font(Guid::of("755FBB3D-A8D4-46F3-B0BA-005B0A10A01A"), "DejaVu Serif", 140)).item(0, fclwriter::font(tree, "DejaVu Serif", 70))).b}})), 0, false, {});
+    CHECK(in(own.layout, {1})["beside"].toBool() && in(own.layout, {1})["caption"].toBool());
+    CHECK(own.look->colours["background"] == "#101010" && own.look->colours["properties/background"] == "#200000" && own.look->colours["properties/text"] == "#ff0000" && own.look->colours["playlist/background"] == "#000020" && own.look->colours.size() == 9);
+    const auto points = [&](const char* name) { QFont f; return f.fromString(own.look->fonts.value(name)) ? f.pointSizeF() : 0; };
+    CHECK(points("properties") == 14 && points("playlist") == 9 && points("facets") == 9 && points("album_list") == 9 && points("item_details") == 9 && points("tabs") == 8);
+    CHECK(own.missing.size() == 2 && own.missing.join(' ').contains("not known here") && own.missing.join(' ').contains("no font of their own here") && own.taken.join(' ').contains("Selection properties"));
+
     // Functions that are not known, columns for single playlists, and texts that do not end
     const auto odd = columns::plan(fcl::read(file({{Guid::of("2415AAE7-7F5E-4AD8-94E2-1E730A2139EF"), "", fclwriter::columns({{"Odd", "$nonsense(1)"}, {"", "$rgb(1"}})}})), 0, false, {});
     CHECK(odd.columns->size() == 2 && odd.missing.join(' ').contains("Column Odd: uses functions") && odd.layout.isEmpty());
@@ -601,6 +640,77 @@ static void planning() {
         try { const fcl::File x = fcl::read(b); ++read; for (size_t k = 0; k <= x.presets.size(); ++k) columns::plan(x, k, k % 2, {}); } catch (const std::runtime_error&) {}
     }
     CHECK(read > 1000);
+}
+
+// Colours and fonts of single panels
+static void dressed() {
+    auto c = open();
+    QSettings& s = c->settings();
+    columns::switchTo(s, true);
+    MainWindow w(c.get());
+    w.resize(1100, 700);
+    w.show();
+    fill(c.get());
+    const auto panel = [](const char* type) { return QJsonObject{{"type", type}}; };
+    const QJsonObject layout{{"type", "horizontal"}, {"children", QJsonArray{QJsonObject{{"type", "vertical"}, {"children", QJsonArray{panel("properties"), panel("album_list"), panel("artwork"), panel("playlist_manager"), panel("item_details")}}}, panel("playlist")}}};
+    w.layout()->setLayout(layout);
+    w.showPreferences("Colours and fonts");
+    auto* d = w.findChild<PreferencesDialog*>();
+    auto* whose = d->findChild<QComboBox*>("colours_of");
+    CHECK(whose && whose->count() == 8 && d->findChild<QPushButton*>("background")->text() == "The theme's");
+    whose->setCurrentIndex(whose->findData("properties/"));
+    CHECK(d->findChild<QPushButton*>("background")->text() == "As everything" && !d->findChild<QPushButton*>("no_background")->isEnabled());
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    QTimer::singleShot(0, &w, [&] {
+        QColorDialog* q = nullptr;
+        CHECK(until([&] { q = qobject_cast<QColorDialog*>(QApplication::activeModalWidget()); return q; }));
+        q->setCurrentColor("#204060");
+        q->accept();
+    });
+    d->findChild<QPushButton*>("background")->click();
+    CHECK(d->findChild<QPushButton*>("background")->text() == "#204060");
+    QApplication::processEvents();
+    picture(*d, "columns-colours");
+    d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    auto* tags = w.layout()->findChild<PropertiesPanel*>();
+    auto* albums = w.layout()->findChild<AlbumList*>();
+    const auto back = [](const QWidget* v) { return v->palette().color(QPalette::Base).name(); };
+    const QString usual = QApplication::palette().color(QPalette::Base).name();
+    CHECK(loadLook(s).colours == (QMap<QString, QString>{{"properties/background", "#204060"}}) && back(tags->viewport()) == "#204060" && back(w.playlist()->viewport()) == usual);
+
+    // All kinds, over other colours for everything, and for panels that are made later
+    const QFont serif("DejaVu Serif", 17);
+    Look look{"dark", {{"background", "#101010"}, {"text", "#eeeeee"}, {"album_list/text", "#ffcc00"}, {"album_list/background", "#300030"}, {"playlist/background", "#002000"}, {"playlist/selection", "#ffff00"}, {"artwork/background", "#500000"}, {"item_details/text", "#00ffff"}, {"playlist_manager/background", "#eeeeee"}, {"playlist_manager/text", "#000000"}},
+              {{"properties", serif.toString()}, {"item_details", serif.toString()}, {"playlist_manager", serif.toString()}}};
+    saveLook(s, look);
+    applyLook(look);
+    for (int round = 0; round < 2; ++round) {
+        QApplication::processEvents();
+        tags = w.layout()->findChild<PropertiesPanel*>();
+        albums = w.layout()->findChild<AlbumList*>();
+        auto* manager = w.layout()->findChild<PlaylistManager*>();
+        CHECK(back(tags->viewport()) == "#101010" && back(albums->tree()->viewport()) == "#300030" && albums->tree()->viewport()->palette().color(QPalette::Text) == QColor("#ffcc00"));
+        CHECK(back(w.playlist()->viewport()) == "#002000" && w.playlist()->palette().color(QPalette::Highlight) == QColor("#ffff00") && w.playlist()->palette().color(QPalette::HighlightedText) == QColor(Qt::black) && w.playlist()->palette().color(QPalette::Text) == QColor("#eeeeee"));
+        CHECK(back(manager->viewport()) == "#eeeeee" && back(w.layout()->findChild<columns::ItemDetails*>()) == "#101010");
+        CHECK(tags->font().pointSize() == 17 && manager->font().pointSize() == 17 && manager->item(0)->font().pointSize() == 17 && w.layout()->findChild<columns::ItemDetails*>()->font().pointSize() == 17 && w.playlist()->font().pointSize() != 17 && albums->tree()->font().pointSize() != 17);
+        auto* art = w.layout()->findChild<ArtworkPanel*>();
+        CHECK(art->grab().toImage().pixelColor(2, 2) == QColor("#500000"));
+        if (!round) picture(w, "columns-dressed");
+        w.layout()->setLayout(layout);
+    }
+    // In and out of a theme, without what is unknown
+    QJsonObject theme = readTheme(writeTheme(c.get(), w.layout()));
+    applyLook({});
+    saveLook(s, {});
+    QApplication::processEvents();
+    CHECK(back(w.playlist()->viewport()) == usual && back(albums->tree()->viewport()) == usual && tags->font().pointSize() != 17);
+    QJsonObject part = theme["look"].toObject(), colours = part["colours"].toObject();
+    colours["stranger/text"] = "#123456";
+    part["colours"] = colours;
+    theme["look"] = part;
+    applyTheme(c.get(), w.layout(), {{"look", part}});
+    CHECK(loadLook(s) == look);
+    applyLook({});
 }
 
 static void importing() {
@@ -869,6 +979,7 @@ int main(int argc, char** argv) {
         else if (t == "frames") frames();
         else if (t == "scripts") scripts();
         else if (t == "some") some();
+        else if (t == "dressed") dressed();
         else if (t == "switching") switching();
         else if (t == "planning") planning();
         else if (t == "importing") importing();

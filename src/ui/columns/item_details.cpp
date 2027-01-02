@@ -50,6 +50,10 @@ void ItemDetails::setPlace(int across, int down, bool wraps) {
     reload();
 }
 
+void ItemDetails::changeEvent(QEvent* e) {
+    QTextEdit::changeEvent(e);
+    if (e->type() == QEvent::FontChange) QMetaObject::invokeMethod(this, [this] { text_.clear(); reload(); }, Qt::QueuedConnection);
+}
 void ItemDetails::reload() {
     const core::TrackRef t = c_->viewed();
     QString text;

@@ -163,7 +163,16 @@ system's). A file without item 4 is from before there was a dark mode.
 
 The general ones are items: 0 GUID, 1 scheme (0 as the general ones, 1 the system's, 2 themed, 3 own), and for own colours 2 background, 3 selected background,
 4 the same without focus, 5 text, 6 selected text, 7 the same without focus; 8 and 9 are the frame of the current item. Those of single
-panels are `u32` count, and for each an item with id 0 of this form. The playlist view is `C882D3AC-C014-44DF-9C7E-2DADF37645A0`.
+panels are `u32` count, and for each an item with id 0 of this form. They are:
+
+| GUID | |
+|---|---|
+| `C882D3AC-C014-44DF-9C7E-2DADF37645A0` | Playlist view |
+| `4D6774AF-C292-44AC-8A8F-3B0855DCBDF4` | Filter panels |
+| `EB38A997-3B5F-4126-8746-262AA9C1F94B` | Playlist switcher |
+| `862F8A37-16E0-4A74-B27E-2B73DB567D0F` | Item properties |
+| `4E20CEED-42F6-4743-8EB3-610454457E19` | Item details |
+| `E32DCBA9-A2BF-4901-AB43-228628071410` | Artwork |
 
 ### Fonts
 
@@ -180,3 +189,8 @@ items: 0 GUID, 1 kind (0 as lists, 1 as labels, 2 own, 3 the system's), 2 the fo
 | `942C36A4-4E28-4CEA-9644-F223C9A838EC` | Playlist tabs |
 | `D93F1EF3-4AEE-4632-B5BF-0220CEC76DED` | Filter panels |
 | `70A5C273-67AB-4BB6-B61C-F7975A6871FD` | Playlist switcher |
+| `755FBB3D-A8D4-46F3-B0BA-005B0A10A01A` | Item properties |
+| `77F3FA70-E39C-46F8-8E8A-6ECC64DDE234` | Item details |
+| `30FBD64C-2031-4F0B-A937-F21671A2E195`, `FB127FFA-1B35-4572-9C1A-4B96A5C5D537` | Headers and groups of the playlist view. Not used here |
+| `FCA8752B-C064-41C4-9BE3-E125C7C7FC34` | Headers of filter panels. Not used here |
+| `7B9DF268-4ECC-4E10-A308-E145DA9692A5`, `AF5A96A6-96ED-468F-8BA1-C22533C53491` | Headers and groups of item properties. Not used here |

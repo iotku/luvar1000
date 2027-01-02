@@ -3,6 +3,7 @@
 #include "columns/frame.h"
 #include "columns/interface.h"
 #include "columns/item_details.h"
+#include "look.h"
 #include "component_visual.h"
 #include "dialogs.h"
 #include "equalizer_window.h"
@@ -92,7 +93,7 @@ QJsonObject make(const QString& type, const QJsonArray& children = {}, const QJs
 bool single(const QJsonObject& node) { const Type* t = typeOf(node["type"].toString()); return t && t->kind == Type::Single; }
 QString shortName(const QJsonObject& node) { return node["type"] == "toolbar" ? "Toolbar" : nameOf(node); }
 void moveFrame(QJsonObject& from, QJsonObject& to) { // what belongs to the place within a splitter
-    for (auto* key : {"caption", "hidden", "locked", "hides", "title"}) if (from.contains(key)) to[key] = from.take(key);
+    for (auto* key : {"caption", "beside", "hidden", "locked", "hides", "title"}) if (from.contains(key)) to[key] = from.take(key);
 }
 QJsonObject fresh(const QString& type, const QJsonObject& inside = {}) {
     const Type* t = typeOf(type);
@@ -393,6 +394,7 @@ QWidget* LayoutView::build(const QJsonObject& node, const Path& path) {
     else if (type == "properties") w = PropertiesPanel::withBar(c_);
     else if (auto* v = Visualisation::make(type, c_)) { v->setOptions(node["options"].toObject()); w = v; }
     else w = new Placeholder(this, type != "empty" ? nameOf(node) : !node["wanted"].toString().isEmpty() ? nameOf(node) + (node.contains("id") ? "\n(shown here once a component that has it is installed)" : "\n(not available here)") : "");
+    if (std::any_of(std::begin(kLookPanels), std::end(kLookPanels), [&](auto& k) { return type == k.name; })) dress(w, type);
     widgets_[path] = w;
     return w;
 }
@@ -685,7 +687,7 @@ void LayoutView::fillMenu(QMenu* menu, const Path& at) {
         });
     if (columns::active(c_->settings()) && (around["type"] == "horizontal" || around["type"] == "vertical")) {
         menu->addSeparator();
-        for (auto& [name, key] : {std::pair{"Caption", "caption"}, {"Locked size", "locked"}, {"Hide by itself", "hides"}}) {
+        for (auto& [name, key] : {std::pair{"Caption", "caption"}, {"Caption at the side", "beside"}, {"Locked size", "locked"}, {"Hide by itself", "hides"}}) {
             auto* a = menu->addAction(name, this, [this, at, key = QString(key)] { change(at, [&](QJsonObject o) { if (o[key].toBool()) o.remove(key); else o[key] = true; return o; }); });
             a->setCheckable(true);
             a->setChecked(node[key].toBool());

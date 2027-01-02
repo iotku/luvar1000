@@ -27,9 +27,9 @@ QJsonObject object(const QMap<QString, QString>& texts) {
     for (auto i = texts.begin(); i != texts.end(); ++i) o[i.key()] = i.value();
     return o;
 }
-template <size_t N> QMap<QString, QString> texts(const QJsonValue& v, const LookPart (&known)[N]) {
+template <size_t N> QMap<QString, QString> texts(const QJsonValue& v, const LookPart (&known)[N], const QString& start = "") {
     QMap<QString, QString> out;
-    for (auto& part : known) if (const QString s = v[part.name].toString(); !s.isEmpty()) out[part.name] = s;
+    for (auto& part : known) if (const QString s = v[start + part.name].toString(); !s.isEmpty()) out[start + part.name] = s;
     return out;
 }
 } // namespace
@@ -79,7 +79,10 @@ void applyTheme(Controller* c, LayoutView* layout, const QJsonObject& parts) {
     if (parts.contains("look")) {
         const auto o = parts["look"];
         const QString theme = o["theme"].toString();
-        const Look look{theme == "dark" || theme == "light" ? theme : "", texts(o["colours"], kColours), texts(o["fonts"], kFonts)};
+        QMap<QString, QString> colours = texts(o["colours"], kColours), fonts = texts(o["fonts"], kFonts);
+        fonts.insert(texts(o["fonts"], kPanelFonts));
+        for (auto& panel : kLookPanels) colours.insert(texts(o["colours"], kColours, QString(panel.name) + '/'));
+        const Look look{theme == "dark" || theme == "light" ? theme : "", colours, fonts};
         saveLook(c->settings(), look);
         applyLook(look);
     }

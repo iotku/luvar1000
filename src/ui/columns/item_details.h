@@ -20,6 +20,7 @@ public:
     static const char* const kPattern; // at first
 
 protected:
+    void changeEvent(QEvent* e) override;
     void contextMenuEvent(QContextMenuEvent* e) override;
     void resizeEvent(QResizeEvent* e) override;
 

@@ -101,6 +101,7 @@ public:
     static core::Value field(Controller& c, const core::Playlist& p, std::string_view name); // of a playlist, for such patterns
 
 protected:
+    void changeEvent(QEvent* e) override;
     void contextMenuEvent(QContextMenuEvent* e) override;
     void keyPressEvent(QKeyEvent* e) override; // F2 renames, Delete removes, Enter plays
     void dragEnterEvent(QDragEnterEvent* e) override;
@@ -158,6 +159,7 @@ signals:
     void unwritten(int values, int tracks);
 
 protected:
+    void changeEvent(QEvent* e) override;
     void contextMenuEvent(QContextMenuEvent* e) override;
     void closeEditor(QWidget* editor, QAbstractItemDelegate::EndEditHint hint) override;
 

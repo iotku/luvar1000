@@ -171,7 +171,7 @@ Facets::Facets(Controller* controller, QWidget* parent) : QWidget(parent), c_(co
     layout->setSpacing(2);
     layout->addWidget(filter_);
     layout->addWidget(splitter_, 1);
-    const auto font = [this] { for (auto* v : views_) v->setFont(lookFont("album_list")); };
+    const auto font = [this] { for (auto* v : views_) v->setFont(lookFont("facets")); };
     connect(c_, &Controller::styleChanged, splitter_, font);
     connect(c_, &Controller::styleChanged, this, [this] { if (auto now = stored(c_->settings()); now != stored_) { stored_ = now; setFields(std::move(now)); } });
     wait_.setSingleShot(true);
@@ -202,7 +202,7 @@ void Facets::makeColumns() {
     for (auto& w : c_->settings().value("facets/widths").toList()) widths.append(std::max(1, w.toInt()));
     for (size_t i = 0; i < fields_.size(); ++i) {
         views_.push_back(new View(this, i));
-        views_[i]->setFont(lookFont("album_list"));
+        views_[i]->setFont(lookFont("facets"));
         splitter_->addWidget(views_[i]);
         splitter_->setStretchFactor(int(i), 1);
     }
