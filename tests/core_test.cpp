@@ -84,6 +84,10 @@ static void titleformat() {
     format("%track artist%", "The Band, Guest");
     format("%codec% %bitrate%kbps %samplerate%Hz %channels% %__encoding% %__none%", "FLAC 1020kbps 44100Hz stereo lossless ?");
     format("%length%|%length_ex%|%length_seconds%|%length_samples%", "3:07|3:07.250|187|8257725");
+    // Names from before, which other players' columns still have
+    format("[%_time_elapsed% / ]%_length%|%_time_total%|%_length_seconds%|%_time_total_seconds%|%_filesize%", "3:07|3:07|187|187|24641536");
+    CHECK(TitleFormat("%_time_elapsed%[ %_time_remaining%]").evaluate(sample(), [](std::string_view name) { return name == "playback_time" ? std::optional(Value{"0:05", true}) : std::nullopt; }).text == "0:05");
+    CHECK(TitleFormat("%_length%").evaluate(sample(), [](std::string_view name) { return name == "_length" ? std::optional(Value{"own", true}) : std::nullopt; }).text == "own");
     format("%filename%|%filename_ext%|%directoryname%", "03. Caf\u00e9 del Mar|03. Caf\u00e9 del Mar.flac|Best Of");
     format("%filesize%|%filesize_natural%", "24641536|23.5 MB");
     format("%last_modified%", "2023-11-14 22:13:20");

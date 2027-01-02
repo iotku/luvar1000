@@ -140,6 +140,7 @@ void TrackModel::setColumns(std::vector<Column> columns) {
     formats_.clear();
     marked_.clear();
     styles_.clear();
+    timed_ = std::any_of(columns_.begin(), columns_.end(), [](auto& c) { return showsTime(c.format); });
     for (auto& c : columns_) {
         const QString m = marked(c.format);
         formats_.emplace_back(std8(m));
@@ -339,6 +340,12 @@ int TrackModel::coverColumn() const {
     for (size_t i = 0; i < columns_.size(); ++i) if (columns_[i].format == kCover) return int(i);
     return -1;
 }
+void TrackModel::tick() {
+    if (!timed_ || !list_ || std::exchange(second_, qint64(c_->status().position)) == qint64(c_->status().position)) return;
+    const auto p = c_->lists().playing();
+    if (p.list != list_ || p.index >= items_.size() || items_[p.index].id != p.item) return;
+    emit dataChanged(index(row(p.index), 0), index(row(p.index), columnCount() - 1));
+}
 void TrackModel::refresh() { if (!items_.empty()) emit dataChanged(index(0, 0), index(rowCount() - 1, columnCount() - 1)); }
 
 QVariant TrackModel::data(const QModelIndex& i, int role) const {
@@ -526,6 +533,7 @@ TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent, std
     connect(c_, &Controller::songChanged, model_, &TrackModel::refresh);
     connect(c_, &Controller::statisticsChanged, model_, &TrackModel::refresh);
     connect(c_, &Controller::stateChanged, model_, &TrackModel::refresh);
+    connect(c_, &Controller::positionChanged, model_, &TrackModel::tick);
     if (playlist) {
         connect(selectionModel(), &QItemSelectionModel::currentChanged, c_, [this](const QModelIndex& i) { if (const size_t r = model_->item(i.row()); r != SIZE_MAX) c_->setCursor(r); });
         connect(c_, &Controller::listsChanged, this, [this] { reload(); });

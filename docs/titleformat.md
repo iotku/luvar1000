@@ -39,7 +39,10 @@ Any tag works by its name. Several values are joined with `, `. These have more 
 
 Only for the playing track, such as in the window title and the status bar:
 
-- `%playback_time%`, `%playback_time_remaining%`, and both with `_seconds` at the end
+- `%playback_time%`, `%playback_time_remaining%`, and both with `_seconds` at the end. In playlists they go on with the track, too
+
+Older names, as some columns of imported layouts have them: `%_length%` and `%_time_total%` are `%length%`, `%_time_elapsed%` is `%playback_time%`, and
+`%_time_remaining%` is `%playback_time_remaining%`, each also with `_seconds`. `%_filesize%` is `%filesize%`.
 
 Only in playlists and for the playing track:
 

@@ -27,6 +27,7 @@ void storeOwnGroupings(QSettings& settings, const std::vector<Pattern>& grouping
 QString marked(const QString& pattern);  // with marks in their place, which no tag has
 QString unmarked(QString text);          // what a pattern gave, without them
 bool isColoured(const QString& pattern); // whether it has $rgb() or the like, see core::TitleFormat::kColours
+bool showsTime(const QString& pattern);  // whether it changes while a track plays
 struct Marked {
     QString text;
     std::vector<int> levels; // of each character: below 0 dimmed, above highlighted

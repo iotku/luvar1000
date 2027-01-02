@@ -1,5 +1,6 @@
 #include "item_details.h"
 #include "styling.h"
+#include "../playlist_columns.h"
 
 #include <QContextMenuEvent>
 #include <QDialog>
@@ -26,7 +27,7 @@ ItemDetails::ItemDetails(Controller* controller, const QJsonObject& node, QWidge
     for (auto changed : {&Controller::trackChanged, &Controller::songChanged, &Controller::stateChanged, &Controller::selectionChanged, &Controller::statisticsChanged, &Controller::listsChanged})
         connect(c_, changed, this, &ItemDetails::reload);
     connect(c_, &Controller::styleChanged, this, [this] { text_.clear(); reload(); });
-    connect(c_, &Controller::positionChanged, this, [this] { if (pattern_.contains("%playback_time", Qt::CaseInsensitive)) reload(); });
+    connect(c_, &Controller::positionChanged, this, [this] { if (showsTime(pattern_)) reload(); });
     setPattern(node["pattern"].toString(kPattern));
 }
 void ItemDetails::save(QJsonObject& node) const {

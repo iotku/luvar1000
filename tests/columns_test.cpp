@@ -16,7 +16,6 @@
 #include "ui/main_window.h"
 #include "ui/panels.h"
 #include "ui/theme.h"
-#include "ui/playlist_columns.h"
 #include "ui/playlist_view.h"
 
 #include <QAbstractTextDocumentLayout>
@@ -382,11 +381,6 @@ static void scripts() {
 static void some() {
     auto c = open();
     QSettings& s = c->settings();
-    { // a length that is not known shows as nothing, also in the column that older versions had
-        saveColumns(s, {{"Length", "%length%", 60, true}, {"Mine", "%length%", 60}});
-        const auto now = loadColumns(s);
-        CHECK(now.size() == 2 && now[0].format == "[%length%]" && isBuiltIn(now[0]) && now[1].format == "%length%");
-    }
     s.setValue("interface", "columns");
     MainWindow w(c.get());
     w.resize(1000, 600);

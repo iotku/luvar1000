@@ -504,12 +504,27 @@ const std::unordered_map<std::string, Function>& functions() {
     return all;
 }
 
+// Names that the original once had and still takes, as in the column "Length" of Columns UI
+std::string_view newName(std::string_view old) {
+    static constexpr std::pair<std::string_view, std::string_view> all[] = {
+        {"_length", "length"}, {"_time_total", "length"}, {"_length_seconds", "length_seconds"}, {"_time_total_seconds", "length_seconds"},
+        {"_time_elapsed", "playback_time"}, {"_time_elapsed_seconds", "playback_time_seconds"},
+        {"_time_remaining", "playback_time_remaining"}, {"_time_remaining_seconds", "playback_time_remaining_seconds"}, {"_filesize", "filesize"}};
+    if (!old.starts_with('_')) return {};
+    for (auto& [name, now] : all) if (name == old) return now;
+    return {};
+}
+
+Value field(std::string_view name, Context& c) {
+    if (c.extra) if (auto v = c.extra(name)) return *v;
+    if (const auto now = newName(name); !now.empty()) if (const Value v = trackField(c.track, name); !v.truth) return field(now, c); // unless there is a tag of that name
+    return trackField(c.track, name);
+}
+
 Value run(const Node& n, Context& c) {
     switch (n.kind) {
     case Node::Kind::Text: return {n.text, false};
-    case Node::Kind::Field:
-        if (c.extra) if (auto v = c.extra(n.text)) return *v;
-        return trackField(c.track, n.text);
+    case Node::Kind::Field: return field(n.text, c);
     case Node::Kind::Call: return static_cast<const Function*>(n.function)->call(c, n.children);
     default: break;
     }

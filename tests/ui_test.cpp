@@ -382,6 +382,29 @@ static void removedLists() {
     CHECK(!QFile::exists(folder));
 }
 
+static void playing_time() { // in a column, by its old and new names
+    auto c = open();
+    MainWindow w(c.get());
+    w.show();
+    c->addFiles({wav("a.wav", 20), wav("b.wav", 7)}, c->active(), 0);
+    CHECK(until([&] { return count(*c) == 2 && !c->unread(); }));
+    setPlaylistStyle(c.get(), {{"Length", "[%_time_elapsed% / ]%_length%", 120}, {"Left", "[%playback_time_remaining%]", 80}}, "");
+    auto* m = w.playlist()->model();
+    const auto text = [&](int row, int column = 0) { return m->index(row, column).data().toString(); };
+    CHECK(text(0) == "0:20" && text(1) == "0:07" && text(0, 1).isEmpty());
+    std::set<int> rows;
+    size_t told = 0;
+    QObject::connect(m, &QAbstractItemModel::dataChanged, m, [&](const QModelIndex& from, const QModelIndex& to) { if (from.row() == to.row()) { rows.insert(from.row()); ++told; } });
+    c->playItem(c->active(), 0);
+    CHECK(until([&] { return text(0) == "0:02 / 0:20"; }) && text(1) == "0:07" && (text(0, 1) == "0:17" || text(0, 1) == "0:18")); // rounded down
+    CHECK(rows == std::set<int>{0} && told >= 1 && told <= 4); // once a second, and only that row
+    setPlaylistStyle(c.get(), loadColumns(c->settings()), "Group"); // whose header is the first row
+    rows.clear();
+    CHECK(until([&] { return rows == std::set<int>{1}; }) && text(1).startsWith("0:0") && text(1).endsWith(" / 0:20"));
+    c->stop();
+    CHECK(until([&] { return text(1) == "0:20"; }));
+}
+
 static void playlists() {
     const QStringList files{wav("a.wav", 1), wav("b.wav", 1), wav("c.wav", 1)};
     {
@@ -9633,6 +9656,7 @@ int main(int argc, char** argv) {
     else if (t == "folders") folders();
     else if (t == "typing") typing();
     else if (t == "toolbar") toolbar();
+    else if (t == "playing_time") playing_time();
     else if (t == "more_toolbars") moreToolbars();
     else if (t == "toolbar_header") toolbarHeader();
     else if (t == "attached") attached();

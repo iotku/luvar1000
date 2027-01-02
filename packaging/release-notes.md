@@ -11,6 +11,10 @@ An early version. It works, but expect rough edges, and keep backups of files yo
   panels that hide by themselves. Imported `.fcl` layouts bring all of these along.
 - **Without Wine**: if you build the player yourself, `-DWINDOWS_COMPONENTS=OFF` makes one that only uses components for Linux and never starts Wine.
 
+## Fixed
+
+- **Imported layouts**: their column *Length* showed `?` for every track. It now shows the length, and how far the playing track is.
+
 What is known of components is in the [list of tested components](https://github.com/iotku/luvar1000/blob/main/docs/components.md).
 
 If you build it yourself, build the worker again, too, with `tools/build-worker.sh`. That of 0.3.0 still works, but uses more memory; older ones do not work.

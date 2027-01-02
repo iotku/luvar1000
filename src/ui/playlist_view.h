@@ -91,6 +91,7 @@ public:
     const std::vector<core::Item>& items() const { return items_; }
     const std::vector<Column>& columns() const { return columns_; }
     uint64_t list() const { return list_; }
+    void tick(); // the time of the playing track went on
     void refresh(); // the playing track, its time or the queue changed
 
     int rowCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : grouped() ? int(rows_.size()) : int(items_.size()); }
@@ -108,6 +109,8 @@ private:
     std::vector<core::Item> items_;
     std::vector<Column> columns_;
     std::vector<core::TitleFormat> formats_;
+    bool timed_ = false; // a column shows how far the playing track is
+    qint64 second_ = -1; // that it shows
     std::vector<char> marked_; // which of them have dimmed or highlighted parts
     std::vector<core::TitleFormat> styles_;
     QString styleSource_;
