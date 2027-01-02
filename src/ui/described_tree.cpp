@@ -667,7 +667,7 @@ void DescribedTree::take(ViewEvent& e) {
             if (asked.failed) asked.failed();
             break;
         }
-        core::Packer packer;
+        core::Packer packer(e.tracks.size() <= 1 ? 0 : std::min<uint32_t>(256 * 1024, uint32_t(e.tracks.size()) * 512));
         Tracks tracks;
         tracks.reserve(e.tracks.size());
         for (auto& t : e.tracks) tracks.push_back(std::make_shared<const core::Track>(components::toTrack(t, packer)));

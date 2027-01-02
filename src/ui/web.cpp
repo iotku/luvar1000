@@ -29,7 +29,16 @@ struct SystemProxy : QNetworkProxyFactory {
     QList<QNetworkProxy> queryProxy(const QNetworkProxyQuery& q) override { return systemProxyForQuery(q); }
 };
 
-std::unique_ptr<QNetworkReply> begin(QNetworkAccessManager& manager, const bridge::SourceQuestion& q, const audio::Network& set) {
+void applyProxy(QNetworkAccessManager& manager, const std::optional<std::string>& proxy) {
+    if (!proxy) manager.setProxyFactory(new SystemProxy);
+    else if (proxy->empty()) manager.setProxy(QNetworkProxy::NoProxy);
+    else {
+        const QUrl p("http://" + QString::fromStdString(*proxy));
+        manager.setProxy({QNetworkProxy::HttpProxy, p.host(), quint16(p.port(8080)), p.userName(), p.password()});
+    }
+}
+
+std::unique_ptr<QNetworkReply> begin(QNetworkAccessManager& manager, const bridge::SourceQuestion& q, const audio::Network& set, bool configureProxy = true) {
     const QUrl url(QString::fromStdString(q.path));
     if (!url.isValid() || url.host().isEmpty() || (url.scheme() != "http" && url.scheme() != "https")) throw audio::Error("this is no address on the web");
     const bool post = q.method == "POST";
@@ -56,12 +65,7 @@ std::unique_ptr<QNetworkReply> begin(QNetworkAccessManager& manager, const bridg
         r.setSslConfiguration(any);
     }
 
-    if (!set.proxy) manager.setProxyFactory(new SystemProxy);
-    else if (set.proxy->empty()) manager.setProxy(QNetworkProxy::NoProxy);
-    else {
-        const QUrl p("http://" + QString::fromStdString(*set.proxy));
-        manager.setProxy({QNetworkProxy::HttpProxy, p.host(), quint16(p.port(8080)), p.userName(), p.password()});
-    }
+    if (configureProxy) applyProxy(manager, set.proxy);
     return std::unique_ptr<QNetworkReply>(post ? manager.post(r, QByteArray(reinterpret_cast<const char*>(q.body.data()), qsizetype(q.body.size()))) : manager.get(r));
 }
 
@@ -100,12 +104,11 @@ namespace {
 // One of them. Lives in the thread, and answers once for the question, and once for each More
 class Parts : public QObject {
 public:
-    Parts(const bridge::SourceQuestion& q, const WebParts::Answer& answer, std::function<void()> ended) : waits_(q.number), answer_(answer), ended_(std::move(ended)) {
-        const audio::Network set = audio::networkNow();
+    Parts(QNetworkAccessManager& manager, const bridge::SourceQuestion& q, const audio::Network& set, const WebParts::Answer& answer, std::function<void()> ended) : waits_(q.number), answer_(answer), ended_(std::move(ended)) {
         patience_.setSingleShot(true);
         patience_.setInterval(set.patience * 1000);
         connect(&patience_, &QTimer::timeout, this, [this] { late_ = true; reply_->abort(); });
-        reply_ = begin(manager_, q, set);
+        reply_ = begin(manager, q, set, false);
         reply_->setReadBufferSize(kAhead); // the server waits while that is full
         const auto look = [this] { if (waits_) patience_.start(); go(); };
         connect(reply_.get(), &QNetworkReply::metaDataChanged, this, look);
@@ -174,7 +177,6 @@ private:
     uint32_t waits_; // the number of what is to be answered next. 0: nothing, and then no time runs
     const WebParts::Answer& answer_;
     const std::function<void()> ended_;
-    QNetworkAccessManager manager_;
     std::unique_ptr<QNetworkReply> reply_;
     QTimer patience_;
     qint64 length_ = -1, given_ = 0;
@@ -191,6 +193,9 @@ struct WebParts::Shared {
     std::atomic<bool> over{false};
     QThread thread;
     QObject inside; // lives in the thread
+    std::unique_ptr<QNetworkAccessManager> manager; // shared across requests on the thread
+    bool proxySet = false;
+    std::optional<std::string> lastProxy;
     std::map<uint32_t, std::unique_ptr<Parts>> all; // only for the thread
 
     explicit Shared(Answer a) : answer([this, a = std::move(a)](const bridge::SourceAnswer& s) { if (!over) a(s); }) { inside.moveToThread(&thread); } // here, as only its own thread may do that
@@ -208,8 +213,16 @@ struct WebParts::Shared {
         if (over) return;
         if (q.kind == bridge::SourceQuestion::Close) return end(q.source);
         if (q.kind == bridge::SourceQuestion::Web) {
-            try { all[q.number] = std::make_unique<Parts>(q, answer, [this, n = q.number] { QMetaObject::invokeMethod(&inside, [this, n] { end(n); }, Qt::QueuedConnection); }); } // it is at work now
-            catch (const std::exception& e) { end(q.number); refuse(q.number, e.what()); }
+            try {
+                if (!manager) manager = std::make_unique<QNetworkAccessManager>();
+                const audio::Network set = audio::networkNow();
+                if (!proxySet || lastProxy != set.proxy) {
+                    applyProxy(*manager, set.proxy);
+                    lastProxy = set.proxy;
+                    proxySet = true;
+                }
+                all[q.number] = std::make_unique<Parts>(*manager, q, set, answer, [this, n = q.number] { QMetaObject::invokeMethod(&inside, [this, n] { end(n); }, Qt::QueuedConnection); }); // it is at work now
+            } catch (const std::exception& e) { end(q.number); refuse(q.number, e.what()); }
             return;
         }
         const auto at = all.find(q.source);
@@ -222,7 +235,7 @@ WebParts::WebParts(Answer answer) : shared_(std::make_unique<Shared>(std::move(a
 WebParts::~WebParts() {
     shared_->over = true;
     if (!shared_->started) return;
-    QMetaObject::invokeMethod(&shared_->inside, [s = shared_.get()] { s->all.clear(); s->thread.quit(); });
+    QMetaObject::invokeMethod(&shared_->inside, [s = shared_.get()] { s->all.clear(); s->manager.reset(); s->thread.quit(); });
     shared_->thread.wait();
 }
 bool WebParts::ask(const bridge::SourceQuestion& q) {

@@ -120,7 +120,7 @@ class TrackView : public Steady<QTreeView> {
     Q_OBJECT
 
 public:
-    TrackView(Controller* controller, bool playlist, QWidget* parent = nullptr); // playlist: shows the active one
+    TrackView(Controller* controller, bool playlist, QWidget* parent = nullptr, std::function<bool()> resting = {}); // playlist: shows the active one
     TrackModel* model() const { return model_; }
     std::vector<size_t> selection() const; // rows, in order
     std::vector<core::TrackRef> selectedTracks() const;

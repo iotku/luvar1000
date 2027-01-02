@@ -24,6 +24,7 @@
 #include "../src/tags/tags.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -61,9 +62,18 @@ class Track : public metadb_handle {
     const playable_location_impl location_;
     static std::mutex mutex_; // of all, as there may be a hundred thousand
     Info info_;
+    std::atomic<int> refs_{1};
 
 public:
     explicit Track(const playable_location& l) : location_(l) {}
+    bool service_query(service_ptr_t<service_base>& out, const GUID& guid) override { return handle_service_query(out, guid, this); }
+    int service_add_ref() throw() override { return refs_.fetch_add(1, std::memory_order_relaxed) + 1; }
+    bool try_add_ref() noexcept {
+        int n = refs_.load(std::memory_order_relaxed);
+        while (n > 0) if (refs_.compare_exchange_weak(n, n + 1, std::memory_order_acq_rel, std::memory_order_relaxed)) return true;
+        return false;
+    }
+    int service_release() throw() override;
     void learn(const Info& info) { std::lock_guard<std::mutex> lock(mutex_); info_ = info; }
     const playable_location& get_location() const override { return location_; }
     void metadb_lock() override {}
@@ -94,30 +104,59 @@ public:
 
 std::mutex Track::mutex_;
 
-class Database : public metadb_v2 {
+// Weak index of live Track handles so unused tracks are freed instead of leaking for the process's lifetime.
+struct TrackTable {
     struct Before {
         using is_transparent = void;
         static const playable_location& of(const playable_location& l) { return l; }
-        static const playable_location& of(const metadb_handle_ptr& t) { return t->get_location(); }
+        static const playable_location& of(const Track* t) { return t->get_location(); }
         template <class A, class B> bool operator()(const A& a, const B& b) const {
             const int c = strcmp(of(a).get_path(), of(b).get_path());
             return c ? c < 0 : of(a).get_subsong() < of(b).get_subsong();
         }
     };
-    std::mutex mutex_;
-    std::set<metadb_handle_ptr, Before> tracks_;
+    std::mutex mutex;
+    std::set<Track*, Before> tracks;
 
+    static TrackTable& get() { static auto* t = new TrackTable; return *t; } // outlives any handle released at exit
+    void forget(Track* t) {
+        std::lock_guard<std::mutex> lock(mutex);
+        const auto at = tracks.find(t->get_location());
+        if (at != tracks.end() && *at == t) tracks.erase(at);
+    }
+    void acquire(metadb_handle_ptr& out, const playable_location& l) {
+        Track* chosen = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            const auto at = tracks.find(l);
+            if (at != tracks.end() && (*at)->try_add_ref()) {
+                chosen = *at;
+            } else {
+                if (at != tracks.end()) tracks.erase(at); // dying Track's service_release() is waiting on mutex
+                chosen = new Track(l);
+                tracks.insert(chosen);
+            }
+        }
+        out.attach(chosen); // outside the lock, as replacing an existing out may release a Track
+    }
+};
+
+int Track::service_release() throw() {
+    const int ret = refs_.fetch_sub(1, std::memory_order_acq_rel) - 1;
+    if (ret == 0) {
+        TrackTable::get().forget(this);
+        delete this;
+    }
+    return ret;
+}
+
+class Database : public metadb_v2 {
     void database_lock() override {}
     void database_unlock() override {}
 
 public:
-    // Components compare handles by address, so a location always gets the same one.
-    void handle_create(metadb_handle_ptr& out, const playable_location& l) override {
-        std::lock_guard<std::mutex> lock(mutex_);
-        auto at = tracks_.find(l);
-        if (at == tracks_.end()) at = tracks_.insert(metadb_handle_ptr(new service_impl_t<Track>(l))).first;
-        out = *at;
-    }
+    // Components compare handles by address, so a location always gets the same one while it is alive.
+    void handle_create(metadb_handle_ptr& out, const playable_location& l) override { TrackTable::get().acquire(out, l); }
 
     // Version 2
     static rec_t record(const metadb_handle_ptr& t) { rec_t r; r.info = t->get_info_ref(); return r; }

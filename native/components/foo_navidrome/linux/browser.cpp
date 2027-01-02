@@ -46,8 +46,7 @@ void in_main_thread(std::function<void()> what, abort_callback& abort) {
     if (state->error) std::rethrow_exception(state->error);
 }
 
-std::string detail_of(const BrowserNode& node, const BrowserNode* above) {
-    const core::NodeDisplay all = core::nodeDisplay(node);
+std::string detail_of(const core::NodeDisplay& all, const BrowserNode& node, const BrowserNode* above) {
     std::string out;
     const auto add = [&](const std::string& part) { if (!part.empty()) out += (out.empty() ? "" : "  ") + part; };
     if (core::songRowShowsArtist(node, above) || node.type == BrowserNode::Playlist || node.type == BrowserNode::Genre) add(all.subtitle);
@@ -108,12 +107,13 @@ public:
         const std::string parent = *below ? below : core::isSearchQuery(search) ? "s" : "b"; // two trees that do not mix up their rows
         const node_ptr above = node(parent);
         for (const auto& [id, node] : rows(parent, above, search, abort)) {
-            BrowserNode plain = *node;
-            plain.starred = false; // the player draws that one
-            const std::string text = core::nodeDisplay(plain).name, detail = detail_of(*node, above.get());
+            core::NodeDisplay all = core::nodeDisplay(*node);
+            if (node->starred && node->type != BrowserNode::Category && all.name.starts_with("★ "))
+                all.name.erase(0, std::strlen("★ ")); // the player draws that one
+            const std::string detail = detail_of(all, *node, above.get());
             luvar::row row;
             row.id = id.c_str();
-            row.text = text.c_str();
+            row.text = all.name.c_str();
             row.detail = detail.c_str();
             row.picture = node->coverArtId.c_str();
             if (!core::isLeaf(*node)) row.flags |= luvar::row_opens;

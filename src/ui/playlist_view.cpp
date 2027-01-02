@@ -350,7 +350,7 @@ bool TrackModel::dropMimeData(const QMimeData* m, Qt::DropAction action, int row
 static bool fitted(const QSettings& s) { return s.value("playlist_fit", false).toBool(); }
 static bool growing(const QSettings& s) { return s.value("playlist_cover_grows", true).toBool(); }
 
-TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent) : Steady(parent), c_(controller), model_(new TrackModel(controller, this)), playlist_(playlist), covers_(controller) {
+TrackView::TrackView(Controller* controller, bool playlist, QWidget* parent, std::function<bool()> resting) : Steady(parent), resting(std::move(resting)), c_(controller), model_(new TrackModel(controller, this)), playlist_(playlist), covers_(controller) {
     setObjectName(playlist ? "playlist" : "results");
     setModel(model_);
     setItemDelegate(new MarkedDelegate(this));

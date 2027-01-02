@@ -204,15 +204,24 @@ core::FetchClass fetch_cover(const std::string& id, int size, abort_callback& ab
     what.most = most;
     what.abort = &abort;
     if (what.url.empty()) return core::FetchClass::Transport;
+    std::vector<uint8_t> bytes;
+    bool too_long = false;
+    what.to = [&](const char* data, size_t n) {
+        if (n > most - bytes.size()) {
+            too_long = true;
+            bytes.clear();
+            throw std::runtime_error("cover too large");
+        }
+        bytes.insert(bytes.end(), reinterpret_cast<const uint8_t*>(data), reinterpret_cast<const uint8_t*>(data) + n);
+    };
     const answer got = send(what);
     if (got.aborted) return core::FetchClass::Aborted;
-    if (got.too_long) return core::FetchClass::InvalidContent;
+    if (too_long || got.too_long) return core::FetchClass::InvalidContent;
     if (!got.error.http) {
         NAVIDROME_WARN("HTTP", "cover request failed: " + got.error.message);
         return core::FetchClass::Transport;
     }
     if (got.error.http != 200) return core::classifyHttpStatus(uint32_t(got.error.http));
-    std::vector<uint8_t> bytes(got.body.begin(), got.body.end());
     const auto result = core::classifyBody(got.type, bytes, most);
     if (result == core::FetchClass::Ok) out = std::move(bytes);
     return result;
@@ -230,6 +239,7 @@ void log_cover_error(core::FetchClass what, const std::string& id) { // once for
     static std::mutex mutex;
     static std::set<std::pair<core::FetchClass, std::string>> seen;
     std::lock_guard lock(mutex);
+    if (seen.size() >= 1024) seen.clear();
     if (seen.emplace(what, id).second) console::print(text);
 }
 } // namespace
